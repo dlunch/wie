@@ -210,12 +210,13 @@ impl Component {
         }
         let left: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "x", "I").await?;
         let top: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "y", "I").await?;
+        let (content_x, content_y) = ContainerComponent::content_origin(jvm, &parent).await?;
         jvm.invoke_virtual(
             &parent,
             "org/kwis/msp/lwc/Component",
             "repaint",
             "(IIII)V",
-            (x + left, y + top, width, height),
+            (x + left + content_x, y + top + content_y, width, height),
         )
         .await
     }
@@ -241,7 +242,8 @@ impl Component {
         let origin: i32 = jvm
             .invoke_virtual(&parent, "org/kwis/msp/lwc/Component", "getXOnScreen", "()I", ())
             .await?;
-        Ok(origin + local)
+        let (content_x, _) = ContainerComponent::content_origin(jvm, &parent).await?;
+        Ok(origin + local + content_x)
     }
 
     #[method(public)]
@@ -258,7 +260,8 @@ impl Component {
         let origin: i32 = jvm
             .invoke_virtual(&parent, "org/kwis/msp/lwc/Component", "getYOnScreen", "()I", ())
             .await?;
-        Ok(origin + local)
+        let (_, content_y) = ContainerComponent::content_origin(jvm, &parent).await?;
+        Ok(origin + local + content_y)
     }
 
     #[method(public)]

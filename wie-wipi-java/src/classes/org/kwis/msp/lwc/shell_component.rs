@@ -64,21 +64,22 @@ impl ShellComponent {
             .await
     }
 
-    #[method(public)]
-    async fn add_component(
+    #[method(name = "addComponent", public)]
+    async fn add_component_index(
         jvm: &Jvm,
         _: &mut WieJvmContext,
         mut this: ClassInstanceRef<Self>,
+        index: i32,
         component: ClassInstanceRef<Component>,
-    ) -> JvmResult<i32> {
-        tracing::debug!("org.kwis.msp.lwc.ShellComponent::addComponent({this:?}, {component:?})");
-        let index = jvm
+    ) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::addComponent({this:?}, {index}, {component:?})");
+        let _: () = jvm
             .invoke_special(
                 &this,
                 "org/kwis/msp/lwc/ContainerComponent",
                 "addComponent",
-                "(Lorg/kwis/msp/lwc/Component;)I",
-                (component.clone(),),
+                "(ILorg/kwis/msp/lwc/Component;)V",
+                (index, component.clone()),
             )
             .await?;
         let work: ClassInstanceRef<Component> = jvm
@@ -94,7 +95,7 @@ impl ShellComponent {
             )
             .await?;
         }
-        Ok(index)
+        Ok(())
     }
 
     #[method(name = "removeComponent", public)]
@@ -284,7 +285,10 @@ mod test {
     use crate::{
         classes::{
             net::wie::{CardCanvas, WIPIKeyCode},
-            org::kwis::msp::lcdui::{Display, Graphics},
+            org::kwis::msp::{
+                lcdui::{Display, Graphics},
+                lwc::Component,
+            },
         },
         get_protos,
     };
@@ -478,15 +482,20 @@ mod test {
                     let value: ClassInstanceRef<String> = jvm.invoke_virtual(widget, text_class, "getString", "()Ljava/lang/String;", ()).await?;
                     assert_eq!(JavaLangString::to_rust_string(&jvm, &value).await?, expected);
                 }
-                let _: i32 = jvm
+                let _: () = jvm
                     .invoke_virtual(
                         &form,
                         form_class,
                         "addComponent",
-                        "(Lorg/kwis/msp/lwc/Component;)I",
-                        (tracked_child.clone(),),
+                        "(ILorg/kwis/msp/lwc/Component;)V",
+                        (1, tracked_child.clone()),
                     )
                     .await?;
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&form, form_class, "getIndexOf", "(Lorg/kwis/msp/lwc/Component;)I", (textbox.clone(),))
+                        .await?,
+                    2
+                );
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "hide", "()V", ()).await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
                 let _: () = jvm
@@ -505,6 +514,39 @@ mod test {
                     ),
                     (3, 3)
                 );
+                let _: () = jvm
+                    .invoke_virtual(
+                        &form,
+                        form_class,
+                        "setComponent",
+                        "(ILorg/kwis/msp/lwc/Component;)V",
+                        (0, tracked_child.clone()),
+                    )
+                    .await?;
+                let first: ClassInstanceRef<Component> = jvm
+                    .invoke_virtual(&form, form_class, "getComponent", "(I)Lorg/kwis/msp/lwc/Component;", (0,))
+                    .await?;
+                assert!(first.equals(&*tracked_child)?);
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&form, form_class, "getNumberOfComponent", "()I", ()).await?,
+                    2
+                );
+                let height: i32 = jvm.invoke_virtual(&form, form_class, "getHeight", "()I", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(&tracked_child, shell_class, "configure", "(IIIII)V", (0, height, 10, 10, 3))
+                    .await?;
+                let before: i32 = jvm.invoke_virtual(&tracked_child, shell_class, "getYOnScreen", "()I", ()).await?;
+                assert!(jvm.invoke_virtual::<_, bool>(&form, form_class, "scrollTo", "(II)Z", (0, 7)).await?);
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&tracked_child, shell_class, "getYOnScreen", "()I", ())
+                        .await?,
+                    before - 7
+                );
+                let _: () = jvm.invoke_virtual(&form, form_class, "removeAllComponents", "()V", ()).await?;
+                let first: ClassInstanceRef<Component> = jvm
+                    .invoke_virtual(&form, form_class, "getComponent", "(I)Lorg/kwis/msp/lwc/Component;", (0,))
+                    .await?;
+                assert!(first.is_null());
                 let dialog_class = "org/kwis/msp/lwc/DialogComponent";
                 let name = jvm
                     .new_class("org/kwis/msp/lwc/TextFieldComponent", "(Ljava/lang/String;I)V", (None, 0))

@@ -112,25 +112,18 @@ impl FormComponent {
             Some(WIPIKeyCode::DOWN) => false,
             _ => return Ok(false),
         };
-        let mut children = ContainerComponent::children(jvm, &this).await?;
-        if backwards {
-            children.reverse();
-        }
-        let focus: ClassInstanceRef<Component> = jvm
-            .get_field(&this, "org/kwis/msp/lwc/ContainerComponent", "cmpFocus", "Lorg/kwis/msp/lwc/Component;")
+        let method = if backwards {
+            "getPrevTraversalComponent"
+        } else {
+            "getNextTraversalComponent"
+        };
+        let child: ClassInstanceRef<Component> = jvm
+            .invoke_virtual(&this, "org/kwis/msp/lwc/ContainerComponent", method, "()Lorg/kwis/msp/lwc/Component;", ())
             .await?;
-        let mut past_focus = focus.is_null();
-        for child in children {
-            if !past_focus {
-                past_focus = child.equals(&**focus)?;
-            } else if jvm
-                .invoke_virtual::<_, bool>(&child, "org/kwis/msp/lwc/Component", "canHandleInput", "()Z", ())
-                .await?
-            {
-                let _: () = jvm.invoke_virtual(&child, "org/kwis/msp/lwc/Component", "setFocus", "()V", ()).await?;
-                return Ok(true);
-            }
+        if child.is_null() {
+            return Ok(false);
         }
-        Ok(false)
+        let _: () = jvm.invoke_virtual(&child, "org/kwis/msp/lwc/Component", "setFocus", "()V", ()).await?;
+        Ok(true)
     }
 }
