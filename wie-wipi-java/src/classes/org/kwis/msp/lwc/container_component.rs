@@ -16,6 +16,20 @@ pub struct ContainerComponent {
     ncomp: i32,
     #[field(protected)]
     cmpFocus: ClassInstanceRef<Component>,
+    #[field(protected)]
+    offsetX: i32,
+    #[field(protected)]
+    offsetY: i32,
+    #[field(protected)]
+    insetLeft: i16,
+    #[field(protected)]
+    insetRight: i16,
+    #[field(protected)]
+    insetTop: i16,
+    #[field(protected)]
+    insetBottom: i16,
+    #[field(protected)]
+    useFrame: bool,
 }
 
 #[java_methods]
@@ -97,30 +111,68 @@ impl ContainerComponent {
     }
 
     #[method(public)]
-    async fn add_component(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        mut component: ClassInstanceRef<Component>,
-    ) -> JvmResult<i32> {
-        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::addComponent({this:?}, {component:?})");
+    async fn get_number_of_component(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::getNumberOfComponent({this:?})");
+        jvm.get_field(&this, "org/kwis/msp/lwc/ContainerComponent", "ncomp", "I").await
+    }
+
+    #[method(public)]
+    async fn get_component(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, index: i32) -> JvmResult<ClassInstanceRef<Component>> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::getComponent({this:?}, {index})");
+        let count: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/ContainerComponent", "ncomp", "I").await?;
+        if index < 0 || index >= count {
+            return Ok(None.into());
+        }
+        let array: ClassInstanceRef<Array<Component>> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ContainerComponent", "cmps", "[Lorg/kwis/msp/lwc/Component;")
+            .await?;
+        Ok(jvm.load_array(&array, index as usize, 1).await?.remove(0))
+    }
+
+    async fn check_new_child(jvm: &Jvm, component: &ClassInstanceRef<Component>) -> JvmResult<()> {
         if component.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "null child").await);
         }
         let parent: ClassInstanceRef<Self> = jvm
-            .get_field(
-                &component,
-                "org/kwis/msp/lwc/Component",
-                "parent",
-                "Lorg/kwis/msp/lwc/ContainerComponent;",
-            )
+            .get_field(component, "org/kwis/msp/lwc/Component", "parent", "Lorg/kwis/msp/lwc/ContainerComponent;")
             .await?;
         if !parent.is_null() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "child already has a parent").await);
         }
+        Ok(())
+    }
+
+    #[method(public)]
+    async fn add_component(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, component: ClassInstanceRef<Component>) -> JvmResult<i32> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::addComponent({this:?}, {component:?})");
+        let index: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/ContainerComponent", "ncomp", "I").await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &this,
+                "org/kwis/msp/lwc/ContainerComponent",
+                "addComponent",
+                "(ILorg/kwis/msp/lwc/Component;)V",
+                (index, component),
+            )
+            .await?;
+        Ok(index)
+    }
+
+    #[method(name = "addComponent", public)]
+    async fn add_component_index(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        mut this: ClassInstanceRef<Self>,
+        index: i32,
+        mut component: ClassInstanceRef<Component>,
+    ) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::addComponent({this:?}, {index}, {component:?})");
+        Self::check_new_child(jvm, &component).await?;
         let mut children = Self::children(jvm, &this).await?;
-        let index = children.len() as i32;
-        children.push(component.clone());
+        if index < 0 || index as usize > children.len() {
+            return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "invalid child index").await);
+        }
+        children.insert(index as usize, component.clone());
         Self::store_children(jvm, &mut this, children).await?;
         jvm.put_field(
             &mut component,
@@ -146,8 +198,60 @@ impl ContainerComponent {
         if jvm.get_field::<bool>(&this, "org/kwis/msp/lwc/Component", "shown", "Z").await? {
             Self::notify_visibility(jvm, component, true).await?;
         }
-        let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await?;
-        Ok(index)
+        jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
+    }
+
+    #[method(public)]
+    async fn set_component(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        index: i32,
+        component: ClassInstanceRef<Component>,
+    ) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::setComponent({this:?}, {index}, {component:?})");
+        Self::check_new_child(jvm, &component).await?;
+        let _: () = jvm
+            .invoke_virtual(&this, "org/kwis/msp/lwc/ContainerComponent", "removeComponent", "(I)V", (index,))
+            .await?;
+        jvm.invoke_virtual(
+            &this,
+            "org/kwis/msp/lwc/ContainerComponent",
+            "addComponent",
+            "(ILorg/kwis/msp/lwc/Component;)V",
+            (index, component),
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn remove_all_components(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::removeAllComponents({this:?})");
+        for child in Self::children(jvm, &this).await?.into_iter().rev() {
+            let _: () = jvm
+                .invoke_virtual(
+                    &this,
+                    "org/kwis/msp/lwc/ContainerComponent",
+                    "removeComponent",
+                    "(Lorg/kwis/msp/lwc/Component;)V",
+                    (child,),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[method(public)]
+    async fn get_index_of(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, component: ClassInstanceRef<Component>) -> JvmResult<i32> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::getIndexOf({this:?}, {component:?})");
+        if !component.is_null() {
+            for (index, child) in Self::children(jvm, &this).await?.into_iter().enumerate() {
+                if child.equals(&**component)? {
+                    return Ok(index as i32);
+                }
+            }
+        }
+        Ok(-1)
     }
 
     #[method(name = "removeComponent", public)]
@@ -196,17 +300,55 @@ impl ContainerComponent {
         component: ClassInstanceRef<Component>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ContainerComponent::removeComponent({this:?}, {component:?})");
-        if component.is_null() {
-            return Ok(());
-        }
-        for (index, child) in Self::children(jvm, &this).await?.into_iter().enumerate() {
-            if child.equals(&**component)? {
-                return jvm
-                    .invoke_virtual(&this, "org/kwis/msp/lwc/ContainerComponent", "removeComponent", "(I)V", (index as i32,))
-                    .await;
-            }
+        let index: i32 = jvm
+            .invoke_virtual(
+                &this,
+                "org/kwis/msp/lwc/ContainerComponent",
+                "getIndexOf",
+                "(Lorg/kwis/msp/lwc/Component;)I",
+                (component,),
+            )
+            .await?;
+        if index >= 0 {
+            let _: () = jvm
+                .invoke_virtual(&this, "org/kwis/msp/lwc/ContainerComponent", "removeComponent", "(I)V", (index,))
+                .await?;
         }
         Ok(())
+    }
+
+    async fn traversal_component(jvm: &Jvm, this: ClassInstanceRef<Self>, backwards: bool) -> JvmResult<ClassInstanceRef<Component>> {
+        let mut children = Self::children(jvm, &this).await?;
+        if backwards {
+            children.reverse();
+        }
+        let focus: ClassInstanceRef<Component> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ContainerComponent", "cmpFocus", "Lorg/kwis/msp/lwc/Component;")
+            .await?;
+        let mut past_focus = focus.is_null();
+        for child in children {
+            if !past_focus {
+                past_focus = child.equals(&**focus)?;
+            } else if jvm
+                .invoke_virtual::<_, bool>(&child, "org/kwis/msp/lwc/Component", "canHandleInput", "()Z", ())
+                .await?
+            {
+                return Ok(child);
+            }
+        }
+        Ok(None.into())
+    }
+
+    #[method(protected)]
+    async fn get_next_traversal_component(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Component>> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::getNextTraversalComponent({this:?})");
+        Self::traversal_component(jvm, this, false).await
+    }
+
+    #[method(protected)]
+    async fn get_prev_traversal_component(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Component>> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::getPrevTraversalComponent({this:?})");
+        Self::traversal_component(jvm, this, true).await
     }
 
     #[method(public)]
@@ -259,6 +401,92 @@ impl ContainerComponent {
             .await
     }
 
+    pub async fn content_origin(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(i32, i32)> {
+        let inset_left: i16 = jvm.get_field(this, "org/kwis/msp/lwc/ContainerComponent", "insetLeft", "S").await?;
+        let inset_top: i16 = jvm.get_field(this, "org/kwis/msp/lwc/ContainerComponent", "insetTop", "S").await?;
+        let offset_x: i32 = jvm.get_field(this, "org/kwis/msp/lwc/ContainerComponent", "offsetX", "I").await?;
+        let offset_y: i32 = jvm.get_field(this, "org/kwis/msp/lwc/ContainerComponent", "offsetY", "I").await?;
+        Ok((i32::from(inset_left) - offset_x, i32::from(inset_top) - offset_y))
+    }
+
+    async fn viewport(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(i32, i32, i32, i32)> {
+        let left = i32::from(
+            jvm.get_field::<i16>(this, "org/kwis/msp/lwc/ContainerComponent", "insetLeft", "S")
+                .await?,
+        );
+        let right = i32::from(
+            jvm.get_field::<i16>(this, "org/kwis/msp/lwc/ContainerComponent", "insetRight", "S")
+                .await?,
+        );
+        let top = i32::from(jvm.get_field::<i16>(this, "org/kwis/msp/lwc/ContainerComponent", "insetTop", "S").await?);
+        let bottom = i32::from(
+            jvm.get_field::<i16>(this, "org/kwis/msp/lwc/ContainerComponent", "insetBottom", "S")
+                .await?,
+        );
+        let width: i32 = jvm.get_field(this, "org/kwis/msp/lwc/Component", "w", "I").await?;
+        let height: i32 = jvm.get_field(this, "org/kwis/msp/lwc/Component", "h", "I").await?;
+        Ok((left, top, (width - left - right).max(0), (height - top - bottom).max(0)))
+    }
+
+    #[method(protected)]
+    async fn scroll_to(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, dx: i32, dy: i32) -> JvmResult<bool> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::scrollTo({this:?}, {dx}, {dy})");
+        let (_, _, width, height) = Self::viewport(jvm, &this).await?;
+        let mut right = width;
+        let mut bottom = height;
+        for child in Self::children(jvm, &this).await? {
+            let x: i32 = jvm.get_field(&child, "org/kwis/msp/lwc/Component", "x", "I").await?;
+            let y: i32 = jvm.get_field(&child, "org/kwis/msp/lwc/Component", "y", "I").await?;
+            right = right.max(x.saturating_add(jvm.get_field(&child, "org/kwis/msp/lwc/Component", "w", "I").await?));
+            bottom = bottom.max(y.saturating_add(jvm.get_field(&child, "org/kwis/msp/lwc/Component", "h", "I").await?));
+        }
+        if (0..=right - width).contains(&dx) && (0..=bottom - height).contains(&dy) {
+            jvm.put_field(&mut this, "org/kwis/msp/lwc/ContainerComponent", "offsetX", "I", dx)
+                .await?;
+            jvm.put_field(&mut this, "org/kwis/msp/lwc/ContainerComponent", "offsetY", "I", dy)
+                .await?;
+            let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await?;
+            return Ok(true);
+        }
+        let parent: ClassInstanceRef<Self> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/Component", "parent", "Lorg/kwis/msp/lwc/ContainerComponent;")
+            .await?;
+        if parent.is_null() {
+            return Ok(false);
+        }
+        jvm.invoke_virtual(&parent, "org/kwis/msp/lwc/ContainerComponent", "scrollTo", "(II)Z", (dx, dy))
+            .await
+    }
+
+    #[method(public)]
+    async fn use_frame(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, enabled: bool) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::useFrame({this:?}, {enabled})");
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/ContainerComponent", "useFrame", "Z", enabled)
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&this, "org/kwis/msp/lwc/ContainerComponent", "controlInset", "(Z)V", (enabled,))
+            .await?;
+        let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
+        jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
+    }
+
+    #[method(protected)]
+    async fn control_inset(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, enabled: bool) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::controlInset({this:?}, {enabled})");
+        if !enabled {
+            for field in ["insetLeft", "insetRight", "insetTop", "insetBottom"] {
+                jvm.put_field(&mut this, "org/kwis/msp/lwc/ContainerComponent", field, "S", 0i16).await?;
+            }
+        }
+        Ok(())
+    }
+
+    #[method(protected)]
+    async fn paint_frame(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ContainerComponent::paintFrame({this:?}, {graphics:?})");
+        Ok(())
+    }
+
     #[method(protected)]
     async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ContainerComponent::paint({this:?}, {graphics:?})");
@@ -272,6 +500,22 @@ impl ContainerComponent {
                 (graphics.clone(),),
             )
             .await?;
+        if jvm
+            .get_field::<bool>(&this, "org/kwis/msp/lwc/ContainerComponent", "useFrame", "Z")
+            .await?
+        {
+            let _: () = jvm
+                .invoke_virtual(
+                    &this,
+                    "org/kwis/msp/lwc/ContainerComponent",
+                    "paintFrame",
+                    "(Lorg/kwis/msp/lcdui/Graphics;)V",
+                    (graphics.clone(),),
+                )
+                .await?;
+        }
+        let (left, top, viewport_width, viewport_height) = Self::viewport(jvm, &this).await?;
+        let (content_x, content_y) = Self::content_origin(jvm, &this).await?;
         let clip_x: i32 = jvm
             .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "getClipX", "()I", ())
             .await?;
@@ -292,6 +536,17 @@ impl ContainerComponent {
             if width <= 0 || height <= 0 {
                 continue;
             }
+            let x = x + content_x;
+            let y = y + content_y;
+            let _: () = jvm
+                .invoke_virtual(
+                    &graphics,
+                    "org/kwis/msp/lcdui/Graphics",
+                    "clipRect",
+                    "(IIII)V",
+                    (left, top, viewport_width, viewport_height),
+                )
+                .await?;
             let _: () = jvm
                 .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "translate", "(II)V", (x, y))
                 .await?;
