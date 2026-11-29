@@ -144,6 +144,7 @@ pub(crate) struct WebApp {
     pub session_id: u64,
     pub filename: String,
     pub bytes: Vec<u8>,
+    pub additional_archives: Vec<Vec<u8>>,
 }
 
 #[tauri::command]
@@ -165,8 +166,16 @@ pub(crate) async fn guest_vibrate(state: State<'_, AppState>, session_id: u64, d
 }
 
 impl SessionWorker {
-    pub(super) fn prepare(self, session_id: u64, filename: String, bytes: Vec<u8>) -> (StartedApp, Self) {
-        (WebApp { session_id, filename, bytes }, self)
+    pub fn prepare(self, session_id: u64, filename: String, bytes: Vec<u8>, additional_archives: Vec<Vec<u8>>) -> (StartedApp, Self) {
+        (
+            WebApp {
+                session_id,
+                filename,
+                bytes,
+                additional_archives,
+            },
+            self,
+        )
     }
 
     pub(super) fn run(self, commands: Receiver<Command>, started: oneshot::Sender<()>) -> Result<()> {

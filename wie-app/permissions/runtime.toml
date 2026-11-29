@@ -6,6 +6,7 @@ commands.allow = [
     "runtime_kind",
     "list_apps",
     "import_app",
+    "install_additional_archive",
     "delete_app",
     "delete_app_storage",
     "read_settings",

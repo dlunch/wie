@@ -44,7 +44,8 @@ pub fn test_helloworld() -> Result<()> {
         assert_eq!(LgtEmulator::archive_id(&archive).as_deref(), Some("PD000000"));
         let jar = archive.remove("00000000.jar").unwrap();
         archive.insert(jar_name.into(), jar);
-        let mut emulator = LgtEmulator::from_archive(platform, archive, Options { aot, ..Default::default() })?;
+        let data = vec![(format!("P/./{}", jar_name.trim_start_matches("P/")), vec![])];
+        let mut emulator = LgtEmulator::from_archive(platform, archive, data, Options { aot, ..Default::default() })?;
 
         while !exited.load(Ordering::SeqCst) {
             emulator.tick()?;

@@ -1,15 +1,21 @@
+import { validateAdditionalArchive } from "@pkg";
+
 import type { LibraryApp } from "./backend";
+import { t } from "./i18n";
 
 export class AppLibraryStore {
   private constructor(private readonly db: IDBDatabase) {}
 
   public static open(): Promise<AppLibraryStore> {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("wie_app_library", 1);
+      const request = indexedDB.open("wie_app_library", 2);
 
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore("apps", { keyPath: "id" });
-        request.result.createObjectStore("archives");
+      request.onupgradeneeded = event => {
+        if (event.oldVersion < 1) {
+          request.result.createObjectStore("apps", { keyPath: "id" });
+          request.result.createObjectStore("archives");
+        }
+        request.result.createObjectStore("additionalArchives");
       };
 
       request.onsuccess = () => resolve(new AppLibraryStore(request.result));
@@ -30,21 +36,22 @@ export class AppLibraryStore {
     });
   }
 
-  public getApp(id: string): Promise<LibraryApp | undefined> {
+  public getApp(id: string): Promise<{ app: LibraryApp; archive: Uint8Array; additionalArchives: Uint8Array[] }> {
     return new Promise((resolve, reject) => {
-      const request = this.db.transaction("apps", "readonly").objectStore("apps").get(id);
+      const transaction = this.db.transaction(["apps", "archives", "additionalArchives"], "readonly");
+      const app = transaction.objectStore("apps").get(id);
+      const archive = transaction.objectStore("archives").get(id);
+      // IndexedDB sorts arrays after strings, so this includes every [id, filename] key.
+      const additionalArchives = transaction.objectStore("additionalArchives").getAll(IDBKeyRange.bound([id], [id, []]));
 
-      request.onsuccess = () => resolve(request.result as LibraryApp | undefined);
-      request.onerror = () => reject(request.error);
-    });
-  }
-
-  public getArchive(id: string): Promise<Uint8Array | undefined> {
-    return new Promise((resolve, reject) => {
-      const request = this.db.transaction("archives", "readonly").objectStore("archives").get(id);
-
-      request.onsuccess = () => resolve(request.result as Uint8Array | undefined);
-      request.onerror = () => reject(request.error);
+      transaction.oncomplete = () => {
+        if (!app.result || !archive.result) {
+          reject(new Error(t("appFileMissing")));
+          return;
+        }
+        resolve({ app: app.result, archive: archive.result, additionalArchives: additionalArchives.result });
+      };
+      transaction.onabort = () => reject(transaction.error);
     });
   }
 
@@ -59,11 +66,32 @@ export class AppLibraryStore {
     });
   }
 
+  public installAdditionalArchive(id: string, filename: string, bytes: Uint8Array): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(["apps", "additionalArchives"], "readwrite");
+      const app = transaction.objectStore("apps").get(id);
+      app.onsuccess = () => {
+        try {
+          if (!app.result) throw new Error(t("appFileMissing"));
+          validateAdditionalArchive((app.result as LibraryApp).filename, bytes);
+          transaction.objectStore("additionalArchives").put(bytes, [id, filename]);
+        } catch (error) {
+          transaction.abort();
+          reject(error);
+        }
+      };
+
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
   public delete(id: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction(["apps", "archives"], "readwrite");
+      const transaction = this.db.transaction(["apps", "archives", "additionalArchives"], "readwrite");
       transaction.objectStore("apps").delete(id);
       transaction.objectStore("archives").delete(id);
+      transaction.objectStore("additionalArchives").delete(IDBKeyRange.bound([id], [id, []]));
 
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);

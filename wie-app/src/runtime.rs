@@ -154,6 +154,15 @@ pub async fn import_app(state: State<'_, AppState>, filename: String, bytes: Vec
 }
 
 #[tauri::command]
+pub async fn install_additional_archive(state: State<'_, AppState>, id: String, filename: String, bytes: Vec<u8>) -> Result<(), String> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || library.lock().unwrap().install_additional_archive(&id, &filename, &bytes))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn delete_app(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -213,6 +222,7 @@ pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, e
                 return Err("An app is already running".to_owned());
             }
             let (metadata, bytes) = library.read_archive(&id).map_err(|error| error.to_string())?;
+            let additional_archives = library.read_additional_archives(&id).map_err(|error| error.to_string())?;
             let platform = determine_file_type(&metadata.filename, &bytes).map_err(|error| error.to_string())?.name();
             let app_id = metadata.id.clone();
             let app_context = Context::Other(
@@ -239,7 +249,7 @@ pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, e
                 #[cfg(mobile)]
                 suspended: runtime.suspended,
             }
-            .prepare(session_id, metadata.filename, bytes);
+            .prepare(session_id, metadata.filename, bytes, additional_archives);
             let worker = tauri::async_runtime::spawn_blocking(move || {
                 sentry::with_scope(
                     |scope| {

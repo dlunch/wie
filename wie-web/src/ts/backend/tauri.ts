@@ -22,6 +22,10 @@ export const initializeWie = async (): Promise<Wie> => {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       await invoke("import_app", { filename: file.name, bytes });
     },
+    async installAdditionalArchive(id, file) {
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+      await invoke("install_additional_archive", { id, filename: file.name, bytes });
+    },
     deleteApp(id) {
       return invoke("delete_app", { id });
     },
@@ -61,7 +65,7 @@ export const initializeWie = async (): Promise<Wie> => {
             report(event);
           }
         });
-        const started = await invoke<{ sessionId: number; filename: string; bytes: number[] } | null>("start_app", { id, events });
+        const started = await invoke<{ sessionId: number; filename: string; bytes: number[]; additionalArchives: number[][] } | null>("start_app", { id, events });
         if (started === null) {
           report({ type: "stopped", failed: true });
           return;
@@ -80,7 +84,8 @@ export const initializeWie = async (): Promise<Wie> => {
           const font = new Uint8Array(await fontResponse.arrayBuffer());
           if (ended) return;
           if (startupError !== undefined) throw startupError;
-          const startedSession = wasm.startWasmSession(id, started.filename, new Uint8Array(started.bytes), font, report, host, lifecycle!.suspended);
+          const additionalArchives = started.additionalArchives.map(bytes => new Uint8Array(bytes));
+          const startedSession = wasm.startWasmSession(id, started.filename, new Uint8Array(started.bytes), additionalArchives, font, report, host, lifecycle!.suspended);
           session = startedSession;
           let stopping: Promise<void> | undefined;
           return {

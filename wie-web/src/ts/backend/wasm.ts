@@ -16,6 +16,7 @@ export const startWasmSession = (
   id: string,
   filename: string,
   archive: Uint8Array,
+  additionalArchives: Uint8Array[],
   font: Uint8Array,
   onEvent: (event: SessionEvent) => void,
   host?: EmulatorHost,
@@ -30,7 +31,7 @@ export const startWasmSession = (
   const audio = host?.audio ?? new AudioPlayer();
   let emulator: WieWeb;
   try {
-    emulator = new WieWeb(filename, archive, canvas, font, audio, host);
+    emulator = new WieWeb(filename, archive, additionalArchives, canvas, font, audio, host);
   } catch (error) {
     audio.dispose();
     throw rustPanic ?? error;

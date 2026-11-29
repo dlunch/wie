@@ -89,6 +89,7 @@ pub fn run() {
             runtime::runtime_kind,
             runtime::list_apps,
             runtime::import_app,
+            runtime::install_additional_archive,
             runtime::delete_app,
             runtime::delete_app_storage,
             runtime::read_settings,

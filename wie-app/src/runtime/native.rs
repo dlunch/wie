@@ -186,7 +186,7 @@ impl Platform for NativePlatform {
 }
 
 impl SessionWorker {
-    pub(super) fn prepare(self, session_id: u64, filename: String, bytes: Vec<u8>) -> (StartedApp, NativeSessionWorker) {
+    pub fn prepare(self, session_id: u64, filename: String, bytes: Vec<u8>, additional_archives: Vec<Vec<u8>>) -> (StartedApp, NativeSessionWorker) {
         let view = self.app.state::<AppState>().view.clone();
         (
             session_id,
@@ -195,6 +195,7 @@ impl SessionWorker {
                 view,
                 filename,
                 bytes,
+                additional_archives,
             },
         )
     }
@@ -205,6 +206,7 @@ pub(super) struct NativeSessionWorker {
     view: NativeView,
     filename: String,
     bytes: Vec<u8>,
+    additional_archives: Vec<Vec<u8>>,
 }
 
 impl NativeSessionWorker {
@@ -223,6 +225,7 @@ impl NativeSessionWorker {
             view,
             filename,
             bytes,
+            additional_archives,
         } = self;
         let warnings = events.clone();
         let mut audio = Audio::new(&app, settings.midi_volume, settings.pcm_volume, move |message| {
@@ -260,6 +263,7 @@ impl NativeSessionWorker {
             let mut emulator = load_emulator(
                 &filename,
                 bytes,
+                additional_archives,
                 Box::new(platform),
                 Options {
                     aot: Some(Box::new(NativeExecutor::new(cache))),

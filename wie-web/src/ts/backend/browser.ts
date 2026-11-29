@@ -41,6 +41,9 @@ export const initializeWie = async (): Promise<Wie> => {
         extracted.free();
       }
     },
+    async installAdditionalArchive(id, file) {
+      await store.installAdditionalArchive(id, file.name, new Uint8Array(await file.arrayBuffer()));
+    },
     deleteApp(id) {
       return store.delete(id);
     },
@@ -66,18 +69,16 @@ export const initializeWie = async (): Promise<Wie> => {
       setPcmVolume(settings.pcmVolume);
     },
     async startApp(id, onEvent) {
-      const [app, archive, settings, fontResponse] = await Promise.all([
+      const [{ app, archive, additionalArchives }, settings, fontResponse] = await Promise.all([
         store.getApp(id),
-        store.getArchive(id),
         backend.readSettings(),
         fetch(new URL("../../../../assets/neodgm.ttf", import.meta.url)),
       ]);
-      if (!app || !archive) throw new Error(t("appFileMissing"));
       if (!fontResponse.ok) throw new Error(`Failed to load font: ${fontResponse.status} ${fontResponse.statusText}`);
       const fontData = new Uint8Array(await fontResponse.arrayBuffer());
       setMasterVolume(settings.midiVolume);
       setPcmVolume(settings.pcmVolume);
-      return startWasmSession(app.id, app.filename, archive, fontData, onEvent);
+      return startWasmSession(app.id, app.filename, archive, additionalArchives, fontData, onEvent);
     },
   };
   return backend;

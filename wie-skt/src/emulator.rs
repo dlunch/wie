@@ -24,14 +24,19 @@ pub struct SktEmulator {
 }
 
 impl SktEmulator {
-    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+    pub fn from_archive(
+        platform: Box<dyn Platform>,
+        files: BTreeMap<String, Vec<u8>>,
+        data: Vec<(String, Vec<u8>)>,
+        options: Options,
+    ) -> Result<Self> {
         let (msd_filename, msd) = SktMsd::from_archive(&files).unwrap();
 
         tracing::info!("Loading app {}, mclass {}", msd.id, msd.main_class);
 
         let jar_filename = msd_filename.replace(".msd", ".jar");
 
-        Self::load(
+        let emulator = Self::load(
             platform,
             &jar_filename,
             &msd.id,
@@ -39,7 +44,9 @@ impl SktEmulator {
             msd.properties,
             &files,
             options.phone_number,
-        )
+        )?;
+        emulator.system.filesystem().add_archive_data(data, "", &[msd_filename, &jar_filename]);
+        Ok(emulator)
     }
 
     pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, id: &str, options: Options) -> Result<Self> {

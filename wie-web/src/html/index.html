@@ -97,6 +97,10 @@
       </main>
 
       <div id="app-menu" class="library-menu" role="menu">
+        <button id="menu-install-additional-archive" type="button" role="menuitem">
+          <i data-lucide="upload"></i>
+          <span data-i18n-text="installAdditionalArchive">추가 데이터 설치</span>
+        </button>
         <button id="menu-delete-app" type="button" role="menuitem">
           <i data-lucide="trash-2"></i>
           <span data-i18n-text="deleteApp">앱 삭제</span>
@@ -255,6 +259,7 @@
       </form>
     </dialog>
     <input id="archive-input" type="file" accept=".zip,.jar,application/zip,application/java-archive" multiple hidden />
+    <input id="additional-archive-input" type="file" accept=".zip,application/zip" hidden />
 
     <dialog id="delete-dialog" class="app-dialog" aria-labelledby="delete-heading" aria-describedby="delete-app-title delete-description">
       <form method="dialog">

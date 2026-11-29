@@ -67,6 +67,21 @@ impl FilesystemOverlay {
         self.virtual_files.lock().insert(key, data);
     }
 
+    pub fn add_archive_data(&self, files: Vec<(String, Vec<u8>)>, prefix: &str, protected_paths: &[&str]) {
+        let protected: Vec<_> = protected_paths
+            .iter()
+            .filter_map(|path| normalize_guest_path(path.trim_start_matches(prefix)))
+            .collect();
+        let mut virtual_files = self.virtual_files.lock();
+        for (name, data) in files {
+            if let Some(path) = normalize_guest_path(name.trim_start_matches(prefix))
+                && !protected.contains(&path)
+            {
+                virtual_files.insert(path, data);
+            }
+        }
+    }
+
     pub fn is_valid_path(&self, path: &str) -> bool {
         normalize_guest_path(path).is_some()
     }

@@ -32,6 +32,7 @@ export interface Wie {
   readonly rendering: "canvas" | "native";
   listApps(): Promise<LibraryApp[]>;
   importApp(file: File): Promise<void>;
+  installAdditionalArchive(id: string, file: File): Promise<void>;
   deleteApp(id: string): Promise<void>;
   deleteAppStorage(id: string): Promise<void>;
   readSettings(): Promise<Settings>;

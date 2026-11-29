@@ -60,7 +60,12 @@ pub struct KtfEmulator {
 }
 
 impl KtfEmulator {
-    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+    pub fn from_archive(
+        platform: Box<dyn Platform>,
+        files: BTreeMap<String, Vec<u8>>,
+        data: Vec<(String, Vec<u8>)>,
+        options: Options,
+    ) -> Result<Self> {
         let adf = files
             .get("__adf__")
             .ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".into()))?;
@@ -75,7 +80,9 @@ impl KtfEmulator {
 
         let jar_filename = format!("{}.jar", adf.aid);
 
-        Self::load(platform, &jar_filename, adf, &files, options)
+        let emulator = Self::load(platform, &jar_filename, adf, &files, options)?;
+        emulator.system.filesystem().add_archive_data(data, "P/", &["__adf__", &jar_filename]);
+        Ok(emulator)
     }
 
     pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, pid: &str, aid: &str, options: Options) -> Result<Self> {
