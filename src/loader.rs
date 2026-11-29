@@ -116,10 +116,7 @@ pub fn extract_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::R
         app_filename.to_ascii_lowercase().ends_with(".zip"),
         "Additional data requires a ZIP app archive"
     );
-    let mut files = extract_zip(bytes)?;
-    files.retain(|name, _| name.starts_with("P/"));
-    anyhow::ensure!(!files.is_empty(), "Additional archive contains no files under P/");
-    Ok(files)
+    Ok(extract_zip(bytes)?)
 }
 
 pub fn load_emulator(

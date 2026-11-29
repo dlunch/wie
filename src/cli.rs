@@ -130,7 +130,7 @@ fn parse_phone_number(value: &str) -> Result<String, String> {
 struct Args {
     #[arg(required_unless_present = "list_midi_devices")]
     filename: Option<String>,
-    /// Mount P/ data from a ZIP archive. Repeat to overlay archives in the given order.
+    /// Mount the files of an additional ZIP archive over the app archive. Repeat to overlay archives in the given order.
     #[arg(long, value_name = "PATH", conflicts_with = "delete_storage")]
     additional_archive: Vec<PathBuf>,
     #[arg(long, default_value_t = false)]
