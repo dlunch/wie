@@ -41,7 +41,7 @@ async fn handle_init_svc(core: &mut ArmCore, ptr_jar_path: &mut u32, id: SvcId) 
     Ok(JumpTo(lr))
 }
 
-pub async fn load_native(core: &mut ArmCore, system: &mut System, jvm: &Jvm, jar_path: &str, data: &[u8]) -> Result<()> {
+pub async fn load_native(core: &mut ArmCore, system: &System, jvm: &Jvm, jar_path: &str, data: &[u8]) -> Result<()> {
     let entrypoint = load_executable(core, data)?;
     core.prepare_execution().await?;
     register_wipic_svc_handler(core, system, jvm)?;

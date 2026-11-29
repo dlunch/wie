@@ -76,7 +76,7 @@ pub struct KtfJvmSupport;
 impl KtfJvmSupport {
     pub async fn init(
         core: &mut ArmCore,
-        system: &mut System,
+        system: &System,
         jar_name: Option<&str>,
         properties: &[(&str, &str)],
     ) -> Result<(Jvm, Box<dyn ClassInstance>)> {
@@ -284,7 +284,7 @@ mod test {
 
     use test_utils::{TestClock, TestPlatform};
 
-    async fn init_jvm(system: &mut System) -> Result<(Jvm, ArmCore)> {
+    async fn init_jvm(system: &System) -> Result<(Jvm, ArmCore)> {
         let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 
@@ -325,12 +325,12 @@ mod test {
             Ok(0)
         }
 
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();
-        let mut task_system = system.clone();
+        let task_system = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut task_system).await?;
+            let (jvm, mut core) = init_jvm(&task_system).await?;
             let _thread = core.run_in_thread(|| async { Ok(()) })?;
             let _context = core.enter_thread_context(1);
             core.register_svc_handler(5, collect_during_init, &jvm)?;
@@ -393,7 +393,7 @@ mod test {
             let thread_context = KtfJvmSupport::current_thread_context(&core)?;
             {
                 let _frame = jvm.push_native_frame(&[]);
-                load_native(&mut core, &mut task_system, &jvm, "client.bin0", &image, 0, thread_context).await?;
+                load_native(&mut core, &task_system, &jvm, "client.bin0", &image, 0, thread_context).await?;
             }
 
             let callback: u32 = read_generic(&core, 0x100110)?;
@@ -503,12 +503,12 @@ mod test {
 
     #[test]
     fn test_class_loader_before_native_initialization() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();
-        let mut task_system = system.clone();
+        let task_system = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut task_system).await?;
+            let (jvm, mut core) = init_jvm(&task_system).await?;
             let java_functions = JavaSvcFunctions::default();
             core.register_svc_handler(5, handle_java_svc, &java_functions)?;
             let loader_class = JavaClassDefinition::new(
@@ -557,14 +557,14 @@ mod test {
 
     #[test]
     fn test_jvm_support() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
 
         let done = Arc::new(AtomicBool::new(false));
 
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
 
             let midlet: ClassInstanceRef<MIDlet> = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await.unwrap().into();
             let display: ClassInstanceRef<MidpDisplay> = MIDlet::display(&jvm, &midlet).await.unwrap();
@@ -670,12 +670,12 @@ mod test {
 
     #[test]
     fn test_native_virtual_overrides() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
             let object = jvm.resolve_class("java/lang/Object").await.unwrap();
             let ptr_object = KtfJvmSupport::class_definition_raw(&*object.definition)?;
             let name = JavaFullName::new(0, "value", "()I").as_bytes();
@@ -785,12 +785,12 @@ mod test {
 
     #[test]
     fn test_non_native_method_through_native_entry() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
             let mut chars = jvm.instantiate_array("C", 4).await.unwrap();
             jvm.store_array(&mut chars, 0, vec![0x41u16, 0xd654, 0xc7a5, 0x42]).await.unwrap();
             let class = jvm.resolve_class("java/lang/String").await.unwrap();
@@ -854,12 +854,12 @@ mod test {
 
         let clock = TestClock::new();
         clock.set(0x12345678_9abcdef0);
-        let mut system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
             let runtime = jvm.new_class("java/lang/Runtime", "()V", ()).await.unwrap();
             let pi: f64 = jvm.get_static_field("java/lang/Math", "PI", "D").await.unwrap();
             assert_eq!(pi, core::f64::consts::PI);
@@ -966,14 +966,14 @@ mod test {
             EmulatedFunction::call(&java_throw_instance, core, jvm).await
         }
 
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
 
         let done = Arc::new(AtomicBool::new(false));
 
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
 
             let exception = jvm.new_class("java/lang/NullPointerException", "()V", ()).await.unwrap();
             let null_pointer_class = jvm

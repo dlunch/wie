@@ -61,8 +61,8 @@ impl WIPICContext for KtfWIPICContext {
         Ok(base + 8) // all data has offset of 8 bytes
     }
 
-    fn system(&mut self) -> &mut System {
-        &mut self.system
+    fn system(&self) -> &System {
+        &self.system
     }
 
     async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord> {
@@ -229,10 +229,10 @@ mod tests {
 
     #[test]
     fn timer_fault_diagnostics_survive_java_exception_restoration() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_task = done.clone();
-        let mut system_task = system.clone();
+        let system_task = system.clone();
 
         system.spawn(async move || {
             let mut core = ArmCore::new(wie_backend::Options::default())?;
@@ -244,7 +244,7 @@ mod tests {
             let thread = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
             write_generic(&mut core, thread, KtfJvmThreadContext::zeroed())?;
             KtfJvmSupport::set_current_thread_context(&mut core, thread)?;
-            let (jvm, _) = KtfJvmSupport::init(&mut core, &mut system_task, None, &[]).await?;
+            let (jvm, _) = KtfJvmSupport::init(&mut core, &system_task, None, &[]).await?;
             let queue = jvm.new_class("net/wie/EventQueue", "()V", ()).await.unwrap();
             let timer = Allocator::alloc(&mut core, size_of::<kernel::WIPICTimer>() as u32)?;
             let mut context = KtfWIPICContext::new(core.clone(), system_task.clone(), jvm.clone());

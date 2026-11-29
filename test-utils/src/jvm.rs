@@ -26,7 +26,7 @@ where
     T: FnOnce(Jvm, System) -> F + Send + 'static,
     F: Future<Output = JvmResult<()>> + Send,
 {
-    let mut system = System::new(platform, "", "", DefaultTaskRunner);
+    let system = System::new(platform, "", "", DefaultTaskRunner);
 
     let done = Arc::new(AtomicBool::new(false));
     let done_clone = done.clone();

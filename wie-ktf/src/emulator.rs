@@ -161,15 +161,15 @@ impl KtfEmulator {
         Allocator::init(&mut core)?;
 
         let mut core_clone = core.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         let jar_filename_clone = jar_filename.to_owned();
-        system.spawn(async move || Self::start(&mut core_clone, &mut system_clone, jar_filename_clone, adf, &phone_number).await);
+        system.spawn(async move || Self::start(&mut core_clone, &system_clone, jar_filename_clone, adf, &phone_number).await);
 
         Ok(Self { core, system })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
-    async fn start(core: &mut ArmCore, system: &mut System, jar_filename: String, adf: KtfAdf, phone_number: &str) -> Result<()> {
+    async fn start(core: &mut ArmCore, system: &System, jar_filename: String, adf: KtfAdf, phone_number: &str) -> Result<()> {
         let mut properties = vec![("wie.phoneNumber", phone_number)];
         if let Some(slvl) = &adf.slvl {
             properties.push(("wie.slvl", slvl));
@@ -244,7 +244,7 @@ mod tests {
         let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone() });
+        let system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone() });
         let contexts = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
         let completed = Arc::new(AtomicUsize::new(0));
 

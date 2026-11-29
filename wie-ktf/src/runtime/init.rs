@@ -49,7 +49,7 @@ async fn handle_init_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Result
 
 pub async fn load_native(
     core: &mut ArmCore,
-    system: &mut System,
+    system: &System,
     jvm: &Jvm,
     filename: &str,
     data: &[u8],

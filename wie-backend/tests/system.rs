@@ -11,7 +11,7 @@ use wie_util::Result;
 fn sleep_waits_from_the_call_time_after_task_work() -> Result<()> {
     let clock = TestClock::new();
     clock.set(1000);
-    let mut system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "test", "test", DefaultTaskRunner);
+    let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "test", "test", DefaultTaskRunner);
     let completed = Arc::new(AtomicBool::new(false));
     let task_system = system.clone();
     let task_clock = clock.clone();
