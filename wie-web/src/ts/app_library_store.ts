@@ -1,7 +1,4 @@
-import { validateAdditionalArchive } from "@pkg";
-
 import type { LibraryApp } from "./backend";
-import { t } from "./i18n";
 
 export class AppLibraryStore {
   private constructor(private readonly db: IDBDatabase) {}
@@ -36,22 +33,21 @@ export class AppLibraryStore {
     });
   }
 
-  public getApp(id: string): Promise<{ app: LibraryApp; archive: Uint8Array; additionalArchives: Uint8Array[] }> {
+  public getApp(id: string): Promise<LibraryApp | undefined> {
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction(["apps", "archives", "additionalArchives"], "readonly");
-      const app = transaction.objectStore("apps").get(id);
-      const archive = transaction.objectStore("archives").get(id);
-      // IndexedDB sorts arrays after strings, so this includes every [id, filename] key.
-      const additionalArchives = transaction.objectStore("additionalArchives").getAll(IDBKeyRange.bound([id], [id, []]));
+      const request = this.db.transaction("apps", "readonly").objectStore("apps").get(id);
 
-      transaction.oncomplete = () => {
-        if (!app.result || !archive.result) {
-          reject(new Error(t("appFileMissing")));
-          return;
-        }
-        resolve({ app: app.result, archive: archive.result, additionalArchives: additionalArchives.result });
-      };
-      transaction.onabort = () => reject(transaction.error);
+      request.onsuccess = () => resolve(request.result as LibraryApp | undefined);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  public getArchive(id: string): Promise<Uint8Array | undefined> {
+    return new Promise((resolve, reject) => {
+      const request = this.db.transaction("archives", "readonly").objectStore("archives").get(id);
+
+      request.onsuccess = () => resolve(request.result as Uint8Array | undefined);
+      request.onerror = () => reject(request.error);
     });
   }
 
@@ -66,20 +62,21 @@ export class AppLibraryStore {
     });
   }
 
-  public installAdditionalArchive(id: string, filename: string, bytes: Uint8Array): Promise<void> {
+  public getAdditionalArchives(id: string): Promise<Uint8Array[]> {
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction(["apps", "additionalArchives"], "readwrite");
-      const app = transaction.objectStore("apps").get(id);
-      app.onsuccess = () => {
-        try {
-          if (!app.result) throw new Error(t("appFileMissing"));
-          validateAdditionalArchive((app.result as LibraryApp).filename, bytes);
-          transaction.objectStore("additionalArchives").put(bytes, [id, filename]);
-        } catch (error) {
-          transaction.abort();
-          reject(error);
-        }
-      };
+      const store = this.db.transaction("additionalArchives", "readonly").objectStore("additionalArchives");
+      // IndexedDB sorts arrays after strings, so this includes every [id, filename] key.
+      const request = store.getAll(IDBKeyRange.bound([id], [id, []]));
+
+      request.onsuccess = () => resolve(request.result as Uint8Array[]);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  public putAdditionalArchive(id: string, filename: string, bytes: Uint8Array): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction("additionalArchives", "readwrite");
+      transaction.objectStore("additionalArchives").put(bytes, [id, filename]);
 
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);

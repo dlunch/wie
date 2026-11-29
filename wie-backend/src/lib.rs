@@ -62,10 +62,6 @@ pub struct Options {
 }
 
 pub fn extract_zip(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
-    extract_zip_files(zip, |_| true)
-}
-
-pub fn extract_zip_files(zip: &[u8], include: impl Fn(&str) -> bool) -> Result<BTreeMap<String, Vec<u8>>> {
     extern crate std; // XXX
 
     use std::io::{Cursor, Read};
@@ -73,28 +69,26 @@ pub fn extract_zip_files(zip: &[u8], include: impl Fn(&str) -> bool) -> Result<B
 
     let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|x| WieError::FatalError(format!("Invalid zip archive: {x}")))?;
 
-    let mut files = BTreeMap::new();
-    for index in 0..archive.len() {
-        let entry = archive
-            .by_index_data(index)
-            .map_err(|err| WieError::FatalError(format!("Failed to read zip entry {index}: {err}")))?;
-        if !entry.is_file() {
-            continue;
-        }
-        let name = entry
-            .name()
-            .map_err(|err| WieError::FatalError(format!("Failed to read zip entry name {index}: {err}")))?;
-        if !include(&name) {
-            continue;
-        }
-        let name = name.into_owned();
-        let mut data = Vec::new();
-        archive
-            .by_index(index)
-            .map_err(|err| WieError::FatalError(format!("Failed to read zip entry {index}: {err}")))?
-            .read_to_end(&mut data)
-            .map_err(|err| WieError::FatalError(format!("Failed to read zip entry {name}: {err}")))?;
-        files.insert(name, data);
-    }
-    Ok(files)
+    (0..archive.len())
+        .filter_map(|x| {
+            let mut file = match archive.by_index(x) {
+                Ok(file) => file,
+                Err(err) => return Some(Err(WieError::FatalError(format!("Failed to read zip entry {x}: {err}")))),
+            };
+            if !file.is_file() {
+                return None;
+            }
+            let name = match file.name() {
+                Ok(name) => name.into_owned(),
+                Err(err) => return Some(Err(WieError::FatalError(format!("Failed to read zip entry name {x}: {err}")))),
+            };
+
+            let mut data = Vec::new();
+            if let Err(err) = file.read_to_end(&mut data) {
+                return Some(Err(WieError::FatalError(format!("Failed to read zip entry {name}: {err}"))));
+            }
+
+            Some(Ok((name, data)))
+        })
+        .collect::<Result<_>>()
 }

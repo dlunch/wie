@@ -56,12 +56,7 @@ pub struct LgtEmulator {
 }
 
 impl LgtEmulator {
-    pub fn from_archive(
-        platform: Box<dyn Platform>,
-        files: BTreeMap<String, Vec<u8>>,
-        data: Vec<(String, Vec<u8>)>,
-        options: Options,
-    ) -> Result<Self> {
+    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
         let app_info = files
             .get("app_info")
             .ok_or_else(|| WieError::FatalError("Missing app_info in LGT archive".into()))?;
@@ -74,9 +69,7 @@ impl LgtEmulator {
             .find_map(|(filename, data)| (filename.ends_with(".jar") && Self::loadable_jar(data)).then_some(filename))
             .ok_or_else(|| WieError::FatalError("Missing LGT application JAR containing binary.mod".into()))?;
 
-        let emulator = Self::load(platform, jar_filename, app_info, &files, options)?;
-        emulator.system.filesystem().add_archive_data(data, "P/", &["app_info", jar_filename]);
-        Ok(emulator)
+        Self::load(platform, jar_filename, app_info, &files, options)
     }
 
     pub fn from_jar(

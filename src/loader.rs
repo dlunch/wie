@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use wie_backend::{Emulator, Options, Platform, extract_zip, extract_zip_files, normalize_guest_path};
+use wie_backend::{Emulator, Options, Platform, extract_zip};
 use wie_j2me::J2MEEmulator;
 use wie_ktf::KtfEmulator;
 use wie_lgt::LgtEmulator;
@@ -116,7 +116,8 @@ pub fn extract_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::R
         app_filename.to_ascii_lowercase().ends_with(".zip"),
         "Additional data requires a ZIP app archive"
     );
-    let files = extract_zip_files(bytes, |name| name.strip_prefix("P/").and_then(normalize_guest_path).is_some())?;
+    let mut files = extract_zip(bytes)?;
+    files.retain(|name, _| name.starts_with("P/"));
     anyhow::ensure!(!files.is_empty(), "Additional archive contains no files under P/");
     Ok(files)
 }
@@ -128,10 +129,19 @@ pub fn load_emulator(
     platform: Box<dyn Platform>,
     mut options: Options,
 ) -> anyhow::Result<Box<dyn Emulator>> {
-    let filename = filename.rsplit(['/', '\\']).next().unwrap();
+    let filename = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let lowercase_filename = filename.to_ascii_lowercase();
     let file_type = determine_file_type(filename, &bytes)?;
-    let files = lowercase_filename.ends_with(".zip").then(|| extract_zip(&bytes)).transpose()?;
+    let files = if lowercase_filename.ends_with(".zip") {
+        let mut files = extract_zip(&bytes)?;
+        for archive in additional_archives {
+            files.extend(extract_additional_archive(filename, &archive)?);
+        }
+        Some(files)
+    } else {
+        anyhow::ensure!(additional_archives.is_empty(), "Additional data requires a ZIP app archive");
+        None
+    };
     let pid = files.as_ref().and_then(|files| match file_type {
         FileType::Ktf => KtfEmulator::archive_id(files),
         FileType::Lgt => LgtEmulator::archive_id(files),
@@ -141,18 +151,13 @@ pub fn load_emulator(
     if options.phone_number.is_none()
         && let Some(pid) = pid
     {
-        let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
+        let apps: Apps = toml::from_str(APPS_TOML)?;
         options.phone_number = apps.app.into_iter().find(|app| app.pid == pid).map(|app| app.phone_number);
     }
-    // The carrier selects its descriptor and entrypoint from the base archive before mounting this data.
-    let mut data = Vec::new();
-    for archive in additional_archives {
-        data.extend(extract_additional_archive(filename, &archive)?);
-    }
     Ok(match (file_type, files) {
-        (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, data, options)?),
-        (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, data, options)?),
-        (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, data, options)?),
+        (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, options)?),
+        (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, options)?),
+        (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, options)?),
         (FileType::Ktf, None) => {
             let id = &filename[..filename.len() - 4];
             Box::new(KtfEmulator::from_jar(platform, filename, bytes, id, id, options)?)

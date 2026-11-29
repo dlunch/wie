@@ -90,18 +90,17 @@ impl Library {
     }
 
     pub fn install_additional_archive(&mut self, id: &str, filename: &str, bytes: &[u8]) -> Result<()> {
-        let transaction = self.connection.transaction()?;
-        let app_filename: String = transaction
+        let app_filename: String = self
+            .connection
             .query_row("SELECT filename FROM apps WHERE id = ?1", [id], |row| row.get(0))
             .optional()?
             .ok_or_else(|| anyhow!("App is not imported"))?;
         extract_additional_archive(&app_filename, bytes)?;
-        transaction.execute(
+        self.connection.execute(
             "INSERT INTO additional_archives (app_id, filename, archive) VALUES (?1, ?2, ?3)
              ON CONFLICT (app_id, filename) DO UPDATE SET archive = excluded.archive",
             params![id, filename, bytes],
         )?;
-        transaction.commit()?;
         Ok(())
     }
 
@@ -241,10 +240,7 @@ mod tests {
             library.install_additional_archive("PD00000000", "b.zip", &data).unwrap();
             library.install_additional_archive("PD00000000", "a.zip", &data).unwrap();
             library.install_additional_archive("PD00000000", "a.zip", &updated).unwrap();
-            for invalid in [b"invalid".as_slice(), &ktf] {
-                assert!(library.install_additional_archive("PD00000000", "a.zip", invalid).is_err());
-            }
-            library.install_additional_archive("PD00000001", "a.zip", &data).unwrap();
+            assert!(library.install_additional_archive("PD00000000", "a.zip", b"invalid").is_err());
             library.list().unwrap()
         };
         let [first, second] = imported.as_slice() else {
@@ -279,6 +275,7 @@ mod tests {
                 [updated.as_slice(), data.as_slice()]
             );
             library.delete(&first.id).unwrap();
+            assert!(library.read_additional_archives(&first.id).unwrap().is_empty());
             assert!(library.read_archive(&first.id).is_err());
             let apps = library.list().unwrap();
             assert_eq!(apps.len(), 1);
@@ -287,8 +284,6 @@ mod tests {
             assert!(library.delete("../outside").is_err());
             library.import("hello.zip", &ktf).unwrap();
             assert_eq!(library.list().unwrap().len(), 2);
-            assert!(library.read_additional_archives(&first.id).unwrap().is_empty());
-            assert_eq!(library.read_additional_archives(&second.id).unwrap(), [data.as_slice()]);
         }
         // Cloud backup excludes the library; restore only the closed state database.
         let restored = tempdir().unwrap();
@@ -301,7 +296,6 @@ mod tests {
         assert_eq!(library.list().unwrap().len(), 2);
         assert_eq!(library.read_archive(&first.id).unwrap().1, ktf);
         assert_eq!(library.read_archive(&second.id).unwrap().1, lgt);
-        library.install_additional_archive(&first.id, "data.zip", &data).unwrap();
         tauri::async_runtime::block_on(async {
             let store = store::open(restored.path()).unwrap();
             let repository = DatabaseRepository { store: store.clone() };
@@ -320,6 +314,5 @@ mod tests {
             assert!(repository.exists("save", &second.id).await);
             assert!(filesystem.exists(&second.id, "save").await);
         });
-        assert_eq!(library.read_additional_archives(&first.id).unwrap(), [data.as_slice()]);
     }
 }
