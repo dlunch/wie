@@ -129,7 +129,7 @@ pub fn load_emulator(
     platform: Box<dyn Platform>,
     mut options: Options,
 ) -> anyhow::Result<Box<dyn Emulator>> {
-    let filename = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let filename = filename.rsplit(['/', '\\']).next().unwrap();
     let lowercase_filename = filename.to_ascii_lowercase();
     let file_type = determine_file_type(filename, &bytes)?;
     let files = if lowercase_filename.ends_with(".zip") {
@@ -151,7 +151,7 @@ pub fn load_emulator(
     if options.phone_number.is_none()
         && let Some(pid) = pid
     {
-        let apps: Apps = toml::from_str(APPS_TOML)?;
+        let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
         options.phone_number = apps.app.into_iter().find(|app| app.pid == pid).map(|app| app.phone_number);
     }
     Ok(match (file_type, files) {
