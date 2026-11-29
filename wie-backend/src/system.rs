@@ -23,20 +23,25 @@ pub use self::{
     file_system::{FilesystemOverlay, normalize_guest_path},
 };
 
-#[derive(Clone)]
-pub struct System {
+struct SystemInner {
     pid: String,
     aid: String,
     executor: Executor,
     platform: Arc<Box<dyn Platform>>,
     filesystem: FilesystemOverlay,
-    event_queue: Arc<RwLock<EventQueue>>,
+    event_queue: RwLock<EventQueue>,
     // The app receives only the key and may ask for its text later.
     // Keep it until the app takes it or another press is delivered.
-    dispatched_text: Arc<RwLock<Option<String>>>,
-    audio: Arc<RwLock<Audio>>,
+    dispatched_text: RwLock<Option<String>>,
+    audio: RwLock<Audio>,
     task_runner: Arc<dyn TaskRunner>,
-    random_state: Arc<RwLock<u32>>,
+    random_state: RwLock<u32>,
+}
+
+// Cloned for every Java method implemented in Rust, so a clone shares one allocation.
+#[derive(Clone)]
+pub struct System {
+    inner: Arc<SystemInner>,
 }
 
 impl System {
@@ -48,38 +53,40 @@ impl System {
         let platform = Arc::new(platform);
 
         Self {
-            pid: pid.to_owned(),
-            aid: aid.to_owned(), // TODO create metadata dictionary or something
-            executor: Executor::new(),
-            filesystem: FilesystemOverlay::new(platform.clone(), pid),
-            platform,
-            event_queue: Arc::new(RwLock::new(EventQueue::new())),
-            dispatched_text: Default::default(),
-            audio: Arc::new(RwLock::new(Audio::new(audio_sink))),
-            task_runner: Arc::new(task_runner),
-            random_state: Arc::new(RwLock::new(1)),
+            inner: Arc::new(SystemInner {
+                pid: pid.to_owned(),
+                aid: aid.to_owned(), // TODO create metadata dictionary or something
+                executor: Executor::new(),
+                filesystem: FilesystemOverlay::new(platform.clone(), pid),
+                platform,
+                event_queue: RwLock::new(EventQueue::new()),
+                dispatched_text: Default::default(),
+                audio: RwLock::new(Audio::new(audio_sink)),
+                task_runner: Arc::new(task_runner),
+                random_state: RwLock::new(1),
+            }),
         }
     }
 
-    pub fn tick(&mut self) -> Result<()> {
-        let platform = self.platform.clone();
-        self.executor.tick(move || platform.now())
+    // Polled tasks take the locks behind the accessors below, so the single caller driving ticks must hold none of their guards.
+    pub fn tick(&self) -> Result<()> {
+        self.inner.executor.tick(|| self.inner.platform.now())
     }
 
     pub fn spawn<C>(&self, callable: C)
     where
         C: AsyncCallable<Result<()>> + 'static + Send,
     {
-        let runner_clone = self.task_runner.clone();
-        self.executor.spawn(async move || runner_clone.run(Box::pin(callable.call())).await);
+        let runner_clone = self.inner.task_runner.clone();
+        self.inner.executor.spawn(async move || runner_clone.run(Box::pin(callable.call())).await);
     }
 
     pub fn sleep(&self, timeout: u64) -> SleepFuture {
-        SleepFuture::new(self.platform.now() + timeout, &self.executor)
+        SleepFuture::new(self.inner.platform.now() + timeout, &self.inner.executor)
     }
 
     pub fn current_task_id(&self) -> u64 {
-        self.executor.current_task_id()
+        self.inner.executor.current_task_id()
     }
 
     pub fn yield_now(&self) -> YieldFuture {
@@ -90,38 +97,38 @@ impl System {
     /// backend first and fall back to the in-memory virtual layer loaded
     /// from archives; writes always hit the platform backend.
     pub fn filesystem(&self) -> &FilesystemOverlay {
-        &self.filesystem
+        &self.inner.filesystem
     }
 
     pub fn pid(&self) -> &str {
-        &self.pid
+        &self.inner.pid
     }
 
     pub fn aid(&self) -> &str {
-        &self.aid
+        &self.inner.aid
     }
 
     pub fn random_state(&self) -> u32 {
-        *self.random_state.read()
+        *self.inner.random_state.read()
     }
 
     pub fn set_random_state(&self, random_state: u32) {
-        *self.random_state.write() = random_state;
+        *self.inner.random_state.write() = random_state;
     }
 
     pub fn platform(&self) -> &dyn Platform {
-        self.platform.as_ref().as_ref()
+        self.inner.platform.as_ref().as_ref()
     }
 
     pub fn audio(&self) -> RwLockWriteGuard<'_, Audio> {
-        self.audio.as_ref().write()
+        self.inner.audio.write()
     }
 
     pub fn dispatched_text(&self) -> RwLockWriteGuard<'_, Option<String>> {
-        self.dispatched_text.write()
+        self.inner.dispatched_text.write()
     }
 
     pub fn event_queue(&self) -> RwLockWriteGuard<'_, EventQueue> {
-        self.event_queue.write()
+        self.inner.event_queue.write()
     }
 }

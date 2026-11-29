@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn missing_database_record_is_translated_before_guest_unwind() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn abstract_method_target_throws_abstract_method_error() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();

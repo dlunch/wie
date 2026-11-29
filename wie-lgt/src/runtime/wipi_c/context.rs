@@ -64,8 +64,8 @@ impl WIPICContext for LgtWIPICContext {
         Ok(memory.0)
     }
 
-    fn system(&mut self) -> &mut System {
-        &mut self.system
+    fn system(&self) -> &System {
+        &self.system
     }
 
     async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord> {
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn callback_fault_diagnostics_survive_java_exception_restoration() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_task = done.clone();
         let system_task = system.clone();

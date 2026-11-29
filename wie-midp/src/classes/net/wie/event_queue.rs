@@ -478,7 +478,7 @@ mod test {
     #[test]
     fn recurring_callback_waits_while_the_backend_queue_is_empty() -> Result<()> {
         let clock = TestClock::new();
-        let mut system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
         let completed = Arc::new(AtomicBool::new(false));
         let completed_task = completed.clone();
         let system_task = system.clone();

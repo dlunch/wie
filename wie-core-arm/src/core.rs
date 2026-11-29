@@ -1295,7 +1295,7 @@ mod tests {
         use wie_backend::{DefaultTaskRunner, System};
 
         let clock = TestClock::new();
-        let mut system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "test", "test", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "test", "test", DefaultTaskRunner);
         let mut core = ArmCore::new(Options::default()).unwrap();
         crate::Allocator::init(&mut core).unwrap();
         core.load(&[0x01, 0x30, 0xfd, 0xe7], 0x1000, 4).unwrap(); // add r0, #1; b 0x1000

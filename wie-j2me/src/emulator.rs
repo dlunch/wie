@@ -72,13 +72,13 @@ impl J2MEEmulator {
             system.filesystem().add_virtual(path, data.clone());
         }
 
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         let jar_filename = jar_filename.to_owned();
         let phone_number = phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
 
         system.spawn(async move || {
             Self::do_start(
-                &mut system_clone,
+                &system_clone,
                 jar_filename,
                 descriptor.properties,
                 descriptor.main_class_name,
@@ -92,7 +92,7 @@ impl J2MEEmulator {
 
     #[tracing::instrument(name = "start", skip_all)]
     async fn do_start(
-        system: &mut System,
+        system: &System,
         jar_filename: String,
         properties: BTreeMap<String, String>,
         main_class_name: String,

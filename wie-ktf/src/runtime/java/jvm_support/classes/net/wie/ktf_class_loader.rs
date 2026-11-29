@@ -71,7 +71,7 @@ impl KtfClassLoader {
         // load binary
         let native_functions = load_native(
             &mut context.core,
-            &mut context.system,
+            &context.system,
             jvm,
             &name_rust,
             cast_slice(&data),

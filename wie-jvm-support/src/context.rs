@@ -18,11 +18,11 @@ impl WieJvmContext {
         Self { system: system.clone() }
     }
 
-    pub fn system(&mut self) -> &mut System {
-        &mut self.system
+    pub fn system(&self) -> &System {
+        &self.system
     }
 
-    pub fn spawn(&mut self, jvm: &Jvm, callback: Box<dyn MethodBody<JavaError, WieJvmContext>>) -> JvmResult<()> {
+    pub fn spawn(&self, jvm: &Jvm, callback: Box<dyn MethodBody<JavaError, WieJvmContext>>) -> JvmResult<()> {
         struct SpawnProxy {
             jvm: Jvm,
             system: System,

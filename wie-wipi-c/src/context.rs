@@ -18,7 +18,7 @@ pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
     fn free_raw(&mut self, address: WIPICWord, size: WIPICWord) -> Result<()>;
     fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<WIPICWord>;
     async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord>;
-    fn system(&mut self) -> &mut System;
+    fn system(&self) -> &System;
     fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()>;
     async fn java_property(&self, name: &str) -> Result<Option<String>>;
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>>;
@@ -182,8 +182,8 @@ pub mod test {
             Ok(result.results[0])
         }
 
-        fn system(&mut self) -> &mut System {
-            self.system.as_mut().unwrap()
+        fn system(&self) -> &System {
+            self.system.as_ref().unwrap()
         }
 
         fn spawn(&mut self, _callback: WIPICMethodBody) -> Result<()> {

@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn resource_calls_release_java_temporaries() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let task_system = system.clone();
         let done = Arc::new(AtomicBool::new(false));
         let task_done = done.clone();

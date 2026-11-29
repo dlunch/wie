@@ -122,7 +122,7 @@ impl Executor {
     }
 
     // TODO we need to remove error handling from here. we need to JoinHandle like on spawn..
-    pub fn tick<T>(&mut self, now: T) -> Result<()>
+    pub fn tick<T>(&self, now: T) -> Result<()>
     where
         T: Fn() -> Instant,
     {
@@ -150,7 +150,7 @@ impl Executor {
         self.inner.lock().current_task.as_ref().unwrap().id as _
     }
 
-    fn step(&mut self, now: Instant, context: &mut Context<'_>) -> Result<()> {
+    fn step(&self, now: Instant, context: &mut Context<'_>) -> Result<()> {
         let mut inner = self.inner.lock();
         while inner.sleeping_tasks.last().is_some_and(|(until, _, _)| *until <= now) {
             let (_, task_id, task) = inner.sleeping_tasks.pop().unwrap();
@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn pending_tasks_only_repeat_within_a_tick_when_woken() {
         for wakes in [0, 2] {
-            let mut executor = Executor::new();
+            let executor = Executor::new();
             let polls = Arc::new(AtomicUsize::new(0));
             let observed = polls.clone();
             executor.spawn(move || async move {
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn zero_duration_sleeps_and_newly_spawned_tasks_resume_in_the_same_tick() {
-        let mut executor = Executor::new();
+        let executor = Executor::new();
         let completed = Arc::new(AtomicBool::new(false));
         let observed = completed.clone();
         let task_executor = executor.clone();
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn test_failed_task_preserves_others() {
-        let mut executor = Executor::new();
+        let executor = Executor::new();
 
         executor.spawn(|| async { Err::<(), _>(WieError::FatalError("test error".into())) });
 
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn yields_give_other_tasks_a_turn_within_the_tick_budget() {
-        let mut executor = Executor::new();
+        let executor = Executor::new();
         let polls = Arc::new(Mutex::new(Vec::new()));
         let ids = [(); 2].map(|_| {
             let polls = polls.clone();
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn failed_task_preserves_sleeping_tasks_in_deadline_order() {
-        let mut executor = Executor::new();
+        let executor = Executor::new();
         let completed = Arc::new(Mutex::new(Vec::new()));
         for deadline in [150, 100] {
             let observed = completed.clone();
