@@ -37,6 +37,11 @@ pub trait Emulator {
     fn handle_event(&mut self, event: Event);
     fn tick(&mut self) -> Result<()>;
     fn is_preparing(&self) -> bool;
+
+    /// Whether the app's display profile uses a monochrome panel.
+    fn is_monochrome(&self) -> bool {
+        false
+    }
 }
 
 pub struct ProfileSample {
@@ -56,6 +61,8 @@ pub const DEFAULT_PHONE_NUMBER: &str = "01000000000";
 pub struct Options {
     /// `None` reports `DEFAULT_PHONE_NUMBER`.
     pub phone_number: Option<String>,
+    /// Override the persistent storage key for a J2ME suite.
+    pub storage_namespace: Option<String>,
     pub enable_gdbserver: bool,
     pub aot: Option<Box<dyn CompiledExecutor>>,
     pub profile: Option<ProfileCallback>,

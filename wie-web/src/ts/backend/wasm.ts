@@ -21,6 +21,7 @@ export const startWasmSession = (
   onEvent: (event: SessionEvent) => void,
   host?: EmulatorHost,
   suspended = false,
+  storageNamespace?: string,
 ): WasmSession => {
   if (rustPanic) throw rustPanic;
   // Stack-only grouping merges unrelated apps that fail in the same host frames.
@@ -31,7 +32,7 @@ export const startWasmSession = (
   const audio = host?.audio ?? new AudioPlayer();
   let emulator: WieWeb;
   try {
-    emulator = new WieWeb(filename, archive, additionalArchives, canvas, font, audio, host);
+    emulator = new WieWeb(filename, archive, additionalArchives, canvas, font, audio, host, storageNamespace);
   } catch (error) {
     audio.dispose();
     throw rustPanic ?? error;
@@ -40,6 +41,8 @@ export const startWasmSession = (
   let running = true;
   let preparing = true;
   let frame: number;
+  const menuResize = new MutationObserver(() => emulator.request_repaint());
+  menuResize.observe(canvas, { attributeFilter: ["data-expand-menus"] });
 
   const session: WasmSession = {
     async key(key, pressed) {
@@ -69,6 +72,7 @@ export const startWasmSession = (
       if (!running) return;
       running = false;
       cancelAnimationFrame(frame);
+      menuResize.disconnect();
       // Aborting panics do not unwind Rust borrows; only JavaScript resources can be released.
       if (rustPanic) audio.dispose();
       else emulator.free();
@@ -86,10 +90,11 @@ export const startWasmSession = (
       }
       if (preparing && !emulator.is_preparing()) {
         preparing = false;
-        onEvent({ type: "ready" });
+        onEvent({ type: "ready", monochrome: emulator.is_monochrome() });
       }
       frame = requestAnimationFrame(update);
     } catch (error) {
+      menuResize.disconnect();
       const cause = rustPanic ?? error;
       onEvent({ type: "error", message: String(cause), cause });
     }

@@ -73,6 +73,12 @@ jobs:
           ENVIRONMENT: ${{ github.event_name == 'pull_request' && 'preview' || 'development' }}
         run: npm run build:${{ github.event_name == 'pull_request' && 'prod' || 'dev' }}
 
+      - name: Install Chromium for regression tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser regressions
+        run: npm run test:web
+
       - name: Upload preview
         if: >-
           github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' &&

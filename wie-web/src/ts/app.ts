@@ -5,15 +5,28 @@ import type { LibraryApp, PlayerSession, Wie } from "./backend";
 import type { SettingsController } from "./settings";
 
 const KEY_MAP: Record<string, string> = {
+  Digit0: "0",
   Digit1: "1",
   Digit2: "2",
   Digit3: "3",
+  Digit4: "4",
+  Digit5: "5",
+  Digit6: "6",
+  Digit7: "7",
+  Digit8: "8",
+  Digit9: "9",
+  Numpad0: "0",
+  Numpad1: "1",
+  Numpad2: "2",
+  Numpad3: "3",
+  Numpad4: "4",
+  Numpad5: "5",
+  Numpad6: "6",
+  Numpad7: "7",
+  Numpad8: "8",
+  Numpad9: "9",
   KeyQ: "4",
-  KeyW: "5",
   KeyE: "6",
-  KeyA: "7",
-  KeyS: "8",
-  KeyD: "9",
   KeyZ: "*",
   KeyX: "0",
   KeyC: "#",
@@ -22,6 +35,10 @@ const KEY_MAP: Record<string, string> = {
   ArrowLeft: "LEFT",
   ArrowRight: "RIGHT",
   ArrowDown: "DOWN",
+  KeyW: "UP",
+  KeyA: "LEFT",
+  KeyD: "RIGHT",
+  KeyS: "DOWN",
   Enter: "OK",
   NumpadEnter: "OK",
   Space: "OK",
@@ -160,6 +177,10 @@ export const runApp = (backend: Wie, app: LibraryApp, settings: SettingsControll
   document.addEventListener(
     "keyup",
     (event) => {
+      if (event.target instanceof HTMLElement && event.target.closest("dialog")) {
+        return;
+      }
+
       const key = KEY_MAP[event.code];
       if (key) {
         event.preventDefault();
@@ -175,6 +196,7 @@ export const runApp = (backend: Wie, app: LibraryApp, settings: SettingsControll
     switch (event.type) {
       case "ready":
         if (preparing) recordPageView(app.title);
+        settings.setMonochromeApp(event.monochrome ? app.id : undefined);
         preparing = false;
         updateControls();
         break;

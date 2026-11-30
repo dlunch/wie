@@ -196,6 +196,7 @@ pub fn run() -> anyhow::Result<()> {
         enable_gdbserver: args.debug,
         aot: Some(Box::new(NativeExecutor::new(Some(cache)))),
         profile,
+        ..Default::default()
     };
 
     start(filename, additional_archives, options, args.midi_device, directories.data_dir())

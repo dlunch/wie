@@ -1,11 +1,13 @@
-import { Languages, Music2, Volume2, X, createIcons } from "lucide";
+import { Languages, Maximize2, Music2, Volume2, X, ZoomIn, createIcons } from "lucide";
 
 import type { Settings, Wie } from "./backend";
+import { configStore, type LcdBacklight } from "./config_store";
 import { getLocale, setLanguagePreference, t, type LanguagePreference } from "./i18n";
 
 export interface SettingsController {
   get<K extends keyof Settings>(key: K): Settings[K];
   set<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>;
+  setMonochromeApp(id: string | undefined): void;
   open(): void;
 }
 
@@ -30,6 +32,7 @@ export const initializeSettings = async (backend: Wie): Promise<SettingsControll
       pending = saved.catch(() => {});
       return saved;
     },
+    setMonochromeApp() {},
     open() {
       dialog.showModal();
     },
@@ -45,6 +48,72 @@ export const initializeSettings = async (backend: Wie): Promise<SettingsControll
       });
     });
   }
+  if (backend.rendering === "canvas") {
+    const zoomSetting = document.getElementById("screen-zoom-setting")!;
+    const zoomSlider = document.getElementById("screen-zoom") as HTMLInputElement;
+    const zoomValue = document.getElementById("screen-zoom-value")!;
+    const showZoom = () => {
+      const percent = configStore.get("screenZoom");
+      const label = `${percent}%`;
+      zoomSlider.value = String(percent);
+      zoomSlider.setAttribute("aria-valuetext", label);
+      zoomValue.textContent = label;
+      document.documentElement.style.setProperty("--screen-zoom", String(percent / 100));
+    };
+    zoomSlider.addEventListener("input", () => {
+      try {
+        configStore.set("screenZoom", zoomSlider.valueAsNumber);
+      } catch (error) {
+        window.alert(t("settingsSaveFailed", { error: String(error) }));
+      }
+      showZoom();
+    });
+    showZoom();
+    zoomSetting.hidden = false;
+
+    const canvas = document.getElementById("canvas")!;
+    const expandMenus = document.getElementById("screen-expand") as HTMLInputElement;
+    const updateExpansion = () => {
+      expandMenus.checked = configStore.get("expandMenus");
+      canvas.toggleAttribute("data-expand-menus", expandMenus.checked);
+    };
+    expandMenus.addEventListener("change", () => {
+      try {
+        configStore.set("expandMenus", expandMenus.checked);
+      } catch (error) {
+        window.alert(t("settingsSaveFailed", { error: String(error) }));
+      }
+      updateExpansion();
+    });
+    updateExpansion();
+    document.getElementById("screen-expand-setting")!.hidden = false;
+
+    const backlightSetting = document.getElementById("lcd-backlight-setting")!;
+    const presets = backlightSetting.querySelectorAll<HTMLInputElement>('input[name="lcd-backlight"]');
+    let monochromeAppId: string | undefined;
+    const updateBacklight = () => {
+      const backlight = monochromeAppId === undefined ? "original" : configStore.getLcdBacklight(monochromeAppId);
+      backlightSetting.hidden = monochromeAppId === undefined;
+      for (const preset of presets) preset.checked = preset.value === backlight;
+      if (backlight === "original") delete canvas.dataset.lcdBacklight;
+      else canvas.dataset.lcdBacklight = backlight;
+    };
+    settings.setMonochromeApp = (id) => {
+      monochromeAppId = id;
+      updateBacklight();
+    };
+    for (const preset of presets) {
+      preset.addEventListener("change", () => {
+        if (monochromeAppId === undefined) return;
+        try {
+          configStore.setLcdBacklight(monochromeAppId, preset.value as LcdBacklight);
+        } catch (error) {
+          window.alert(t("settingsSaveFailed", { error: String(error) }));
+        }
+        updateBacklight();
+      });
+    }
+  }
   for (const languageSelect of languageSelects) {
     languageSelect.value = getLocale();
     document.addEventListener("wie:languagechange", () => {
@@ -59,7 +128,7 @@ export const initializeSettings = async (backend: Wie): Promise<SettingsControll
       }
     });
   }
-  createIcons({ icons: { Languages, Music2, Volume2, X }, root: dialog });
+  createIcons({ icons: { Languages, Maximize2, Music2, Volume2, X, ZoomIn }, root: dialog });
 
   return settings;
 };

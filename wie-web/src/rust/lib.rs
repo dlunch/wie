@@ -157,7 +157,7 @@ pub struct WieWeb {
     host: Option<WasmHost>,
     exited: Arc<AtomicBool>,
     should_redraw: Arc<AtomicBool>,
-    key_events: HashMap<KeyCode, f64>,
+    key_events: HashMap<KeyCode, Option<f64>>,
 }
 
 impl Drop for WieWeb {
@@ -216,6 +216,7 @@ pub fn validate_additional_archive(app_filename: &str, buf: &[u8]) -> Result<(),
 
 #[wasm_bindgen]
 impl WieWeb {
+    #[allow(clippy::too_many_arguments)] // JavaScript constructor signature.
     #[wasm_bindgen(constructor)]
     pub fn new(
         filename: &str,
@@ -225,6 +226,7 @@ impl WieWeb {
         font_data: Vec<u8>,
         audio_player: AudioPlayer,
         host: Option<WasmHost>,
+        storage_namespace: Option<String>,
     ) -> Result<WieWeb, JsError> {
         (|| {
             let should_redraw = Arc::new(AtomicBool::new(true));
@@ -234,6 +236,7 @@ impl WieWeb {
             let platform = Box::new(WieWebPlatform::new(window, font, audio_player.clone(), host.clone(), exited.clone()));
             let options = Options {
                 aot: Some(Box::new(aot::WasmExecutor::default())),
+                storage_namespace,
                 ..Default::default()
             };
 
@@ -256,8 +259,16 @@ impl WieWeb {
         self.emulator.is_preparing()
     }
 
+    pub fn is_monochrome(&self) -> bool {
+        self.emulator.is_monochrome()
+    }
+
     pub fn is_exited(&self) -> bool {
         self.exited.load(Ordering::SeqCst)
+    }
+
+    pub fn request_repaint(&mut self) {
+        self.emulator.handle_event(Event::Repaint);
     }
 
     pub fn update(&mut self) -> Result<(), JsError> {
@@ -268,10 +279,9 @@ impl WieWeb {
 
         let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
 
-        for (key, key_millis) in self.key_events.iter_mut() {
-            if millis - *key_millis > 100.0 {
+        for (key, repeat_at) in self.key_events.iter_mut() {
+            if key_repeat_due(repeat_at, millis) {
                 self.emulator.handle_event(Event::Keyrepeat(*key));
-                *key_millis = millis;
             }
         }
 
@@ -279,11 +289,10 @@ impl WieWeb {
     }
 
     pub fn key_down(&mut self, key: String) -> Result<(), JsError> {
-        let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
         let key = KeyCode::parse(&key);
 
         self.emulator.handle_event(Event::Keydown(key));
-        self.key_events.insert(key, millis);
+        self.key_events.insert(key, None);
 
         Ok(())
     }
@@ -295,6 +304,34 @@ impl WieWeb {
         self.key_events.remove(&key);
 
         Ok(())
+    }
+}
+
+fn key_repeat_due(repeat_at: &mut Option<f64>, millis: f64) -> bool {
+    // Start the first interval when the emulator first gets a tick for the press.
+    let Some(deadline) = *repeat_at else {
+        *repeat_at = Some(millis + 350.0);
+        return false;
+    };
+    if millis >= deadline {
+        *repeat_at = Some(millis + 100.0);
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_repeat_due;
+
+    #[test]
+    fn delayed_first_browser_frame_does_not_deliver_an_immediate_repeat() {
+        let mut repeat_at = None; // A press is queued before the browser can run a frame.
+        assert!(!key_repeat_due(&mut repeat_at, 1_000.0));
+        assert!(!key_repeat_due(&mut repeat_at, 1_349.0));
+        assert!(key_repeat_due(&mut repeat_at, 1_350.0));
+        assert!(!key_repeat_due(&mut repeat_at, 1_449.0));
+        assert!(key_repeat_due(&mut repeat_at, 1_450.0));
     }
 }
 

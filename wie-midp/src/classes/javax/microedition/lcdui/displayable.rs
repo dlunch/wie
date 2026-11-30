@@ -577,7 +577,9 @@ impl Displayable {
                 "Ljavax/microedition/lcdui/Display;",
             )
             .await?;
-        let (width, height) = if display.is_null() {
+        let (width, height) = if let Some(size) = Display::menu_size(jvm, context, this) {
+            size
+        } else if display.is_null() {
             let screen = context.system().platform().screen();
             (screen.width() as i32, screen.height() as i32)
         } else {

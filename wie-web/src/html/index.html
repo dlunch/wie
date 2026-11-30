@@ -45,6 +45,25 @@
     </script>
   </head>
   <body>
+    <!-- Map sRGB luminance to the LCD's ink and background colors, preserving alpha. -->
+    <svg class="lcd-filters" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">
+      <defs>
+        <filter id="lcd-amber" color-interpolation-filters="sRGB">
+          <feColorMatrix type="matrix" values="
+            0.156740 0.527285 0.053230 0 0.188235
+            0.131729 0.443144 0.044736 0 0.137255
+            0.070033 0.235595 0.023784 0 0.066667
+            0        0        0        1 0" />
+        </filter>
+        <filter id="lcd-blue" color-interpolation-filters="sRGB">
+          <feColorMatrix type="matrix" values="
+            0.095045 0.319736 0.032278 0 0.074510
+            0.128394 0.431925 0.043603 0 0.160784
+            0.142567 0.479605 0.048416 0 0.250980
+            0        0        0        1 0" />
+        </filter>
+      </defs>
+    </svg>
     <div id="library-view" class="library-view">
       <header class="library-header">
         <div class="brand-block">
@@ -220,6 +239,36 @@
             <span data-i18n-text="soundEffects">효과음</span>
             <input type="range" id="volume-pcm" min="0" max="100" value="50" />
           </label>
+          <label id="screen-zoom-setting" hidden>
+            <i data-lucide="zoom-in"></i>
+            <span id="screen-zoom-label" data-i18n-text="screenZoom">화면 배율</span>
+            <span class="screen-zoom-control">
+              <input type="range" id="screen-zoom" min="50" max="200" step="5" value="100" aria-labelledby="screen-zoom-label" />
+              <span id="screen-zoom-value" aria-hidden="true">100%</span>
+            </span>
+          </label>
+          <label id="screen-expand-setting" hidden>
+            <i data-lucide="maximize-2"></i>
+            <span data-i18n-text="expandMenus">메뉴 화면 확장</span>
+            <input type="checkbox" id="screen-expand" />
+          </label>
+          <fieldset id="lcd-backlight-setting" hidden>
+            <legend data-i18n-text="lcdBacklight">LCD 백라이트</legend>
+            <div class="lcd-backlight-options">
+              <label>
+                <input type="radio" name="lcd-backlight" value="original" checked />
+                <span data-i18n-text="lcdBacklightOriginal">원본</span>
+              </label>
+              <label>
+                <input type="radio" name="lcd-backlight" value="amber" />
+                <span data-i18n-text="lcdBacklightAmber">호박색</span>
+              </label>
+              <label>
+                <input type="radio" name="lcd-backlight" value="blue" />
+                <span data-i18n-text="lcdBacklightBlue">파란색</span>
+              </label>
+            </div>
+          </fieldset>
         </div>
       </form>
     </dialog>
@@ -295,10 +344,10 @@
         <table>
           <tbody>
             <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td data-i18n-text="numbers123">숫자 1, 2, 3</td></tr>
-            <tr><td><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd></td><td data-i18n-text="numbers456">숫자 4, 5, 6</td></tr>
-            <tr><td><kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td><td data-i18n-text="numbers789">숫자 7, 8, 9</td></tr>
+            <tr><td><kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd></td><td data-i18n-text="numbers456">숫자 4, 5, 6</td></tr>
+            <tr><td><kbd>7</kbd> <kbd>8</kbd> <kbd>9</kbd></td><td data-i18n-text="numbers789">숫자 7, 8, 9</td></tr>
             <tr><td><kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd></td><td>*, 0, #</td></tr>
-            <tr><td data-i18n-text="arrowKeys">방향키</td><td data-i18n-text="move">이동</td></tr>
+            <tr><td><span data-i18n-text="arrowKeys">방향키</span> / <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td><td data-i18n-text="move">이동</td></tr>
             <tr><td><kbd>Enter</kbd> / <kbd>Space</kbd></td><td>OK</td></tr>
             <tr><td><kbd>Backspace</kbd></td><td>CLR</td></tr>
             <tr><td><kbd data-i18n-text="leftShift">왼쪽 Shift</kbd></td><td data-i18n-text="leftSoftKey">왼쪽 소프트키</td></tr>

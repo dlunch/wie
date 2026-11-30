@@ -75,16 +75,15 @@ impl TestPlatform {
     where
         T: Fn(TestPlatformEvent) + Sync + Send + 'static,
     {
-        Self {
-            screen: TestScreen::default(),
-            event_handler: Some(Box::new(event_handler)),
-            audio_handler: None,
-            fs: Arc::new(MemoryFilesystem::default()),
-            db: Arc::new(MemoryDatabaseRepository::default()),
-            font: Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap(),
-            clock: None,
-            text_input: None,
-        }
+        Self::new().on_event(event_handler)
+    }
+
+    pub fn on_event<T>(mut self, event_handler: T) -> Self
+    where
+        T: Fn(TestPlatformEvent) + Sync + Send + 'static,
+    {
+        self.event_handler = Some(Box::new(event_handler));
+        self
     }
 
     pub fn with_clock(clock: TestClock) -> Self {
@@ -117,13 +116,15 @@ impl TestPlatform {
     where
         T: Fn(&dyn Image) + Sync + Send + 'static,
     {
-        Self {
-            screen: TestScreen {
-                paint_handler: Some(Box::new(paint_handler)),
-                ..TestScreen::default()
-            },
-            ..Self::new()
-        }
+        Self::new().on_paint(paint_handler)
+    }
+
+    pub fn on_paint<T>(mut self, paint_handler: T) -> Self
+    where
+        T: Fn(&dyn Image) + Sync + Send + 'static,
+    {
+        self.screen.paint_handler = Some(Box::new(paint_handler));
+        self
     }
 }
 

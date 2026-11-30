@@ -54,6 +54,10 @@ pub struct Display {
     #[field(private, static)]
     screenGraphics: ClassInstanceRef<Graphics>,
     #[field(private)]
+    menuGraphics: ClassInstanceRef<Graphics>,
+    #[field(private)]
+    paintedExpandedMenu: bool,
+    #[field(private)]
     width: i32,
     #[field(private)]
     height: i32,
@@ -90,24 +94,7 @@ impl Display {
             (screen.width() as i32, screen.height() as i32)
         };
 
-        let screen_image: ClassInstanceRef<Image> = jvm
-            .invoke_static(
-                "javax/microedition/lcdui/Image",
-                "createImage",
-                "(II)Ljavax/microedition/lcdui/Image;",
-                (width, height),
-            )
-            .await?;
-        let screen_graphics: ClassInstanceRef<Graphics> = jvm
-            .invoke_virtual(
-                &screen_image,
-                "javax/microedition/lcdui/Image",
-                "getGraphics",
-                "()Ljavax/microedition/lcdui/Graphics;",
-                (),
-            )
-            .await?;
-
+        let (screen_image, screen_graphics) = Self::create_screen_buffer(jvm, width, height).await?;
         jvm.put_static_field(
             "javax/microedition/lcdui/Display",
             "screenImage",
@@ -121,9 +108,71 @@ impl Display {
             "Ljavax/microedition/lcdui/Graphics;",
             screen_graphics,
         )
-        .await?;
+        .await
+    }
 
-        Ok(())
+    async fn create_screen_buffer(jvm: &Jvm, width: i32, height: i32) -> JvmResult<(ClassInstanceRef<Image>, ClassInstanceRef<Graphics>)> {
+        let image: ClassInstanceRef<Image> = jvm
+            .invoke_static(
+                "javax/microedition/lcdui/Image",
+                "createImage",
+                "(II)Ljavax/microedition/lcdui/Image;",
+                (width, height),
+            )
+            .await?;
+        let graphics: ClassInstanceRef<Graphics> = jvm
+            .invoke_virtual(
+                &image,
+                "javax/microedition/lcdui/Image",
+                "getGraphics",
+                "()Ljavax/microedition/lcdui/Graphics;",
+                (),
+            )
+            .await?;
+        Ok((image, graphics))
+    }
+
+    pub(super) fn menu_size(jvm: &Jvm, context: &mut WieJvmContext, displayable: &ClassInstanceRef<Displayable>) -> Option<(i32, i32)> {
+        let (width, height) = context.system().platform().screen().menu_size()?;
+        (!displayable.is_null() && jvm.is_instance(&***displayable, "javax/microedition/lcdui/Screen")).then_some((width as i32, height as i32))
+    }
+
+    async fn menu_buffer(
+        jvm: &Jvm,
+        this: &mut ClassInstanceRef<Self>,
+        width: i32,
+        height: i32,
+    ) -> JvmResult<(ClassInstanceRef<Image>, ClassInstanceRef<Graphics>)> {
+        let mut graphics: ClassInstanceRef<Graphics> = jvm
+            .get_field(
+                this,
+                "javax/microedition/lcdui/Display",
+                "menuGraphics",
+                "Ljavax/microedition/lcdui/Graphics;",
+            )
+            .await?;
+        if !graphics.is_null() {
+            let image = Graphics::image(jvm, &mut graphics).await?;
+            let image_width: i32 = jvm
+                .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getWidth", "()I", ())
+                .await?;
+            let image_height: i32 = jvm
+                .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getHeight", "()I", ())
+                .await?;
+            if (image_width, image_height) == (width, height) {
+                return Ok((image, graphics));
+            }
+        }
+        let (image, graphics) = Self::create_screen_buffer(jvm, width, height).await?;
+        jvm.put_field(
+            this,
+            "javax/microedition/lcdui/Display",
+            "menuGraphics",
+            "Ljavax/microedition/lcdui/Graphics;",
+            graphics.clone(),
+        )
+        .await?;
+        Ok((image, graphics))
     }
 
     #[method(constructor)]
@@ -637,8 +686,7 @@ impl Display {
             return Ok(None.into());
         }
 
-        let width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
-        let height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
+        let (width, height) = Self::displayable_size(jvm, context, &this, &current).await?;
         let layout = Self::chrome_layout(jvm, context, &current, width, height).await?;
         if layout.ticker_height == 0 || layout.content_width == 0 {
             return Ok(None.into());
@@ -748,7 +796,8 @@ impl Display {
         if ticker.is_null() {
             return Ok(());
         }
-        let width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
+        let current = Self::get_current(jvm, context, this.clone()).await?;
+        let (width, _) = Self::displayable_size(jvm, context, &this, &current).await?;
         let advanced: bool = jvm
             .invoke_virtual(&ticker, "javax/microedition/lcdui/Ticker", "advance", "(I)Z", (width,))
             .await?;
@@ -883,8 +932,7 @@ impl Display {
                 "Ljavax/microedition/lcdui/Displayable;",
             )
             .await?;
-        let screen_width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
-        let screen_height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
+        let (screen_width, screen_height) = Self::displayable_size(jvm, context, &this, &displayable).await?;
         let (viewport_width, viewport_height) = if displayable.is_null() {
             (screen_width, screen_height)
         } else {
@@ -1048,7 +1096,7 @@ impl Display {
         // Repaints requested during painting belong to the next cycle.
         jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintPending", "Z", false)
             .await?;
-        let current_displayable: ClassInstanceRef<Displayable> = jvm
+        let mut current_displayable: ClassInstanceRef<Displayable> = jvm
             .get_field(
                 &this,
                 "javax/microedition/lcdui/Display",
@@ -1056,15 +1104,37 @@ impl Display {
                 "Ljavax/microedition/lcdui/Displayable;",
             )
             .await?;
-        let screen_graphics: ClassInstanceRef<Graphics> = jvm
-            .get_static_field(
-                "javax/microedition/lcdui/Display",
-                "screenGraphics",
-                "Ljavax/microedition/lcdui/Graphics;",
-            )
+        let menu_size = Self::menu_size(jvm, context, &current_displayable);
+        let was_expanded: bool = jvm
+            .get_field(&this, "javax/microedition/lcdui/Display", "paintedExpandedMenu", "Z")
             .await?;
-        let width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
-        let height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
+        let expanded = menu_size.is_some();
+        let mode_changed = expanded != was_expanded;
+        if mode_changed {
+            jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "paintedExpandedMenu", "Z", expanded)
+                .await?;
+            if !current_displayable.is_null() {
+                jvm.put_field(&mut current_displayable, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+                    .await?;
+            }
+        }
+        let (width, height, screen_image, screen_graphics) = if let Some((width, height)) = menu_size {
+            let (image, graphics) = Self::menu_buffer(jvm, &mut this, width, height).await?;
+            (width, height, image, graphics)
+        } else {
+            let (width, height) = Self::native_size(jvm, &this).await?;
+            let image = jvm
+                .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+                .await?;
+            let graphics = jvm
+                .get_static_field(
+                    "javax/microedition/lcdui/Display",
+                    "screenGraphics",
+                    "Ljavax/microedition/lcdui/Graphics;",
+                )
+                .await?;
+            (width, height, image, graphics)
+        };
 
         if current_displayable.is_null() {
             let _: () = jvm
@@ -1121,7 +1191,7 @@ impl Display {
                     (0, 0, layout.content_width, layout.content_height),
                 )
                 .await?;
-            if let Some(bounds) = dirty_bounds {
+            if !mode_changed && let Some(bounds) = dirty_bounds {
                 jvm.invoke_virtual::<_, ()>(&screen_graphics, "javax/microedition/lcdui/Graphics", "clipRect", "(IIII)V", bounds)
                     .await?;
             }
@@ -1155,21 +1225,41 @@ impl Display {
         // HACK: disable paint for clet apps, as they handle paint by themselves
         let disable_paint: bool = jvm.get_field(&this, "javax/microedition/lcdui/Display", "paintDisabled", "Z").await?;
         if !disable_paint {
-            let screen_image: ClassInstanceRef<Image> = jvm
-                .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
-                .await?;
             let image = Image::image(jvm, &screen_image).await?;
 
             let platform = context.system().platform();
             let screen = platform.screen();
 
-            screen.paint(&*image);
+            if expanded {
+                screen.paint_menu(&*image);
+            } else {
+                screen.paint(&*image);
+            }
         }
         if let Err(error) = jvm.collect_garbage() {
             return Err(jvm.exception("net/wie/WieError", &error.to_string()).await);
         }
 
         Ok(())
+    }
+
+    async fn native_size(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(i32, i32)> {
+        let width = jvm.get_field(this, "javax/microedition/lcdui/Display", "width", "I").await?;
+        let height = jvm.get_field(this, "javax/microedition/lcdui/Display", "height", "I").await?;
+        Ok((width, height))
+    }
+
+    async fn displayable_size(
+        jvm: &Jvm,
+        context: &mut WieJvmContext,
+        this: &ClassInstanceRef<Self>,
+        displayable: &ClassInstanceRef<Displayable>,
+    ) -> JvmResult<(i32, i32)> {
+        if let Some(size) = Self::menu_size(jvm, context, displayable) {
+            Ok(size)
+        } else {
+            Self::native_size(jvm, this).await
+        }
     }
 
     async fn paint_chrome(
@@ -1750,6 +1840,72 @@ mod test {
             .await?;
         let _: () = jvm.invoke_virtual(&queue, "net/wie/EventQueue", "dispatchCallbacks", "()V", ()).await?;
         Ok(())
+    }
+
+    #[test]
+    fn queued_list_selection_requires_the_current_screen_and_listener() -> Result<()> {
+        run_jvm_test(test_protos(), |jvm| async move {
+            const DISPLAY: &str = "javax/microedition/lcdui/Display";
+            const LIST: &str = "javax/microedition/lcdui/List";
+            const LISTENER: &str = "javax/microedition/lcdui/TestRecordingCommandListener";
+            const CURRENT: &str = "(Ljavax/microedition/lcdui/Displayable;)V";
+            const SET_LISTENER: &str = "(Ljavax/microedition/lcdui/CommandListener;)V";
+            const QUEUE: &str = "net/wie/EventQueue";
+            let display: ClassInstanceRef<Display> = jvm.new_class(DISPLAY, "()V", ()).await?.into();
+            let menu = jvm
+                .new_class(LIST, "(Ljava/lang/String;I)V", (JavaLangString::from_rust_string(&jvm, "Mode").await?, 3))
+                .await?;
+            let next = jvm
+                .new_class(LIST, "(Ljava/lang/String;I)V", (JavaLangString::from_rust_string(&jvm, "Game").await?, 3))
+                .await?;
+            let _: i32 = jvm
+                .invoke_virtual(
+                    &menu,
+                    LIST,
+                    "append",
+                    "(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
+                    (
+                        JavaLangString::from_rust_string(&jvm, "Start").await?,
+                        ClassInstanceRef::<Image>::new(None),
+                    ),
+                )
+                .await?;
+            let original = jvm.new_class(LISTENER, "()V", ()).await?;
+            let replacement = jvm.new_class(LISTENER, "()V", ()).await?;
+            let queue: ClassInstanceRef<EventQueue> = jvm.invoke_static(QUEUE, "getEventQueue", "()Lnet/wie/EventQueue;", ()).await?;
+            for hide_menu in [true, false] {
+                jvm.invoke_virtual::<_, ()>(&display, DISPLAY, "setCurrent", CURRENT, (menu.clone(),))
+                    .await?;
+                jvm.invoke_virtual::<_, ()>(&menu, LIST, "setCommandListener", SET_LISTENER, (original.clone(),))
+                    .await?;
+                // Queue a user selection, then invalidate its source before the callback runs.
+                jvm.invoke_virtual::<_, ()>(
+                    &display,
+                    DISPLAY,
+                    "handleKeyEvent",
+                    "(II)V",
+                    (KeyboardEventType::KeyPressed as i32, MIDPKeyCode::FIRE as i32),
+                )
+                .await?;
+                if hide_menu {
+                    jvm.invoke_virtual::<_, ()>(&display, DISPLAY, "setCurrent", CURRENT, (next.clone(),))
+                        .await?;
+                } else {
+                    jvm.invoke_virtual::<_, ()>(&menu, LIST, "setCommandListener", SET_LISTENER, (replacement.clone(),))
+                        .await?;
+                }
+                jvm.invoke_virtual::<_, ()>(&queue, QUEUE, "dispatchCallbacks", "()V", ()).await?;
+                assert_eq!(
+                    jvm.get_field::<i32>(&original, LISTENER, "count", "I").await?,
+                    0,
+                    "stale callback, hidden menu: {hide_menu}"
+                );
+                assert_eq!(jvm.get_field::<i32>(&replacement, LISTENER, "count", "I").await?, 0);
+            }
+            send_key(&jvm, &display, KeyboardEventType::KeyPressed, MIDPKeyCode::FIRE).await?;
+            assert_eq!(jvm.get_field::<i32>(&replacement, LISTENER, "count", "I").await?, 1);
+            Ok(())
+        })
     }
 
     #[test]

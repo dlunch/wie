@@ -635,7 +635,7 @@ impl List {
             .invoke_virtual(&group, "javax/microedition/lcdui/ChoiceGroup", "handleItemKey", "(I)I", (code,))
             .await?;
         if code == MIDPKeyCode::FIRE as i32 {
-            let command: ClassInstanceRef<Command> = jvm
+            let mut command: ClassInstanceRef<Command> = jvm
                 .get_field(
                     &this,
                     "javax/microedition/lcdui/List",
@@ -643,6 +643,35 @@ impl List {
                     "Ljavax/microedition/lcdui/Command;",
                 )
                 .await?;
+            if command.is_null()
+                && jvm
+                    .get_field::<i32>(&group, "javax/microedition/lcdui/ChoiceGroup", "choiceType", "I")
+                    .await?
+                    == 1
+            {
+                // Siemens list screens can use the center key to confirm a
+                // choice when the surrounding menu uses Siemens commands.
+                let count: i32 = jvm
+                    .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "getCommandCount", "()I", ())
+                    .await?;
+                for index in 0..count {
+                    let binding: ClassInstanceRef<Command> = jvm
+                        .invoke_virtual(
+                            &this,
+                            "javax/microedition/lcdui/Displayable",
+                            "getCommandAt",
+                            "(I)Ljavax/microedition/lcdui/Command;",
+                            (index,),
+                        )
+                        .await?;
+                    if !binding.is_null() && jvm.is_instance(&**binding, "com/siemens/mp/lcdui/Command") {
+                        command = jvm
+                            .get_static_field("javax/microedition/lcdui/List", "SELECT_COMMAND", "Ljavax/microedition/lcdui/Command;")
+                            .await?;
+                        break;
+                    }
+                }
+            }
             if !command.is_null() {
                 let _: bool = jvm
                     .invoke_virtual(

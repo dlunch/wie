@@ -11,11 +11,15 @@ import { startWasmSession } from "./wasm";
 
 export const initializeWie = async (): Promise<Wie> => {
   const store = await AppLibraryStore.open();
+  const catalog = document.getElementById("wie-demo-catalog");
+  const demoApps: LibraryApp[] = catalog ? JSON.parse(catalog.textContent ?? "[]") : [];
+  const demosById = new Map(demoApps.map(app => [app.id, app]));
 
   const backend: Wie = {
     rendering: "canvas",
-    listApps() {
-      return store.list();
+    async listApps() {
+      const apps = await store.list();
+      return [...demoApps, ...apps];
     },
     async importApp(file) {
       const archive = new Uint8Array(await file.arrayBuffer());
@@ -73,10 +77,16 @@ export const initializeWie = async (): Promise<Wie> => {
       setPcmVolume(settings.pcmVolume);
     },
     async startApp(id, onEvent) {
+      const demoApp = demosById.get(id);
       const [app, archive, additionalArchives, settings, fontResponse] = await Promise.all([
-        store.getApp(id),
-        store.getArchive(id),
-        store.getAdditionalArchives(id),
+        demoApp ?? store.getApp(id),
+        demoApp?.demo
+          ? fetch(demoApp.demo.archive, { mode: "same-origin" }).then(async response => {
+            if (!response.ok) throw new Error(`${t("appFileMissing")} (${response.status})`);
+            return new Uint8Array(await response.arrayBuffer());
+          })
+          : store.getArchive(id),
+        demoApp ? [] : store.getAdditionalArchives(id),
         backend.readSettings(),
         fetch(new URL("../../../../assets/neodgm.ttf", import.meta.url)),
       ]);
@@ -85,7 +95,7 @@ export const initializeWie = async (): Promise<Wie> => {
       const fontData = new Uint8Array(await fontResponse.arrayBuffer());
       setMasterVolume(settings.midiVolume);
       setPcmVolume(settings.pcmVolume);
-      return startWasmSession(app.id, app.filename, archive, additionalArchives, fontData, onEvent);
+      return startWasmSession(app.id, app.filename, archive, additionalArchives, fontData, onEvent, undefined, false, demoApp?.id);
     },
   };
   return backend;
