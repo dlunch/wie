@@ -24,7 +24,12 @@ pub struct SktEmulator {
 }
 
 impl SktEmulator {
-    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+    pub fn from_archive(
+        platform: Box<dyn Platform>,
+        files: BTreeMap<String, Vec<u8>>,
+        additional_archives: Vec<BTreeMap<String, Vec<u8>>>,
+        options: Options,
+    ) -> Result<Self> {
         let (msd_filename, msd) = SktMsd::from_archive(&files).unwrap();
 
         tracing::info!("Loading app {}, mclass {}", msd.id, msd.main_class);
@@ -37,7 +42,7 @@ impl SktEmulator {
             &msd.id,
             Some(msd.main_class),
             msd.properties,
-            &files,
+            files.iter().chain(additional_archives.iter().flatten()),
             options.phone_number,
         )
     }
@@ -51,7 +56,7 @@ impl SktEmulator {
         let manifest = String::from_utf8_lossy(&manifest).replace("\r\n ", "").replace("\n ", "");
         let msd = SktMsd::parse(jar_filename, &manifest);
         let main_class_name = (!msd.main_class.is_empty()).then_some(msd.main_class);
-        let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
+        let files = [(jar_filename.to_owned(), jar)].into_iter().collect::<BTreeMap<_, _>>();
 
         Self::load(platform, jar_filename, id, main_class_name, msd.properties, &files, options.phone_number)
     }
@@ -101,13 +106,14 @@ impl SktEmulator {
             })
     }
 
-    fn load(
+    // Later files replace earlier ones that map to the same guest path.
+    fn load<'a>(
         platform: Box<dyn Platform>,
         jar_filename: &str,
         id: &str,
         main_class_name: Option<String>,
         properties: BTreeMap<String, String>,
-        files: &BTreeMap<String, Vec<u8>>,
+        files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>,
         phone_number: Option<String>,
     ) -> Result<Self> {
         let system = System::new(platform, id, id, DefaultTaskRunner);

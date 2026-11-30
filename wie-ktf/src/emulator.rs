@@ -60,7 +60,12 @@ pub struct KtfEmulator {
 }
 
 impl KtfEmulator {
-    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+    pub fn from_archive(
+        platform: Box<dyn Platform>,
+        files: BTreeMap<String, Vec<u8>>,
+        additional_archives: Vec<BTreeMap<String, Vec<u8>>>,
+        options: Options,
+    ) -> Result<Self> {
         let adf = files
             .get("__adf__")
             .ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".into()))?;
@@ -75,7 +80,13 @@ impl KtfEmulator {
 
         let jar_filename = format!("{}.jar", adf.aid);
 
-        Self::load(platform, &jar_filename, adf, &files, options)
+        Self::load(
+            platform,
+            &jar_filename,
+            adf,
+            files.iter().chain(additional_archives.iter().flatten()),
+            options,
+        )
     }
 
     pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, pid: &str, aid: &str, options: Options) -> Result<Self> {
@@ -92,7 +103,7 @@ impl KtfEmulator {
             .unwrap_or_default()
             .trim()
             .to_owned();
-        let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
+        let files = [(jar_filename.to_owned(), jar)].into_iter().collect::<BTreeMap<_, _>>();
 
         let adf = KtfAdf {
             name: String::new(),
@@ -145,7 +156,14 @@ impl KtfEmulator {
         validate_client_bin(&client_bin)
     }
 
-    fn load(platform: Box<dyn Platform>, jar_filename: &str, adf: KtfAdf, files: &BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+    // Later files replace earlier ones that map to the same guest path.
+    fn load<'a>(
+        platform: Box<dyn Platform>,
+        jar_filename: &str,
+        adf: KtfAdf,
+        files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>,
+        options: Options,
+    ) -> Result<Self> {
         let phone_number = options.phone_number.clone().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let mut core = ArmCore::new(options)?;
         let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone() });

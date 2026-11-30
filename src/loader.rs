@@ -129,16 +129,11 @@ pub fn load_emulator(
     let filename = filename.rsplit(['/', '\\']).next().unwrap();
     let lowercase_filename = filename.to_ascii_lowercase();
     let file_type = determine_file_type(filename, &bytes)?;
-    let files = if lowercase_filename.ends_with(".zip") {
-        let mut files = extract_zip(&bytes)?;
-        for archive in additional_archives {
-            files.extend(extract_additional_archive(filename, &archive)?);
-        }
-        Some(files)
-    } else {
-        anyhow::ensure!(additional_archives.is_empty(), "Additional data requires a ZIP app archive");
-        None
-    };
+    let files = lowercase_filename.ends_with(".zip").then(|| extract_zip(&bytes)).transpose()?;
+    let additional_archives = additional_archives
+        .iter()
+        .map(|archive| extract_additional_archive(filename, archive))
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let pid = files.as_ref().and_then(|files| match file_type {
         FileType::Ktf => KtfEmulator::archive_id(files),
         FileType::Lgt => LgtEmulator::archive_id(files),
@@ -152,9 +147,9 @@ pub fn load_emulator(
         options.phone_number = apps.app.into_iter().find(|app| app.pid == pid).map(|app| app.phone_number);
     }
     Ok(match (file_type, files) {
-        (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, options)?),
-        (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, options)?),
-        (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, options)?),
+        (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, additional_archives, options)?),
+        (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, additional_archives, options)?),
+        (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, additional_archives, options)?),
         (FileType::Ktf, None) => {
             let id = &filename[..filename.len() - 4];
             Box::new(KtfEmulator::from_jar(platform, filename, bytes, id, id, options)?)

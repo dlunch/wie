@@ -55,7 +55,7 @@ pub fn test_helloworld() -> Result<()> {
             jar.insert("META-INF/MANIFEST.MF".into(), b"MIDlet-1: Hello, /icon.png,\r\n Clet\r\n".to_vec());
             KtfEmulator::from_jar(platform, "00000000.jar", zip_files(&jar), "", "", options)?
         } else {
-            KtfEmulator::from_archive(platform, archive, options)?
+            KtfEmulator::from_archive(platform, archive, Vec::new(), options)?
         };
 
         while !exited.load(Ordering::SeqCst) {
@@ -85,7 +85,7 @@ fn test_unsupported_client_header() -> Result<()> {
     assert!(matches!(result, Err(WieError::FatalError(message)) if message == "Unsupported KTF client.bin format"));
 
     let zip = zip_files(&archive);
-    let result = KtfEmulator::from_archive(Box::new(TestPlatform::new()), archive, Options::default());
+    let result = KtfEmulator::from_archive(Box::new(TestPlatform::new()), archive, Vec::new(), Options::default());
     assert!(matches!(result, Err(WieError::FatalError(message)) if message == "Unsupported KTF client.bin format"));
 
     let result = dump_image(&zip)
