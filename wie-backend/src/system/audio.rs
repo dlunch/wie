@@ -27,13 +27,24 @@ impl Audio {
     }
 
     pub fn load_smaf(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
-        let audio_handle = self.last_audio_handle;
-        let sequence = Arc::new(convert_smaf_events(parse_smaf(data)));
+        Ok(self.load_sequence(convert_smaf_events(parse_smaf(data))))
+    }
 
+    pub fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
+        let handle = self.last_audio_handle;
         self.last_audio_handle += 1;
-        self.files.insert(audio_handle, sequence);
+        self.files.insert(handle, Arc::new(sequence));
+        handle
+    }
 
-        Ok(audio_handle)
+    pub fn play_transient(&mut self, sequence: AudioSequence) {
+        let handle = self.last_audio_handle;
+        self.last_audio_handle += 1;
+        self.sink.send(AudioCommand::Play {
+            handle,
+            sequence: Arc::new(sequence),
+            repeat: false,
+        });
     }
 
     pub fn play(&mut self, audio_handle: AudioHandle, repeat: bool) -> Result<u64, AudioError> {

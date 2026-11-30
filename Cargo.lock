@@ -3321,8 +3321,6 @@ dependencies = [
 [[package]]
 name = "jvm-bytecode"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a48350aa4a9838af4a74456d176ac7ccf3f7a2968e356982627605b6dd9b5bf1"
 dependencies = [
  "async-recursion",
  "async-trait",
@@ -8030,6 +8028,8 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
+ "libm",
+ "miniz_oxide 0.9.1",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -8044,8 +8044,10 @@ version = "0.2.35"
 dependencies = [
  "jvm",
  "jvm-class-proto",
+ "rustjava-runtime",
  "test-utils",
  "tracing",
+ "wie-backend",
  "wie-jvm-support",
  "wie-midp",
 ]

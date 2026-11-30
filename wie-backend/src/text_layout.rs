@@ -33,14 +33,14 @@ pub fn wrap(font: &Font, text: &str, pt_size: f32, maximum_width: Option<i32>) -
             lines.push(paragraph.to_string());
             continue;
         };
-        let maximum_width = maximum_width.max(1);
+        let maximum_width = maximum_width.max(1) as f32;
         let mut start = 0;
         while start < characters.len() {
             let mut end = start;
-            let mut width = 0;
+            let mut width = 0.0;
             let mut word_boundary = None;
             while end < characters.len() {
-                let character_width = string_width(font, &characters[end].to_string(), pt_size).ceil() as i32;
+                let character_width = string_width(font, &characters[end].to_string(), pt_size);
                 if end > start && width + character_width > maximum_width {
                     break;
                 }
@@ -72,7 +72,16 @@ pub fn wrap(font: &Font, text: &str, pt_size: f32, maximum_width: Option<i32>) -
 mod test {
     use crate::canvas::{Font, string_width};
 
-    use super::wrap;
+    use super::{preferred_width, wrap};
+
+    #[test]
+    fn preferred_width_does_not_split_short_words() {
+        let font = Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap();
+        for label in ["Pause", "Start game", "Keypad 1 :"] {
+            let width = preferred_width(&font, label, 10.0);
+            assert_eq!(wrap(&font, label, 10.0, Some(width)), [label]);
+        }
+    }
 
     #[test]
     fn preserves_explicit_newlines_and_prefers_word_boundaries() {

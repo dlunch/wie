@@ -164,3 +164,7 @@ wie-core-arm-native = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-test = { workspace = true }
+
+[patch.crates-io]
+# RustJava 0.7.0 with cooperative instruction scheduling for browser MIDlets.
+jvm-bytecode = { path = "vendor/jvm-bytecode" }

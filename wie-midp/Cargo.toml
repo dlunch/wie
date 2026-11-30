@@ -12,6 +12,8 @@ bitflags = { workspace = true }
 bytemuck = { workspace = true }
 dyn-clone = { workspace = true }
 futures = { workspace = true }
+libm = "0.2"
+miniz_oxide = "0.9"
 tracing = { workspace = true }
 
 jvm = { workspace = true }

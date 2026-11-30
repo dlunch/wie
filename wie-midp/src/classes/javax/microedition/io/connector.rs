@@ -1,4 +1,9 @@
-use jvm::{ClassInstanceRef, Jvm, Result};
+use alloc::format;
+
+use jvm::{
+    ClassInstanceRef, Jvm, Result,
+    runtime::{JavaLangClassLoader, JavaLangString},
+};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     io::{DataInputStream, DataOutputStream, InputStream, OutputStream},
@@ -51,7 +56,22 @@ impl Connector {
 
     #[method(public, static)]
     async fn open_input_stream(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> Result<ClassInstanceRef<InputStream>> {
-        tracing::warn!("stub javax.microedition.io.Connector::openInputStream({name:?})");
+        let name = JavaLangString::to_rust_string(jvm, &name).await?;
+        if let Some(resource) = name.strip_prefix("resource:") {
+            // Siemens MIDlets use backslashes to address bundled JAR resources.
+            let path = resource.replace('\\', "/");
+            let path = path.trim_start_matches('/');
+            let loader = JavaLangClassLoader::get_system_class_loader(jvm).await?;
+            if let Some(stream) = JavaLangClassLoader::get_resource_as_stream(jvm, &loader, path).await? {
+                return Ok(stream.into());
+            }
+            return Err(jvm
+                .exception(
+                    "javax/microedition/io/ConnectionNotFoundException",
+                    &format!("Resource not found: {path}"),
+                )
+                .await);
+        }
 
         Err(jvm
             .exception("javax/microedition/io/ConnectionNotFoundException", "Unsupported protocol")

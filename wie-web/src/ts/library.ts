@@ -112,8 +112,9 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
     addButton.title = t("addApp");
     addButton.setAttribute("aria-label", t("addApp"));
     addButton.querySelector(".app-title")!.textContent = t("addApp");
+    const manageableApps = apps.filter(app => !app.demo);
     libraryPages.querySelectorAll<HTMLButtonElement>(".app-menu-toggle").forEach((button, index) => {
-      button.title = t("appMenu", { title: apps[index].title });
+      button.title = t("appMenu", { title: manageableApps[index].title });
       button.setAttribute("aria-label", button.title);
     });
     Array.from(pageIndicators.children).forEach((indicator, index) => {
@@ -159,7 +160,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
         }
 
         const entry = document.createElement("div");
-        entry.className = "app-entry";
+        entry.className = app.demo ? "app-entry demo-app" : "app-entry";
 
         const launchButton = document.createElement("button");
         launchButton.className = "app-launch";
@@ -201,6 +202,12 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
         const title = document.createElement("span");
         title.className = "app-title";
         title.textContent = app.title;
+        if (app.demo?.note) {
+          const note = document.createElement("small");
+          note.className = "app-note";
+          note.textContent = app.demo.note;
+          title.appendChild(note);
+        }
         launchButton.append(icon, title);
         launchButton.addEventListener("click", async () => {
           if (appStarting) {
@@ -210,7 +217,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
           appStarting = true;
           launchButton.disabled = true;
           try {
-            if (!hideHelp.checked) {
+            if (!app.demo && !hideHelp.checked) {
               helpDialog.showModal();
               await new Promise<void>(resolve => helpDialog.addEventListener("close", () => resolve(), { once: true }));
             }
@@ -223,6 +230,10 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
           }
         });
 
+        entry.appendChild(launchButton);
+        page.appendChild(entry);
+        if (app.demo) continue;
+
         const appMenuToggle = document.createElement("button");
         appMenuToggle.className = "icon-button app-menu-toggle";
         appMenuToggle.type = "button";
@@ -234,8 +245,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
         appMenuToggle.appendChild(ellipsis);
         appMenuToggle.addEventListener("click", () => toggleMenu(appMenu, appMenuToggle, app));
 
-        entry.append(launchButton, appMenuToggle);
-        page.appendChild(entry);
+        entry.appendChild(appMenuToggle);
       }
 
       libraryPages.appendChild(page);
@@ -506,7 +516,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
 
   document.addEventListener("wie:languagechange", updateLabels);
   renderLibrary();
-  if (!settings.get("welcomeSeen")) {
+  if (!settings.get("welcomeSeen") && !apps.some(app => app.demo)) {
     welcomeDialog.showModal();
   }
 };

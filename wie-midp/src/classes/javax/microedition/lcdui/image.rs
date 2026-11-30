@@ -29,6 +29,8 @@ pub struct Image {
     bpl: i32,
     #[field(private)]
     mutable: bool,
+    #[field(private)]
+    sharedGraphics: ClassInstanceRef<Graphics>,
 }
 
 #[java_methods]
@@ -120,7 +122,7 @@ impl Image {
     async fn create_image_from_name(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("javax.microedition.lcdui.Image::createImage({name:?})");
 
-        let name = JavaLangString::to_rust_string(jvm, &name).await?;
+        let name = JavaLangString::to_rust_string(jvm, &name).await?.replace('\\', "/");
 
         let Some(stream) = JvmSupport::open_resource(jvm, &name).await? else {
             let exception = jvm
@@ -275,15 +277,57 @@ impl Image {
             return Err(jvm.exception("java/lang/IllegalStateException", "image is immutable").await);
         }
 
+        let shared: ClassInstanceRef<Graphics> = jvm
+            .get_field(
+                &this,
+                "javax/microedition/lcdui/Image",
+                "sharedGraphics",
+                "Ljavax/microedition/lcdui/Graphics;",
+            )
+            .await?;
+        if !shared.is_null() {
+            return Ok(shared);
+        }
+        Self::new_graphics(jvm, &this).await
+    }
+
+    async fn new_graphics(jvm: &Jvm, image: &ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Graphics>> {
         let instance = jvm
             .new_class(
                 "javax/microedition/lcdui/Graphics",
                 "(Ljavax/microedition/lcdui/Image;)V",
-                (this.clone(),),
+                (image.clone(),),
             )
             .await?;
 
         Ok(instance.into())
+    }
+
+    /// Siemens ExtendedImage shares drawing settings across accesses to its backing image.
+    pub async fn share_graphics(jvm: &Jvm, image: &mut ClassInstanceRef<Self>) -> JvmResult<()> {
+        if !jvm.get_field::<bool>(image, "javax/microedition/lcdui/Image", "mutable", "Z").await? {
+            return Ok(());
+        }
+        let shared: ClassInstanceRef<Graphics> = jvm
+            .get_field(
+                image,
+                "javax/microedition/lcdui/Image",
+                "sharedGraphics",
+                "Ljavax/microedition/lcdui/Graphics;",
+            )
+            .await?;
+        if shared.is_null() {
+            let graphics = Self::new_graphics(jvm, image).await?;
+            jvm.put_field(
+                image,
+                "javax/microedition/lcdui/Image",
+                "sharedGraphics",
+                "Ljavax/microedition/lcdui/Graphics;",
+                graphics,
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     #[method(public)]

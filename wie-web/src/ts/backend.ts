@@ -6,6 +6,7 @@ export interface LibraryApp {
   filename: string;
   icon?: Blob;
   addedAt: number;
+  demo?: { archive: string; note?: string };
 }
 
 export interface Settings {
@@ -16,7 +17,7 @@ export interface Settings {
 }
 
 export type SessionEvent =
-  | { type: "ready" }
+  | { type: "ready"; monochrome?: boolean }
   | { type: "suspended"; suspended: boolean }
   | { type: "warning"; message: string }
   | { type: "stopped"; failed: boolean }

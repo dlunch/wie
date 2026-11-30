@@ -30,15 +30,12 @@ impl Launcher {
     async fn start_midlet(jvm: &Jvm, context: &mut WieJvmContext, midlet: ClassInstanceRef<MIDlet>) -> JvmResult<()> {
         tracing::debug!("net.wie.Launcher::startMIDlet({midlet:?})");
 
-        // run startApp
-        let _: () = jvm
-            .invoke_virtual(&midlet, "javax/microedition/midlet/MIDlet", "startApp", "()V", ())
-            .await?;
-
-        // spawn event loop
+        // A MIDlet can show a splash screen and wait for input inside startApp.
+        // Its display events must be dispatched while startup is in progress.
         context.spawn(jvm, Box::new(EventLoopRunner))?;
 
-        Ok(())
+        jvm.invoke_virtual(&midlet, "javax/microedition/midlet/MIDlet", "startApp", "()V", ())
+            .await
     }
 }
 

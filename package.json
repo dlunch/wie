@@ -4,6 +4,7 @@
   "description": "",
   "type": "module",
   "scripts": {
+    "test:web": "node --test wie-web/tests/*.test.mjs",
     "build:dev": "webpack --config wie-web/webpack.config.dev.ts",
     "build:prod": "webpack --config wie-web/webpack.config.prod.ts",
     "start": "webpack serve --config wie-web/webpack.config.dev.ts"
@@ -27,6 +28,7 @@
     "@types/node": "^26.6.11",
     "@types/webpack": "^5.28.5",
     "copy-webpack-plugin": "^14.0.0",
+    "playwright": "1.58.2",
     "sentry": "^0.50.0"
   }
 }

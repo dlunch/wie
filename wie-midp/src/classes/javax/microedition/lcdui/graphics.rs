@@ -1052,9 +1052,9 @@ impl Graphics {
 
     #[method(public)]
     async fn fill_triangle(
-        _: &Jvm,
+        jvm: &Jvm,
         _: &mut WieJvmContext,
-        this: ClassInstanceRef<Self>,
+        mut this: ClassInstanceRef<Self>,
         x1: i32,
         y1: i32,
         x2: i32,
@@ -1062,12 +1062,46 @@ impl Graphics {
         x3: i32,
         y3: i32,
     ) -> JvmResult<()> {
-        tracing::warn!("stub javax.microedition.lcdui.Graphics::fillTriangle({this:?}, {x1}, {y1}, {x2}, {y2}, {x3}, {y3})");
+        let color: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "color", "I").await?;
+        let dx: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
+        let dy: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
+        let [a, b, c] = [(x1, y1), (x2, y2), (x3, y3)].map(|(x, y)| (i64::from(x) + i64::from(dx), i64::from(y) + i64::from(dy)));
+        let edge = |(ax, ay): (i64, i64), (bx, by): (i64, i64), (px, py): (i64, i64)| {
+            i128::from(bx - ax) * i128::from(py - ay) - i128::from(by - ay) * i128::from(px - ax)
+        };
+        let area = edge(a, b, c);
+        if area == 0 {
+            return Ok(());
+        }
 
+        let clip = Self::clip(jvm, &this).await?;
+        let mut canvas = Self::canvas(jvm, &mut this).await?;
+        let left = a.0.min(b.0).min(c.0).max(i64::from(clip.x)).max(0);
+        let top = a.1.min(b.1).min(c.1).max(i64::from(clip.y)).max(0);
+        let right = (a.0.max(b.0).max(c.0) + 1)
+            .min(i64::from(clip.x) + i64::from(clip.width))
+            .min(i64::from(canvas.image().width()));
+        let bottom = (a.1.max(b.1).max(c.1) + 1)
+            .min(i64::from(clip.y) + i64::from(clip.height))
+            .min(i64::from(canvas.image().height()));
+        let color = Rgb8Pixel::to_color(color as _);
+        let edges = [(a, b), (b, c), (c, a)];
+        let side_of_interior = area.signum();
+        for y in top..bottom {
+            for x in left..right {
+                let inside = edges.iter().all(|&(from, to)| {
+                    let side = edge(from, to, (x, y));
+                    side == 0 || side.signum() == side_of_interior
+                });
+                if inside {
+                    canvas.put_pixel(x as i32, y as i32, color, clip);
+                }
+            }
+        }
         Ok(())
     }
 
-    async fn canvas(jvm: &Jvm, this: &mut ClassInstanceRef<Graphics>) -> JvmResult<Box<dyn BackendCanvas>> {
+    pub(crate) async fn canvas(jvm: &Jvm, this: &mut ClassInstanceRef<Graphics>) -> JvmResult<Box<dyn BackendCanvas>> {
         let image = Self::image(jvm, this).await?;
         let mut canvas = Image::canvas(jvm, &image).await?;
         let xor_mode: bool = jvm.get_field(this, "javax/microedition/lcdui/Graphics", "xorMode", "Z").await?;
@@ -1304,6 +1338,24 @@ mod test {
                 assert_eq!((color.r, color.g, color.b), (0xff, 0xff, 0xff));
             }
 
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn fill_triangle_respects_translation_and_clip() -> Result<()> {
+        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
+            let (image, graphics) = new_graphics(&jvm).await?;
+            let class = "javax/microedition/lcdui/Graphics";
+            let _: () = jvm.invoke_virtual(&graphics, class, "translate", "(II)V", (1, 1)).await?;
+            let _: () = jvm.invoke_virtual(&graphics, class, "setClip", "(IIII)V", (1, 1, 3, 3)).await?;
+            let _: () = jvm
+                .invoke_virtual(&graphics, class, "fillTriangle", "(IIIIII)V", (0, 0, 4, 0, 0, 4))
+                .await?;
+            let image = Image::image(&jvm, &image).await?;
+            assert_eq!(image.get_pixel(2, 2).r, 0);
+            assert_eq!(image.get_pixel(1, 1).r, 255);
+            assert_eq!(image.get_pixel(4, 4).r, 255);
             Ok(())
         })
     }

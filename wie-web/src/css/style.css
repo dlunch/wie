@@ -387,6 +387,17 @@ svg {
   margin-right: 28px;
 }
 
+.demo-app .app-title {
+  margin-right: 0;
+  -webkit-line-clamp: unset;
+}
+
+.app-note {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .app-menu-toggle {
   position: absolute;
   right: 0;
@@ -479,9 +490,10 @@ svg {
 
 .canvas-wrapper {
   position: relative;
-  width: min(100vw, 480px);
+  width: min(100%, calc(2 * var(--screen-width, 240px) * var(--screen-zoom, 1)));
   min-height: 0;
   aspect-ratio: 3 / 4;
+  overflow: hidden;
   background: var(--card-bg);
 }
 
@@ -490,7 +502,30 @@ svg {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  image-rendering: pixelated;
   background: var(--card-bg);
+}
+
+.lcd-filters {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+#canvas[data-lcd-backlight="amber"] {
+  filter: url("#lcd-amber");
+}
+
+#canvas[data-lcd-backlight="blue"] {
+  filter: url("#lcd-blue");
+}
+
+.canvas-wrapper:has(#canvas[data-lcd-backlight])::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgba(255, 255, 255, 0.025), transparent 40%, rgba(0, 0, 0, 0.04));
+  content: "";
+  pointer-events: none;
 }
 
 .player-status {
@@ -551,6 +586,10 @@ svg {
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+.browser .button-container {
+  flex-shrink: 0;
 }
 
 .button-container p {
@@ -674,7 +713,7 @@ svg {
   padding: 12px 0 4px;
 }
 
-.settings-fields label {
+.settings-fields > label {
   display: grid;
   grid-template-columns: 20px 100px minmax(0, 1fr);
   align-items: center;
@@ -691,6 +730,90 @@ svg {
   width: 100%;
   min-width: 0;
   margin: 0;
+}
+
+.screen-zoom-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 10px;
+}
+
+#screen-zoom-value {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+#screen-expand {
+  justify-self: start;
+  margin: 0;
+}
+
+#lcd-backlight-setting {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.9rem;
+}
+
+#lcd-backlight-setting legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.lcd-backlight-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.lcd-backlight-options label {
+  position: relative;
+  cursor: pointer;
+}
+
+.lcd-backlight-options input {
+  position: absolute;
+  opacity: 0;
+}
+
+.lcd-backlight-options span {
+  display: grid;
+  min-height: 40px;
+  place-items: center;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  text-align: center;
+}
+
+.lcd-backlight-options input:checked + span {
+  background: var(--card-bg);
+  border-color: var(--border);
+  font-weight: 600;
+}
+
+.lcd-backlight-options input[value="amber"]:checked + span {
+  color: #302311;
+  background: #f9e6b5;
+  border-color: #ecc165;
+}
+
+.lcd-backlight-options input[value="blue"]:checked + span {
+  color: #132940;
+  background: #d7edfb;
+  border-color: #85c3eb;
+}
+
+.lcd-backlight-options input:focus-visible + span {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 
 .language-preference {
@@ -875,12 +998,11 @@ kbd {
     height: 36px;
   }
 
-  .settings-fields label {
+  .settings-fields > label {
     grid-template-columns: 20px minmax(0, 1fr);
   }
 
-  .settings-fields input,
-  .settings-fields select {
+  .settings-fields > label > :is(input, select, .screen-zoom-control) {
     grid-column: 2;
   }
 
