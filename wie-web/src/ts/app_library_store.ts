@@ -5,11 +5,14 @@ export class AppLibraryStore {
 
   public static open(): Promise<AppLibraryStore> {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("wie_app_library", 1);
+      const request = indexedDB.open("wie_app_library", 2);
 
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore("apps", { keyPath: "id" });
-        request.result.createObjectStore("archives");
+      request.onupgradeneeded = event => {
+        if (event.oldVersion < 1) {
+          request.result.createObjectStore("apps", { keyPath: "id" });
+          request.result.createObjectStore("archives");
+        }
+        request.result.createObjectStore("additionalArchives");
       };
 
       request.onsuccess = () => resolve(new AppLibraryStore(request.result));
@@ -59,11 +62,33 @@ export class AppLibraryStore {
     });
   }
 
+  public getAdditionalArchives(id: string): Promise<Uint8Array[]> {
+    return new Promise((resolve, reject) => {
+      const store = this.db.transaction("additionalArchives", "readonly").objectStore("additionalArchives");
+      // IndexedDB sorts arrays after strings, so this includes every [id, filename] key.
+      const request = store.getAll(IDBKeyRange.bound([id], [id, []]));
+
+      request.onsuccess = () => resolve(request.result as Uint8Array[]);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  public putAdditionalArchive(id: string, filename: string, bytes: Uint8Array): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction("additionalArchives", "readwrite");
+      transaction.objectStore("additionalArchives").put(bytes, [id, filename]);
+
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
   public delete(id: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction(["apps", "archives"], "readwrite");
+      const transaction = this.db.transaction(["apps", "archives", "additionalArchives"], "readwrite");
       transaction.objectStore("apps").delete(id);
       transaction.objectStore("archives").delete(id);
+      transaction.objectStore("additionalArchives").delete(IDBKeyRange.bound([id], [id, []]));
 
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);

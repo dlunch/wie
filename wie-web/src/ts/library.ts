@@ -24,6 +24,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
   const menu = document.getElementById("library-menu") as HTMLDivElement;
   const menuAddApp = document.getElementById("menu-add-app") as HTMLButtonElement;
   const appMenu = document.getElementById("app-menu") as HTMLDivElement;
+  const menuInstallAdditionalArchive = document.getElementById("menu-install-additional-archive") as HTMLButtonElement;
   const menuDeleteApp = document.getElementById("menu-delete-app") as HTMLButtonElement;
   const menuDeleteStorage = document.getElementById("menu-delete-storage") as HTMLButtonElement;
   const menuSettings = document.getElementById("menu-settings") as HTMLButtonElement;
@@ -31,6 +32,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
   const importDialog = document.getElementById("import-dialog") as HTMLDialogElement;
   const chooseArchive = document.getElementById("choose-archive") as HTMLButtonElement;
   const archiveInput = document.getElementById("archive-input") as HTMLInputElement;
+  const additionalArchiveInput = document.getElementById("additional-archive-input") as HTMLInputElement;
   const importStatus = document.getElementById("import-status") as HTMLParagraphElement;
   const deleteDialog = document.getElementById("delete-dialog") as HTMLDialogElement;
   const deleteHeading = document.getElementById("delete-heading") as HTMLElement;
@@ -47,6 +49,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
   let apps = await backend.listApps();
   let activeMenu: { popup: HTMLDivElement; toggle: HTMLButtonElement; app?: LibraryApp } | undefined;
   let appStarting = false;
+  let additionalArchiveAppId: string;
   let pendingDelete: { app: LibraryApp; storage: boolean };
   const iconUrls = new Set<string>();
   let dragPointer: number | undefined;
@@ -358,6 +361,26 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
     deleteDialog.showModal();
   };
 
+  menuInstallAdditionalArchive.addEventListener("click", () => {
+    if (!activeMenu?.app) {
+      return;
+    }
+    additionalArchiveAppId = activeMenu.app.id;
+    activeMenu.toggle.focus({ preventScroll: true });
+    closeMenu();
+    additionalArchiveInput.value = "";
+    additionalArchiveInput.click();
+  });
+  additionalArchiveInput.addEventListener("change", async () => {
+    const file = additionalArchiveInput.files?.[0];
+    if (!file) return;
+    try {
+      await backend.installAdditionalArchive(additionalArchiveAppId, file);
+      window.alert(t("additionalArchiveInstalled"));
+    } catch (error) {
+      window.alert(t("installAdditionalArchiveFailed", { error: String(error) }));
+    }
+  });
   menuDeleteApp.addEventListener("click", () => openDeleteDialog(false));
   menuDeleteStorage.addEventListener("click", () => openDeleteDialog(true));
   menuAddApp.addEventListener("click", openImportDialog);

@@ -109,11 +109,30 @@ struct App {
     phone_number: String,
 }
 
-pub fn load_emulator(filename: &str, bytes: Vec<u8>, platform: Box<dyn Platform>, mut options: Options) -> anyhow::Result<Box<dyn Emulator>> {
+pub fn validate_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        app_filename.to_ascii_lowercase().ends_with(".zip"),
+        "Additional data requires a ZIP app archive"
+    );
+    extract_zip(bytes)?;
+    Ok(())
+}
+
+pub fn load_emulator(
+    filename: &str,
+    bytes: Vec<u8>,
+    additional_archives: Vec<Vec<u8>>,
+    platform: Box<dyn Platform>,
+    mut options: Options,
+) -> anyhow::Result<Box<dyn Emulator>> {
     let filename = filename.rsplit(['/', '\\']).next().unwrap();
     let lowercase_filename = filename.to_ascii_lowercase();
     let file_type = determine_file_type(filename, &bytes)?;
     let files = lowercase_filename.ends_with(".zip").then(|| extract_zip(&bytes)).transpose()?;
+    let additional_archives = additional_archives
+        .iter()
+        .map(|archive| extract_zip(archive))
+        .collect::<Result<Vec<_>, _>>()?;
     let pid = files.as_ref().and_then(|files| match file_type {
         FileType::Ktf => KtfEmulator::archive_id(files),
         FileType::Lgt => LgtEmulator::archive_id(files),
@@ -127,9 +146,9 @@ pub fn load_emulator(filename: &str, bytes: Vec<u8>, platform: Box<dyn Platform>
         options.phone_number = apps.app.into_iter().find(|app| app.pid == pid).map(|app| app.phone_number);
     }
     Ok(match (file_type, files) {
-        (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, options)?),
-        (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, options)?),
-        (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, options)?),
+        (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, additional_archives, options)?),
+        (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, additional_archives, options)?),
+        (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, additional_archives, options)?),
         (FileType::Ktf, None) => {
             let id = &filename[..filename.len() - 4];
             Box::new(KtfEmulator::from_jar(platform, filename, bytes, id, id, options)?)

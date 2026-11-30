@@ -22,6 +22,7 @@ use core::{
 };
 
 use hashbrown::HashMap;
+use js_sys::Uint8Array;
 use tracing_subscriber::{Layer, filter::LevelFilter, fmt::time::UtcTime, layer::SubscriberExt, util::SubscriberInitExt};
 use tracing_web::MakeConsoleWriter;
 use wasm_bindgen::{JsError, prelude::*};
@@ -208,12 +209,18 @@ pub fn app_platform(filename: &str, buf: &[u8]) -> Result<String, JsError> {
     Ok(file_type.name().into())
 }
 
+#[wasm_bindgen(js_name = validateAdditionalArchive)]
+pub fn validate_additional_archive(app_filename: &str, buf: &[u8]) -> Result<(), JsError> {
+    wie::validate_additional_archive(app_filename, buf).map_err(|error| JsError::new(&error.to_string()))
+}
+
 #[wasm_bindgen]
 impl WieWeb {
     #[wasm_bindgen(constructor)]
     pub fn new(
         filename: &str,
         buf: &[u8],
+        additional_archives: Vec<Uint8Array>,
         canvas: HtmlCanvasElement,
         font_data: Vec<u8>,
         audio_player: AudioPlayer,
@@ -230,7 +237,8 @@ impl WieWeb {
                 ..Default::default()
             };
 
-            let emulator = wie::load_emulator(filename, buf.to_vec(), platform, options)?;
+            let additional_archives = additional_archives.into_iter().map(|archive| archive.to_vec()).collect();
+            let emulator = wie::load_emulator(filename, buf.to_vec(), additional_archives, platform, options)?;
 
             anyhow::Ok(Self {
                 emulator,

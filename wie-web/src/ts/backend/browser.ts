@@ -1,4 +1,4 @@
-import { extractAppMetadata } from "@pkg";
+import { extractAppMetadata, validateAdditionalArchive } from "@pkg";
 
 import { AppLibraryStore } from "../app_library_store";
 import type { LibraryApp, Wie } from "../backend";
@@ -41,6 +41,13 @@ export const initializeWie = async (): Promise<Wie> => {
         extracted.free();
       }
     },
+    async installAdditionalArchive(id, file) {
+      const app = await store.getApp(id);
+      if (!app) throw new Error(t("appFileMissing"));
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      validateAdditionalArchive(app.filename, bytes);
+      await store.putAdditionalArchive(id, file.name, bytes);
+    },
     deleteApp(id) {
       return store.delete(id);
     },
@@ -66,9 +73,10 @@ export const initializeWie = async (): Promise<Wie> => {
       setPcmVolume(settings.pcmVolume);
     },
     async startApp(id, onEvent) {
-      const [app, archive, settings, fontResponse] = await Promise.all([
+      const [app, archive, additionalArchives, settings, fontResponse] = await Promise.all([
         store.getApp(id),
         store.getArchive(id),
+        store.getAdditionalArchives(id),
         backend.readSettings(),
         fetch(new URL("../../../../assets/neodgm.ttf", import.meta.url)),
       ]);
@@ -77,7 +85,7 @@ export const initializeWie = async (): Promise<Wie> => {
       const fontData = new Uint8Array(await fontResponse.arrayBuffer());
       setMasterVolume(settings.midiVolume);
       setPcmVolume(settings.pcmVolume);
-      return startWasmSession(app.id, app.filename, archive, fontData, onEvent);
+      return startWasmSession(app.id, app.filename, archive, additionalArchives, fontData, onEvent);
     },
   };
   return backend;

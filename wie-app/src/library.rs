@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, ensure};
 use rusqlite::{Connection, Error as SqliteError, ErrorCode, OptionalExtension, Result as SqliteResult, params};
 use serde::{Deserialize, Serialize};
 
-use wie::{determine_file_type, extract_app_metadata};
+use wie::{determine_file_type, extract_app_metadata, validate_additional_archive};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +36,12 @@ impl Library {
                 added_at INTEGER NOT NULL,
                 icon BLOB,
                 archive BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS additional_archives (
+                app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+                filename TEXT NOT NULL,
+                archive BLOB NOT NULL,
+                PRIMARY KEY (app_id, filename)
             );",
         )?;
         Ok(Self { connection })
@@ -81,6 +87,28 @@ impl Library {
             "App is not imported"
         );
         Ok(())
+    }
+
+    pub fn install_additional_archive(&mut self, id: &str, filename: &str, bytes: &[u8]) -> Result<()> {
+        let app_filename: String = self
+            .connection
+            .query_row("SELECT filename FROM apps WHERE id = ?1", [id], |row| row.get(0))
+            .optional()?
+            .ok_or_else(|| anyhow!("App is not imported"))?;
+        validate_additional_archive(&app_filename, bytes)?;
+        self.connection.execute(
+            "INSERT INTO additional_archives (app_id, filename, archive) VALUES (?1, ?2, ?3)
+             ON CONFLICT (app_id, filename) DO UPDATE SET archive = excluded.archive",
+            params![id, filename, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn read_additional_archives(&self, id: &str) -> Result<Vec<Vec<u8>>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT archive FROM additional_archives WHERE app_id = ?1 ORDER BY filename")?;
+        Ok(statement.query_map([id], |row| row.get(0))?.collect::<SqliteResult<_>>()?)
     }
 
     pub fn read_archive(&self, id: &str) -> Result<(LibraryApp, Vec<u8>)> {
@@ -137,6 +165,13 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
+    fn data_archive(contents: &[u8]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("P/data", SimpleFileOptions::default()).unwrap();
+        writer.write_all(contents).unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
     #[test]
     fn library_rejects_unsupported_ktf_apps() {
         let root = tempdir().unwrap();
@@ -185,6 +220,7 @@ mod tests {
             assert_eq!(metadata.id, expected);
             assert_eq!(metadata.icon.as_deref(), Some(b"icon".as_slice()));
             assert_eq!(library.import("renamed.jar", &jar).unwrap_err().to_string(), "App is already imported");
+            assert!(library.install_additional_archive(expected, "data.zip", &data_archive(b"data")).is_err());
         }
     }
 
@@ -193,12 +229,18 @@ mod tests {
         let root = tempdir().unwrap();
         let ktf = archive(include_bytes!("../../wie-ktf/tests/data/helloworld_ktf.zip"), "__adf__", "00000000");
         let lgt = archive(include_bytes!("../../wie-lgt/tests/data/helloworld_lgt.zip"), "app_info", "00000001");
+        let data = data_archive(b"data");
+        let updated = data_archive(b"updated");
         let imported = {
             let mut library = Library::new(root.path().to_owned()).unwrap();
             assert!(library.list().unwrap().is_empty());
             library.import("hello.zip", &ktf).unwrap();
             library.import("other.zip", &lgt).unwrap();
             assert!(library.import("duplicate.zip", &ktf).is_err());
+            library.install_additional_archive("PD00000000", "b.zip", &data).unwrap();
+            library.install_additional_archive("PD00000000", "a.zip", &data).unwrap();
+            library.install_additional_archive("PD00000000", "a.zip", &updated).unwrap();
+            assert!(library.install_additional_archive("PD00000000", "a.zip", b"invalid").is_err());
             library.list().unwrap()
         };
         let [first, second] = imported.as_slice() else {
@@ -228,7 +270,12 @@ mod tests {
             assert_eq!(metadata.added_at, first.added_at);
             assert_eq!(metadata.icon, first.icon);
             assert_eq!(bytes, ktf);
+            assert_eq!(
+                library.read_additional_archives(&first.id).unwrap(),
+                [updated.as_slice(), data.as_slice()]
+            );
             library.delete(&first.id).unwrap();
+            assert!(library.read_additional_archives(&first.id).unwrap().is_empty());
             assert!(library.read_archive(&first.id).is_err());
             let apps = library.list().unwrap();
             assert_eq!(apps.len(), 1);

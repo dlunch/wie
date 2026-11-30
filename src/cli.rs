@@ -8,7 +8,7 @@ use core::str;
 use std::{
     collections::{BTreeMap, HashMap, hash_map::Entry},
     fs::{self, File},
-    io::{ErrorKind, LineWriter, Write, stderr, stdin, stdout},
+    io::{self, ErrorKind, LineWriter, Write, stderr, stdin, stdout},
     path::{Path, PathBuf},
     sync::{Mutex, mpsc::Sender, mpsc::channel},
     thread,
@@ -130,6 +130,9 @@ fn parse_phone_number(value: &str) -> Result<String, String> {
 struct Args {
     #[arg(required_unless_present = "list_midi_devices")]
     filename: Option<String>,
+    /// Mount the files of an additional ZIP archive over the app archive. Repeat to overlay archives in the given order.
+    #[arg(long, value_name = "PATH", conflicts_with = "delete_storage")]
+    additional_archive: Vec<PathBuf>,
     #[arg(long, default_value_t = false)]
     debug: bool,
     /// Phone number reported to the application, empty or 10 or 11 characters long.
@@ -170,6 +173,9 @@ pub fn run() -> anyhow::Result<()> {
 
     let directories = ProjectDirs::from("net", "dlunch", "wie").ok_or_else(|| anyhow::anyhow!("Unable to determine application directories"))?;
     let filename = args.filename.as_deref().ok_or_else(|| anyhow::anyhow!("filename is required"))?;
+    if !args.additional_archive.is_empty() && !filename.to_ascii_lowercase().ends_with(".zip") {
+        anyhow::bail!("Additional data requires a ZIP app archive");
+    }
 
     if args.delete_storage {
         let filename = filename.replace(".jad", ".jar");
@@ -180,6 +186,7 @@ pub fn run() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    let additional_archives = args.additional_archive.iter().map(fs::read).collect::<io::Result<_>>()?;
     let profile = args.profile_out.as_ref().map(|path| profile_callback(path)).transpose()?;
     let cache = Box::new(AotCache {
         directory: directories.cache_dir().join("native-aot"),
@@ -191,7 +198,7 @@ pub fn run() -> anyhow::Result<()> {
         profile,
     };
 
-    start(filename, options, args.midi_device, directories.data_dir())
+    start(filename, additional_archives, options, args.midi_device, directories.data_dir())
 }
 
 fn delete_storage(pid: &str, data_dir: &Path) -> anyhow::Result<()> {
@@ -225,7 +232,7 @@ fn profile_callback(path: &PathBuf) -> anyhow::Result<wie_backend::ProfileCallba
     }))
 }
 
-fn start(filename: &str, options: Options, midi_device: Option<usize>, data_dir: &Path) -> anyhow::Result<()> {
+fn start(filename: &str, additional_archives: Vec<Vec<u8>>, options: Options, midi_device: Option<usize>, data_dir: &Path) -> anyhow::Result<()> {
     let _scope = Hub::current().push_scope();
     let window = WindowImpl::new(240, 320)?;
     let font = Font::try_from_static(include_bytes!("../assets/neodgm.ttf"))?;
@@ -243,7 +250,7 @@ fn start(filename: &str, options: Options, midi_device: Option<usize>, data_dir:
         Box::new(J2MEEmulator::from_jad_jar(platform, buf, jar_filename, jar, options)?)
     } else {
         set_app_context(filename, &buf);
-        load_emulator(filename, buf, platform, options)?
+        load_emulator(filename, buf, additional_archives, platform, options)?
     };
 
     let mut key_events = HashMap::new();
