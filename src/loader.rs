@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde::Deserialize;
 
 use wie_backend::{Emulator, Options, Platform, extract_zip};
@@ -111,12 +109,13 @@ struct App {
     phone_number: String,
 }
 
-pub fn extract_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
+pub fn validate_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::Result<()> {
     anyhow::ensure!(
         app_filename.to_ascii_lowercase().ends_with(".zip"),
         "Additional data requires a ZIP app archive"
     );
-    Ok(extract_zip(bytes)?)
+    extract_zip(bytes)?;
+    Ok(())
 }
 
 pub fn load_emulator(
@@ -132,8 +131,8 @@ pub fn load_emulator(
     let files = lowercase_filename.ends_with(".zip").then(|| extract_zip(&bytes)).transpose()?;
     let additional_archives = additional_archives
         .iter()
-        .map(|archive| extract_additional_archive(filename, archive))
-        .collect::<anyhow::Result<Vec<_>>>()?;
+        .map(|archive| extract_zip(archive))
+        .collect::<Result<Vec<_>, _>>()?;
     let pid = files.as_ref().and_then(|files| match file_type {
         FileType::Ktf => KtfEmulator::archive_id(files),
         FileType::Lgt => LgtEmulator::archive_id(files),

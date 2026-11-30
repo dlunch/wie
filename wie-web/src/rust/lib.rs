@@ -211,8 +211,7 @@ pub fn app_platform(filename: &str, buf: &[u8]) -> Result<String, JsError> {
 
 #[wasm_bindgen(js_name = validateAdditionalArchive)]
 pub fn validate_additional_archive(app_filename: &str, buf: &[u8]) -> Result<(), JsError> {
-    wie::extract_additional_archive(app_filename, buf).map_err(|error| JsError::new(&error.to_string()))?;
-    Ok(())
+    wie::validate_additional_archive(app_filename, buf).map_err(|error| JsError::new(&error.to_string()))
 }
 
 #[wasm_bindgen]

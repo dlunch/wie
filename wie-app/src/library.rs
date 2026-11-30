@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, ensure};
 use rusqlite::{Connection, Error as SqliteError, ErrorCode, OptionalExtension, Result as SqliteResult, params};
 use serde::{Deserialize, Serialize};
 
-use wie::{determine_file_type, extract_additional_archive, extract_app_metadata};
+use wie::{determine_file_type, extract_app_metadata, validate_additional_archive};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,7 +95,7 @@ impl Library {
             .query_row("SELECT filename FROM apps WHERE id = ?1", [id], |row| row.get(0))
             .optional()?
             .ok_or_else(|| anyhow!("App is not imported"))?;
-        extract_additional_archive(&app_filename, bytes)?;
+        validate_additional_archive(&app_filename, bytes)?;
         self.connection.execute(
             "INSERT INTO additional_archives (app_id, filename, archive) VALUES (?1, ?2, ?3)
              ON CONFLICT (app_id, filename) DO UPDATE SET archive = excluded.archive",
