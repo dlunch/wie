@@ -2,6 +2,7 @@
 extern crate alloc;
 
 mod adf;
+mod database;
 mod dump;
 mod emulator;
 mod runtime;
