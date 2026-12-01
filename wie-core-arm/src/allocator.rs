@@ -74,7 +74,11 @@ mod tests {
         assert!(Allocator::is_allocated(&core, list, 1024)?);
         assert!(!Allocator::is_allocated(&core, bucket + 4, 12)?);
 
+        assert!(Allocator::free(&mut core, bucket + 4, 12).is_err());
+        assert!(Allocator::free(&mut core, bucket, 32).is_err());
+        assert!(Allocator::is_allocated(&core, bucket, 12)?);
         Allocator::free(&mut core, bucket, 12)?;
+        assert!(Allocator::free(&mut core, bucket, 12).is_err());
         Allocator::free(&mut core, list, 1024)?;
         assert!(!Allocator::is_allocated(&core, bucket, 12)?);
         assert!(!Allocator::is_allocated(&core, list, 1024)?);
