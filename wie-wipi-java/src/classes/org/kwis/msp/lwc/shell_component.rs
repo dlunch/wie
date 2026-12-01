@@ -275,7 +275,7 @@ mod test {
     use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
 
-    use rustjava_runtime::classes::java::lang::String;
+    use rustjava_runtime::classes::java::lang::{Object, String};
     use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wie_backend::{Event, KeyCode};
     use wie_jvm_support::WieJvmContext;
@@ -332,6 +332,30 @@ mod test {
         }
     }
 
+    #[java_class(name = "test/TestAction", implements("org/kwis/msp/lwc/ActionListener"), public)]
+    struct TestAction {
+        #[field(private)]
+        component: ClassInstanceRef<Component>,
+        #[field(private)]
+        object: ClassInstanceRef<Object>,
+    }
+
+    #[java_methods]
+    impl TestAction {
+        #[method(public)]
+        async fn action(
+            jvm: &Jvm,
+            _: &mut WieJvmContext,
+            mut this: ClassInstanceRef<Self>,
+            component: ClassInstanceRef<Component>,
+            object: ClassInstanceRef<Object>,
+        ) -> JvmResult<()> {
+            jvm.put_field(&mut this, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;", component)
+                .await?;
+            jvm.put_field(&mut this, "test/TestAction", "object", "Ljava/lang/Object;", object).await
+        }
+    }
+
     #[java_class(name = "test/ShellJlet", extends = "org/kwis/msp/lcdui/Jlet", public)]
     struct ShellJlet;
 
@@ -344,7 +368,7 @@ mod test {
             Box::new([
                 wie_midp::get_protos().into(),
                 get_protos().into(),
-                Box::new([TestShell::as_proto(), ShellJlet::as_proto()]),
+                Box::new([TestShell::as_proto(), TestAction::as_proto(), ShellJlet::as_proto()]),
             ]),
             Box::new(TestPlatform::new().with_text_input("가나다")),
             |jvm, system| async move {
@@ -569,6 +593,44 @@ mod test {
                 let notice = jvm.new_class(dialog_class, "(I)V", (0,)).await?;
                 let _: () = jvm.invoke_virtual(&notice, dialog_class, "setTimeout", "(I)V", (160,)).await?;
                 assert_eq!(jvm.invoke_virtual::<_, i32>(&notice, dialog_class, "doModal", "()I", ()).await?, 10);
+
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "hide", "()V", ()).await?;
+                let button_class = "org/kwis/msp/lwc/ButtonComponent";
+                let label = JavaLangString::from_rust_string(&jvm, "OK").await?;
+                let button = jvm
+                    .new_class(button_class, "(Ljava/lang/String;Lorg/kwis/msp/lcdui/Image;)V", (label, None))
+                    .await?;
+                let listener = jvm.instantiate_class("test/TestAction").await?;
+                let tag = jvm.new_class("java/lang/Object", "()V", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &button,
+                        button_class,
+                        "setActionListener",
+                        "(Lorg/kwis/msp/lwc/ActionListener;Ljava/lang/Object;)V",
+                        (listener.clone(), tag.clone()),
+                    )
+                    .await?;
+                let _: i32 = jvm
+                    .invoke_virtual(&form, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (button.clone(),))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&button, button_class, "getHeight", "()I", ()).await?,
+                    jvm.invoke_virtual::<_, i32>(&button, button_class, "getPreferredHeight", "()I", ())
+                        .await?
+                );
+                for method in ["keyPressed", "keyReleased"] {
+                    let _: () = jvm
+                        .invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (MIDPKeyCode::FIRE as i32,))
+                        .await?;
+                }
+                let source: ClassInstanceRef<Component> = jvm
+                    .get_field(&listener, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;")
+                    .await?;
+                let object: ClassInstanceRef<Object> = jvm.get_field(&listener, "test/TestAction", "object", "Ljava/lang/Object;").await?;
+                assert!(source.equals(&*button)? && object.equals(&*tag)?);
                 Ok(())
             },
         )
