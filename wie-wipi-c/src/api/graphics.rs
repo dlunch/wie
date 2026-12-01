@@ -6,7 +6,7 @@ mod image;
 pub mod primitives;
 
 pub use framebuffer::FrameBuffer;
-pub use image::{create_wipi_image, image_buffer};
+pub use image::{decode_image_planes, image_buffer};
 
 use core::mem::size_of;
 
@@ -53,8 +53,7 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWor
 
     let framebuffer = FrameBuffer::new(context, width, height, FRAMEBUFFER_DEPTH)?;
 
-    let memory = context.alloc(size_of::<WIPICFramebuffer>() as WIPICWord)?;
-    write_generic(context, context.data_ptr(memory)?, framebuffer.0)?;
+    let memory = framebuffer.into_handle(context)?;
     write_generic(context, SCREEN_FRAMEBUFFER_PTR, memory.0)?;
 
     Ok(memory)
@@ -78,8 +77,7 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
             if pv == 0 {
                 grp_ctx.mask &= !1;
             } else {
-                let clip: [i32; 4] = read_generic(context, pv)?;
-                grp_ctx.clip = clip.map(|value| value as u16);
+                grp_ctx.clip = read_generic(context, pv)?;
                 grp_ctx.mask |= 1;
             }
         }
@@ -110,8 +108,7 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
             grp_ctx.style = pv;
         }
         WIPICGraphicsContextIdx::OffsetIdx => {
-            let offset: [i32; 2] = read_generic(context, pv)?;
-            grp_ctx.offset = offset.map(|value| value as u16);
+            grp_ctx.offset = read_generic(context, pv)?;
         }
         _ => {
             tracing::warn!("MC_grpSetContext({p_grp_ctx:#x}, {op:?}, {pv:#x}): ignoring invalid op");
@@ -127,7 +124,7 @@ pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
 
     let grp_ctx: WIPICGraphicsContext = read_generic(context, p_grp_ctx)?;
     match op {
-        WIPICGraphicsContextIdx::ClipIdx => write_generic(context, pv, grp_ctx.clip.map(|value| i32::from(value as i16)))?,
+        WIPICGraphicsContextIdx::ClipIdx => write_generic(context, pv, grp_ctx.clip)?,
         WIPICGraphicsContextIdx::FgPixelIdx => write_generic(context, pv, grp_ctx.fgpxl)?,
         WIPICGraphicsContextIdx::BgPixelIdx => write_generic(context, pv, grp_ctx.bgpxl)?,
         WIPICGraphicsContextIdx::TransPixelIdx => write_generic(context, pv, grp_ctx.transpxl)?,
@@ -136,7 +133,7 @@ pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         WIPICGraphicsContextIdx::PixelParam1Idx => write_generic(context, pv, grp_ctx.param1)?,
         WIPICGraphicsContextIdx::FontIdx => write_generic(context, pv, grp_ctx.font)?,
         WIPICGraphicsContextIdx::StyleIdx => write_generic(context, pv, grp_ctx.style)?,
-        WIPICGraphicsContextIdx::OffsetIdx => write_generic(context, pv, grp_ctx.offset.map(|value| i32::from(value as i16)))?,
+        WIPICGraphicsContextIdx::OffsetIdx => write_generic(context, pv, grp_ctx.offset)?,
         _ => tracing::warn!("MC_grpGetContext({p_grp_ctx:#x}, {op:?}, {pv:#x}): ignoring invalid op"),
     }
 
@@ -256,11 +253,25 @@ pub async fn create_image(
 ) -> Result<WIPICWord> {
     tracing::debug!("MC_grpCreateImage({ptr_image:#x}, {:#x}, {offset}, {len})", image_data.0);
 
-    let image = create_wipi_image(context, image_data, offset, len)?;
-
+    let (img, mask) = decode_image_planes(context, image_data, offset, len)?;
+    let image = WIPICImage {
+        img: FrameBuffer(img).into_handle(context)?,
+        mask: if mask.buf.0 == 0 {
+            WIPICIndirectPtr(0)
+        } else {
+            FrameBuffer(mask).into_handle(context)?
+        },
+        loop_count: 0,
+        delay: 0,
+        animated: 0,
+        buf: image_data,
+        offset: offset as i32,
+        current: 0,
+        len: len as i32,
+    };
     let memory = context.alloc(size_of::<WIPICImage>() as WIPICWord)?;
-    write_generic(context, ptr_image, memory)?;
     write_generic(context, context.data_ptr(memory)?, image)?;
+    write_generic(context, ptr_image, memory)?;
 
     Ok(1) // MC_GRP_IMAGE_DONE
 }
@@ -305,9 +316,12 @@ pub async fn destroy_image(context: &mut dyn WIPICContext, image: WIPICIndirectP
     tracing::debug!("MC_grpDestroyImage({:#x})", image.0);
 
     let backing: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
-    context.free(backing.img.buf)?;
-    if backing.mask.buf.0 != 0 {
-        context.free(backing.mask.buf)?;
+    for handle in [backing.img, backing.mask] {
+        if handle.0 != 0 {
+            let framebuffer: WIPICFramebuffer = read_generic(context, context.data_ptr(handle)?)?;
+            context.free(framebuffer.buf)?;
+            context.free(handle)?;
+        }
     }
     context.free(image)?;
 
@@ -318,12 +332,12 @@ pub fn context_clip(gctx: &WIPICGraphicsContext, bounds: Clip) -> Clip {
     if gctx.mask & 1 == 0 {
         return bounds;
     }
-    let [left, top, right, bottom] = gctx.clip.map(|value| i32::from(value as i16));
+    let [left, top, right, bottom] = gctx.clip;
     Clip {
         x: left,
         y: top,
-        width: (right - left).max(0) as u32,
-        height: (bottom - top).max(0) as u32,
+        width: right.saturating_sub(left).max(0) as u32,
+        height: bottom.saturating_sub(top).max(0) as u32,
     }
 }
 
@@ -350,7 +364,13 @@ pub async fn draw_image(
     let image: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
     let gctx: WIPICGraphicsContext = read_generic(context, graphics_context)?;
 
-    let src_image = image_buffer(context, &image)?;
+    let img = read_generic(context, context.data_ptr(image.img)?)?;
+    let mask = if image.mask.0 == 0 {
+        FrameBuffer::empty().0
+    } else {
+        read_generic(context, context.data_ptr(image.mask)?)?
+    };
+    let src_image = image_buffer(context, img, mask)?;
     let clip = context_clip(
         &gctx,
         Clip {
@@ -476,10 +496,7 @@ pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, w: i32
 
     let framebuffer = FrameBuffer::new(context, w as _, h as _, FRAMEBUFFER_DEPTH)?;
 
-    let memory = context.alloc(size_of::<WIPICFramebuffer>() as WIPICWord)?;
-    write_generic(context, context.data_ptr(memory)?, framebuffer.0)?;
-
-    Ok(memory)
+    framebuffer.into_handle(context)
 }
 
 pub async fn destroy_offscreen_framebuffer(context: &mut dyn WIPICContext, framebuffer: WIPICIndirectPtr) -> Result<()> {
@@ -655,12 +672,11 @@ pub async fn set_rgb_pixels(
     primitives::set_rgb_pixels(context, &framebuffer, x, y, w, h, psrc, ibpl, clip)
 }
 
-pub async fn get_image_framebuffer(_context: &mut dyn WIPICContext, image: WIPICIndirectPtr) -> Result<WIPICIndirectPtr> {
+pub async fn get_image_framebuffer(context: &mut dyn WIPICContext, image: WIPICIndirectPtr) -> Result<WIPICIndirectPtr> {
     tracing::debug!("MC_grpGetImageFrameBuffer({:#x})", image.0);
 
-    // WIPICImage starts with `img: WIPICFramebuffer` at offset 0,
-    // so the image handle doubles as a framebuffer handle.
-    Ok(image)
+    let image: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
+    Ok(image.img)
 }
 
 pub async fn get_image_property(context: &mut dyn WIPICContext, image: WIPICIndirectPtr, property: i32) -> Result<i32> {
@@ -668,9 +684,10 @@ pub async fn get_image_property(context: &mut dyn WIPICContext, image: WIPICIndi
 
     let image: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
 
+    let framebuffer: WIPICFramebuffer = read_generic(context, context.data_ptr(image.img)?)?;
     Ok(match property {
-        4 => image.img.width as _,
-        5 => image.img.height as _,
+        4 => framebuffer.width as _,
+        5 => framebuffer.height as _,
         _ => {
             tracing::warn!("unknown property {property}");
             0
@@ -830,7 +847,8 @@ mod tests {
             assert_eq!(get_framebuffer_bpp(&mut context, native).await?, 16);
             assert_eq!(get_framebuffer_bpl(&mut context, native).await?, width * 2);
             let image: WIPICImage = read_generic(&context, context.data_ptr(handle)?)?;
-            let decoded = FrameBuffer(image.img).image(&mut context)?;
+            assert_eq!(native.0, image.img.0);
+            let decoded = FrameBuffer(read_generic(&context, context.data_ptr(native)?)?).image(&mut context)?;
             assert_eq!((decoded.width(), decoded.height()), (width as u32, height as u32));
             let original = framebuffer.image(&mut context)?;
             for row in 0..height {
@@ -980,11 +998,11 @@ mod tests {
             );
         }
 
-        write_generic(&mut context, input, [-5i32, -8, 176, 220])?;
+        write_generic(&mut context, input, [-70000i32, -8, 176, 220])?;
         set.call(&mut context, Box::new([ptr_context, 0, input])).await?;
         write_generic(&mut context, output, [999i32; 5])?;
         get.call(&mut context, Box::new([ptr_context, 0, output])).await?;
-        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-5, -8, 176, 220, 999]);
+        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-70000, -8, 176, 220, 999]);
 
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.mask & 1, 1);
@@ -993,14 +1011,14 @@ mod tests {
         assert_eq!(graphics.mask & 1, 0);
         assert_eq!(graphics.fgpxl, 0x12345678);
 
-        write_generic(&mut context, input, [-12i32, 34])?;
+        write_generic(&mut context, input, [-12i32, 70000])?;
         set.call(&mut context, Box::new([ptr_context, 10, input])).await?;
         write_generic(&mut context, output, [999i32; 5])?;
         get.call(&mut context, Box::new([ptr_context, 10, output])).await?;
-        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 34, 999, 999, 999]);
+        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
 
         get.call(&mut context, Box::new([ptr_context, 0xff, output])).await?;
-        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 34, 999, 999, 999]);
+        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
         Ok(())
     }
 }

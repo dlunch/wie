@@ -4,7 +4,7 @@ use core::mem::{offset_of, size_of};
 use bytemuck::{Pod, Zeroable};
 use wipi_types::{
     lgt::wipic::{LgtFramebuffer, LgtGraphicsContext, LgtGraphicsView, LgtImage},
-    wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICImage, WIPICIndirectPtr, WIPICWord},
+    wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
 };
 
 use wie_backend::canvas::{ArgbPixel, Clip, Color, Image, PixelType, VecImageBuffer};
@@ -12,12 +12,27 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
     WIPICContext,
-    api::graphics::{FrameBuffer, create_wipi_image, image_buffer, primitives},
+    api::graphics::{FrameBuffer, decode_image_planes, image_buffer, primitives},
 };
 
 use crate::runtime::globals::{DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT};
 
 const FRAMEBUFFER_DEPTH: u32 = 16;
+
+// LGT views point directly to the inline color framebuffer at the start of this record.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct LgtImageBacking {
+    img: WIPICFramebuffer,
+    mask: WIPICFramebuffer,
+    loop_count: i32,
+    delay: i32,
+    animated: i32,
+    buf: WIPICIndirectPtr,
+    offset: u32,
+    current: i32,
+    len: u32,
+}
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -308,7 +323,7 @@ fn normalize_context(raw: LgtGraphicsContext, framebuffer: LgtFramebuffer, view:
     }
 }
 
-fn read_image(context: &dyn WIPICContext, ptr_image: WIPICIndirectPtr) -> Result<WIPICImage> {
+fn read_image(context: &dyn WIPICContext, ptr_image: WIPICIndirectPtr) -> Result<LgtImageBacking> {
     let image: LgtImage = read_record(context, ptr_image)?;
     if image.ptr_image == 0 {
         return Err(WieError::FatalError("LGT image has no native backing".into()));
@@ -701,7 +716,7 @@ pub async fn draw_image(
         return Ok(());
     }
     let image = read_image(context, ptr_image)?;
-    let source = image_buffer(context, &image)?;
+    let source = image_buffer(context, image.img, image.mask)?;
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     primitives::draw_image(
@@ -916,7 +931,18 @@ pub async fn create_image(
     length: WIPICWord,
 ) -> Result<WIPICWord> {
     tracing::debug!("MC_grpCreateImage({output:#x}, {:#x}, {offset}, {length})", encoded_data.0);
-    let backing = create_wipi_image(context, encoded_data, offset, length)?;
+    let (img, mask) = decode_image_planes(context, encoded_data, offset, length)?;
+    let backing = LgtImageBacking {
+        img,
+        mask,
+        loop_count: 0,
+        delay: 0,
+        animated: 0,
+        buf: encoded_data,
+        offset,
+        current: 0,
+        len: length,
+    };
     let width = backing.img.width;
     let height = backing.img.height;
     let ptr_backing = alloc_record(context, backing)?;
@@ -944,7 +970,7 @@ pub async fn create_image(
 pub async fn destroy_image(context: &mut dyn WIPICContext, ptr_image: WIPICIndirectPtr) -> Result<()> {
     tracing::debug!("MC_grpDestroyImage({:#x})", ptr_image.0);
     let image: LgtImage = read_record(context, ptr_image)?;
-    let backing: WIPICImage = read_record(context, WIPICIndirectPtr(image.ptr_image))?;
+    let backing: LgtImageBacking = read_record(context, WIPICIndirectPtr(image.ptr_image))?;
     if backing.mask.buf.0 != 0 {
         context.free(backing.mask.buf)?;
     }
@@ -975,11 +1001,11 @@ mod tests {
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{ByteWrite, Result, read_generic, write_generic};
     use wie_wipi_c::WIPICContext;
-    use wipi_types::wipic::{WIPICDisplayInfo, WIPICImage, WIPICIndirectPtr};
+    use wipi_types::wipic::{WIPICDisplayInfo, WIPICIndirectPtr};
 
     use super::{
         DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT, LgtDisplayProperties, LgtFramebuffer, LgtGraphicsContext, LgtGraphicsState, LgtGraphicsView,
-        LgtImage, create_image, create_offscreen_framebuffer, destroy_image, draw_image, draw_string, get_context, get_display_info,
+        LgtImage, LgtImageBacking, create_image, create_offscreen_framebuffer, destroy_image, draw_image, draw_string, get_context, get_display_info,
         get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer, get_screen_framebuffer, init_context,
         init_process_state, normalize_context, presentation_image, set_context, set_display_property, set_use_annunciator,
     };
@@ -1013,7 +1039,7 @@ mod tests {
             let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
             let public: LgtImage = read_generic(&context, image.0).unwrap();
             let framebuffer: LgtFramebuffer = read_generic(&context, public.ptr_framebuffer).unwrap();
-            let backing: WIPICImage = read_generic(&context, public.ptr_image).unwrap();
+            let backing: LgtImageBacking = read_generic(&context, public.ptr_image).unwrap();
             assert_eq!((backing.img.bpp, backing.img.bpl), (16, 4));
             let native = get_image_framebuffer(&mut context, image).await.unwrap();
             let pixels = get_framebuffer_pointer(&mut context, native).await.unwrap();

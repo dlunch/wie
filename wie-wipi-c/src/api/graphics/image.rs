@@ -3,11 +3,16 @@ use alloc::{boxed::Box, vec, vec::Vec};
 use wie_backend::canvas::{ArgbPixel, Image, PixelType, Rgb565Pixel, VecImageBuffer, decode_image};
 use wie_util::{Result, WieError};
 
-use wipi_types::wipic::{WIPICImage, WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
 use crate::{api::graphics::framebuffer::FrameBuffer, context::WIPICContext};
 
-pub fn create_wipi_image(context: &mut dyn WIPICContext, buf: WIPICIndirectPtr, offset: WIPICWord, len: WIPICWord) -> Result<WIPICImage> {
+pub fn decode_image_planes(
+    context: &mut dyn WIPICContext,
+    buf: WIPICIndirectPtr,
+    offset: WIPICWord,
+    len: WIPICWord,
+) -> Result<(WIPICFramebuffer, WIPICFramebuffer)> {
     let address = context.data_ptr(buf)?.checked_add(offset).ok_or(WieError::AllocationFailure)?;
     let mut data = vec![0; len as usize];
     context.read_bytes(address, &mut data)?;
@@ -28,27 +33,17 @@ pub fn create_wipi_image(context: &mut dyn WIPICContext, buf: WIPICIndirectPtr, 
         FrameBuffer::empty()
     };
 
-    Ok(WIPICImage {
-        img: img_framebuffer.0,
-        mask: mask_framebuffer.0,
-        loop_count: 0,
-        delay: 0,
-        animated: 0,
-        buf,
-        offset,
-        current: 0,
-        len,
-    })
+    Ok((img_framebuffer.0, mask_framebuffer.0))
 }
 
-pub fn image_buffer(context: &mut dyn WIPICContext, image: &WIPICImage) -> Result<Box<dyn Image>> {
-    let pixels = FrameBuffer(image.img).image(context)?;
-    if image.mask.buf.0 == 0 {
+pub fn image_buffer(context: &mut dyn WIPICContext, img: WIPICFramebuffer, mask: WIPICFramebuffer) -> Result<Box<dyn Image>> {
+    let pixels = FrameBuffer(img).image(context)?;
+    if mask.buf.0 == 0 {
         return Ok(pixels);
     }
 
-    let mut alpha = vec![0; (image.mask.bpl * image.mask.height) as usize];
-    context.read_bytes(context.data_ptr(image.mask.buf)?, &mut alpha)?;
+    let mut alpha = vec![0; (mask.bpl * mask.height) as usize];
+    context.read_bytes(context.data_ptr(mask.buf)?, &mut alpha)?;
     let colors = pixels
         .colors()
         .into_iter()
@@ -58,5 +53,5 @@ pub fn image_buffer(context: &mut dyn WIPICContext, image: &WIPICImage) -> Resul
             ArgbPixel::from_color(color)
         })
         .collect();
-    Ok(Box::new(VecImageBuffer::<ArgbPixel>::from_raw(image.img.width, image.img.height, colors)))
+    Ok(Box::new(VecImageBuffer::<ArgbPixel>::from_raw(img.width, img.height, colors)))
 }
