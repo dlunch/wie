@@ -12,7 +12,7 @@ use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, write_generic};
 
 use crate::{
-    adf::{KtfAdf, find_client_bin, validate_client_bin},
+    adf::{KtfAdf, archive_entries, archive_file, find_client_bin, validate_client_bin},
     runtime::{KtfJvmSupport, KtfJvmThreadContext},
 };
 
@@ -66,9 +66,7 @@ impl KtfEmulator {
         additional_archives: Vec<BTreeMap<String, Vec<u8>>>,
         options: Options,
     ) -> Result<Self> {
-        let adf = files
-            .get("__adf__")
-            .ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".into()))?;
+        let adf = archive_file(&files, "__adf__").ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".into()))?;
         let adf = KtfAdf::parse(adf);
 
         tracing::info!("Loading app {}, pid {}, mclass {}", adf.aid, adf.pid, adf.mclass);
@@ -84,7 +82,7 @@ impl KtfEmulator {
             platform,
             &jar_filename,
             adf,
-            files.iter().chain(additional_archives.iter().flatten()),
+            archive_entries(&files).chain(additional_archives.iter().flat_map(archive_entries)),
             options,
         )
     }
@@ -103,7 +101,6 @@ impl KtfEmulator {
             .unwrap_or_default()
             .trim()
             .to_owned();
-        let files = [(jar_filename.to_owned(), jar)].into_iter().collect::<BTreeMap<_, _>>();
 
         let adf = KtfAdf {
             name: String::new(),
@@ -114,25 +111,25 @@ impl KtfEmulator {
             slvl: None,
         };
 
-        Self::load(platform, jar_filename, adf, &files, options)
+        Self::load(platform, jar_filename, adf, [(jar_filename, &jar)], options)
     }
 
     pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
-        files.contains_key("__adf__")
+        archive_file(files, "__adf__").is_some()
     }
 
     pub fn archive_title(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-        let title = KtfAdf::parse(files.get("__adf__")?).name;
+        let title = KtfAdf::parse(archive_file(files, "__adf__")?).name;
         (!title.is_empty()).then_some(title)
     }
 
     pub fn archive_id(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-        let id = KtfAdf::parse(files.get("__adf__")?).pid;
+        let id = KtfAdf::parse(archive_file(files, "__adf__")?).pid;
         (!id.is_empty()).then_some(id)
     }
 
     pub fn archive_icon(files: &BTreeMap<String, Vec<u8>>) -> Option<Vec<u8>> {
-        files.get("big.icon").cloned()
+        archive_file(files, "big.icon").cloned()
     }
 
     pub fn loadable_jar(jar: &[u8]) -> bool {
@@ -140,14 +137,9 @@ impl KtfEmulator {
     }
 
     pub fn validate_archive(files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
-        let adf = files
-            .get("__adf__")
-            .ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".into()))?;
+        let adf = archive_file(files, "__adf__").ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".into()))?;
         let jar_filename = format!("{}.jar", KtfAdf::parse(adf).aid);
-        let (_, jar) = files
-            .iter()
-            .find(|(path, _)| path.trim_start_matches("P/") == jar_filename)
-            .ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
+        let jar = archive_file(files, &jar_filename).ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
         Self::validate_jar(jar)
     }
 
@@ -161,7 +153,7 @@ impl KtfEmulator {
         platform: Box<dyn Platform>,
         jar_filename: &str,
         adf: KtfAdf,
-        files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>,
+        files: impl IntoIterator<Item = (&'a str, &'a Vec<u8>)>,
         options: Options,
     ) -> Result<Self> {
         let phone_number = options.phone_number.clone().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
@@ -169,7 +161,6 @@ impl KtfEmulator {
         let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone() });
 
         for (path, data) in files {
-            let path = path.trim_start_matches("P/");
             if path == jar_filename {
                 Self::validate_jar(data)?;
             }
