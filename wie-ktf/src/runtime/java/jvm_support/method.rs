@@ -157,7 +157,7 @@ impl JavaMethod {
 
             Allocator::free(&mut core, arg_container, (raw_args.len() as u32) * 4)?;
 
-            result?
+            KtfJvmSupport::take_native_result(&mut core, result?)?
         } else {
             let mut params = vec![0];
             params.extend(raw_args);
