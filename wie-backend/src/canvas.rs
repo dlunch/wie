@@ -1,4 +1,5 @@
 mod lbmp;
+pub mod raster;
 mod res;
 
 use alloc::{borrow::Cow, boxed::Box, format, string::ToString, vec, vec::Vec};
@@ -345,12 +346,17 @@ where
     pub fn into_inner(self) -> T {
         self.image_buffer
     }
+}
 
-    fn blend_pixel(&mut self, x: i32, y: i32, color: Color) {
-        self.compose_pixel(x, y, color, true);
+impl<T: ImageBuffer + Image> raster::Rasterizer for ImageBufferCanvas<T> {
+    fn width(&self) -> u32 {
+        self.image_buffer.width()
+    }
+    fn height(&self) -> u32 {
+        self.image_buffer.height()
     }
 
-    fn compose_pixel(&mut self, x: i32, y: i32, color: Color, blend: bool) {
+    fn write_sample(&mut self, x: i32, y: i32, color: Color, blend: bool) {
         if x < 0 || y < 0 || (x as u32) >= self.image_buffer.width() || (y as u32) >= self.image_buffer.height() {
             return;
         }
@@ -390,36 +396,6 @@ where
         };
 
         self.image_buffer.put_pixel(x, y, computed_color);
-    }
-
-    fn plot(&mut self, x: i32, y: i32, color: Color, clip: &Clip) {
-        if x < 0 || y < 0 || (x as u32) >= self.image_buffer.width() || (y as u32) >= self.image_buffer.height() {
-            return;
-        }
-        let x = x as i64;
-        let y = y as i64;
-        if x < clip.x as i64 || x >= clip.x as i64 + clip.width as i64 || y < clip.y as i64 || y >= clip.y as i64 + clip.height as i64 {
-            return;
-        }
-        self.compose_pixel(x as i32, y as i32, color, false);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn stroke_arc(&mut self, cx: f32, cy: f32, a: f32, b: f32, start_deg: f32, sweep_deg: f32, color: Color, clip: &Clip) {
-        let radius = a.max(b).max(1.0);
-        let sweep_rad = sweep_deg.to_radians();
-        let start_rad = start_deg.to_radians();
-        // the visible portion of any arc is bounded by the image perimeter, so cap
-        // the step count; otherwise a guest-supplied huge radius spins for minutes
-        let max_steps = 16 * (self.image_buffer.width() as i64 + self.image_buffer.height() as i64).max(1);
-        let steps = ((sweep_rad.abs() * radius).ceil() as i64 * 2).clamp(1, max_steps) as i32;
-
-        for i in 0..=steps {
-            let theta = start_rad + sweep_rad * (i as f32) / (steps as f32);
-            let px = (cx + a * theta.cos()).round() as i32;
-            let py = (cy - b * theta.sin()).round() as i32;
-            self.plot(px, py, color, clip);
-        }
     }
 }
 
@@ -557,296 +533,39 @@ where
     }
 
     fn draw(&mut self, dx: i32, dy: i32, w: u32, h: u32, src: &dyn Image, sx: i32, sy: i32, clip: Clip) {
-        // iterate only the overlap of destination, source, and image bounds; i64 keeps
-        // extreme guest offsets from overflowing or spinning through offscreen pixels
-        let x_start = 0i64.max(-(dx as i64)).max(-(sx as i64));
-        let x_end = (w as i64)
-            .min(self.image_buffer.width() as i64 - dx as i64)
-            .min(src.width() as i64 - sx as i64);
-        let y_start = 0i64.max(-(dy as i64)).max(-(sy as i64));
-        let y_end = (h as i64)
-            .min(self.image_buffer.height() as i64 - dy as i64)
-            .min(src.height() as i64 - sy as i64);
-
-        if x_start >= x_end || y_start >= y_end {
-            return;
-        }
-
-        let x_step = if dx > sx { -1 } else { 1 };
-        let y_step = if dy > sy { -1 } else { 1 };
-        let mut y = if y_step < 0 { y_end - 1 } else { y_start };
-        while y >= y_start && y < y_end {
-            let mut x = if x_step < 0 { x_end - 1 } else { x_start };
-            while x >= x_start && x < x_end {
-                let px = (dx as i64 + x) as i32;
-                let py = (dy as i64 + y) as i32;
-                if (px as i64) >= clip.x as i64
-                    && (px as i64) < clip.x as i64 + clip.width as i64
-                    && (py as i64) >= clip.y as i64
-                    && (py as i64) < clip.y as i64 + clip.height as i64
-                {
-                    self.blend_pixel(px, py, src.get_pixel((sx as i64 + x) as i32, (sy as i64 + y) as i32));
-                }
-
-                x += x_step;
-            }
-            y += y_step;
-        }
+        raster::Rasterizer::draw(self, dx, dy, w, h, src, sx, sy, clip)
     }
 
     fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color, clip: Clip) {
-        // pre-clip to image bounds: guest can pass extreme coordinates whose deltas
-        // overflow i32 and whose bresenham walk would take billions of steps
-        let Some((x1, y1, x2, y2)) = clip_segment(x1, y1, x2, y2, self.image_buffer.width(), self.image_buffer.height()) else {
-            return;
-        };
-
-        // bresenham's line drawing
-        let dx = (x2 - x1).abs();
-        let dy = (y2 - y1).abs();
-        let sx = if x1 < x2 { 1 } else { -1 };
-        let sy = if y1 < y2 { 1 } else { -1 };
-        let mut err = dx - dy;
-
-        let mut x = x1;
-        let mut y = y1;
-
-        loop {
-            self.plot(x, y, color, &clip);
-
-            if x == x2 && y == y2 {
-                break;
-            }
-
-            let e2 = 2 * err;
-            if e2 > -dy {
-                err -= dy;
-                x += sx;
-            }
-            if e2 < dx {
-                err += dx;
-                y += sy;
-            }
-        }
+        raster::Rasterizer::draw_line(self, x1, y1, x2, y2, color, clip)
     }
 
     fn draw_text(&mut self, font: &Font, string: &str, x: i32, y: i32, text_alignment: TextAlignment, color: Color, clip: Clip) {
-        let size = FONT_SIZE;
-        let font = font.0.as_scaled(font.0.pt_to_px_scale(size).unwrap());
-
-        let total_width = string.chars().map(|c| font.h_advance(font.scaled_glyph(c).id)).sum::<f32>();
-        let x = match text_alignment {
-            TextAlignment::Left => x,
-            TextAlignment::Center => x - (total_width / 2.0) as i32,
-            TextAlignment::Right => x - total_width as i32,
-        };
-
-        let mut position = 0.0;
-        for c in string.chars() {
-            if c.is_control() {
-                continue;
-            }
-
-            let glyph = font.scaled_glyph(c);
-            let h_advance = font.h_advance(glyph.id);
-
-            if let Some(outlined_glyph) = font.outline_glyph(glyph) {
-                outlined_glyph.draw(|glyph_x: u32, glyph_y, c| {
-                    let bounds = outlined_glyph.px_bounds();
-                    let px = x + (glyph_x as f32 + bounds.min.x + position) as i32;
-                    let py = y + (glyph_y as f32 + bounds.min.y + size) as i32;
-                    if px < clip.x || px >= clip.x + clip.width as i32 || py < clip.y || py >= clip.y + clip.height as i32 {
-                        return;
-                    }
-                    self.blend_pixel(
-                        px,
-                        py,
-                        Color {
-                            a: (c * 255.0) as u8,
-                            r: color.r,
-                            g: color.g,
-                            b: color.b,
-                        },
-                    )
-                });
-            }
-
-            position += h_advance;
-        }
+        raster::Rasterizer::draw_text(self, font, string, x, y, text_alignment, color, clip)
     }
 
     fn draw_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip) {
-        if w == 0 || h == 0 {
-            return;
-        }
-
-        // degenerate rect is a line; also avoids plotting pixels twice, which would
-        // cancel out in xor mode
-        if w == 1 || h == 1 {
-            return self.fill_rect(x, y, w, h, color, clip);
-        }
-
-        let width = self.image_buffer.width();
-        let height = self.image_buffer.height();
-        let right = x as i64 + w as i64 - 1;
-        let bottom = y as i64 + h as i64 - 1;
-
-        for px in clamp_span(x, w, width) {
-            self.plot(px, y, color, &clip);
-            if bottom < height as i64 {
-                self.plot(px, bottom as i32, color, &clip);
-            }
-        }
-
-        let py_start = (y as i64 + 1).max(0);
-        let py_end = bottom.min(height as i64);
-        for py in py_start..py_end {
-            self.plot(x, py as i32, color, &clip);
-            if right < width as i64 {
-                self.plot(right as i32, py as i32, color, &clip);
-            }
-        }
+        raster::Rasterizer::draw_rect(self, x, y, w, h, color, clip)
     }
 
     fn draw_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start_angle: i32, arc_angle: i32, color: Color, clip: Clip) {
-        if w == 0 || h == 0 {
-            return;
-        }
-
-        let a = (w as f32 - 1.0) / 2.0;
-        let b = (h as f32 - 1.0) / 2.0;
-        let cx = x as f32 + a;
-        let cy = y as f32 + b;
-
-        self.stroke_arc(cx, cy, a, b, start_angle as f32, arc_angle as f32, color, &clip);
+        raster::Rasterizer::draw_arc(self, x, y, w, h, start_angle, arc_angle, color, clip)
     }
 
     fn draw_round_rect(&mut self, x: i32, y: i32, w: u32, h: u32, arc_width: u32, arc_height: u32, color: Color, clip: Clip) {
-        if w == 0 || h == 0 {
-            return;
-        }
-        if arc_width == 0 || arc_height == 0 {
-            return self.draw_rect(x, y, w, h, color, clip);
-        }
-
-        let rx = (arc_width.min(w) as f32 / 2.0).max(0.5);
-        let ry = (arc_height.min(h) as f32 / 2.0).max(0.5);
-        let rxi = rx.round() as i64;
-        let ryi = ry.round() as i64;
-
-        let width = self.image_buffer.width() as i64;
-        let height = self.image_buffer.height() as i64;
-        let left = x as i64;
-        let right = x as i64 + w as i64 - 1;
-        let top = y as i64;
-        let bottom = y as i64 + h as i64 - 1;
-
-        let px_start = (left + rxi).max(0);
-        let px_end = (right - rxi + 1).min(width);
-        for px in px_start..px_end {
-            if (0..height).contains(&top) {
-                self.plot(px as i32, top as i32, color, &clip);
-            }
-            if (0..height).contains(&bottom) {
-                self.plot(px as i32, bottom as i32, color, &clip);
-            }
-        }
-
-        let py_start = (top + ryi).max(0);
-        let py_end = (bottom - ryi + 1).min(height);
-        for py in py_start..py_end {
-            if (0..width).contains(&left) {
-                self.plot(left as i32, py as i32, color, &clip);
-            }
-            if (0..width).contains(&right) {
-                self.plot(right as i32, py as i32, color, &clip);
-            }
-        }
-
-        self.stroke_arc(right as f32 - rx, top as f32 + ry, rx, ry, 0.0, 90.0, color, &clip);
-        self.stroke_arc(left as f32 + rx, top as f32 + ry, rx, ry, 90.0, 90.0, color, &clip);
-        self.stroke_arc(left as f32 + rx, bottom as f32 - ry, rx, ry, 180.0, 90.0, color, &clip);
-        self.stroke_arc(right as f32 - rx, bottom as f32 - ry, rx, ry, 270.0, 90.0, color, &clip);
+        raster::Rasterizer::draw_round_rect(self, x, y, w, h, arc_width, arc_height, color, clip)
     }
 
     fn fill_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip) {
-        // TODO use put_pixels
-        for py in clamp_span(y, h, self.image_buffer.height()) {
-            for px in clamp_span(x, w, self.image_buffer.width()) {
-                self.plot(px, py, color, &clip);
-            }
-        }
+        raster::Rasterizer::fill_rect(self, x, y, w, h, color, clip)
     }
 
     fn fill_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start_angle: i32, arc_angle: i32, color: Color, clip: Clip) {
-        if w == 0 || h == 0 {
-            return;
-        }
-
-        let a = (w as f32 - 1.0) / 2.0;
-        let b = (h as f32 - 1.0) / 2.0;
-        let cx = x as f32 + a;
-        let cy = y as f32 + b;
-        let da = a.max(0.5);
-        let db = b.max(0.5);
-        let start = start_angle as f32;
-        let sweep = arc_angle as f32;
-
-        for py in clamp_span(y, h, self.image_buffer.height()) {
-            for px in clamp_span(x, w, self.image_buffer.width()) {
-                let nx = (px as f32 - cx) / da;
-                let ny = (py as f32 - cy) / db;
-                if nx * nx + ny * ny > 1.0 {
-                    continue;
-                }
-                if !point_in_sweep(px as f32, py as f32, cx, cy, start, sweep) {
-                    continue;
-                }
-                self.plot(px, py, color, &clip);
-            }
-        }
+        raster::Rasterizer::fill_arc(self, x, y, w, h, start_angle, arc_angle, color, clip)
     }
 
     fn fill_round_rect(&mut self, x: i32, y: i32, w: u32, h: u32, arc_width: u32, arc_height: u32, color: Color, clip: Clip) {
-        if w == 0 || h == 0 {
-            return;
-        }
-        if arc_width == 0 || arc_height == 0 {
-            return self.fill_rect(x, y, w, h, color, clip);
-        }
-
-        let rx = (arc_width.min(w) as f32 / 2.0).max(0.5);
-        let ry = (arc_height.min(h) as f32 / 2.0).max(0.5);
-
-        let left_center = x as f32 + rx;
-        let right_center = (x as i64 + w as i64 - 1) as f32 - rx;
-        let top_center = y as f32 + ry;
-        let bottom_center = (y as i64 + h as i64 - 1) as f32 - ry;
-
-        for py in clamp_span(y, h, self.image_buffer.height()) {
-            let cy = if (py as f32) < top_center {
-                top_center
-            } else if (py as f32) > bottom_center {
-                bottom_center
-            } else {
-                py as f32
-            };
-            for px in clamp_span(x, w, self.image_buffer.width()) {
-                let cx = if (px as f32) < left_center {
-                    left_center
-                } else if (px as f32) > right_center {
-                    right_center
-                } else {
-                    px as f32
-                };
-
-                let nx = (px as f32 - cx) / rx;
-                let ny = (py as f32 - cy) / ry;
-                if nx * nx + ny * ny <= 1.0 {
-                    self.plot(px, py, color, &clip);
-                }
-            }
-        }
+        raster::Rasterizer::fill_round_rect(self, x, y, w, h, arc_width, arc_height, color, clip)
     }
 
     fn invert_rect(&mut self, x: i32, y: i32, w: u32, h: u32, clip: Clip) {
@@ -879,7 +598,7 @@ where
     }
 
     fn put_pixel(&mut self, x: i32, y: i32, color: Color, clip: Clip) {
-        self.plot(x, y, color, &clip);
+        raster::Rasterizer::put_pixel(self, x, y, color, clip)
     }
 }
 
