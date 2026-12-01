@@ -201,23 +201,24 @@ impl KtfEmulator {
 
         let main_class_name = adf.mclass.replace('.', "/");
 
-        let main_class_name_java = JavaLangString::from_rust_string(&jvm, &main_class_name).await.unwrap();
-        let _main_class: Box<dyn ClassInstance> = jvm
-            .invoke_virtual(
-                &class_loader,
-                "net/wie/KtfClassLoader",
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                (main_class_name_java.clone(),),
-            )
-            .await
-            .unwrap();
+        let result: JvmResult<()> = async {
+            let main_class_name_java = JavaLangString::from_rust_string(&jvm, &main_class_name).await?;
+            let _main_class: Box<dyn ClassInstance> = jvm
+                .invoke_virtual(
+                    &class_loader,
+                    "net/wie/KtfClassLoader",
+                    "loadClass",
+                    "(Ljava/lang/String;)Ljava/lang/Class;",
+                    (main_class_name_java.clone(),),
+                )
+                .await?;
 
-        let mut args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
-        jvm.store_array(&mut args_array, 0, vec![main_class_name_java]).await.unwrap();
-        let result: JvmResult<()> = jvm
-            .invoke_static("org/kwis/msp/lcdui/Main", "main", "([Ljava/lang/String;)V", (args_array,))
-            .await;
+            let mut args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
+            jvm.store_array(&mut args_array, 0, vec![main_class_name_java]).await?;
+            jvm.invoke_static("org/kwis/msp/lcdui/Main", "main", "([Ljava/lang/String;)V", (args_array,))
+                .await
+        }
+        .await;
 
         if let Err(x) = result {
             return Err(JvmSupport::to_wie_err(&jvm, x).await);
