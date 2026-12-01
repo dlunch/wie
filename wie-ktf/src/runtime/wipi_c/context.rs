@@ -10,7 +10,7 @@ use wie_backend::{AsyncCallable, Event, Instant, System};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICContext, WIPICMethodBody};
+use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::GraphicsContextLayout};
 
 use crate::runtime::with_arm_context;
 
@@ -29,6 +29,10 @@ impl KtfWIPICContext {
 
 #[async_trait::async_trait]
 impl WIPICContext for KtfWIPICContext {
+    fn graphics_context_layout(&self) -> GraphicsContextLayout {
+        GraphicsContextLayout::Wide
+    }
+
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord> {
         Allocator::alloc(&mut self.core, size)
     }

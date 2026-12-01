@@ -3,7 +3,7 @@ use core::mem::{offset_of, replace};
 
 use bytemuck::{Pod, Zeroable};
 use encoding_rs::EUC_KR;
-use wipi_types::wipic::{WIPICGraphicsContext, WIPICIndirectPtr};
+use wipi_types::wipic::WIPICIndirectPtr;
 
 use wie_backend::{
     Event,
@@ -225,7 +225,7 @@ pub async fn repaint(context: &mut dyn WIPICContext, cc: u32, x: i32, y: i32, w:
 pub async fn paint(context: &mut dyn WIPICContext, cc: u32, graphics: u32) -> Result<()> {
     paint_with(context, cc, graphics, |context, screen, graphics| {
         let fb = FrameBuffer(read_generic(context, context.data_ptr(screen)?)?);
-        let gc: WIPICGraphicsContext = read_generic(context, graphics)?;
+        let gc = graphics::read_graphics_context(context, graphics)?;
         let clip = graphics::context_clip(
             &gc,
             Clip {
@@ -641,6 +641,7 @@ mod tests {
     use alloc::boxed::Box;
     use test_utils::TestPlatform;
     use wie_backend::{DefaultTaskRunner, System};
+    use wipi_types::wipic::WIPICGraphicsContext;
 
     #[futures_test::test]
     async fn text_field_edits_and_paints_guest_text() -> Result<()> {

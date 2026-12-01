@@ -7,6 +7,7 @@ use wie_util::{ByteRead, ByteWrite, Result};
 
 use crate::{
     WIPICMethodBody,
+    api::graphics::GraphicsContextLayout,
     method::{ParamConverter, ResultConverter},
 };
 
@@ -24,6 +25,8 @@ pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>>;
     async fn read_resource(&self, name: &str) -> Result<Vec<u8>>;
     fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody);
+    /// Where the platform's own headers put the fields of `MC_GrpContext`.
+    fn graphics_context_layout(&self) -> GraphicsContextLayout;
 }
 
 pub struct WIPICResult {
@@ -96,7 +99,7 @@ pub mod test {
     use wie_backend::{Instant, System};
     use wie_util::{ByteRead, ByteWrite, Result, WieError};
 
-    use super::{WIPICContext, WIPICMethodBody};
+    use super::{GraphicsContextLayout, WIPICContext, WIPICMethodBody};
 
     const TEST_MEMORY_SIZE: usize = 0x20000;
     const TEST_ALLOC_START: usize = 0x10000;
@@ -108,6 +111,7 @@ pub mod test {
         last_alloc: usize,
         system: Option<System>,
         resources: Vec<(String, Vec<u8>)>,
+        graphics_context_layout: GraphicsContextLayout,
         pub java_properties: BTreeMap<&'static str, String>,
         pub functions: Vec<(WIPICWord, Arc<WIPICMethodBody>)>,
         pub function_calls: Vec<(WIPICWord, Vec<WIPICWord>)>,
@@ -123,6 +127,7 @@ pub mod test {
                 last_alloc: TEST_ALLOC_START,
                 system: None,
                 resources: Vec::new(),
+                graphics_context_layout: GraphicsContextLayout::Narrow,
                 java_properties: BTreeMap::new(),
                 functions: Vec::new(),
                 function_calls: Vec::new(),
@@ -137,6 +142,7 @@ pub mod test {
                 last_alloc: TEST_ALLOC_START,
                 system: Some(system),
                 resources: Vec::new(),
+                graphics_context_layout: GraphicsContextLayout::Narrow,
                 java_properties: BTreeMap::new(),
                 functions: Vec::new(),
                 function_calls: Vec::new(),
@@ -146,6 +152,11 @@ pub mod test {
 
         pub fn with_resource(mut self, name: &str, data: &[u8]) -> Self {
             self.resources.push((String::from(name), data.to_vec()));
+            self
+        }
+
+        pub fn with_graphics_context_layout(mut self, layout: GraphicsContextLayout) -> Self {
+            self.graphics_context_layout = layout;
             self
         }
     }
@@ -208,6 +219,10 @@ pub mod test {
 
         fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody) {
             self.timers.push_back((due, callback));
+        }
+
+        fn graphics_context_layout(&self) -> GraphicsContextLayout {
+            self.graphics_context_layout
         }
     }
 

@@ -4,6 +4,7 @@ mod image;
 pub mod primitives;
 
 pub use framebuffer::FrameBuffer;
+pub use grp_context::{GraphicsContextLayout, read_graphics_context};
 pub use image::{create_wipi_image, image_buffer};
 
 use core::mem::size_of;
@@ -18,7 +19,7 @@ use wipi_types::wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICGraphicsContext
 
 use crate::{context::WIPICContext, globals::SCREEN_FRAMEBUFFER_PTR};
 
-use self::grp_context::WIPICGraphicsContextIdx;
+use self::grp_context::{WIPICGraphicsContextIdx, write_graphics_context};
 
 const FRAMEBUFFER_DEPTH: u32 = 16; // XXX hardcode to 16bpp as some apps require a 16bpp framebuffer
 
@@ -62,14 +63,14 @@ pub async fn init_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord) 
     tracing::debug!("MC_grpInitContext({p_grp_ctx:#x})");
 
     let grp_ctx = WIPICGraphicsContext::default();
-    write_generic(context, p_grp_ctx, grp_ctx)?;
+    write_graphics_context(context, p_grp_ctx, grp_ctx)?;
     Ok(())
 }
 
 pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, op: WIPICGraphicsContextIdx, pv: WIPICWord) -> Result<()> {
     tracing::debug!("MC_grpSetContext({p_grp_ctx:#x}, {op:?}, {pv:#x})");
 
-    let mut grp_ctx: WIPICGraphicsContext = read_generic(context, p_grp_ctx)?;
+    let mut grp_ctx = read_graphics_context(context, p_grp_ctx)?;
     match op {
         WIPICGraphicsContextIdx::ClipIdx => {
             // MC_GRP_CONTEXT_CLIP_MASK is cleared when clipping is disabled.
@@ -115,7 +116,7 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
             tracing::warn!("MC_grpSetContext({p_grp_ctx:#x}, {op:?}, {pv:#x}): ignoring invalid op");
         }
     }
-    write_generic(context, p_grp_ctx, grp_ctx)?;
+    write_graphics_context(context, p_grp_ctx, grp_ctx)?;
 
     Ok(())
 }
@@ -123,7 +124,7 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
 pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, op: WIPICGraphicsContextIdx, pv: WIPICWord) -> Result<()> {
     tracing::debug!("MC_grpGetContext({p_grp_ctx:#x}, {op:?}, {pv:#x})");
 
-    let grp_ctx: WIPICGraphicsContext = read_generic(context, p_grp_ctx)?;
+    let grp_ctx = read_graphics_context(context, p_grp_ctx)?;
     match op {
         WIPICGraphicsContextIdx::ClipIdx => write_generic(context, pv, grp_ctx.clip.map(|value| i32::from(value as i16)))?,
         WIPICGraphicsContextIdx::FgPixelIdx => write_generic(context, pv, grp_ctx.fgpxl)?,
@@ -145,7 +146,7 @@ pub async fn put_pixel(context: &mut dyn WIPICContext, dst_fb: WIPICIndirectPtr,
     tracing::debug!("MC_grpPutPixel({:#x}, {x}, {y}, {p_gctx:?})", dst_fb.0);
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst_fb)?)?);
-    let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
+    let gctx = read_graphics_context(context, p_gctx)?;
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
     primitives::put_pixel(
@@ -171,7 +172,7 @@ pub async fn fill_rect(context: &mut dyn WIPICContext, dst_fb: WIPICIndirectPtr,
     }
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst_fb)?)?);
-    let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
+    let gctx = read_graphics_context(context, p_gctx)?;
     let clip = Clip {
         x: x as _,
         y: y as _,
@@ -202,7 +203,7 @@ pub async fn draw_arc(
     }
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
-    let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
+    let gctx = read_graphics_context(context, p_gctx)?;
     let clip = Clip {
         x: x as _,
         y: y as _,
@@ -233,7 +234,7 @@ pub async fn fill_arc(
     }
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
-    let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
+    let gctx = read_graphics_context(context, p_gctx)?;
     let clip = Clip {
         x: x as _,
         y: y as _,
@@ -346,7 +347,7 @@ pub async fn draw_image(
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(framebuffer)?)?);
     let image: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
-    let gctx: WIPICGraphicsContext = read_generic(context, graphics_context)?;
+    let gctx = read_graphics_context(context, graphics_context)?;
 
     let src_image = image_buffer(context, &image)?;
     let clip = context_clip(
@@ -571,7 +572,7 @@ pub async fn draw_string(
     };
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
-    let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let gctx = read_graphics_context(context, pgc)?;
 
     let clip = Clip {
         x: 0,
@@ -670,7 +671,7 @@ pub async fn draw_rect(context: &mut dyn WIPICContext, dst: WIPICIndirectPtr, x:
     }
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
-    let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let gctx = read_graphics_context(context, pgc)?;
     let clip = Clip {
         x: x as _,
         y: y as _,
@@ -686,7 +687,7 @@ pub async fn draw_line(context: &mut dyn WIPICContext, dst: WIPICIndirectPtr, x1
     tracing::debug!("MC_grpDrawLine({:#x}, {x1}, {y1}, {x2}, {y2}, {pgc:#x})", dst.0);
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
-    let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let gctx = read_graphics_context(context, pgc)?;
     let clip = Clip {
         x: 0,
         y: 0,
@@ -918,54 +919,57 @@ mod tests {
 
     #[futures_test::test]
     async fn context_values_are_written_to_the_output_pointer() -> Result<()> {
-        let mut context = TestContext::new();
-        let ptr_context = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
-        let input = context.alloc_raw(16)?;
-        let output = context.alloc_raw(20)?;
-        init_context(&mut context, ptr_context).await?;
+        // An app may read the record itself, so the fields sit where each platform's headers put
+        // them: the alpha is the word at 0x18 in the 16-bit layout and at 0x20 in the M_Int32 one.
+        for (layout, foreground, alpha) in [(GraphicsContextLayout::Narrow, 0x0c, 0x18), (GraphicsContextLayout::Wide, 0x14, 0x20)] {
+            let mut context = TestContext::new().with_graphics_context_layout(layout);
+            let ptr_context = context.alloc_raw(0x40)?;
+            let input = context.alloc_raw(16)?;
+            let output = context.alloc_raw(20)?;
+            init_context(&mut context, ptr_context).await?;
 
-        let set = set_context.into_body();
-        let get = get_context.into_body();
-        for (op, value) in [
-            (1, 0x12345678),
-            (2, 0x87654321),
-            (3, 0xff00ff),
-            (4, 128),
-            (5, 0x1001),
-            (6, 42),
-            (7, 8),
-            (8, 1),
-        ] {
-            set.call(&mut context, Box::new([ptr_context, op, value])).await?;
-            write_generic(&mut context, output, [0xccccccccu32; 5])?;
-            get.call(&mut context, Box::new([ptr_context, op, output])).await?;
-            assert_eq!(
-                read_generic::<[u32; 5], _>(&context, output)?,
-                [value, 0xcccccccc, 0xcccccccc, 0xcccccccc, 0xcccccccc]
-            );
+            let set = set_context.into_body();
+            let get = get_context.into_body();
+            for (op, value) in [
+                (1, 0x12345678),
+                (2, 0x87654321),
+                (3, 0xff00ff),
+                (4, 128),
+                (5, 0x1001),
+                (6, 42),
+                (7, 8),
+                (8, 1),
+            ] {
+                set.call(&mut context, Box::new([ptr_context, op, value])).await?;
+                write_generic(&mut context, output, [0xccccccccu32; 5])?;
+                get.call(&mut context, Box::new([ptr_context, op, output])).await?;
+                assert_eq!(
+                    read_generic::<[u32; 5], _>(&context, output)?,
+                    [value, 0xcccccccc, 0xcccccccc, 0xcccccccc, 0xcccccccc]
+                );
+            }
+
+            write_generic(&mut context, input, [-5i32, -8, 176, 220])?;
+            set.call(&mut context, Box::new([ptr_context, 0, input])).await?;
+            write_generic(&mut context, output, [999i32; 5])?;
+            get.call(&mut context, Box::new([ptr_context, 0, output])).await?;
+            assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-5, -8, 176, 220, 999]);
+
+            assert_eq!(read_generic::<u32, _>(&context, ptr_context)? & 1, 1);
+            set.call(&mut context, Box::new([ptr_context, 0, 0])).await?;
+            assert_eq!(read_generic::<u32, _>(&context, ptr_context)? & 1, 0);
+            assert_eq!(read_generic::<u32, _>(&context, ptr_context + foreground)?, 0x12345678);
+            assert_eq!(read_generic::<u32, _>(&context, ptr_context + alpha)?, 128);
+
+            write_generic(&mut context, input, [-12i32, 34])?;
+            set.call(&mut context, Box::new([ptr_context, 10, input])).await?;
+            write_generic(&mut context, output, [999i32; 5])?;
+            get.call(&mut context, Box::new([ptr_context, 10, output])).await?;
+            assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 34, 999, 999, 999]);
+
+            get.call(&mut context, Box::new([ptr_context, 0xff, output])).await?;
+            assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 34, 999, 999, 999]);
         }
-
-        write_generic(&mut context, input, [-5i32, -8, 176, 220])?;
-        set.call(&mut context, Box::new([ptr_context, 0, input])).await?;
-        write_generic(&mut context, output, [999i32; 5])?;
-        get.call(&mut context, Box::new([ptr_context, 0, output])).await?;
-        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-5, -8, 176, 220, 999]);
-
-        let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
-        assert_eq!(graphics.mask & 1, 1);
-        set.call(&mut context, Box::new([ptr_context, 0, 0])).await?;
-        let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
-        assert_eq!(graphics.mask & 1, 0);
-        assert_eq!(graphics.fgpxl, 0x12345678);
-
-        write_generic(&mut context, input, [-12i32, 34])?;
-        set.call(&mut context, Box::new([ptr_context, 10, input])).await?;
-        write_generic(&mut context, output, [999i32; 5])?;
-        get.call(&mut context, Box::new([ptr_context, 10, output])).await?;
-        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 34, 999, 999, 999]);
-
-        get.call(&mut context, Box::new([ptr_context, 0xff, output])).await?;
-        assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 34, 999, 999, 999]);
         Ok(())
     }
 }
