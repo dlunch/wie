@@ -21,6 +21,9 @@ extern "C" {
     #[wasm_bindgen(method)]
     async fn set(this: &IndexedDBStore, key: &JsValue, data: Uint8Array);
 
+    #[wasm_bindgen(method, catch)]
+    async fn rename(this: &IndexedDBStore, from: &JsValue, to: &JsValue) -> Result<bool, JsValue>;
+
     #[wasm_bindgen(method)]
     async fn delete(this: &IndexedDBStore, key: &JsValue);
 }
@@ -114,6 +117,11 @@ impl Store {
             js.set(&key.into_js_value(), array).await;
         })
         .await;
+    }
+
+    pub async fn rename(&self, from: StoreKey, to: StoreKey) -> bool {
+        let js: IndexedDBStore = self.js.clone().into();
+        run_js_future(async move { js.rename(&from.into_js_value(), &to.into_js_value()).await.unwrap_or(false) }).await
     }
 
     pub async fn delete(&self, key: StoreKey) {
