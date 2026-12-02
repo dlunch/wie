@@ -1,4 +1,5 @@
 use alloc::vec;
+use core::mem::offset_of;
 
 use bytemuck::{Pod, Zeroable};
 
@@ -6,14 +7,19 @@ use wipi_types::wipic::WIPICWord;
 
 use wie_util::{Result, read_generic, write_generic};
 
-use crate::context::WIPICContext;
+use crate::{
+    context::WIPICContext,
+    globals::{CLIPS_HEAD, LAST_CLIP_ID},
+};
+
+const M_E_INVALID: i32 = -9;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MdaClip {
     clip_id: i32,
     h_proc: i32,
-    r#type: u8,
+    r#type: i8,
     in_use: u8, // bool
     _padding1: [u8; 2],
     dev_id: i32,
@@ -22,6 +28,7 @@ struct MdaClip {
     y: i32,
     w: i32,
     h: i32,
+    vol: i32,
     mute: u8, // bool
     _padding2: [u8; 3],
     watermark: i32,
@@ -32,7 +39,7 @@ struct MdaClip {
     penpot: i32,
     num_slave: i32,
 
-    clip_save: WIPICWord, // MC_MdaClip**
+    clip_slave: WIPICWord, // MC_MdaClip**
 
     audio_tone_saved_len: i32,
     audio_tone_len: i32,
@@ -51,7 +58,7 @@ struct MdaClip {
 
     original_volume: i32,
 
-    pos: i8,
+    pos: u8,
     _padding3: [u8; 3],
     codec_config_data_size: i32,
     codec_config_data: WIPICWord, // M_Byte *
@@ -77,6 +84,21 @@ struct MdaClip {
     handle: u32,
 }
 
+// Look up the address before reading it: released storage may belong to another allocation.
+fn find_clip_link(context: &dyn WIPICContext, clip: WIPICWord) -> Result<Option<WIPICWord>> {
+    let mut link = CLIPS_HEAD;
+    loop {
+        let ptr: WIPICWord = read_generic(context, link)?;
+        if ptr == 0 {
+            return Ok(None);
+        }
+        if ptr == clip {
+            return Ok(Some(link));
+        }
+        link = ptr + offset_of!(MdaClip, next_ptr) as u32;
+    }
+}
+
 pub async fn clip_create(context: &mut dyn WIPICContext, ptr_type: WIPICWord, buf_size: WIPICWord, callback: WIPICWord) -> Result<WIPICWord> {
     tracing::debug!("MC_mdaClipCreate({ptr_type:#x}, {buf_size:#x}, {callback:#x})");
 
@@ -86,16 +108,27 @@ pub async fn clip_create(context: &mut dyn WIPICContext, ptr_type: WIPICWord, bu
 
     let clip = context.alloc_raw(size_of::<MdaClip>() as u32)?;
 
+    let clip_id = read_generic::<i32, _>(context, LAST_CLIP_ID)?.wrapping_add(1);
+    let record = MdaClip {
+        clip_id,
+        next_ptr: read_generic(context, CLIPS_HEAD)?,
+        ..MdaClip::zeroed()
+    };
+    write_generic(context, clip, record)?;
+    write_generic(context, LAST_CLIP_ID, clip_id)?;
+    write_generic(context, CLIPS_HEAD, clip)?;
+
     Ok(clip)
 }
 
-pub async fn clip_free(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
+pub async fn clip_free(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
     tracing::debug!("MC_mdaClipFree({clip:#x})");
 
-    // some app call clip free with null clip...
-    if clip == 0 {
-        return Ok(0);
-    }
+    let Some(link) = find_clip_link(context, clip)? else {
+        return Ok(M_E_INVALID);
+    };
+    let record: MdaClip = read_generic(context, clip)?;
+    write_generic(context, link, record.next_ptr)?;
 
     context.free_raw(clip, size_of::<MdaClip>() as u32)?;
 
@@ -129,8 +162,8 @@ pub async fn clip_get_info(
 pub async fn clip_put_data(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<i32> {
     tracing::debug!("MC_mdaClipPutData({ptr_clip:#x}, {buf:#x}, {buf_size:#x})");
 
-    if ptr_clip == 0 {
-        return Ok(-1);
+    if find_clip_link(context, ptr_clip)?.is_none() {
+        return Ok(M_E_INVALID);
     }
 
     let mut data = vec![0; buf_size as _];
@@ -200,8 +233,8 @@ pub async fn get_default_volume(_context: &mut dyn WIPICContext, category: WIPIC
 pub async fn play(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, repeat: WIPICWord) -> Result<i32> {
     tracing::debug!("MC_mdaPlay({ptr_clip:#x}, {repeat})");
 
-    if ptr_clip == 0 {
-        return Ok(0);
+    if find_clip_link(context, ptr_clip)?.is_none() {
+        return Ok(M_E_INVALID);
     }
 
     let clip: MdaClip = read_generic(context, ptr_clip)?;
@@ -255,11 +288,11 @@ pub async fn resume(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<
     Ok(0)
 }
 
-pub async fn stop(context: &mut dyn WIPICContext, ptr_clip: WIPICWord) -> Result<WIPICWord> {
+pub async fn stop(context: &mut dyn WIPICContext, ptr_clip: WIPICWord) -> Result<i32> {
     tracing::debug!("MC_mdaStop({ptr_clip:#x})");
 
-    if ptr_clip == 0 {
-        return Ok(0);
+    if find_clip_link(context, ptr_clip)?.is_none() {
+        return Ok(M_E_INVALID);
     }
 
     let clip: MdaClip = read_generic(context, ptr_clip)?;
@@ -301,12 +334,26 @@ mod tests {
 
     use crate::context::test::TestContext;
 
-    use super::clip_create;
+    use super::{M_E_INVALID, clip_create, clip_free, play};
 
     #[futures_test::test]
     async fn empty_clip_creation_fails() -> Result<()> {
         let mut context = TestContext::new();
         assert_eq!(clip_create(&mut context, 0, 0, 0).await?, 0);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn released_clips_are_invalid() -> Result<()> {
+        let mut context = TestContext::new();
+        let first = clip_create(&mut context, 0, 1, 0).await?;
+        let second = clip_create(&mut context, 0, 1, 0).await?;
+        assert_eq!(clip_free(&mut context, first).await?, 0);
+        assert_eq!(play(&mut context, first, 0).await?, M_E_INVALID);
+        assert_eq!(clip_free(&mut context, first).await?, M_E_INVALID);
+        let third = clip_create(&mut context, 0, 1, 0).await?;
+        assert_eq!(clip_free(&mut context, third).await?, 0);
+        assert_eq!(clip_free(&mut context, second).await?, 0);
         Ok(())
     }
 }
