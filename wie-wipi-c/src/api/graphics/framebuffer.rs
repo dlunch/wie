@@ -6,7 +6,7 @@ use bytemuck::{Pod, cast_slice_mut};
 use wipi_types::wipic::{WIPICFramebuffer, WIPICGraphicsContext, WIPICIndirectPtr, WIPICWord};
 
 use wie_backend::canvas::raster::Rasterizer;
-use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBuffer, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
+use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use crate::context::WIPICContext;
@@ -48,6 +48,9 @@ impl FrameBuffer {
 
         let (size, bpl) = buffer_size(width, height, bytes_per_pixel)?;
         let buf = context.alloc(size)?;
+        // The heap hands back whatever a freed block held, so a new surface starts black rather than
+        // showing it until the app first draws over the whole surface.
+        context.write_bytes(context.data_ptr(buf)?, &vec![0; size as usize])?;
 
         Ok(Self(WIPICFramebuffer {
             width,
@@ -98,7 +101,7 @@ impl FrameBuffer {
     }
 
     pub fn canvas<'a>(&'a self, context: &'a mut dyn WIPICContext) -> Result<FramebufferCanvas<'a>> {
-        let canvas: Box<dyn RasterCanvas> = match self.0.bpp {
+        let canvas: Box<dyn Canvas> = match self.0.bpp {
             16 => Box::new(ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::from_raw(
                 self.0.width as _,
                 self.0.height as _,
@@ -173,9 +176,6 @@ pub fn blend_rgb565(src: u16, dst: u16, alpha: u8) -> u16 {
     (blend(11, 31) << 11) | (blend(5, 63) << 5) | blend(0, 31)
 }
 
-trait RasterCanvas: Canvas + Rasterizer {}
-impl<T: ImageBuffer + Image> RasterCanvas for ImageBufferCanvas<T> {}
-
 struct PixelWrites {
     width: u32,
     height: u32,
@@ -213,7 +213,7 @@ impl Rasterizer for PixelWrites {
 pub struct FramebufferCanvas<'a> {
     framebuffer: &'a FrameBuffer,
     context: &'a mut dyn WIPICContext,
-    canvas: Box<dyn RasterCanvas>,
+    canvas: Box<dyn Canvas>,
     flushed: bool,
 }
 

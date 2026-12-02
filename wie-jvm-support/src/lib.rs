@@ -51,6 +51,7 @@ impl JvmSupport {
 
         let properties = [
             ("file.encoding", "EUC-KR"),
+            ("user.timezone", "KST"),
             ("java.class.path", &class_path),
             //("rustjava.disable_explicit_gc", "true"),
         ]

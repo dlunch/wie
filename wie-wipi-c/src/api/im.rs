@@ -82,16 +82,15 @@ pub async fn handle_input(
         return Ok(0);
     }
 
-    let continuation = context.system().dispatched_text().take();
-    let text = match continuation {
-        Some(text) => text,
-        None => {
-            let Some(text) = context.system().platform().text_input("").await else {
-                return Ok(0);
-            };
-            text
-        }
+    let Some(mut text) = context.system().dispatched_text().take() else {
+        return Ok(0);
     };
+    if text.is_empty() {
+        let Some(input) = context.system().platform().text_input("").await else {
+            return Ok(0);
+        };
+        text = input;
+    }
     let mut committed = false;
     let mut utf8 = [0; 4];
     for (offset, character) in text.char_indices().filter(|&(_, ch)| ch != '\0') {
@@ -131,7 +130,7 @@ pub fn encode_input(text: &str, capacity: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use alloc::boxed::Box;
+    use alloc::{boxed::Box, string::String};
 
     use test_utils::TestPlatform;
     use wie_backend::{DefaultTaskRunner, Event, KeyCode, System};
@@ -163,13 +162,17 @@ mod tests {
         let system = System::new(Box::new(platform), "test-pid", "test-aid", DefaultTaskRunner);
         let mut context = TestContext::with_system(system.clone());
         for (key, event, expected) in [
-            (b'5', 2, b"\xb0\xa1".as_slice()),
+            (b'1', 502, b"".as_slice()), // The app probes the input method before any key press.
+            (b'5', 2, b"\xb0\xa1"),
             (b'2', 502, b"a"),
             (b'2', 3, b""),
             (b'2', 4, b""),
             (0x9d, 2, b""), // MH_IMA_FLUSH
             (0xf0, 2, b""), // MH_KEY_CLEAR
         ] {
+            if key == b'5' {
+                *system.dispatched_text() = Some(String::new());
+            }
             write_generic(&mut context, 0x1000, [0xccccccccu32, 0, 0xcccccccc, 1])?;
             let handled = handle_input(&mut context, key.into(), event, 0x1000, 0x1004, 0x1008, 0x100c).await?;
             assert_eq!(handled, i32::from(!expected.is_empty()));

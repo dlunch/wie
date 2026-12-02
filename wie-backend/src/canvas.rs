@@ -70,22 +70,12 @@ pub trait ImageBuffer: Send {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub trait Canvas: Send {
+pub trait Canvas: raster::Rasterizer + Send {
     fn image(&self) -> &dyn Image;
     fn get_pixel(&self, x: i32, y: i32) -> Option<Color>;
     fn set_xor_mode(&mut self, xor_mode: bool);
     fn copy_area(&mut self, dx: i32, dy: i32, sx: i32, sy: i32, w: u32, h: u32, clip: Clip);
-    fn draw(&mut self, dx: i32, dy: i32, w: u32, h: u32, src: &dyn Image, sx: i32, sy: i32, clip: Clip);
-    fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color, clip: Clip);
-    fn draw_text(&mut self, font: &Font, string: &str, x: i32, y: i32, text_alignment: TextAlignment, color: Color, clip: Clip);
-    fn draw_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip);
-    fn draw_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start_angle: i32, arc_angle: i32, color: Color, clip: Clip);
-    fn draw_round_rect(&mut self, x: i32, y: i32, w: u32, h: u32, arc_width: u32, arc_height: u32, color: Color, clip: Clip);
-    fn fill_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip);
-    fn fill_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start_angle: i32, arc_angle: i32, color: Color, clip: Clip);
-    fn fill_round_rect(&mut self, x: i32, y: i32, w: u32, h: u32, arc_width: u32, arc_height: u32, color: Color, clip: Clip);
     fn invert_rect(&mut self, x: i32, y: i32, w: u32, h: u32, clip: Clip);
-    fn put_pixel(&mut self, x: i32, y: i32, color: Color, clip: Clip);
 }
 
 pub trait PixelType: Send {
@@ -532,42 +522,6 @@ where
         }
     }
 
-    fn draw(&mut self, dx: i32, dy: i32, w: u32, h: u32, src: &dyn Image, sx: i32, sy: i32, clip: Clip) {
-        raster::Rasterizer::draw(self, dx, dy, w, h, src, sx, sy, clip)
-    }
-
-    fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color, clip: Clip) {
-        raster::Rasterizer::draw_line(self, x1, y1, x2, y2, color, clip)
-    }
-
-    fn draw_text(&mut self, font: &Font, string: &str, x: i32, y: i32, text_alignment: TextAlignment, color: Color, clip: Clip) {
-        raster::Rasterizer::draw_text(self, font, string, x, y, text_alignment, color, clip)
-    }
-
-    fn draw_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip) {
-        raster::Rasterizer::draw_rect(self, x, y, w, h, color, clip)
-    }
-
-    fn draw_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start_angle: i32, arc_angle: i32, color: Color, clip: Clip) {
-        raster::Rasterizer::draw_arc(self, x, y, w, h, start_angle, arc_angle, color, clip)
-    }
-
-    fn draw_round_rect(&mut self, x: i32, y: i32, w: u32, h: u32, arc_width: u32, arc_height: u32, color: Color, clip: Clip) {
-        raster::Rasterizer::draw_round_rect(self, x, y, w, h, arc_width, arc_height, color, clip)
-    }
-
-    fn fill_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip) {
-        raster::Rasterizer::fill_rect(self, x, y, w, h, color, clip)
-    }
-
-    fn fill_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start_angle: i32, arc_angle: i32, color: Color, clip: Clip) {
-        raster::Rasterizer::fill_arc(self, x, y, w, h, start_angle, arc_angle, color, clip)
-    }
-
-    fn fill_round_rect(&mut self, x: i32, y: i32, w: u32, h: u32, arc_width: u32, arc_height: u32, color: Color, clip: Clip) {
-        raster::Rasterizer::fill_round_rect(self, x, y, w, h, arc_width, arc_height, color, clip)
-    }
-
     fn invert_rect(&mut self, x: i32, y: i32, w: u32, h: u32, clip: Clip) {
         let image_width = self.image_buffer.width() as i64;
         let image_height = self.image_buffer.height() as i64;
@@ -595,10 +549,6 @@ where
                 );
             }
         }
-    }
-
-    fn put_pixel(&mut self, x: i32, y: i32, color: Color, clip: Clip) {
-        raster::Rasterizer::put_pixel(self, x, y, color, clip)
     }
 }
 
@@ -720,6 +670,7 @@ mod tests {
     use alloc::{borrow::Cow, sync::Arc, vec, vec::Vec};
     use spin::Mutex;
 
+    use crate::canvas::raster::Rasterizer;
     use crate::canvas::{Clip, Image, ImageBuffer, ImageBufferCanvas};
 
     use super::{ArgbPixel, Canvas, Color, Font, Rgb332Pixel, TextAlignment, VecImageBuffer, string_width};
