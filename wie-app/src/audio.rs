@@ -68,7 +68,7 @@ impl Audio {
             match Output::new(&app, midi_volume, pcm_volume, &warning) {
                 Ok(output) => {
                     let _ = ready_tx.send(Ok(()));
-                    run(rx, output, warning);
+                    run(rx, output, Volumes::new(midi_volume, pcm_volume), warning);
                 }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
@@ -119,7 +119,37 @@ impl Drop for Audio {
     }
 }
 
-fn run(rx: Receiver<Command>, mut output: Output, warning: Warning) {
+/// The volumes the user chose for MIDI and PCM, scaled by the device volume the app sets.
+struct Volumes {
+    midi: f32,
+    pcm: f32,
+    device: u8,
+}
+
+impl Volumes {
+    fn new(midi: f32, pcm: f32) -> Self {
+        Self { midi, pcm, device: 100 }
+    }
+
+    fn output(&self) -> (f32, f32) {
+        let device = f32::from(self.device) / 100.0;
+
+        (self.midi * device, self.pcm * device)
+    }
+}
+
+fn apply_device_volume(output: &mut Output, volumes: &mut Volumes, device: u8, warning: &Warning) {
+    if volumes.device == device {
+        return;
+    }
+    volumes.device = device;
+    let (midi, pcm) = volumes.output();
+    if let Err(error) = output.set_volumes(midi, pcm) {
+        warning(format!("Audio volume change failed: {error:#}"));
+    }
+}
+
+fn run(rx: Receiver<Command>, mut output: Output, mut volumes: Volumes, warning: Warning) {
     let mut schedule = Schedule::default();
     let clock = Clock {
         origin: Instant::now(),
@@ -151,7 +181,13 @@ fn run(rx: Receiver<Command>, mut output: Output, warning: Warning) {
         };
         match command {
             Some(Command::Shutdown) => break,
-            Some(Command::Audio(AudioCommand::Play { handle, sequence, repeat })) => {
+            Some(Command::Audio(AudioCommand::Play {
+                handle,
+                sequence,
+                repeat,
+                volume,
+            })) => {
+                apply_device_volume(&mut output, &mut volumes, volume, &warning);
                 schedule.stop(handle);
                 if let Err(error) = output.stop(handle) {
                     warning(format!("Audio stop failed: {error:#}"));
@@ -167,7 +203,13 @@ fn run(rx: Receiver<Command>, mut output: Output, warning: Warning) {
                     warning(format!("Audio stop failed: {error:#}"));
                 }
             }
+            Some(Command::Audio(AudioCommand::Volume { volume })) => {
+                apply_device_volume(&mut output, &mut volumes, volume, &warning);
+            }
             Some(Command::Volumes(midi, pcm, reply)) => {
+                volumes.midi = midi;
+                volumes.pcm = pcm;
+                let (midi, pcm) = volumes.output();
                 let _ = reply.send(output.set_volumes(midi, pcm));
             }
             #[cfg(mobile)]

@@ -16,6 +16,9 @@ extern "C" {
 
     #[wasm_bindgen(method, structural)]
     fn stop(this: &AudioPlayer, handle: u32);
+
+    #[wasm_bindgen(method, structural, js_name = setVolume)]
+    fn set_volume(this: &AudioPlayer, volume: u8);
 }
 
 pub struct AudioSink {
@@ -35,7 +38,14 @@ impl AudioSink {
 impl wie_backend::AudioSink for AudioSink {
     fn send(&self, command: AudioCommand) {
         match command {
-            AudioCommand::Play { handle, sequence, repeat } => {
+            AudioCommand::Play {
+                handle,
+                sequence,
+                repeat,
+                volume,
+            } => {
+                self.player.set_volume(volume);
+
                 let events = Array::new();
                 for event in &sequence.events {
                     let value = Array::new();
@@ -64,6 +74,7 @@ impl wie_backend::AudioSink for AudioSink {
                 self.player.play(handle, sequence.duration as f64, events, repeat);
             }
             AudioCommand::Stop { handle } => self.player.stop(handle),
+            AudioCommand::Volume { volume } => self.player.set_volume(volume),
         }
     }
 }

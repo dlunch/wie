@@ -4,13 +4,19 @@ pub type AudioHandle = u32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioCommand {
+    /// Starts a playback at the device volume, 0 (silent) to 100.
     Play {
         handle: AudioHandle,
         sequence: Arc<AudioSequence>,
         repeat: bool,
+        volume: u8,
     },
     Stop {
         handle: AudioHandle,
+    },
+    /// Changes the device volume, 0 (silent) to 100, of every playback including those already playing.
+    Volume {
+        volume: u8,
     },
 }
 

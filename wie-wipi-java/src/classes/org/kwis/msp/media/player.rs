@@ -227,7 +227,10 @@ mod test {
         assert!(matches!(&commands[2], AudioCommand::Play { handle, .. } if handle == first_handle));
         assert!(matches!(&commands[4], AudioCommand::Play { handle, .. } if handle != first_handle));
         for (index, note, repeated) in [(0, 61, true), (2, 61, false), (4, 62, false), (6, 63, false)] {
-            let AudioCommand::Play { handle, sequence, repeat } = &commands[index] else {
+            let AudioCommand::Play {
+                handle, sequence, repeat, ..
+            } = &commands[index]
+            else {
                 panic!("expected playback");
             };
             assert_eq!(*repeat, repeated);

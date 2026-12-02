@@ -95,6 +95,8 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
     };
     let player = output_sink.as_ref().map(|output_sink| Player::connect_new(output_sink.mixer()));
     let mut playbacks = BTreeMap::new();
+    // The device volume, 0 to 100: it scales the PCM output and the velocity of each MIDI note started.
+    let mut volume = 100;
 
     loop {
         let command = if let Some(deadline) = playbacks.values().map(Playback::next_deadline).min() {
@@ -112,16 +114,25 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
 
         if let Some(command) = command {
             match command {
-                AudioCommand::Play { handle, sequence, repeat } => {
+                AudioCommand::Play {
+                    handle,
+                    sequence,
+                    repeat,
+                    volume: playback_volume,
+                } => {
                     if let Some(mut playback) = playbacks.remove(&handle) {
                         cleanup(&mut midi_out, &mut playback);
                     }
                     playbacks.insert(handle, Playback::new(sequence, repeat));
+                    volume = set_volume(player.as_ref(), playback_volume);
                 }
                 AudioCommand::Stop { handle } => {
                     if let Some(mut playback) = playbacks.remove(&handle) {
                         cleanup(&mut midi_out, &mut playback);
                     }
+                }
+                AudioCommand::Volume { volume: new_volume } => {
+                    volume = set_volume(player.as_ref(), new_volume);
                 }
             }
             continue;
@@ -140,6 +151,7 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
                 play_event(
                     &mut midi_out,
                     player.as_ref(),
+                    volume,
                     event,
                     &mut playback.active_notes,
                     &mut playback.used_channels,
@@ -166,9 +178,18 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
     }
 }
 
+fn set_volume(player: Option<&Player>, volume: u8) -> u8 {
+    if let Some(player) = player {
+        player.set_volume(f32::from(volume) / 100.0);
+    }
+
+    volume
+}
+
 fn play_event(
     midi_out: &mut Option<MidiOutputConnection>,
     player: Option<&Player>,
+    volume: u8,
     event: &TimedAudioEvent,
     active_notes: &mut BTreeSet<(u8, u8)>,
     used_channels: &mut BTreeSet<u8>,
@@ -197,8 +218,20 @@ fn play_event(
                 }
             }
 
+            let mut data = data.clone();
+            if data.first().is_some_and(|status| status & 0xf0 == 0x90)
+                && let Some(velocity) = data.get_mut(2)
+                && *velocity != 0
+            {
+                // A velocity scaled down to 0 would be a note off, so a silent note is not sent at all.
+                *velocity = (u32::from(*velocity) * u32::from(volume) / 100) as u8;
+                if *velocity == 0 {
+                    return;
+                }
+            }
+
             if let Some(midi_out) = midi_out
-                && let Err(error) = midi_out.send(data)
+                && let Err(error) = midi_out.send(&data)
             {
                 tracing::warn!(%error, "Failed to send MIDI event");
             }

@@ -6,14 +6,12 @@ use wie_jvm_support::WieJvmContext;
 
 use crate::classes::com::skt::m::audio_clip::AudioClip;
 
+// The handset defines the range. Apps scale by it, some in steps of a tenth, so it must be at least 10.
+const MAX_VOLUME: i32 = 10;
+
 // class com.skt.m.AudioSystem
 #[java_class(name = "com/skt/m/AudioSystem", public, final)]
 pub struct AudioSystem;
-
-impl AudioSystem {
-    // The handset defines the range. Apps scale by it, some in steps of a tenth, so it must be at least 10.
-    const MAX_VOLUME: i32 = 10;
-}
 
 #[java_methods]
 impl AudioSystem {
@@ -51,7 +49,7 @@ impl AudioSystem {
             return Err(jvm.exception("java/lang/NullPointerException", "format is null").await);
         }
 
-        Ok(Self::MAX_VOLUME)
+        Ok(MAX_VOLUME)
     }
 
     #[method(public, static)]
@@ -62,7 +60,7 @@ impl AudioSystem {
             return Err(jvm.exception("java/lang/NullPointerException", "format is null").await);
         }
 
-        Ok(context.system().audio().volume() as i32 * Self::MAX_VOLUME / 100)
+        Ok(context.system().audio().volume() as i32 * MAX_VOLUME / 100)
     }
 
     #[method(public, static)]
@@ -73,10 +71,7 @@ impl AudioSystem {
             return Err(jvm.exception("java/lang/NullPointerException", "format is null").await);
         }
 
-        context
-            .system()
-            .audio()
-            .set_volume((level.clamp(0, Self::MAX_VOLUME) * 100 / Self::MAX_VOLUME) as _);
+        context.system().audio().set_volume((level.clamp(0, MAX_VOLUME) * 100 / MAX_VOLUME) as _);
 
         Ok(())
     }

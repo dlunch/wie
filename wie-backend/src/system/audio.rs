@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, collections::BTreeMap, sync::Arc, vec, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, collections::BTreeSet, sync::Arc, vec, vec::Vec};
 
 use smaf_player::{SmafEvent, parse_smaf};
 
@@ -12,8 +12,7 @@ pub enum AudioError {
 pub struct Audio {
     sink: Box<dyn AudioSink>,
     files: BTreeMap<AudioHandle, Arc<AudioSequence>>,
-    // whether each started playback repeats
-    playing: BTreeMap<AudioHandle, bool>,
+    playing: BTreeSet<AudioHandle>,
     last_audio_handle: AudioHandle,
     volume: u8,
 }
@@ -23,7 +22,7 @@ impl Audio {
         Self {
             sink,
             files: BTreeMap::new(),
-            playing: BTreeMap::new(),
+            playing: BTreeSet::new(),
             last_audio_handle: 0,
             volume: 100,
         }
@@ -44,20 +43,19 @@ impl Audio {
         let duration = sequence.duration;
 
         self.stop(audio_handle);
-        self.playing.insert(audio_handle, repeat);
-        if self.volume != 0 {
-            self.sink.send(AudioCommand::Play {
-                handle: audio_handle,
-                sequence,
-                repeat,
-            });
-        }
+        self.playing.insert(audio_handle);
+        self.sink.send(AudioCommand::Play {
+            handle: audio_handle,
+            sequence,
+            repeat,
+            volume: self.volume,
+        });
 
         Ok(duration)
     }
 
     pub fn stop(&mut self, audio_handle: AudioHandle) {
-        if self.playing.remove(&audio_handle).is_some() && self.volume != 0 {
+        if self.playing.remove(&audio_handle) {
             self.sink.send(AudioCommand::Stop { handle: audio_handle });
         }
     }
@@ -67,28 +65,12 @@ impl Audio {
         self.volume
     }
 
-    /// Sets the device volume. Only silence reaches the output: at 0 nothing is sent to the sink and
-    /// what was playing stops; raising it again restarts the playbacks that repeat.
+    /// Sets the device volume, which applies to the playbacks already playing as well.
     pub fn set_volume(&mut self, volume: u8) {
-        let was_silent = self.volume == 0;
-        self.volume = volume.min(100);
-
-        if self.volume == 0 && !was_silent {
-            for &handle in self.playing.keys() {
-                self.sink.send(AudioCommand::Stop { handle });
-            }
-        } else if self.volume != 0 && was_silent {
-            // a playback that does not repeat has had its turn by now
-            self.playing.retain(|_, repeat| *repeat);
-            for &handle in self.playing.keys() {
-                if let Some(sequence) = self.files.get(&handle) {
-                    self.sink.send(AudioCommand::Play {
-                        handle,
-                        sequence: sequence.clone(),
-                        repeat: true,
-                    });
-                }
-            }
+        let volume = volume.min(100);
+        if volume != self.volume {
+            self.volume = volume;
+            self.sink.send(AudioCommand::Volume { volume });
         }
     }
 
@@ -226,23 +208,25 @@ mod tests {
     }
 
     #[test]
-    fn zero_volume_silences_playback_until_it_is_raised() {
+    fn playbacks_carry_the_device_volume() {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let mut audio = Audio::new(Box::new(RecordingSink(commands.clone())));
-        let looped = audio.load_smaf(&[]).unwrap();
-        let once = audio.load_smaf(&[]).unwrap();
+        let handle = audio.load_smaf(&[]).unwrap();
 
-        audio.play(looped, true).unwrap();
-        audio.set_volume(0);
-        audio.play(once, false).unwrap();
-        audio.stop(once);
-        audio.play(once, false).unwrap();
-        assert_eq!(commands.lock().unwrap()[1..], [AudioCommand::Stop { handle: looped }]);
+        audio.play(handle, true).unwrap();
+        audio.set_volume(30);
+        audio.set_volume(30);
+        audio.set_volume(200);
+        audio.play(handle, false).unwrap();
+        assert_eq!(audio.volume(), 100);
 
-        audio.set_volume(60);
-        assert_eq!(audio.volume(), 60);
         let commands = commands.lock().unwrap();
-        assert!(matches!(commands[2], AudioCommand::Play { handle, repeat: true, .. } if handle == looped));
-        assert_eq!(commands.len(), 3);
+        assert!(matches!(commands[0], AudioCommand::Play { volume: 100, .. }));
+        assert_eq!(
+            commands[1..3],
+            [AudioCommand::Volume { volume: 30 }, AudioCommand::Volume { volume: 100 }]
+        );
+        assert!(matches!(commands[4], AudioCommand::Play { volume: 100, .. }));
+        assert_eq!(commands.len(), 5);
     }
 }
