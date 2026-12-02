@@ -59,6 +59,7 @@ struct WieWebPlatform {
     exited: Arc<AtomicBool>,
     font: Font,
     window: WindowImpl,
+    request_tick: js_sys::Function,
 }
 
 // XXX we're on single thread
@@ -66,7 +67,14 @@ unsafe impl Sync for WieWebPlatform {}
 unsafe impl Send for WieWebPlatform {}
 
 impl WieWebPlatform {
-    fn new(window: WindowImpl, font: Font, audio_player: AudioPlayer, host: Option<WasmHost>, exited: Arc<AtomicBool>) -> Self {
+    fn new(
+        window: WindowImpl,
+        font: Font,
+        audio_player: AudioPlayer,
+        host: Option<WasmHost>,
+        exited: Arc<AtomicBool>,
+        request_tick: js_sys::Function,
+    ) -> Self {
         let (database_repository, filesystem): (Box<dyn BackendDatabaseRepository>, Box<dyn Filesystem>) = match &host {
             Some(host) => (Box::new(host.clone()), Box::new(host.clone())),
             None => (Box::new(DatabaseRepository::new()), Box::new(WebFilesystem::new())),
@@ -79,6 +87,7 @@ impl WieWebPlatform {
             exited,
             font,
             window,
+            request_tick,
         }
     }
 }
@@ -123,6 +132,10 @@ impl Platform for WieWebPlatform {
 
     fn exit(&self) {
         self.exited.store(true, Ordering::SeqCst);
+    }
+
+    fn request_tick(&self) {
+        let _ = self.request_tick.call0(&JsValue::NULL);
     }
 
     fn vibrate(&self, duration_ms: u64, intensity: u8) {
@@ -217,6 +230,7 @@ pub fn validate_additional_archive(app_filename: &str, buf: &[u8]) -> Result<(),
 #[wasm_bindgen]
 impl WieWeb {
     #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         filename: &str,
         buf: &[u8],
@@ -224,6 +238,7 @@ impl WieWeb {
         canvas: HtmlCanvasElement,
         font_data: Vec<u8>,
         audio_player: AudioPlayer,
+        request_tick: js_sys::Function,
         host: Option<WasmHost>,
     ) -> Result<WieWeb, JsError> {
         (|| {
@@ -231,7 +246,14 @@ impl WieWeb {
             let exited = Arc::new(AtomicBool::new(false));
             let window = WindowImpl::new(canvas, should_redraw.clone());
             let font = Font::try_from_vec(font_data)?;
-            let platform = Box::new(WieWebPlatform::new(window, font, audio_player.clone(), host.clone(), exited.clone()));
+            let platform = Box::new(WieWebPlatform::new(
+                window,
+                font,
+                audio_player.clone(),
+                host.clone(),
+                exited.clone(),
+                request_tick,
+            ));
             let options = Options {
                 aot: Some(Box::new(aot::WasmExecutor::default())),
                 ..Default::default()
@@ -275,6 +297,11 @@ impl WieWeb {
             }
         }
 
+        self.emulator.tick().map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Resumes tasks woken between frames without the per-frame redraw and key repeat work.
+    pub fn tick(&mut self) -> Result<(), JsError> {
         self.emulator.tick().map_err(|e| JsError::new(&e.to_string()))
     }
 

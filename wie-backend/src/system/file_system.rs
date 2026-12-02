@@ -310,6 +310,8 @@ mod tests {
 
         fn vibrate(&self, _duration_ms: u64, _intensity: u8) {}
 
+        fn request_tick(&self) {}
+
         async fn text_input(&self, _initial: &str) -> Option<String> {
             None
         }

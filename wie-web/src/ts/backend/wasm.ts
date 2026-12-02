@@ -29,9 +29,20 @@ export const startWasmSession = (
   canvas.width = 240;
   canvas.height = 320;
   const audio = host?.audio ?? new AudioPlayer();
+  // Host storage and IPC resolve between frames. Resuming woken tasks in the next event-loop task keeps
+  // each round trip from costing a frame; animation frames still pace redraws, key repeat and timers.
+  const ticks = new MessageChannel();
+  let tickRequested = false;
+  // Wakes while stepping, such as from events queued before the tick, are handled by that step's tick.
+  let stepping = false;
+  const requestTick = () => {
+    if (stepping || tickRequested) return;
+    tickRequested = true;
+    ticks.port2.postMessage(null);
+  };
   let emulator: WieWeb;
   try {
-    emulator = new WieWeb(filename, archive, additionalArchives, canvas, font, audio, host);
+    emulator = new WieWeb(filename, archive, additionalArchives, canvas, font, audio, requestTick, host);
   } catch (error) {
     audio.dispose();
     throw rustPanic ?? error;
@@ -39,6 +50,8 @@ export const startWasmSession = (
   const keys = new Set<string>();
   let running = true;
   let preparing = true;
+  let started = false;
+  let failed = false;
   let frame: number;
 
   const session: WasmSession = {
@@ -69,6 +82,7 @@ export const startWasmSession = (
       if (!running) return;
       running = false;
       cancelAnimationFrame(frame);
+      ticks.port1.close();
       // Aborting panics do not unwind Rust borrows; only JavaScript resources can be released.
       if (rustPanic) audio.dispose();
       else emulator.free();
@@ -76,23 +90,35 @@ export const startWasmSession = (
     },
   };
 
-  const update = () => {
-    if (!running || suspended) return;
+  const step = (run: () => void) => {
+    if (!running || suspended || failed) return false;
     try {
-      emulator.update();
+      stepping = true;
+      run();
+      stepping = false;
       if (emulator.is_exited()) {
         void session.stop();
-        return;
+        return false;
       }
       if (preparing && !emulator.is_preparing()) {
         preparing = false;
         onEvent({ type: "ready" });
       }
-      frame = requestAnimationFrame(update);
+      return true;
     } catch (error) {
+      failed = true;
       const cause = rustPanic ?? error;
       onEvent({ type: "error", message: String(cause), cause });
+      return false;
     }
+  };
+  const update = () => {
+    started = true;
+    if (step(() => emulator.update())) frame = requestAnimationFrame(update);
+  };
+  ticks.port1.onmessage = () => {
+    tickRequested = false;
+    if (started) step(() => emulator.tick());
   };
   onEvent({ type: "suspended", suspended });
   if (!suspended) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(update); });

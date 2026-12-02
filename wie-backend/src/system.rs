@@ -56,7 +56,10 @@ impl System {
             inner: Arc::new(SystemInner {
                 pid: pid.to_owned(),
                 aid: aid.to_owned(), // TODO create metadata dictionary or something
-                executor: Executor::new(),
+                executor: Executor::new({
+                    let platform = platform.clone();
+                    move || platform.request_tick()
+                }),
                 filesystem: FilesystemOverlay::new(platform.clone(), pid),
                 platform,
                 event_queue: RwLock::new(EventQueue::new()),
