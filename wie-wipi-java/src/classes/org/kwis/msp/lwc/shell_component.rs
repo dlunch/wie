@@ -455,22 +455,18 @@ mod test {
     use jvm_class_proto::{java_class, java_methods};
 
     use rustjava_runtime::classes::java::lang::{Object, String};
-    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_backend::{Event, KeyCode};
     use wie_jvm_support::WieJvmContext;
-    use wie_midp::classes::{
-        javax::microedition::lcdui::Image as MidpImage,
-        net::wie::{KeyboardEventType, MIDPKeyCode},
-    };
+    use wie_midp::classes::net::wie::{KeyboardEventType, MIDPKeyCode};
     use wie_util::Result;
 
     use crate::{
         classes::{
-            com::ktf::kfc::{GMenuBar, GTextListener},
             net::wie::{CardCanvas, WIPIKeyCode},
             org::kwis::msp::{
                 lcdui::{Card, Display, Graphics, Image},
-                lwc::{Command, Component},
+                lwc::Component,
             },
         },
         get_protos,
@@ -894,13 +890,7 @@ mod test {
                     )
                     .await?;
                 let _: i32 = jvm
-                    .invoke_virtual(&form, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (field,))
-                    .await?;
-                let _: i32 = jvm
                     .invoke_virtual(&form, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (button.clone(),))
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&form, form_class, "setFocus", "(Lorg/kwis/msp/lwc/Component;)V", (button.clone(),))
                     .await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
@@ -920,140 +910,7 @@ mod test {
                 let object: ClassInstanceRef<Object> = jvm.get_field(&listener, "test/TestAction", "object", "Ljava/lang/Object;").await?;
                 assert!(source.equals(&*button)? && object.equals(&*tag)?);
 
-                let cmd = jvm.new_class(button_class, "()V", ()).await?;
-                let _: () = jvm
-                    .invoke_virtual(
-                        &cmd,
-                        button_class,
-                        "setActionListener",
-                        "(Lorg/kwis/msp/lwc/ActionListener;Ljava/lang/Object;)V",
-                        (listener.clone(), tag),
-                    )
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&shell, shell_class, "setCommand", "(Lorg/kwis/msp/lwc/Component;Z)V", (cmd.clone(), true))
-                    .await?;
-                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
-                let cmd_y: i32 = jvm.invoke_virtual(&cmd, button_class, "getY", "()I", ()).await?;
-                let cmd_h: i32 = jvm.invoke_virtual(&cmd, button_class, "getHeight", "()I", ()).await?;
-                assert!(cmd_h > 0);
-                assert_eq!(jvm.invoke_virtual::<_, i32>(&outer, form_class, "getHeight", "()I", ()).await?, cmd_y);
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&shell, shell_class, "getHeight", "()I", ()).await?,
-                    cmd_y + cmd_h
-                );
-                for method in ["keyPressed", "keyReleased"] {
-                    let _: () = jvm
-                        .invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (MIDPKeyCode::FIRE as i32,))
-                        .await?;
-                }
-                let source: ClassInstanceRef<Component> = jvm
-                    .get_field(&listener, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;")
-                    .await?;
-                assert!(source.equals(&*cmd)?);
-                let _: () = jvm
-                    .invoke_virtual(&shell, shell_class, "setCommand", "(Lorg/kwis/msp/lwc/Component;Z)V", (None, false))
-                    .await?;
-
-                let shell_class = "com/ktf/kfc/GForm";
-                let shell = jvm.new_class(shell_class, "(IIII)V", (0, 0, 140, 140)).await?;
-                let form_class = "com/ktf/kfc/GFormComponent";
-                let choice_class = "com/ktf/kfc/ChoiceText";
-                let form = jvm.new_class(form_class, "()V", ()).await?;
-                let mut strings = jvm.instantiate_array("Ljava/lang/String;", 2).await?;
-                let first = JavaLangString::from_rust_string(&jvm, "I").await?;
-                let second = JavaLangString::from_rust_string(&jvm, "MMMM").await?;
-                jvm.store_array(&mut strings, 0, [first, second]).await?;
-                let choice = jvm.new_class(choice_class, "([Ljava/lang/String;)V", (strings,)).await?;
-                let _: i32 = jvm
-                    .invoke_virtual(
-                        &form,
-                        form_class,
-                        "addComponent",
-                        "(Lorg/kwis/msp/lwc/Component;IIII)I",
-                        (choice.clone(), 10, 25, 100, 24),
-                    )
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&shell, shell_class, "setWorkComponent", "(Lorg/kwis/msp/lwc/Component;)V", (form,))
-                    .await?;
-                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
-                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
-                for (method, expected) in [("getX", 10), ("getY", 25), ("getWidth", 100), ("getHeight", 24)] {
-                    assert_eq!(jvm.invoke_virtual::<_, i32>(&choice, choice_class, method, "()I", ()).await?, expected);
-                }
-
-                let screen: ClassInstanceRef<MidpImage> = jvm
-                    .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
-                    .await?;
-                let pixels = jvm.instantiate_array("I", 80 * 20).await?;
-                let mut previous = None;
-                for (key, expected) in [(MIDPKeyCode::RIGHT, 1), (MIDPKeyCode::LEFT, 0)] {
-                    let key = key as i32;
-                    for method in ["keyPressed", "keyReleased"] {
-                        let _: () = jvm.invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (key,)).await?;
-                    }
-                    assert_eq!(
-                        jvm.invoke_virtual::<_, i32>(&choice, choice_class, "getSelectedIndex", "()I", ()).await?,
-                        expected
-                    );
-                    let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
-                    let _: () = jvm
-                        .invoke_virtual(
-                            &screen,
-                            "javax/microedition/lcdui/Image",
-                            "getRGB",
-                            "([IIIIIII)V",
-                            (pixels.clone(), 0, 80, 20, 27, 80, 20),
-                        )
-                        .await?;
-                    let rendered = jvm.load_array::<i32>(&pixels, 0, 80 * 20).await?;
-                    if let Some(previous) = &previous {
-                        assert!(&rendered != previous, "changing the selection must redraw the text between the arrows");
-                    }
-                    previous = Some(rendered);
-                }
-
-                let menu_class = "com/ktf/kfc/GMenubarForm";
-                let menu = jvm.new_class(menu_class, "()V", ()).await?;
-                let _: () = jvm.invoke_virtual(&menu, menu_class, "setIMEButtonPos", "(I)V", (0,)).await?;
-                let field_class = "com/ktf/kfc/GTextField";
-                let field = jvm
-                    .new_class(field_class, "(Lcom/ktf/kfc/GMenubarForm;Ljava/lang/String;I)V", (menu.clone(), None, 0))
-                    .await?;
-                let listener: ClassInstanceRef<GTextListener> = jvm
-                    .invoke_virtual(&field, field_class, "getGTextListener", "()Lcom/ktf/kfc/GTextListener;", ())
-                    .await?;
-                let mut order = jvm.instantiate_array("I", 2).await?;
-                jvm.store_array(&mut order, 0, [3, 0]).await?;
-                let _: () = jvm
-                    .invoke_virtual(&listener, "com/ktf/kfc/GTextListener", "setIMEModes", "([I)V", (order,))
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&menu, menu_class, "setWorkComponent", "(Lorg/kwis/msp/lwc/Component;)V", (field.clone(),))
-                    .await?;
-                let _: () = jvm.invoke_virtual(&menu, menu_class, "show", "()V", ()).await?;
-                let bar: ClassInstanceRef<GMenuBar> = jvm
-                    .invoke_virtual(&menu, menu_class, "getGMenuBar", "()Lcom/ktf/kfc/GMenuBar;", ())
-                    .await?;
-                for (key, label) in [(MIDPKeyCode::KEY_NUM1, "한글"), (MIDPKeyCode::LEFT_SOFT_KEY, "영소")] {
-                    let key = key as i32;
-                    for method in ["keyPressed", "keyReleased"] {
-                        let _: () = jvm.invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (key,)).await?;
-                    }
-                    let command: ClassInstanceRef<Command> = jvm
-                        .invoke_virtual(&bar, "com/ktf/kfc/GMenuBar", "itemAt", "(I)Lorg/kwis/msp/lwc/Command;", (0,))
-                        .await?;
-                    let value: ClassInstanceRef<String> = jvm
-                        .invoke_virtual(&command, "org/kwis/msp/lwc/Command", "getString", "()Ljava/lang/String;", ())
-                        .await?;
-                    assert_eq!(JavaLangString::to_rust_string(&jvm, &value).await?, label);
-                }
-                let text: ClassInstanceRef<String> = jvm.invoke_virtual(&field, field_class, "getString", "()Ljava/lang/String;", ()).await?;
-                assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "가나다");
-
                 // A shown opaque annunciator moves the card area below it: cards keep their own bounds, and cards without explicit bounds fill the smaller area.
-                let shell_class = "org/kwis/msp/lwc/ShellComponent";
                 let annunciator_class = "org/kwis/msp/lwc/AnnunciatorComponent";
                 let display_height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
                 let transparent_annunciator = jvm.new_class(annunciator_class, "(Z)V", (true,)).await?;
@@ -1101,6 +958,76 @@ mod test {
                     panic!("expected IllegalStateException")
                 };
                 assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn set_command_docks_below_work_and_grabs_fire() -> Result<()> {
+        run_jvm_test(
+            Box::new([
+                wie_midp::get_protos().into(),
+                get_protos().into(),
+                Box::new([ShellJlet::as_proto(), TestAction::as_proto()]),
+            ]),
+            |jvm| async move {
+                let _midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
+                let jlet = jvm.instantiate_class("test/ShellJlet").await?;
+                let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_static("org/kwis/msp/lcdui/Display", "getDefaultDisplay", "()Lorg/kwis/msp/lcdui/Display;", ())
+                    .await?;
+                let canvas: ClassInstanceRef<CardCanvas> = jvm
+                    .get_field(&display, "org/kwis/msp/lcdui/Display", "cardCanvas", "Lnet/wie/CardCanvas;")
+                    .await?;
+
+                let shell_class = "org/kwis/msp/lwc/ShellComponent";
+                let button_class = "org/kwis/msp/lwc/ButtonComponent";
+                let shell = jvm.new_class(shell_class, "()V", ()).await?;
+                let work = jvm.new_class(button_class, "()V", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &shell,
+                        shell_class,
+                        "setWorkComponent",
+                        "(Lorg/kwis/msp/lwc/Component;)V",
+                        (work.clone(),),
+                    )
+                    .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
+                let listener = jvm.instantiate_class("test/TestAction").await?;
+                let cmd = jvm.new_class(button_class, "()V", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &cmd,
+                        button_class,
+                        "setActionListener",
+                        "(Lorg/kwis/msp/lwc/ActionListener;Ljava/lang/Object;)V",
+                        (listener.clone(), None),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&shell, shell_class, "setCommand", "(Lorg/kwis/msp/lwc/Component;Z)V", (cmd.clone(), true))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
+                let cmd_y: i32 = jvm.invoke_virtual(&cmd, button_class, "getY", "()I", ()).await?;
+                let cmd_h: i32 = jvm.invoke_virtual(&cmd, button_class, "getHeight", "()I", ()).await?;
+                assert!(cmd_h > 0);
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&work, button_class, "getHeight", "()I", ()).await?, cmd_y);
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&shell, shell_class, "getHeight", "()I", ()).await?,
+                    cmd_y + cmd_h
+                );
+                for method in ["keyPressed", "keyReleased"] {
+                    let _: () = jvm
+                        .invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (MIDPKeyCode::FIRE as i32,))
+                        .await?;
+                }
+                let source: ClassInstanceRef<Component> = jvm
+                    .get_field(&listener, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;")
+                    .await?;
+                assert!(source.equals(&*cmd)?);
                 Ok(())
             },
         )

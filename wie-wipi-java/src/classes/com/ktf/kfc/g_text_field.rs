@@ -139,3 +139,87 @@ impl GTextField {
             .await
     }
 }
+
+#[cfg(test)]
+mod test {
+    use alloc::boxed::Box;
+
+    use jvm::{ClassInstanceRef, runtime::JavaLangString};
+    use jvm_class_proto::{java_class, java_methods};
+    use rustjava_runtime::classes::java::lang::String;
+    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use wie_midp::classes::net::wie::MIDPKeyCode;
+    use wie_util::Result;
+
+    use crate::classes::{
+        com::ktf::kfc::{GMenuBar, GTextListener},
+        net::wie::CardCanvas,
+        org::kwis::msp::{lcdui::Display, lwc::Command},
+    };
+    use crate::get_protos;
+
+    #[java_class(name = "test/TextFieldJlet", extends = "org/kwis/msp/lcdui/Jlet", public)]
+    struct TextFieldJlet;
+
+    #[java_methods]
+    impl TextFieldJlet {}
+
+    #[test]
+    fn text_field_shows_its_input_mode_and_accepts_host_text() -> Result<()> {
+        run_jvm_test_with_system(
+            Box::new([wie_midp::get_protos().into(), get_protos().into(), Box::new([TextFieldJlet::as_proto()])]),
+            Box::new(TestPlatform::new().with_text_input("가나다")),
+            |jvm, _| async move {
+                let _midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
+                let jlet = jvm.instantiate_class("test/TextFieldJlet").await?;
+                let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_static("org/kwis/msp/lcdui/Display", "getDefaultDisplay", "()Lorg/kwis/msp/lcdui/Display;", ())
+                    .await?;
+                let canvas: ClassInstanceRef<CardCanvas> = jvm
+                    .get_field(&display, "org/kwis/msp/lcdui/Display", "cardCanvas", "Lnet/wie/CardCanvas;")
+                    .await?;
+
+                let menu_class = "com/ktf/kfc/GMenubarForm";
+                let menu = jvm.new_class(menu_class, "()V", ()).await?;
+                let _: () = jvm.invoke_virtual(&menu, menu_class, "setIMEButtonPos", "(I)V", (0,)).await?;
+                let field_class = "com/ktf/kfc/GTextField";
+                let field = jvm
+                    .new_class(field_class, "(Lcom/ktf/kfc/GMenubarForm;Ljava/lang/String;I)V", (menu.clone(), None, 0))
+                    .await?;
+                let listener: ClassInstanceRef<GTextListener> = jvm
+                    .invoke_virtual(&field, field_class, "getGTextListener", "()Lcom/ktf/kfc/GTextListener;", ())
+                    .await?;
+                let mut order = jvm.instantiate_array("I", 2).await?;
+                jvm.store_array(&mut order, 0, [3, 0]).await?;
+                let _: () = jvm
+                    .invoke_virtual(&listener, "com/ktf/kfc/GTextListener", "setIMEModes", "([I)V", (order,))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&menu, menu_class, "setWorkComponent", "(Lorg/kwis/msp/lwc/Component;)V", (field.clone(),))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&menu, menu_class, "show", "()V", ()).await?;
+                let bar: ClassInstanceRef<GMenuBar> = jvm
+                    .invoke_virtual(&menu, menu_class, "getGMenuBar", "()Lcom/ktf/kfc/GMenuBar;", ())
+                    .await?;
+                for (key, label) in [(MIDPKeyCode::KEY_NUM1, "한글"), (MIDPKeyCode::LEFT_SOFT_KEY, "영소")] {
+                    let key = key as i32;
+                    for method in ["keyPressed", "keyReleased"] {
+                        let _: () = jvm.invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (key,)).await?;
+                    }
+                    let command: ClassInstanceRef<Command> = jvm
+                        .invoke_virtual(&bar, "com/ktf/kfc/GMenuBar", "itemAt", "(I)Lorg/kwis/msp/lwc/Command;", (0,))
+                        .await?;
+                    let value: ClassInstanceRef<String> = jvm
+                        .invoke_virtual(&command, "org/kwis/msp/lwc/Command", "getString", "()Ljava/lang/String;", ())
+                        .await?;
+                    assert_eq!(JavaLangString::to_rust_string(&jvm, &value).await?, label);
+                }
+                let text: ClassInstanceRef<String> = jvm.invoke_virtual(&field, field_class, "getString", "()Ljava/lang/String;", ()).await?;
+                assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "가나다");
+
+                Ok(())
+            },
+        )
+    }
+}
