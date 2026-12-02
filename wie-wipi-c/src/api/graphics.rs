@@ -23,6 +23,7 @@ use crate::{context::WIPICContext, globals::SCREEN_FRAMEBUFFER_PTR};
 use self::grp_context::WIPICGraphicsContextIdx;
 
 const CONTEXT_CLIP_MASK: u32 = 1;
+const CONTEXT_OFFSET_MASK: u32 = 1 << 1;
 const FRAMEBUFFER_DEPTH: u32 = 16; // XXX hardcode to 16bpp as some apps require a 16bpp framebuffer
 
 pub async fn fill_polygon(
@@ -109,7 +110,13 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
             grp_ctx.style = pv;
         }
         WIPICGraphicsContextIdx::OffsetIdx => {
-            grp_ctx.offset = read_generic(context, pv)?;
+            if pv == 0 {
+                grp_ctx.offset = [0, 0];
+                grp_ctx.mask &= !CONTEXT_OFFSET_MASK;
+            } else {
+                grp_ctx.offset = read_generic(context, pv)?;
+                grp_ctx.mask |= CONTEXT_OFFSET_MASK;
+            }
         }
         _ => {
             tracing::warn!("MC_grpSetContext({p_grp_ctx:#x}, {op:?}, {pv:#x}): ignoring invalid op");
@@ -148,6 +155,7 @@ pub async fn put_pixel(context: &mut dyn WIPICContext, dst_fb: WIPICIndirectPtr,
     let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
     primitives::put_pixel(context, &framebuffer, x, y, color, clip)
 }
@@ -161,6 +169,7 @@ pub async fn fill_rect(context: &mut dyn WIPICContext, dst_fb: WIPICIndirectPtr,
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst_fb)?)?);
     let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
@@ -187,6 +196,7 @@ pub async fn draw_arc(
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
     let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
@@ -213,6 +223,7 @@ pub async fn fill_arc(
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
     let gctx: WIPICGraphicsContext = read_generic(context, p_gctx)?;
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
@@ -303,6 +314,13 @@ pub async fn destroy_image(context: &mut dyn WIPICContext, image: WIPICIndirectP
     Ok(())
 }
 
+pub fn context_position(gctx: &WIPICGraphicsContext, x: i32, y: i32) -> [i32; 2] {
+    if gctx.mask & CONTEXT_OFFSET_MASK == 0 {
+        return [x, y];
+    }
+    [x.wrapping_add(gctx.offset[0]), y.wrapping_add(gctx.offset[1])]
+}
+
 pub fn context_clip(gctx: &WIPICGraphicsContext, framebuffer: &FrameBuffer) -> Clip {
     let bounds = Clip {
         x: 0,
@@ -353,6 +371,7 @@ pub async fn draw_image(
         read_generic(context, context.data_ptr(image.mask)?)?
     };
     let src_image = image_buffer(context, img, mask)?;
+    let [dx, dy] = context_position(&gctx, dx, dy);
     let clip = context_clip(&gctx, &framebuffer);
 
     primitives::draw_image(context, &framebuffer, dx, dy, w as u32, h as u32, &*src_image, sx, sy, clip)
@@ -456,6 +475,8 @@ pub async fn copy_area(
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
 
     let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let [dx, dy] = context_position(&gctx, dx, dy);
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
     primitives::copy_area(context, &framebuffer, dx, dy, w as u32, h as u32, x, y, clip)
@@ -502,6 +523,7 @@ pub async fn copy_frame_buffer(
     let dst_framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
 
     let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let [dx, dy] = context_position(&gctx, dx, dy);
     let clip = context_clip(&gctx, &dst_framebuffer);
 
     primitives::copy_framebuffer(context, &dst_framebuffer, dx, dy, w as u32, h as u32, &src_framebuffer, sx, sy, clip)
@@ -571,6 +593,7 @@ pub async fn draw_string(
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
     let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
 
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
@@ -625,6 +648,7 @@ pub async fn set_rgb_pixels(
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
     let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
     primitives::set_rgb_pixels(context, &framebuffer, x, y, w, h, psrc, ibpl, clip)
 }
@@ -661,6 +685,7 @@ pub async fn draw_rect(context: &mut dyn WIPICContext, dst: WIPICIndirectPtr, x:
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
     let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
@@ -672,6 +697,8 @@ pub async fn draw_line(context: &mut dyn WIPICContext, dst: WIPICIndirectPtr, x1
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
     let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let [x1, y1] = context_position(&gctx, x1, y1);
+    let [x2, y2] = context_position(&gctx, x2, y2);
     let clip = context_clip(&gctx, &framebuffer);
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
@@ -972,9 +999,11 @@ mod tests {
         framebuffer.write(&mut context, &[0; 8])?;
         write_generic(&mut context, input, [1i32, 0, 3, 1])?;
         set.call(&mut context, Box::new([ptr_context, 0, input])).await?;
-        fill_rect(&mut context, destination, 0, 0, 4, 1, ptr_context).await?;
+        write_generic(&mut context, input, [2i32, 0])?;
+        set.call(&mut context, Box::new([ptr_context, 10, input])).await?;
+        fill_rect(&mut context, destination, 0, 0, 3, 1, ptr_context).await?;
         let pixels = context.data_ptr(framebuffer.0.buf)?;
-        assert_eq!(read_generic::<[u16; 4], _>(&context, pixels)?, [0, 0x5678, 0x5678, 0]);
+        assert_eq!(read_generic::<[u16; 4], _>(&context, pixels)?, [0, 0, 0x5678, 0]);
 
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.mask & 1, 1);
@@ -988,6 +1017,11 @@ mod tests {
         write_generic(&mut context, output, [999i32; 5])?;
         get.call(&mut context, Box::new([ptr_context, 10, output])).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
+
+        set.call(&mut context, Box::new([ptr_context, 10, 0])).await?;
+        let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
+        assert_eq!(graphics.offset, [0, 0]);
+        assert_eq!(graphics.mask & CONTEXT_OFFSET_MASK, 0);
 
         get.call(&mut context, Box::new([ptr_context, 0xff, output])).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
