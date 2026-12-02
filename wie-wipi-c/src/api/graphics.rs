@@ -822,6 +822,13 @@ mod tests {
 
     use super::*;
 
+    // Three RGBA pixels: transparent magenta, half-transparent magenta, opaque black.
+    const PARTIAL_ALPHA_PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 1, 8, 6, 0, 0, 0, 27, 224, 20, 180, 0, 0, 0, 21, 73, 68,
+        65, 84, 120, 156, 99, 248, 207, 240, 159, 225, 63, 195, 255, 6, 6, 6, 134, 255, 0, 39, 104, 5, 124, 67, 52, 97, 229, 0, 0, 0, 0, 73, 69, 78,
+        68, 174, 66, 96, 130,
+    ];
+
     #[futures_test::test]
     async fn offscreen_framebuffers_start_black() -> Result<()> {
         let mut context = TestContext::new();
@@ -981,17 +988,11 @@ mod tests {
 
     #[futures_test::test]
     async fn png_images_blend_partial_alpha_with_native_pixels() -> Result<()> {
-        // Three RGBA pixels: transparent magenta, half-transparent magenta, opaque black.
-        let png = [
-            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 1, 8, 6, 0, 0, 0, 27, 224, 20, 180, 0, 0, 0, 21, 73,
-            68, 65, 84, 120, 156, 99, 248, 207, 240, 159, 225, 63, 195, 255, 6, 6, 6, 134, 255, 0, 39, 104, 5, 124, 67, 52, 97, 229, 0, 0, 0, 0, 73,
-            69, 78, 68, 174, 66, 96, 130,
-        ];
         let mut context = TestContext::new();
-        let buffer = context.alloc(png.len() as u32)?;
-        context.write_bytes(context.data_ptr(buffer)?, &png)?;
+        let buffer = context.alloc(PARTIAL_ALPHA_PNG.len() as u32)?;
+        context.write_bytes(context.data_ptr(buffer)?, PARTIAL_ALPHA_PNG)?;
         let output = context.alloc_raw(4)?;
-        create_image(&mut context, output, buffer, 0, png.len() as u32).await?;
+        create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await?;
         let image: WIPICIndirectPtr = read_generic(&context, output)?;
         let native = get_image_framebuffer(&mut context, image).await?;
         let pixels = WIPICIndirectPtr(get_framebuffer_pointer(&mut context, native).await?);
@@ -1011,21 +1012,44 @@ mod tests {
                 [0x07e0, expected, 0]
             );
         }
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn draws_pass_each_pixel_through_the_context_pixel_operation() -> Result<()> {
         async fn key(_: &mut dyn WIPICContext, src: u32, dst: u32, key: u32) -> Result<u32> {
             Ok(if src == key { dst } else { 0xf800 })
         }
+        let mut context = TestContext::new();
         context.functions.push((0x1001, key.into_body().into()));
-        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelopIdx, 0x1001).await?;
-        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelParam1Idx, 0x001f).await?;
+        let buffer = context.alloc(PARTIAL_ALPHA_PNG.len() as u32)?;
+        context.write_bytes(context.data_ptr(buffer)?, PARTIAL_ALPHA_PNG)?;
+        let output = context.alloc_raw(4)?;
+        create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await?;
+        let image: WIPICIndirectPtr = read_generic(&context, output)?;
+        let destination = create_offscreen_framebuffer(&mut context, 3, 1).await?;
+        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
         framebuffer.write(&mut context, &[0xe0, 0x07, 0xe0, 0x07, 0xe0, 0x07])?;
+        let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        init_context(&mut context, graphics).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::FgPixelIdx, 0x5678).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelopIdx, 0x1001).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelParam1Idx, 0xf81f).await?;
+
+        fill_rect(&mut context, destination, 0, 0, 1, 1, graphics).await?;
+        // The transparent image pixel skips the operation; the half-transparent one blends its result.
         draw_image(&mut context, destination, 0, 0, 3, 1, image, 0, 0, graphics).await?;
         assert_eq!(
             context.function_calls,
-            [(0x1001, vec![0x001f, 0x07e0, 0x001f]), (0x1001, vec![0, 0x07e0, 0x001f])]
+            [
+                (0x1001, vec![0x5678, 0x07e0, 0xf81f]),
+                (0x1001, vec![0xf81f, 0x07e0, 0xf81f]),
+                (0x1001, vec![0, 0x07e0, 0xf81f])
+            ]
         );
         assert_eq!(
             read_generic::<[u16; 3], _>(&context, context.data_ptr(framebuffer.0.buf)?)?,
-            [0x07e0, 0x07e0, 0xf800]
+            [0xf800, 0x07e0, 0xf800]
         );
         Ok(())
     }
@@ -1098,22 +1122,6 @@ mod tests {
         write_generic(&mut context, output, [999i32; 5])?;
         get.call(&mut context, Box::new([ptr_context, 0, output])).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-70000, -8, 176, 220, 999]);
-
-        let destination = create_offscreen_framebuffer(&mut context, 4, 1).await?;
-        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
-        framebuffer.write(&mut context, &[0; 8])?;
-        write_generic(&mut context, input, [1i32, 0, 3, 1])?;
-        set.call(&mut context, Box::new([ptr_context, 0, input])).await?;
-        write_generic(&mut context, input, [2i32, 0])?;
-        set.call(&mut context, Box::new([ptr_context, 10, input])).await?;
-        async fn paint(_: &mut dyn WIPICContext, src: u32, _: u32, _: u32) -> Result<u32> {
-            Ok(src)
-        }
-        context.functions.push((0x1001, paint.into_body().into()));
-        fill_rect(&mut context, destination, 0, 0, 3, 1, ptr_context).await?;
-        assert_eq!(context.function_calls, [(0x1001, vec![0x5678, 0, 42])]);
-        let pixels = context.data_ptr(framebuffer.0.buf)?;
-        assert_eq!(read_generic::<[u16; 4], _>(&context, pixels)?, [0, 0, 0x5678, 0]);
 
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.mask & 1, 1);
