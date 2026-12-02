@@ -37,8 +37,58 @@ impl J2MEEmulator {
         Ok(Some((descriptor.name, icon)))
     }
 
+    /// Whether an archive holds a MIDlet suite: a descriptor (JAD) and its JAR.
+    pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
+        Self::archive_entry(files, ".jad").is_some() && Self::archive_entry(files, ".jar").is_some()
+    }
+
+    pub fn archive_title(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
+        let descriptor = Self::suite_descriptor(Self::archive_entry(files, ".jad")?.1, Self::archive_entry(files, ".jar")?.1);
+
+        (!descriptor.name.is_empty()).then_some(descriptor.name)
+    }
+
+    pub fn archive_icon(files: &BTreeMap<String, Vec<u8>>) -> Option<Vec<u8>> {
+        let jar = Self::archive_entry(files, ".jar")?.1;
+        let descriptor = Self::suite_descriptor(Self::archive_entry(files, ".jad")?.1, jar);
+        if descriptor.icon.is_empty() {
+            return None;
+        }
+
+        extract_zip(jar).ok()?.get(descriptor.icon.trim_start_matches('/')).cloned()
+    }
+
+    /// The attributes of a suite: those of the JAR manifest, overridden by the descriptor's, as MIDP
+    /// combines them. A descriptor may leave out the MIDlet-1 entry the manifest has.
+    fn suite_descriptor(jad: &[u8], jar: &[u8]) -> J2MEDescriptor {
+        let mut properties = extract_zip(jar)
+            .ok()
+            .and_then(|files| {
+                files
+                    .into_iter()
+                    .find(|(path, _)| path.eq_ignore_ascii_case("META-INF/MANIFEST.MF"))
+                    .map(|(_, manifest)| J2MEDescriptor::parse(&manifest).properties)
+            })
+            .unwrap_or_default();
+        properties.extend(J2MEDescriptor::parse(jad).properties);
+
+        J2MEDescriptor::from_properties(properties)
+    }
+
+    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+        let (Some((_, jad)), Some((jar_filename, jar))) = (Self::archive_entry(&files, ".jad"), Self::archive_entry(&files, ".jar")) else {
+            return Err(WieError::FatalError("JAD or JAR not found in archive".into()));
+        };
+
+        Self::from_jad_jar(platform, jad.clone(), jar_filename.clone(), jar.clone(), options)
+    }
+
+    fn archive_entry<'a>(files: &'a BTreeMap<String, Vec<u8>>, extension: &str) -> Option<(&'a String, &'a Vec<u8>)> {
+        files.iter().find(|(path, _)| path.to_ascii_lowercase().ends_with(extension))
+    }
+
     pub fn from_jad_jar(platform: Box<dyn Platform>, jad: Vec<u8>, jar_filename: String, jar: Vec<u8>, options: Options) -> Result<Self> {
-        let descriptor = J2MEDescriptor::parse(&jad);
+        let descriptor = Self::suite_descriptor(&jad, &jar);
 
         let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
         Self::load(platform, &jar_filename, descriptor, &files, options.phone_number)
@@ -233,7 +283,7 @@ impl J2MEDescriptor {
 mod tests {
     extern crate std;
 
-    use alloc::{boxed::Box, string::ToString, vec::Vec};
+    use alloc::{boxed::Box, collections::BTreeMap, string::ToString, vec, vec::Vec};
     use std::io::{Cursor, Write};
 
     use test_utils::TestPlatform;
@@ -268,6 +318,35 @@ mod tests {
                 assert_eq!(emulator.system.aid(), "App title");
             }
         }
+    }
+
+    #[test]
+    fn archive_with_descriptor_and_jar_loads_as_a_suite() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default()).unwrap();
+        writer.write_all(b"MIDlet-1: Suite, /icon.png, example.Main\n").unwrap();
+        writer.start_file("icon.png", SimpleFileOptions::default()).unwrap();
+        writer.write_all(&[1, 2, 3]).unwrap();
+        let jar = writer.finish().unwrap().into_inner();
+        let jad = b"MIDlet-Name: Suite\nMIDlet-1: Suite, /icon.png, example.Main\nMIDlet-Jar-URL: 7.jar\n".to_vec();
+
+        let files = BTreeMap::from([("DESC.jad".to_string(), jad), ("7.jar".to_string(), jar.clone())]);
+        assert!(J2MEEmulator::loadable_archive(&files));
+        assert_eq!(J2MEEmulator::archive_title(&files).as_deref(), Some("Suite"));
+        assert_eq!(J2MEEmulator::archive_icon(&files), Some(vec![1, 2, 3]));
+        let emulator = J2MEEmulator::from_archive(Box::new(TestPlatform::new()), files, Default::default()).unwrap();
+        assert_eq!(emulator.system.pid(), "Suite");
+
+        // A descriptor without MIDlet-1 takes it from the manifest; its own attributes still win.
+        let jad = b"MIDlet-Name: Renamed\nMIDlet-Icon: /missing.png\n".to_vec();
+        let files = BTreeMap::from([("DESC.jad".to_string(), jad), ("7.jar".to_string(), jar.clone())]);
+        assert_eq!(J2MEEmulator::archive_title(&files).as_deref(), Some("Suite"));
+        assert_eq!(J2MEEmulator::archive_icon(&files), None);
+        let emulator = J2MEEmulator::from_archive(Box::new(TestPlatform::new()), files, Default::default()).unwrap();
+        assert_eq!(emulator.system.pid(), "Suite");
+
+        let jar_only = BTreeMap::from([("7.jar".to_string(), jar)]);
+        assert!(!J2MEEmulator::loadable_archive(&jar_only));
     }
 
     #[test]
