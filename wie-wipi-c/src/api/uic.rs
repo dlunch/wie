@@ -226,16 +226,8 @@ pub async fn paint(context: &mut dyn WIPICContext, cc: u32, graphics: u32) -> Re
     paint_with(context, cc, graphics, |context, screen, graphics| {
         let fb = FrameBuffer(read_generic(context, context.data_ptr(screen)?)?);
         let gc: WIPICGraphicsContext = read_generic(context, graphics)?;
-        let clip = graphics::context_clip(
-            &gc,
-            Clip {
-                x: 0,
-                y: 0,
-                width: fb.0.width,
-                height: fb.0.height,
-            },
-        );
-        Ok((fb, clip, gc.offset.map(|v| i32::from(v as i16))))
+        let clip = graphics::context_clip(&gc, &fb);
+        Ok((fb, clip, graphics::context_position(&gc, 0, 0)))
     })
     .await
 }

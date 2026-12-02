@@ -2,6 +2,7 @@ use alloc::{vec, vec::Vec};
 
 use jvm::{ClassInstanceRef, JavaChar, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::lang::Object;
 
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::net::wie::MIDPKeyCode;
@@ -14,7 +15,7 @@ pub struct TextComponentHandler {
     #[field(private, static)]
     instance: ClassInstanceRef<Self>,
     #[field(private)]
-    component: ClassInstanceRef<TextComponent>,
+    target: ClassInstanceRef<Object>,
 }
 
 #[java_methods]
@@ -53,14 +54,8 @@ impl TextComponentHandler {
         component: ClassInstanceRef<TextComponent>,
     ) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::setTextComponent({this:?}, {component:?})");
-        jvm.put_field(
-            &mut this,
-            "com/xce/lcdui/TextComponentHandler",
-            "component",
-            "Lcom/xce/lcdui/TextComponent;",
-            component,
-        )
-        .await
+        jvm.put_field(&mut this, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;", component)
+            .await
     }
 
     #[method(public)]
@@ -73,11 +68,26 @@ impl TextComponentHandler {
     async fn key_pressed(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<bool> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::keyPressed({this:?}, {key})");
 
-        let component: ClassInstanceRef<TextComponent> = jvm
-            .get_field(&this, "com/xce/lcdui/TextComponentHandler", "component", "Lcom/xce/lcdui/TextComponent;")
+        let component: ClassInstanceRef<Object> = jvm
+            .get_field(&this, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;")
             .await?;
         if component.is_null() {
             return Ok(false);
+        }
+        if !jvm.is_instance(&**component, "com/xce/lcdui/TextComponent") {
+            let editing_key = (MIDPKeyCode::KEY_NUM0 as i32..=MIDPKeyCode::KEY_NUM9 as i32).contains(&key)
+                || matches!(
+                    MIDPKeyCode::from_raw(key),
+                    Some(MIDPKeyCode::KEY_STAR | MIDPKeyCode::KEY_POUND | MIDPKeyCode::CLEAR)
+                );
+            if editing_key {
+                // A subclass can forward its own keyPressed to the handler. Dispatch to the built-in editor.
+                let _: () = jvm
+                    .invoke_special(&component, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (key,))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&component, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await?;
+            }
+            return Ok(editing_key);
         }
         let constraints: i32 = jvm
             .invoke_virtual(&component, "com/xce/lcdui/TextComponent", "getConstraints", "()I", ())
