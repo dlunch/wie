@@ -47,13 +47,23 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWor
         return Ok(WIPICIndirectPtr(framebuffer_ptr));
     }
 
-    let (width, height) = {
-        let platform = context.system().platform();
-        let screen = platform.screen();
-        (screen.width(), screen.height())
-    };
+    // Resolving the backing can yield during display initialization. Check the guest slot afterwards.
+    let shared = context.screen_framebuffer().await?;
+    let framebuffer_ptr: u32 = read_generic(context, SCREEN_FRAMEBUFFER_PTR)?;
+    if framebuffer_ptr != 0 {
+        return Ok(WIPICIndirectPtr(framebuffer_ptr));
+    }
 
-    let framebuffer = FrameBuffer::new(context, width, height, FRAMEBUFFER_DEPTH)?;
+    let framebuffer = if let Some(shared) = shared {
+        FrameBuffer(shared)
+    } else {
+        let (width, height) = {
+            let platform = context.system().platform();
+            let screen = platform.screen();
+            (screen.width(), screen.height())
+        };
+        FrameBuffer::new(context, width, height, FRAMEBUFFER_DEPTH)?
+    };
 
     let memory = framebuffer.into_handle(context)?;
     write_generic(context, SCREEN_FRAMEBUFFER_PTR, memory.0)?;
