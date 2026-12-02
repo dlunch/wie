@@ -47,13 +47,23 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWor
         return Ok(WIPICIndirectPtr(framebuffer_ptr));
     }
 
-    let (width, height) = {
-        let platform = context.system().platform();
-        let screen = platform.screen();
-        (screen.width(), screen.height())
-    };
+    // Resolving the backing can yield during display initialization. Check the guest slot afterwards.
+    let shared = context.screen_framebuffer().await?;
+    let framebuffer_ptr: u32 = read_generic(context, SCREEN_FRAMEBUFFER_PTR)?;
+    if framebuffer_ptr != 0 {
+        return Ok(WIPICIndirectPtr(framebuffer_ptr));
+    }
 
-    let framebuffer = FrameBuffer::new(context, width, height, FRAMEBUFFER_DEPTH)?;
+    let framebuffer = if let Some(shared) = shared {
+        FrameBuffer(shared)
+    } else {
+        let (width, height) = {
+            let platform = context.system().platform();
+            let screen = platform.screen();
+            (screen.width(), screen.height())
+        };
+        FrameBuffer::new(context, width, height, FRAMEBUFFER_DEPTH)?
+    };
 
     let memory = framebuffer.into_handle(context)?;
     write_generic(context, SCREEN_FRAMEBUFFER_PTR, memory.0)?;
@@ -1095,6 +1105,29 @@ mod tests {
 
         get.call(&mut context, Box::new([ptr_context, 0xff, output])).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn draws_apply_the_context_origin_and_clip() -> Result<()> {
+        let mut context = TestContext::new();
+        let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        init_context(&mut context, graphics).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::FgPixelIdx, 0x5678).await?;
+        let clip = context.alloc_raw(16)?;
+        write_generic(&mut context, clip, [1i32, 0, 3, 1])?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::ClipIdx, clip).await?;
+        let offset = context.alloc_raw(8)?;
+        write_generic(&mut context, offset, [2i32, 0])?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::OffsetIdx, offset).await?;
+
+        let destination = create_offscreen_framebuffer(&mut context, 4, 1).await?;
+        fill_rect(&mut context, destination, 0, 0, 3, 1, graphics).await?;
+        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
+        assert_eq!(
+            read_generic::<[u16; 4], _>(&context, context.data_ptr(framebuffer.0.buf)?)?,
+            [0, 0, 0x5678, 0]
+        );
         Ok(())
     }
 }

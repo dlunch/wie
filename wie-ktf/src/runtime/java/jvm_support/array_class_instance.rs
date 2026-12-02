@@ -70,7 +70,7 @@ impl JavaArrayClassInstance {
         Ok(JavaType::parse(&array_class.element_type_descriptor()?))
     }
 
-    fn base_address(&self) -> Result<u32> {
+    pub fn base_address(&self) -> Result<u32> {
         self.class_instance.field_address(4)
     }
 }

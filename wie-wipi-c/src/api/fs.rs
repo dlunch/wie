@@ -411,20 +411,6 @@ mod tests {
         assert_eq!(file_attribute(&mut context, 0x1000, 0x2100, 1).await.unwrap(), -12);
         context.system().filesystem().add_virtual("data/seed", b"seed".to_vec());
 
-        context.write_bytes(0x1100, b"/data/saves/slot\0").unwrap();
-        assert_eq!(make_directory(&mut context, 0x1100, 1).await.unwrap(), -12);
-        context.write_bytes(0x1200, b"/data/saves\0").unwrap();
-        assert_eq!(make_directory(&mut context, 0x1200, 1).await.unwrap(), 0);
-        assert_eq!(make_directory(&mut context, 0x1200, 1).await.unwrap(), -5);
-        assert_eq!(exists(&mut context, 0x1200, 1).await.unwrap(), 0);
-        assert_eq!(file_attribute(&mut context, 0x1200, 0x2100, 1).await.unwrap(), 0);
-        assert_eq!(read_generic::<[u32; 3], _>(&context, 0x2100).unwrap(), [1, 0, 0]);
-        assert_eq!(make_directory(&mut context, 0x1000, 1).await.unwrap(), -5);
-        assert_eq!(rename(&mut context, 0x1000, 0x1200, 1).await.unwrap(), -5);
-        let fd = open(&mut context, 0x1100, 4, 1).await.unwrap();
-        assert!(fd > 0);
-        assert_eq!(close(&mut context, fd).await.unwrap(), 0);
-
         context.write_bytes(0x1100, b"unused\0").unwrap();
         assert_eq!(rename(&mut context, 0x1000, 0x1100, 1).await.unwrap(), -1);
         assert_eq!(exists(&mut context, 0x1100, 1).await.unwrap(), -12);
@@ -449,5 +435,27 @@ mod tests {
             assert_eq!(open(&mut context, 0x1000, 4, 1).await.unwrap(), -3);
             assert_eq!(make_directory(&mut context, 0x1000, 1).await.unwrap(), -3);
         }
+    }
+
+    #[futures_test::test]
+    async fn make_directory_requires_an_existing_parent_and_reports_directories() {
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        context.system().filesystem().add_virtual("data/seed", b"seed".to_vec());
+        context.write_bytes(0x1000, b"data/seed\0").unwrap();
+
+        context.write_bytes(0x1100, b"/data/saves/slot\0").unwrap();
+        assert_eq!(make_directory(&mut context, 0x1100, 1).await.unwrap(), -12);
+        context.write_bytes(0x1200, b"/data/saves\0").unwrap();
+        assert_eq!(make_directory(&mut context, 0x1200, 1).await.unwrap(), 0);
+        assert_eq!(make_directory(&mut context, 0x1200, 1).await.unwrap(), -5);
+        assert_eq!(exists(&mut context, 0x1200, 1).await.unwrap(), 0);
+        assert_eq!(file_attribute(&mut context, 0x1200, 0x2100, 1).await.unwrap(), 0);
+        assert_eq!(read_generic::<[u32; 3], _>(&context, 0x2100).unwrap(), [1, 0, 0]);
+        assert_eq!(make_directory(&mut context, 0x1000, 1).await.unwrap(), -5);
+        assert_eq!(rename(&mut context, 0x1000, 0x1200, 1).await.unwrap(), -5);
+        let fd = open(&mut context, 0x1100, 4, 1).await.unwrap();
+        assert!(fd > 0);
+        assert_eq!(close(&mut context, fd).await.unwrap(), 0);
     }
 }
