@@ -6,7 +6,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 63] {
+pub fn get_protos() -> [WieJavaClassProto; 66] {
     [
         crate::classes::com::ktf::kfc::ChoiceText::as_proto(),
         crate::classes::com::ktf::kfc::GForm::as_proto(),
@@ -44,6 +44,9 @@ pub fn get_protos() -> [WieJavaClassProto; 63] {
         crate::classes::org::kwis::msp::lwc::ActionListener::as_proto(),
         crate::classes::org::kwis::msp::lwc::ButtonComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::ChangeListener::as_proto(),
+        crate::classes::org::kwis::msp::lwc::Command::as_proto(),
+        crate::classes::org::kwis::msp::lwc::CommandBarComponent::as_proto(),
+        crate::classes::org::kwis::msp::lwc::CommandListener::as_proto(),
         crate::classes::org::kwis::msp::lwc::Component::as_proto(),
         crate::classes::org::kwis::msp::lwc::ContainerComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::DialogComponent::as_proto(),

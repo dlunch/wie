@@ -18,6 +18,10 @@ pub struct ShellComponent {
     cmpTitle: ClassInstanceRef<Component>,
     #[field(protected)]
     cmpWork: ClassInstanceRef<Component>,
+    #[field(protected)]
+    cmpCommand: ClassInstanceRef<Component>,
+    #[field(private)]
+    m_grabCommand: bool,
 }
 
 #[java_methods]
@@ -107,7 +111,7 @@ impl ShellComponent {
         let _: () = jvm
             .invoke_special(&this, "org/kwis/msp/lwc/ContainerComponent", "removeComponent", "(I)V", (index,))
             .await?;
-        for field in ["cmpTitle", "cmpWork"] {
+        for field in ["cmpTitle", "cmpWork", "cmpCommand"] {
             let slot: ClassInstanceRef<Component> = jvm
                 .get_field(&this, "org/kwis/msp/lwc/ShellComponent", field, "Lorg/kwis/msp/lwc/Component;")
                 .await?;
@@ -139,13 +143,54 @@ impl ShellComponent {
         component: ClassInstanceRef<Component>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::setTitle({this:?}, {component:?})");
+        Self::replace_decoration(jvm, &mut this, "cmpTitle", component).await
+    }
+
+    #[method(public)]
+    async fn set_command(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        mut this: ClassInstanceRef<Self>,
+        component: ClassInstanceRef<Component>,
+        grab: bool,
+    ) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::setCommand({this:?}, {component:?}, {grab})");
+        Self::replace_decoration(jvm, &mut this, "cmpCommand", component).await?;
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/ShellComponent", "m_grabCommand", "Z", grab)
+            .await
+    }
+
+    #[method(public)]
+    async fn get_command(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Component>> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::getCommand({this:?})");
+        jvm.get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpCommand", "Lorg/kwis/msp/lwc/Component;")
+            .await
+    }
+
+    async fn replace_decoration(jvm: &Jvm, this: &mut ClassInstanceRef<Self>, slot: &str, component: ClassInstanceRef<Component>) -> JvmResult<()> {
         let old: ClassInstanceRef<Component> = jvm
-            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpTitle", "Lorg/kwis/msp/lwc/Component;")
+            .get_field(this, "org/kwis/msp/lwc/ShellComponent", slot, "Lorg/kwis/msp/lwc/Component;")
             .await?;
+        if !component.is_null() {
+            if !old.is_null() && old.equals(&**component)? {
+                return Ok(());
+            }
+            let parent: ClassInstanceRef<Self> = jvm
+                .get_field(
+                    &component,
+                    "org/kwis/msp/lwc/Component",
+                    "parent",
+                    "Lorg/kwis/msp/lwc/ContainerComponent;",
+                )
+                .await?;
+            if !parent.is_null() {
+                return Err(jvm.exception("java/lang/IllegalArgumentException", "child already has a parent").await);
+            }
+        }
         if !old.is_null() {
             let _: () = jvm
                 .invoke_virtual(
-                    &this,
+                    this,
                     "org/kwis/msp/lwc/ContainerComponent",
                     "removeComponent",
                     "(Lorg/kwis/msp/lwc/Component;)V",
@@ -156,25 +201,50 @@ impl ShellComponent {
         if component.is_null() {
             return Ok(());
         }
-        // The title is an ordinary child so that validation and painting reach it; the shell's own addComponent
-        // would make it the work component.
+        let index: i32 = if slot == "cmpTitle" {
+            0
+        } else {
+            jvm.get_field(this, "org/kwis/msp/lwc/ContainerComponent", "ncomp", "I").await?
+        };
+        // Add directly to the container so decorations never claim the shell's work slot.
         let _: () = jvm
             .invoke_special(
-                &this,
+                this,
                 "org/kwis/msp/lwc/ContainerComponent",
                 "addComponent",
                 "(ILorg/kwis/msp/lwc/Component;)V",
-                (0, component.clone()),
+                (index, component.clone()),
             )
             .await?;
-        jvm.put_field(
-            &mut this,
-            "org/kwis/msp/lwc/ShellComponent",
-            "cmpTitle",
-            "Lorg/kwis/msp/lwc/Component;",
-            component,
-        )
-        .await
+        jvm.put_field(this, "org/kwis/msp/lwc/ShellComponent", slot, "Lorg/kwis/msp/lwc/Component;", component)
+            .await
+    }
+
+    #[method(protected)]
+    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::keyNotify({this:?}, {kind}, {key})");
+        let command: ClassInstanceRef<Component> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpCommand", "Lorg/kwis/msp/lwc/Component;")
+            .await?;
+        let focus: ClassInstanceRef<Component> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ContainerComponent", "cmpFocus", "Lorg/kwis/msp/lwc/Component;")
+            .await?;
+        if command.is_null() || (!focus.is_null() && command.equals(&**focus)?) {
+            return jvm
+                .invoke_special(&this, "org/kwis/msp/lwc/ContainerComponent", "keyNotify", "(II)Z", (kind, key))
+                .await;
+        }
+        let grab: bool = jvm.get_field(&this, "org/kwis/msp/lwc/ShellComponent", "m_grabCommand", "Z").await?;
+        for component in if grab { [command, focus] } else { [focus, command] } {
+            if !component.is_null()
+                && jvm
+                    .invoke_virtual::<_, bool>(&component, "org/kwis/msp/lwc/Component", "processEvent", "(IIII)Z", (3, kind, key, 0))
+                    .await?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     #[method(public)]
@@ -347,6 +417,19 @@ impl ShellComponent {
                 .invoke_virtual(&title, "org/kwis/msp/lwc/Component", "configure", "(IIIII)V", (0, 0, width, top, 3))
                 .await?;
         }
+        let command: ClassInstanceRef<Component> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpCommand", "Lorg/kwis/msp/lwc/Component;")
+            .await?;
+        let mut bottom = height;
+        if !command.is_null() {
+            let h: i32 = jvm
+                .invoke_virtual(&command, "org/kwis/msp/lwc/Component", "getPreferredHeight", "(I)I", (width,))
+                .await?;
+            bottom -= h;
+            let _: () = jvm
+                .invoke_virtual(&command, "org/kwis/msp/lwc/Component", "configure", "(IIIII)V", (0, bottom, width, h, 3))
+                .await?;
+        }
         let work: ClassInstanceRef<Component> = jvm
             .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpWork", "Lorg/kwis/msp/lwc/Component;")
             .await?;
@@ -358,7 +441,7 @@ impl ShellComponent {
             "org/kwis/msp/lwc/Component",
             "configure",
             "(IIIII)V",
-            (0, top, width, height - top, 3),
+            (0, top, width, (bottom - top).max(0), 3),
         )
         .await
     }
@@ -835,6 +918,41 @@ mod test {
                     .await?;
                 let object: ClassInstanceRef<Object> = jvm.get_field(&listener, "test/TestAction", "object", "Ljava/lang/Object;").await?;
                 assert!(source.equals(&*button)? && object.equals(&*tag)?);
+
+                let cmd = jvm.new_class(button_class, "()V", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &cmd,
+                        button_class,
+                        "setActionListener",
+                        "(Lorg/kwis/msp/lwc/ActionListener;Ljava/lang/Object;)V",
+                        (listener.clone(), tag),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&shell, shell_class, "setCommand", "(Lorg/kwis/msp/lwc/Component;Z)V", (cmd.clone(), true))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
+                let cmd_y: i32 = jvm.invoke_virtual(&cmd, button_class, "getY", "()I", ()).await?;
+                let cmd_h: i32 = jvm.invoke_virtual(&cmd, button_class, "getHeight", "()I", ()).await?;
+                assert!(cmd_h > 0);
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&outer, form_class, "getHeight", "()I", ()).await?, cmd_y);
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&shell, shell_class, "getHeight", "()I", ()).await?,
+                    cmd_y + cmd_h
+                );
+                for method in ["keyPressed", "keyReleased"] {
+                    let _: () = jvm
+                        .invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (MIDPKeyCode::FIRE as i32,))
+                        .await?;
+                }
+                let source: ClassInstanceRef<Component> = jvm
+                    .get_field(&listener, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;")
+                    .await?;
+                assert!(source.equals(&*cmd)?);
+                let _: () = jvm
+                    .invoke_virtual(&shell, shell_class, "setCommand", "(Lorg/kwis/msp/lwc/Component;Z)V", (None, false))
+                    .await?;
 
                 let shell_class = "com/ktf/kfc/GForm";
                 let shell = jvm.new_class(shell_class, "(IIII)V", (0, 0, 140, 140)).await?;
