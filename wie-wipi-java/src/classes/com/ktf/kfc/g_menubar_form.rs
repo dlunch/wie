@@ -167,6 +167,7 @@ impl GMenubarForm {
         Ok(())
     }
 }
+
 #[cfg(test)]
 mod test {
     use alloc::boxed::Box;

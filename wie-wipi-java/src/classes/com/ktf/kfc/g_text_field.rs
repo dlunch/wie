@@ -1,0 +1,141 @@
+use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::lang::String;
+
+use wie_jvm_support::WieJvmContext;
+use wie_midp::classes::net::wie::KeyboardEventType;
+
+use crate::classes::{
+    com::ktf::kfc::{GMenubarForm, GTextListener},
+    net::wie::WIPIKeyCode,
+    org::kwis::msp::lcdui::InputMethodHandler,
+};
+
+// class com.ktf.kfc.GTextField
+#[java_class(name = "com/ktf/kfc/GTextField", extends = "org/kwis/msp/lwc/TextFieldComponent", public)]
+pub struct GTextField {
+    m_gmbf: ClassInstanceRef<GMenubarForm>,
+    gtxtListener: ClassInstanceRef<GTextListener>,
+}
+
+#[java_methods]
+impl GTextField {
+    #[method(constructor, public)]
+    async fn init(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        mut this: ClassInstanceRef<Self>,
+        form: ClassInstanceRef<GMenubarForm>,
+        text: ClassInstanceRef<String>,
+        constraint: i32,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.ktf.kfc.GTextField::<init>({this:?}, {form:?}, {text:?}, {constraint})");
+        let _: () = jvm
+            .invoke_special(
+                &this,
+                "org/kwis/msp/lwc/TextFieldComponent",
+                "<init>",
+                "(Ljava/lang/String;I)V",
+                (text, constraint),
+            )
+            .await?;
+        let handler: ClassInstanceRef<InputMethodHandler> = jvm
+            .get_field(
+                &this,
+                "org/kwis/msp/lwc/TextComponent",
+                "imHandler",
+                "Lorg/kwis/msp/lcdui/InputMethodHandler;",
+            )
+            .await?;
+        let listener = jvm
+            .new_class(
+                "com/ktf/kfc/GTextListener",
+                "(Lorg/kwis/msp/lwc/TextComponent;Lorg/kwis/msp/lcdui/InputMethodHandler;I)V",
+                (this.clone(), handler, constraint),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &listener,
+                "com/ktf/kfc/GTextListener",
+                "setGTextModeListener",
+                "(Lcom/ktf/kfc/GTextModeListener;)V",
+                (form.clone(),),
+            )
+            .await?;
+        jvm.put_field(&mut this, "com/ktf/kfc/GTextField", "m_gmbf", "Lcom/ktf/kfc/GMenubarForm;", form)
+            .await?;
+        jvm.put_field(
+            &mut this,
+            "com/ktf/kfc/GTextField",
+            "gtxtListener",
+            "Lcom/ktf/kfc/GTextListener;",
+            listener,
+        )
+        .await
+    }
+
+    #[method(public, name = "getGTextListener")]
+    async fn get_g_text_listener(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<GTextListener>> {
+        tracing::debug!("com.ktf.kfc.GTextField::getGTextListener({this:?})");
+        jvm.get_field(&this, "com/ktf/kfc/GTextField", "gtxtListener", "Lcom/ktf/kfc/GTextListener;")
+            .await
+    }
+
+    #[method(public)]
+    async fn set_caret_position(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, pos: i32) -> JvmResult<()> {
+        tracing::debug!("com.ktf.kfc.GTextField::setCaretPosition({this:?}, {pos})");
+        let length: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/TextComponent", "charCount", "I").await?;
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "m_cPos", "I", pos.clamp(0, length))
+            .await
+    }
+
+    #[method(public)]
+    async fn focus_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, focused: bool) -> JvmResult<()> {
+        tracing::debug!("com.ktf.kfc.GTextField::focusNotify({this:?}, {focused})");
+        let _: () = jvm
+            .invoke_special(&this, "org/kwis/msp/lwc/TextFieldComponent", "focusNotify", "(Z)V", (focused,))
+            .await?;
+        if focused {
+            let listener: ClassInstanceRef<GTextListener> = jvm
+                .invoke_virtual(&this, "com/ktf/kfc/GTextField", "getGTextListener", "()Lcom/ktf/kfc/GTextListener;", ())
+                .await?;
+            GTextListener::select_mode(jvm, &listener, false).await?;
+        }
+        Ok(())
+    }
+
+    #[method(public)]
+    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
+        tracing::debug!("com.ktf.kfc.GTextField::keyNotify({this:?}, {kind}, {key})");
+        let slot = match WIPIKeyCode::from_raw(key) {
+            Some(WIPIKeyCode::LEFT_SOFT_KEY) => Some(0),
+            Some(WIPIKeyCode::FIRE) => Some(1),
+            Some(WIPIKeyCode::RIGHT_SOFT_KEY) => Some(2),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            let form: ClassInstanceRef<GMenubarForm> = jvm
+                .get_field(&this, "com/ktf/kfc/GTextField", "m_gmbf", "Lcom/ktf/kfc/GMenubarForm;")
+                .await?;
+            if !form.is_null()
+                && jvm
+                    .invoke_virtual::<_, i32>(&form, "com/ktf/kfc/GMenubarForm", "getIMEButtonPos", "()I", ())
+                    .await?
+                    == slot
+            {
+                if kind == KeyboardEventType::KeyPressed as i32 {
+                    let listener: ClassInstanceRef<GTextListener> = jvm
+                        .invoke_virtual(&this, "com/ktf/kfc/GTextField", "getGTextListener", "()Lcom/ktf/kfc/GTextListener;", ())
+                        .await?;
+                    let _: () = jvm
+                        .invoke_virtual(&listener, "com/ktf/kfc/GTextListener", "changeIMEMode", "()V", ())
+                        .await?;
+                }
+                return Ok(true);
+            }
+        }
+        jvm.invoke_special(&this, "org/kwis/msp/lwc/TextFieldComponent", "keyNotify", "(II)Z", (kind, key))
+            .await
+    }
+}
