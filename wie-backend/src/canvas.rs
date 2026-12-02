@@ -19,7 +19,10 @@ use num_traits::{Num, Zero};
 use wie_util::{Result, WieError};
 
 use self::lbmp::decode_lbmp;
-pub use self::{raster::Rasterizer, res::decode_res};
+pub use self::{
+    raster::{Rasterizer, draw_arc},
+    res::decode_res,
+};
 
 pub const FONT_SIZE: f32 = 10.0;
 
