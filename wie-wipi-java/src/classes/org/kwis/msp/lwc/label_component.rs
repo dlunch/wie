@@ -51,7 +51,8 @@ impl LabelComponent {
     ) -> JvmResult<()> {
         tracing::warn!("stub org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {label:?}, {image:?})");
 
-        jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await
+        jvm.invoke_special(&this, "org/kwis/msp/lwc/LabelComponent", "<init>", "(Ljava/lang/String;)V", (label,))
+            .await
     }
 
     #[method(constructor, public)]
@@ -64,7 +65,8 @@ impl LabelComponent {
     ) -> JvmResult<()> {
         tracing::warn!("stub org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {label:?}, {resource:?})");
 
-        jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await
+        jvm.invoke_special(&this, "org/kwis/msp/lwc/LabelComponent", "<init>", "(Ljava/lang/String;)V", (label,))
+            .await
     }
 
     #[method(protected)]
