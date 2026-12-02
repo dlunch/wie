@@ -113,7 +113,7 @@ generated class descriptor
   +0x08 -> class name
   +0x0c -> compiler-generated virtual table
   +0x10 -> superclass reference: class-name pointer while bit 1 at `+0x24` is set, class-record pointer otherwise
-  +0x14 unknown
+  +0x14 -> count-prefixed table of implemented-interface references
   +0x18 u16: total instance field words, including inherited fields
   +0x1a u16: class status; value 3 indicates ready
   +0x1c unknown
@@ -143,6 +143,25 @@ The callback at `+0x2c` is not `<clinit>`. The virtual-table word immediately af
 The bitmap at `+0x20` has one bit per 32-bit instance-field word, including inherited words. Bits are ordered by field-word index, most-significant bit first within each byte; a set bit marks an object reference that must remain visible to garbage collection. The byte length is the instance-field word count rounded up to whole bytes. A class with no reference fields may point into zero-filled storage.
 
 Before linking, an external superclass is represented by its class name and bit 1 at `+0x24` is set. Linking replaces `+0x10` with the resolved class-record pointer and clears the bit. A superclass known to the compiler is stored as a class-record pointer from the outset.
+
+### Interface references
+
+Each implemented-interface reference is a cell whose first word identifies the interface. The rest of the cell depends on whether the interface is generated:
+
+```text
+generated interface
+  +0x00 -> interface class record
+  +0x04 -> implementation of interface method 0
+  +0x08 -> implementation of interface method 1
+  ...
+
+external interface
+  +0x00 -> interface class name; linking replaces it with the runtime class record
+  +0x04 u32: virtual-table index of the implementation of interface method 0
+  ...
+```
+
+Interface methods are numbered in the order of the interface's method table. Implementation pointers are the same targets stored in the implementing class's compiler-generated virtual table. A generated interface lists a reference to itself with no method words. Subclasses of an implementing class carry their own reference cells. A class may have no method table at all, so names cannot be used to find its implementations.
 
 ### Fields and methods
 
@@ -290,7 +309,7 @@ Known functions in Java import table `0x64` are:
 | `0xe2` | obtain the `java/lang/String[]` runtime class |
 | `0xfa` | unchecked reference-array store |
 
-Import `0x64` receives the receiver in `r0` and a null-terminated interface-name pointer in `r1`. Callers load a method target from the returned table at `(method_index + 1) * 4` and pass the receiver to that target. This is observed in both ARM and Thumb callers.
+Import `0x64` receives the receiver in `r0` and a null-terminated interface-name pointer in `r1`. Callers load a method target from the returned table at `(method_index + 1) * 4` and pass the receiver to that target. This is observed in both ARM and Thumb callers. For a generated interface the method index is the interface-method number compiled into the call site, and the returned table has the layout of the receiver class's reference cell for that interface.
 
 ## ABI details
 
@@ -307,6 +326,6 @@ Import `0x64` receives the receiver in `r0` and a null-terminated interface-name
 
 - The purpose of the second class-record word and the leading virtual-table word is unresolved.
 - Several class-descriptor metadata fields remain unnamed.
-- Interface-method calls and interface-specific generated metadata need further analysis.
+- How generated code uses the virtual-table indices in external-interface reference cells is unresolved.
 - The exact work performed by imports `0x03`, `0x54`, and `0x55` beyond their call positions is unresolved.
 - Bootstrap services in tables `0x1fc`, `0x1ff`, and `0x201` remain only partially understood.
