@@ -92,6 +92,28 @@ impl FormComponent {
         Ok(())
     }
 
+    #[method(public)]
+    async fn set_focus(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, child: ClassInstanceRef<Component>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.FormComponent::setFocus({this:?}, {child:?})");
+        let index: i32 = jvm
+            .invoke_virtual(
+                &this,
+                "org/kwis/msp/lwc/ContainerComponent",
+                "getIndexOf",
+                "(Lorg/kwis/msp/lwc/Component;)I",
+                (child.clone(),),
+            )
+            .await?;
+        if index < 0
+            || !jvm
+                .invoke_virtual::<_, bool>(&child, "org/kwis/msp/lwc/Component", "canHandleInput", "()Z", ())
+                .await?
+        {
+            return Ok(());
+        }
+        jvm.invoke_virtual(&child, "org/kwis/msp/lwc/Component", "setFocus", "()V", ()).await
+    }
+
     #[method(protected)]
     async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.lwc.FormComponent::keyNotify({this:?}, {kind}, {key})");

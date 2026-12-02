@@ -807,7 +807,13 @@ mod test {
                     )
                     .await?;
                 let _: i32 = jvm
+                    .invoke_virtual(&form, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (field,))
+                    .await?;
+                let _: i32 = jvm
                     .invoke_virtual(&form, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (button.clone(),))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&form, form_class, "setFocus", "(Lorg/kwis/msp/lwc/Component;)V", (button.clone(),))
                     .await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
