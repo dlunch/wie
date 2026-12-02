@@ -20,7 +20,7 @@ use self::{audio::Audio, event_queue::EventQueue};
 
 pub use self::{
     event_queue::{Event, KeyCode},
-    file_system::{CreateDirectoryError, FilesystemOverlay, normalize_guest_path},
+    file_system::{FilesystemOverlay, normalize_guest_path},
 };
 
 struct SystemInner {

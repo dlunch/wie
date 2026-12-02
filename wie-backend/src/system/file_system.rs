@@ -40,13 +40,6 @@ pub fn normalize_guest_path(path: &str) -> Option<String> {
     if out.is_empty() { None } else { Some(out) }
 }
 
-pub enum CreateDirectoryError {
-    InvalidPath,
-    AlreadyExists,
-    ParentMissing,
-    Storage,
-}
-
 /// Unified filesystem view exposed by `System::filesystem()`.
 ///
 /// Wraps the persistent `Platform::filesystem()` backend and an in-memory
@@ -93,23 +86,11 @@ impl FilesystemOverlay {
         self.platform.filesystem().is_directory(&self.pid, &normalized).await
     }
 
-    pub async fn create_directory(&self, path: &str) -> Result<(), CreateDirectoryError> {
-        let normalized = normalize_guest_path(path).ok_or(CreateDirectoryError::InvalidPath)?;
-        if self.exists(&normalized).await || self.is_directory(&normalized).await {
-            return Err(CreateDirectoryError::AlreadyExists);
-        }
-        if let Some((parent, _)) = normalized.rsplit_once('/')
-            && !self.is_directory(parent).await
-        {
-            return Err(CreateDirectoryError::ParentMissing);
-        }
-        if self.platform.filesystem().create_directory(&self.pid, &normalized).await {
-            Ok(())
-        } else if self.exists(&normalized).await || self.is_directory(&normalized).await {
-            Err(CreateDirectoryError::AlreadyExists)
-        } else {
-            Err(CreateDirectoryError::Storage)
-        }
+    pub async fn create_directory(&self, path: &str) -> bool {
+        let Some(normalized) = normalize_guest_path(path) else {
+            return false;
+        };
+        self.platform.filesystem().create_directory(&self.pid, &normalized).await
     }
 
     async fn materialize_virtual(&self, normalized: &str) -> bool {

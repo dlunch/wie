@@ -22,7 +22,7 @@ pub trait Platform: Send + Sync {
 /// implementations MUST NOT cross pid boundaries.
 #[async_trait::async_trait]
 pub trait Filesystem: Send + Sync {
-    /// Create an entry after the overlay has checked its parent in the merged namespace.
+    /// Create a directory entry; callers check name collisions and the parent in the merged namespace first.
     async fn create_directory(&self, pid: &str, path: &str) -> bool;
 
     /// Check whether the path is a directory in this backend.

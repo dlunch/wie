@@ -3,7 +3,7 @@ use core::{mem::size_of, str};
 
 use bytemuck::{Pod, Zeroable};
 
-use wie_backend::CreateDirectoryError;
+use wie_backend::normalize_guest_path;
 use wie_util::{Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::context::WIPICContext;
@@ -279,13 +279,19 @@ pub async fn make_directory(context: &mut dyn WIPICContext, name: u32, access_mo
     if name.len() > MAX_FILENAME_LENGTH {
         return Ok(-11); // M_E_LONGNAME
     }
-    Ok(match context.system().filesystem().create_directory(&name).await {
-        Ok(()) => 0,
-        Err(CreateDirectoryError::InvalidPath) => -3,    // M_E_BADFILENAME
-        Err(CreateDirectoryError::AlreadyExists) => -5,  // M_E_EXIST
-        Err(CreateDirectoryError::ParentMissing) => -12, // M_E_NOENT
-        Err(CreateDirectoryError::Storage) => -1,        // M_E_ERROR
-    })
+    let Some(path) = normalize_guest_path(&name) else {
+        return Ok(-3);
+    };
+    let filesystem = context.system().filesystem();
+    if filesystem.exists(&path).await || filesystem.is_directory(&path).await {
+        return Ok(-5); // M_E_EXIST
+    }
+    if let Some((parent, _)) = path.rsplit_once('/')
+        && !filesystem.is_directory(parent).await
+    {
+        return Ok(-12); // M_E_NOENT
+    }
+    if filesystem.create_directory(&path).await { Ok(0) } else { Ok(-1) }
 }
 
 pub async fn remove_directory(_context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
