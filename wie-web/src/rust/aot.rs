@@ -15,6 +15,8 @@ use wie_core_arm_aot::{
 use wie_core_arm_wasm::{Compiler, WasmArtifact};
 use wie_util::{Result as WieResult, WieError};
 
+use crate::util::request_tick;
+
 #[wasm_bindgen(inline_js = r#"
 export { compileArm, yieldToMainThread, loadArmCache } from "@ts/arm-compiler.ts";
 export function executeRegion(region, frame, context, slot) {
@@ -84,6 +86,7 @@ impl CompiledExecutor for WasmExecutor {
             if sender.send(result).is_err() {
                 state.remove(&module);
             }
+            request_tick();
         });
         // Only the Send receiver crosses the host initialization future's await.
         Box::pin(async move { receiver.await.map_err(|_| WieError::FatalError("ARM AOT owner was dropped".into()))? })

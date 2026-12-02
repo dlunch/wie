@@ -33,10 +33,8 @@ export const startWasmSession = (
   // each round trip from costing a frame; animation frames still pace redraws, key repeat and timers.
   const ticks = new MessageChannel();
   let tickRequested = false;
-  // Wakes while stepping, such as from events queued before the tick, are handled by that step's tick.
-  let stepping = false;
   const requestTick = () => {
-    if (stepping || tickRequested) return;
+    if (tickRequested) return;
     tickRequested = true;
     ticks.port2.postMessage(null);
   };
@@ -93,9 +91,7 @@ export const startWasmSession = (
   const step = (run: () => void) => {
     if (!running || suspended || failed) return false;
     try {
-      stepping = true;
       run();
-      stepping = false;
       if (emulator.is_exited()) {
         void session.stop();
         return false;

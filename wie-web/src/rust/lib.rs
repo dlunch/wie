@@ -35,7 +35,7 @@ use self::{
     database::DatabaseRepository,
     filesystem::WebFilesystem,
     host::WasmHost,
-    util::run_js_future,
+    util::{run_js_future, set_tick_request},
     window::WindowImpl,
 };
 
@@ -59,7 +59,6 @@ struct WieWebPlatform {
     exited: Arc<AtomicBool>,
     font: Font,
     window: WindowImpl,
-    request_tick: js_sys::Function,
 }
 
 // XXX we're on single thread
@@ -67,14 +66,7 @@ unsafe impl Sync for WieWebPlatform {}
 unsafe impl Send for WieWebPlatform {}
 
 impl WieWebPlatform {
-    fn new(
-        window: WindowImpl,
-        font: Font,
-        audio_player: AudioPlayer,
-        host: Option<WasmHost>,
-        exited: Arc<AtomicBool>,
-        request_tick: js_sys::Function,
-    ) -> Self {
+    fn new(window: WindowImpl, font: Font, audio_player: AudioPlayer, host: Option<WasmHost>, exited: Arc<AtomicBool>) -> Self {
         let (database_repository, filesystem): (Box<dyn BackendDatabaseRepository>, Box<dyn Filesystem>) = match &host {
             Some(host) => (Box::new(host.clone()), Box::new(host.clone())),
             None => (Box::new(DatabaseRepository::new()), Box::new(WebFilesystem::new())),
@@ -87,7 +79,6 @@ impl WieWebPlatform {
             exited,
             font,
             window,
-            request_tick,
         }
     }
 }
@@ -134,10 +125,6 @@ impl Platform for WieWebPlatform {
         self.exited.store(true, Ordering::SeqCst);
     }
 
-    fn request_tick(&self) {
-        let _ = self.request_tick.call0(&JsValue::NULL);
-    }
-
     fn vibrate(&self, duration_ms: u64, intensity: u8) {
         if let Some(host) = &self.host {
             host.vibrate(duration_ms as f64, intensity);
@@ -177,6 +164,7 @@ impl Drop for WieWeb {
     fn drop(&mut self) {
         // Runtime tasks can retain platform references after the view closes.
         self.audio_player.dispose();
+        set_tick_request(None);
     }
 }
 
@@ -242,18 +230,12 @@ impl WieWeb {
         host: Option<WasmHost>,
     ) -> Result<WieWeb, JsError> {
         (|| {
+            set_tick_request(Some(request_tick));
             let should_redraw = Arc::new(AtomicBool::new(true));
             let exited = Arc::new(AtomicBool::new(false));
             let window = WindowImpl::new(canvas, should_redraw.clone());
             let font = Font::try_from_vec(font_data)?;
-            let platform = Box::new(WieWebPlatform::new(
-                window,
-                font,
-                audio_player.clone(),
-                host.clone(),
-                exited.clone(),
-                request_tick,
-            ));
+            let platform = Box::new(WieWebPlatform::new(window, font, audio_player.clone(), host.clone(), exited.clone()));
             let options = Options {
                 aot: Some(Box::new(aot::WasmExecutor::default())),
                 ..Default::default()

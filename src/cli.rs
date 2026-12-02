@@ -106,9 +106,6 @@ impl Platform for WieCliPlatform {
         tracing::info!("vibrate({duration_ms}ms, {intensity}%) - not supported on this platform");
     }
 
-    // The window loop ticks every millisecond.
-    fn request_tick(&self) {}
-
     async fn text_input(&self, initial: &str) -> Option<String> {
         print!("text input [{initial}]> ");
         stdout().flush().ok()?;
