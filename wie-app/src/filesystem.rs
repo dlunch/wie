@@ -200,17 +200,6 @@ mod tests {
             };
             assert_eq!(fs.write("app", "save", 2, b"record").await, 6);
             assert_eq!(fs.write("app", "save", 3, &[0xff, 0]).await, 2);
-            assert!(fs.create_directory("app", "empty").await);
-            assert!(fs.is_directory("app", "empty").await);
-            assert!(!fs.is_directory("other", "empty").await);
-            assert_eq!(fs.write("app", "legacy/save", 0, b"data").await, 4);
-            assert!(fs.is_directory("app", "legacy").await);
-            assert!(!fs.is_directory("app", "leg").await);
-            assert!(!fs.create_directory("app", "save").await);
-            assert_eq!(fs.write("app", "empty", 0, b"data").await, 0);
-            fs.truncate("app", "empty", 8).await;
-            assert_eq!(fs.usage("app").await, 12);
-            assert!(!fs.rename("app", "save", "empty").await);
             assert!(fs.rename("app", "save", "moved").await);
             assert!(!fs.exists("app", "save").await);
             let mut bytes = [0; 8];
@@ -221,6 +210,28 @@ mod tests {
             assert_eq!(fs.read("app", "moved", 8, 8, &mut bytes).await, Some(0));
             assert_eq!(&bytes, b"d\0r\xff\0ord");
             assert_eq!(fs.read("app", "missing", 0, 8, &mut bytes).await, None);
+        });
+    }
+
+    #[test]
+    fn directories_are_per_app_and_reject_file_operations() {
+        let root = tempdir().unwrap();
+        tauri::async_runtime::block_on(async {
+            let fs = SqliteFilesystem {
+                store: store::open(root.path()).unwrap(),
+            };
+            assert_eq!(fs.write("app", "save", 0, b"record").await, 6);
+            assert!(fs.create_directory("app", "empty").await);
+            assert!(fs.is_directory("app", "empty").await);
+            assert!(!fs.is_directory("other", "empty").await);
+            assert_eq!(fs.write("app", "legacy/save", 0, b"data").await, 4);
+            assert!(fs.is_directory("app", "legacy").await);
+            assert!(!fs.is_directory("app", "leg").await);
+            assert!(!fs.create_directory("app", "save").await);
+            assert_eq!(fs.write("app", "empty", 0, b"data").await, 0);
+            fs.truncate("app", "empty", 8).await;
+            assert_eq!(fs.usage("app").await, 10);
+            assert!(!fs.rename("app", "save", "empty").await);
         });
     }
 
