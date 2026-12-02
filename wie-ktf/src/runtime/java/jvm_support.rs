@@ -231,6 +231,11 @@ impl KtfJvmSupport {
         }
     }
 
+    #[allow(clippy::borrowed_box)]
+    pub fn array_elements_raw(array: &Box<dyn ClassInstance>) -> Result<u32> {
+        array.as_any().downcast_ref::<JavaArrayClassInstance>().unwrap().base_address()
+    }
+
     pub fn alloc_class(core: &mut ArmCore) -> Result<u32> {
         let context_data: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
         write_generic(

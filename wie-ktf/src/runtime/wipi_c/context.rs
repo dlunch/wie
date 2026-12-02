@@ -15,6 +15,9 @@ use wie_wipi_c::{WIPICContext, WIPICMethodBody};
 
 use crate::runtime::{KtfJvmSupport, with_arm_context};
 
+// All indirect allocations keep their data this far past the block pointer stored in the handle.
+const INDIRECT_DATA_OFFSET: WIPICWord = 8;
+
 #[derive(Clone)]
 pub struct KtfWIPICContext {
     core: ArmCore,
@@ -35,14 +38,16 @@ impl WIPICContext for KtfWIPICContext {
             Ok(screen) => screen,
             Err(error) => return Err(JvmSupport::to_wie_err(&self.jvm, error).await),
         };
-        // Both KTF array elements and WIPI-C pixel data begin eight bytes after the handle's first pointer.
-        let buf = WIPICIndirectPtr(KtfJvmSupport::class_instance_raw(&screen.pixels));
+        // Guest code reads pixels through this handle, so its block pointer must land on the Java array's elements.
+        let buf = self.alloc_raw(size_of::<WIPICWord>() as WIPICWord)?;
+        let elements = KtfJvmSupport::array_elements_raw(&screen.pixels)?;
+        write_generic(&mut self.core, buf, elements - INDIRECT_DATA_OFFSET)?;
         Ok(Some(WIPICFramebuffer {
             width: screen.width as u32,
             height: screen.height as u32,
             bpl: screen.stride as u32,
             bpp: u16::BITS,
-            buf,
+            buf: WIPICIndirectPtr(buf),
         }))
     }
 
@@ -87,7 +92,7 @@ impl WIPICContext for KtfWIPICContext {
     fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<WIPICWord> {
         let base: WIPICWord = read_generic(&self.core, memory.0)?;
 
-        Ok(base + 8) // all data has offset of 8 bytes
+        Ok(base + INDIRECT_DATA_OFFSET)
     }
 
     fn system(&self) -> &System {
