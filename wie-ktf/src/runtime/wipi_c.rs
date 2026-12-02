@@ -3,11 +3,14 @@ use alloc::{boxed::Box, vec};
 use jvm::Jvm;
 use wie_backend::System;
 use wie_core_arm::{ArmCore, EmulatedFunction, EmulatedFunctionParam, ResultWriter, SvcId};
-use wie_util::{Result, WieError};
-use wie_wipi_c::{WIPICMethodBody, WIPICResult};
+use wie_util::{Result, WieError, write_generic};
+use wie_wipi_c::{
+    WIPICMethodBody, WIPICResult,
+    api::graphics::{ALPHA_PIXEL_OP, XOR_PIXEL_OP},
+};
 
 use crate::runtime::SVC_CATEGORY_WIPIC;
-use crate::runtime::svc_ids::{WIPICKernelMethodId, WIPICTableId};
+use crate::runtime::svc_ids::{WIPICGraphicsMethodId, WIPICKernelMethodId, WIPICTableId};
 
 mod context;
 pub mod interface;
@@ -84,7 +87,15 @@ async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm),
 }
 
 pub fn register_wipic_svc_handler(core: &mut ArmCore, system: &System, jvm: &Jvm) -> Result<()> {
-    core.register_svc_handler(SVC_CATEGORY_WIPIC, handle_wipic_svc, &(system.clone(), jvm.clone()))
+    core.register_svc_handler(SVC_CATEGORY_WIPIC, handle_wipic_svc, &(system.clone(), jvm.clone()))?;
+    for (slot, id) in [
+        (ALPHA_PIXEL_OP, WIPICGraphicsMethodId::AlphaPixelOp),
+        (XOR_PIXEL_OP, WIPICGraphicsMethodId::XorPixelOp),
+    ] {
+        let address = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICTableId::Graphics.function_id(id))?;
+        write_generic(core, slot, address)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -95,7 +106,7 @@ mod tests {
     use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wipi_types::{
         ktf::wipic::{WIPICGraphicsInterface, WIPICInterface},
-        wipic::WIPICFramebuffer,
+        wipic::{WIPICFramebuffer, WIPICGraphicsContext},
     };
 
     use wie_backend::Options;
@@ -128,6 +139,24 @@ mod tests {
             let interfaces: u32 = core.run_function(get_interfaces, &[]).await.unwrap();
             let interfaces: WIPICInterface = read_generic(&core, interfaces).unwrap();
             let graphics: WIPICGraphicsInterface = read_generic(&core, interfaces.graphics_interface).unwrap();
+            let gc = Allocator::alloc(&mut core, size_of::<WIPICGraphicsContext>() as u32).unwrap();
+            let value = Allocator::alloc(&mut core, 4).unwrap();
+            core.run_function::<()>(graphics.init_context, &[gc]).await.unwrap();
+            core.run_function::<()>(graphics.set_context, &[gc, 4, 128]).await.unwrap();
+            core.run_function::<()>(graphics.get_context, &[gc, 5, value]).await.unwrap();
+            let alpha: u32 = read_generic(&core, value).unwrap();
+            core.run_function::<()>(graphics.get_context, &[gc, 6, value]).await.unwrap();
+            assert_eq!(read_generic::<u32, _>(&core, value).unwrap(), 128);
+            for (opacity, expected) in [(0, 0x001f), (128, 0x780f), (255, 0xf800)] {
+                assert_eq!(core.run_function::<u32>(alpha, &[0xf800, 0x001f, opacity]).await.unwrap(), expected);
+            }
+            core.run_function::<()>(graphics.set_context, &[gc, 9, 1]).await.unwrap();
+            core.run_function::<()>(graphics.get_context, &[gc, 5, value]).await.unwrap();
+            let xor: u32 = read_generic(&core, value).unwrap();
+            assert_eq!(core.run_function::<u32>(xor, &[0xf800, 0x001f, 0]).await.unwrap(), 0xf81f);
+            core.run_function::<()>(graphics.set_context, &[gc, 5, alpha]).await.unwrap();
+            core.run_function::<()>(graphics.get_context, &[gc, 9, value]).await.unwrap();
+            assert_eq!(read_generic::<u32, _>(&core, value).unwrap(), 0);
             let framebuffer: u32 = core.run_function(graphics.get_screen_framebuffer, &[0]).await.unwrap();
             let framebuffer_data: u32 = read_generic(&core, framebuffer).unwrap();
             let framebuffer: WIPICFramebuffer = read_generic(&core, framebuffer_data + 8).unwrap();

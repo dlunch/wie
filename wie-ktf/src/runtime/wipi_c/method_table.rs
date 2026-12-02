@@ -495,6 +495,8 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
         WIPICTableId::Util => get_util_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Misc => get_misc_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Graphics => match WIPICGraphicsMethodId::try_from(function_id).ok()? {
+            WIPICGraphicsMethodId::AlphaPixelOp => Some(graphics::alpha_pixel_op.into_body()),
+            WIPICGraphicsMethodId::XorPixelOp => Some(graphics::xor_pixel_op.into_body()),
             WIPICGraphicsMethodId::GetImageProperty => Some(graphics::get_image_property.into_body()),
             WIPICGraphicsMethodId::GetImageFramebuffer => Some(graphics::get_image_framebuffer.into_body()),
             WIPICGraphicsMethodId::GetScreenFramebuffer => Some(graphics::get_screen_framebuffer.into_body()),

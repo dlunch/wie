@@ -235,8 +235,8 @@ impl RgbRows {
 
     pub fn draw(&self, x: i32, y: i32, mut put: impl FnMut(i32, i32, Color)) {
         for (row_index, row) in self.pixels.chunks_exact(self.row_bytes).enumerate() {
-            for (column, bytes) in row.chunks_exact(4).enumerate() {
-                let rgb = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            for (column, &bytes) in row.as_chunks::<4>().0.iter().enumerate() {
+                let rgb = u32::from_le_bytes(bytes);
                 put(x.wrapping_add(column as i32), y.wrapping_add(row_index as i32), Rgb8Pixel::to_color(rgb));
             }
         }

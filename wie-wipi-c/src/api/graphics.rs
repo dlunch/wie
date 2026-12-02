@@ -5,6 +5,7 @@ mod grp_context;
 mod image;
 pub mod primitives;
 
+pub use crate::globals::{ALPHA_PIXEL_OP, XOR_PIXEL_OP};
 pub use framebuffer::FrameBuffer;
 pub use image::{decode_image_planes, image_buffer};
 
@@ -94,8 +95,11 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         }
         WIPICGraphicsContextIdx::AlphaIdx => {
             grp_ctx.alpha = pv as _;
-            // grp_ctx.pixel_op_func_ptr = todo!();
-            // grp_ctx.param1 = todo!();
+            grp_ctx.pixel_op_func_ptr = read_generic(context, ALPHA_PIXEL_OP)?;
+            grp_ctx.param1 = pv;
+        }
+        WIPICGraphicsContextIdx::XorModeIdx => {
+            grp_ctx.pixel_op_func_ptr = if pv == 1 { read_generic(context, XOR_PIXEL_OP)? } else { 0 };
         }
         WIPICGraphicsContextIdx::PixelopIdx => {
             grp_ctx.pixel_op_func_ptr = pv;
@@ -137,6 +141,10 @@ pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         WIPICGraphicsContextIdx::BgPixelIdx => write_generic(context, pv, grp_ctx.bgpxl)?,
         WIPICGraphicsContextIdx::TransPixelIdx => write_generic(context, pv, grp_ctx.transpxl)?,
         WIPICGraphicsContextIdx::AlphaIdx => write_generic(context, pv, grp_ctx.alpha)?,
+        WIPICGraphicsContextIdx::XorModeIdx => {
+            let enabled = grp_ctx.pixel_op_func_ptr != 0 && grp_ctx.pixel_op_func_ptr == read_generic::<u32, _>(context, XOR_PIXEL_OP)?;
+            write_generic(context, pv, u32::from(enabled))?;
+        }
         WIPICGraphicsContextIdx::PixelopIdx => write_generic(context, pv, grp_ctx.pixel_op_func_ptr)?,
         WIPICGraphicsContextIdx::PixelParam1Idx => write_generic(context, pv, grp_ctx.param1)?,
         WIPICGraphicsContextIdx::FontIdx => write_generic(context, pv, grp_ctx.font)?,
@@ -146,6 +154,16 @@ pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
     }
 
     Ok(())
+}
+
+pub async fn alpha_pixel_op(_: &mut dyn WIPICContext, src: u32, dst: u32, alpha: u32) -> Result<u32> {
+    tracing::debug!("alpha_pixel_op({src:#x}, {dst:#x}, {alpha})");
+    Ok(u32::from(framebuffer::blend_rgb565(src as u16, dst as u16, alpha as u8)))
+}
+
+pub async fn xor_pixel_op(_: &mut dyn WIPICContext, src: u32, dst: u32, param: u32) -> Result<u32> {
+    tracing::debug!("xor_pixel_op({src:#x}, {dst:#x}, {param:#x})");
+    Ok((src ^ dst) & 0xffff)
 }
 
 pub async fn put_pixel(context: &mut dyn WIPICContext, dst_fb: WIPICIndirectPtr, x: i32, y: i32, p_gctx: WIPICWord) -> Result<()> {
