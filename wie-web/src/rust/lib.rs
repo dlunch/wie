@@ -166,7 +166,6 @@ impl Drop for WieWeb {
     fn drop(&mut self) {
         // Runtime tasks can retain platform references after the view closes.
         self.audio_player.dispose();
-        set_tick_request(None);
     }
 }
 
@@ -232,7 +231,7 @@ impl WieWeb {
         host: Option<WasmHost>,
     ) -> Result<WieWeb, JsError> {
         (|| {
-            set_tick_request(Some(request_tick));
+            set_tick_request(request_tick);
             let should_redraw = Arc::new(AtomicBool::new(true));
             let exited = Arc::new(AtomicBool::new(false));
             let window = WindowImpl::new(canvas, should_redraw.clone());
