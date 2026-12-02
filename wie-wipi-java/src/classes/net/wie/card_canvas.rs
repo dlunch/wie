@@ -137,6 +137,10 @@ impl CardCanvas {
     async fn paint(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, g: ClassInstanceRef<MidpGraphics>) -> JvmResult<()> {
         tracing::debug!("net.wie.CardCanvas::paint({this:?}, {g:?})");
 
+        MidpGraphics::with_paint_clip(jvm, g.clone(), Self::paint_cards(jvm, this, g)).await
+    }
+
+    async fn paint_cards(jvm: &Jvm, this: ClassInstanceRef<Self>, g: ClassInstanceRef<MidpGraphics>) -> JvmResult<()> {
         let mut paint_geometry = [0; 6];
         for (value, method) in
             paint_geometry
@@ -154,7 +158,7 @@ impl CardCanvas {
         let length = jvm.invoke_virtual(&cards, "java/util/Vector", "size", "()I", ()).await?;
 
         // Stacked cards are laid out in the area below the docked card, which is drawn above them.
-        let area_top = Self::card_area_top(jvm, &this).await?;
+        let area_top = Self::card_area_top(jvm, &this, None).await?;
         let mut layers = Vec::new();
         for i in 0..length {
             let card: ClassInstanceRef<Card> = jvm
@@ -335,7 +339,6 @@ impl CardCanvas {
                 (this.clone(),),
             )
             .await?;
-        let _: () = jvm.invoke_virtual(&c, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (true,)).await?;
 
         let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
 
@@ -355,12 +358,7 @@ impl CardCanvas {
         let card: ClassInstanceRef<Card> = jvm
             .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (length - 1,))
             .await?;
-        let _: () = jvm
-            .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (false,))
-            .await?;
-        let _: ClassInstanceRef<Card> = jvm
-            .invoke_virtual(&cards, "java/util/Vector", "remove", "(I)Ljava/lang/Object;", (length - 1,))
-            .await?;
+
         let _: () = jvm
             .invoke_virtual(
                 &card,
@@ -369,6 +367,9 @@ impl CardCanvas {
                 "(Ljavax/microedition/lcdui/Canvas;)V",
                 (None,),
             )
+            .await?;
+        let _: ClassInstanceRef<Card> = jvm
+            .invoke_virtual(&cards, "java/util/Vector", "remove", "(I)Ljava/lang/Object;", (length - 1,))
             .await?;
         let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
 
@@ -392,12 +393,6 @@ impl CardCanvas {
         }
 
         let _: () = jvm
-            .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (false,))
-            .await?;
-        let _: bool = jvm
-            .invoke_virtual(&cards, "java/util/Vector", "removeElement", "(Ljava/lang/Object;)Z", (card.clone(),))
-            .await?;
-        let _: () = jvm
             .invoke_virtual(
                 &card,
                 "org/kwis/msp/lcdui/Card",
@@ -406,16 +401,24 @@ impl CardCanvas {
                 (None,),
             )
             .await?;
+        let _: bool = jvm
+            .invoke_virtual(&cards, "java/util/Vector", "removeElement", "(Ljava/lang/Object;)Z", (card.clone(),))
+            .await?;
         let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
 
         Ok(true)
     }
 
-    pub async fn card_area_top(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<i32> {
+    pub async fn card_area_top(jvm: &Jvm, this: &ClassInstanceRef<Self>, card: Option<&ClassInstanceRef<Card>>) -> JvmResult<i32> {
         let docked_card: ClassInstanceRef<Card> = jvm
             .get_field(this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;")
             .await?;
         if docked_card.is_null() {
+            return Ok(0);
+        }
+        if let Some(card) = card
+            && docked_card.equals(&***card)?
+        {
             return Ok(0);
         }
 
@@ -440,8 +443,36 @@ impl CardCanvas {
     async fn set_docked_card(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, card: ClassInstanceRef<Card>) -> JvmResult<()> {
         tracing::debug!("net.wie.CardCanvas::setDockedCard({this:?}, {card:?})");
 
-        jvm.put_field(&mut this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;", card)
+        let previous: ClassInstanceRef<Card> = jvm
+            .get_field(&this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;")
             .await?;
+        if !card.is_null() && !previous.is_null() && previous.equals(&**card)? {
+            return Ok(());
+        }
+        if !previous.is_null() {
+            let _: () = jvm
+                .invoke_virtual(
+                    &previous,
+                    "org/kwis/msp/lcdui/Card",
+                    "setCanvas",
+                    "(Ljavax/microedition/lcdui/Canvas;)V",
+                    (None,),
+                )
+                .await?;
+        }
+        jvm.put_field(&mut this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;", card.clone())
+            .await?;
+        if !card.is_null() {
+            let _: () = jvm
+                .invoke_virtual(
+                    &card,
+                    "org/kwis/msp/lcdui/Card",
+                    "setCanvas",
+                    "(Ljavax/microedition/lcdui/Canvas;)V",
+                    (this.clone(),),
+                )
+                .await?;
+        }
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await
     }
 
@@ -463,9 +494,6 @@ impl CardCanvas {
         for i in 0..length {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
-                .await?;
-            let _: () = jvm
-                .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (false,))
                 .await?;
             let _: () = jvm
                 .invoke_virtual(

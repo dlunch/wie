@@ -1,7 +1,7 @@
 use rusqlite::{Result, Transaction};
 
 // Index `n` upgrades a database from `user_version` n to n + 1.
-const UPGRADES: [fn(&Transaction) -> Result<()>; 2] = [v1_rename_files_namespace, v2_delete_aid_files];
+const UPGRADES: [fn(&Transaction) -> Result<()>; 3] = [v1_rename_files_namespace, v2_delete_aid_files, v3_add_directory_flag];
 
 pub fn run(transaction: &Transaction) -> Result<()> {
     let initialized: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table')", [], |row| row.get(0))?;
@@ -52,6 +52,10 @@ fn v2_delete_aid_files(transaction: &Transaction) -> Result<()> {
     transaction.execute_batch("DELETE FROM files WHERE pid GLOB 'migrated_aid_*';")
 }
 
+fn v3_add_directory_flag(transaction: &Transaction) -> Result<()> {
+    transaction.execute_batch("ALTER TABLE files ADD COLUMN is_directory BOOLEAN NOT NULL DEFAULT 0;")
+}
+
 #[cfg(test)]
 mod tests {
     use rusqlite::Connection;
@@ -73,7 +77,7 @@ mod tests {
         let store = open(root.path()).unwrap();
         let connection = store.lock().unwrap();
         let version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         let files: u32 = connection.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0)).unwrap();
         assert_eq!(files, 0);
     }

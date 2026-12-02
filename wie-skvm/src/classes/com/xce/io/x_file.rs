@@ -3,6 +3,7 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     io::{FileDescriptor, InputStream, OutputStream, RandomAccessFile},
     lang::String,
+    util::jar::JarEntry,
 };
 
 use wie_jvm_support::{JvmSupport, WieJvmContext};
@@ -205,11 +206,12 @@ impl XFile {
         Ok(())
     }
 
+    /// Opens an entry of another JAR in the app's storage, read like a resource of the app's own JAR.
     #[method(constructor, public)]
     async fn init_with_jar(
         jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        this: ClassInstanceRef<Self>,
+        context: &mut WieJvmContext,
+        mut this: ClassInstanceRef<Self>,
         jar_file: ClassInstanceRef<String>,
         name: ClassInstanceRef<String>,
     ) -> JvmResult<()> {
@@ -220,8 +222,47 @@ impl XFile {
         }
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        tracing::warn!("unsupported com.xce.io.XFile::<init>(jarfile, name)");
-        Err(jvm.exception("java/io/IOException", "JAR file selection is not supported").await)
+
+        let guest_path = JavaLangString::to_rust_string(jvm, &jar_file).await?;
+        if !context.system().filesystem().is_valid_path(&guest_path) {
+            return Err(jvm.exception("java/io/IOException", "Invalid file path").await);
+        }
+        let file = jvm.new_class("java/io/File", "(Ljava/lang/String;)V", (jar_file,)).await?;
+        let exists: bool = jvm.invoke_virtual(&file, "java/io/File", "exists", "()Z", ()).await?;
+        if !exists {
+            return Err(jvm.exception("java/io/IOException", "File not found").await);
+        }
+
+        let jar = jvm.new_class("java/util/jar/JarFile", "(Ljava/io/File;)V", (file,)).await?;
+        let entry: ClassInstanceRef<JarEntry> = jvm
+            .invoke_virtual(
+                &jar,
+                "java/util/jar/JarFile",
+                "getJarEntry",
+                "(Ljava/lang/String;)Ljava/util/jar/JarEntry;",
+                (name,),
+            )
+            .await?;
+        if entry.is_null() {
+            return Err(jvm.exception("java/io/IOException", "Entry not found").await);
+        }
+        let stream: ClassInstanceRef<InputStream> = jvm
+            .invoke_virtual(
+                &jar,
+                "java/util/jar/JarFile",
+                "getInputStream",
+                "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;",
+                (entry,),
+            )
+            .await?;
+
+        jvm.put_field(&mut this, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
+        jvm.put_field(&mut this, "com/xce/io/XFile", "mode", "I", READ_RESOURCE).await?;
+        jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", 0).await?;
+        jvm.put_field(&mut this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", stream)
+            .await?;
+
+        Ok(())
     }
 
     #[method(public, static)]
@@ -613,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_paths_and_unsupported_jar_selection_raise_io_exception() {
+    fn invalid_paths_and_missing_jars_raise_io_exception() {
         let result = run_jvm_test(
             Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
             |jvm| async move {
@@ -644,7 +685,58 @@ mod tests {
                     .await
                     .map(Into::into);
                 let Err(JavaError::JavaException(exception)) = jar_result else {
-                    panic!("XFile silently ignored the selected JAR");
+                    panic!("XFile opened an entry of a missing JAR");
+                };
+                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
+
+                Ok(())
+            },
+        );
+
+        assert!(result.is_ok(), "JVM test failed: {result:?}");
+    }
+
+    #[test]
+    fn jar_selection_reads_an_entry_of_a_stored_jar() {
+        const JAR: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/resource.jar"));
+
+        let result = run_jvm_test(
+            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
+            |jvm| async move {
+                let write: i32 = jvm.get_static_field("com/xce/io/XFile", "WRITE", "I").await?;
+                let jar: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "other.jar").await?.into();
+                let output: ClassInstanceRef<XFile> = jvm
+                    .new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (jar.clone(), write))
+                    .await?
+                    .into();
+                let mut source = jvm.instantiate_array("B", JAR.len()).await?;
+                jvm.store_array(&mut source, 0, JAR.iter().map(|byte| *byte as i8)).await?;
+                let _: i32 = jvm
+                    .invoke_virtual(&output, "com/xce/io/XFile", "write", "([BII)I", (source, 0, JAR.len() as i32))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&output, "com/xce/io/XFile", "close", "()V", ()).await?;
+
+                let entry: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "data.bin").await?.into();
+                let file: ClassInstanceRef<XFile> = jvm
+                    .new_class("com/xce/io/XFile", "(Ljava/lang/String;Ljava/lang/String;)V", (jar.clone(), entry))
+                    .await?
+                    .into();
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&file, "com/xce/io/XFile", "available", "()I", ()).await?, 2);
+                let target: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 2).await?.into();
+                let read: i32 = jvm
+                    .invoke_virtual(&file, "com/xce/io/XFile", "read", "([BII)I", (target.clone(), 0, 2))
+                    .await?;
+                assert_eq!(read, 2);
+                assert_eq!(jvm.load_array::<i8>(&target, 0, 2).await?, [7, 8]);
+                let _: () = jvm.invoke_virtual(&file, "com/xce/io/XFile", "close", "()V", ()).await?;
+
+                let missing: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "missing.dat").await?.into();
+                let missing_result: JvmResult<ClassInstanceRef<XFile>> = jvm
+                    .new_class("com/xce/io/XFile", "(Ljava/lang/String;Ljava/lang/String;)V", (jar, missing))
+                    .await
+                    .map(Into::into);
+                let Err(JavaError::JavaException(exception)) = missing_result else {
+                    panic!("XFile opened an entry the JAR does not hold");
                 };
                 assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 

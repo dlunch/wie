@@ -61,6 +61,8 @@ pub struct Graphics {
     #[field(private)]
     height: i32,
     #[field(private)]
+    paintClip: ClassInstanceRef<Array<i32>>,
+    #[field(private)]
     clipX: i32,
     #[field(private)]
     clipY: i32,
@@ -252,7 +254,7 @@ impl Graphics {
         let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
         let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
 
-        let current_clip = Self::clip(jvm, &this).await?;
+        let current_clip = Self::user_clip(jvm, &this).await?;
         let rect = Clip {
             x: x + translate_x,
             y: y + translate_y,
@@ -1082,7 +1084,37 @@ impl Graphics {
         }
     }
 
+    // A compositor repaints only its dirty rectangle, even when a guest resets or enlarges the user clip.
+    pub async fn with_paint_clip<T>(jvm: &Jvm, mut graphics: ClassInstanceRef<Self>, paint: impl Future<Output = JvmResult<T>>) -> JvmResult<T> {
+        let clip = Self::clip(jvm, &graphics).await?;
+        let previous: ClassInstanceRef<Array<i32>> = jvm.get_field(&graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I").await?;
+        let mut bounds = jvm.instantiate_array("I", 4).await?;
+        jvm.store_array(&mut bounds, 0, [clip.x, clip.y, clip.width as i32, clip.height as i32])
+            .await?;
+        jvm.put_field(&mut graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I", bounds)
+            .await?;
+        let result = paint.await;
+        jvm.put_field(&mut graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I", previous)
+            .await?;
+        result
+    }
+
     pub async fn clip(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Clip> {
+        let clip = Self::user_clip(jvm, this).await?;
+        let bounds: ClassInstanceRef<Array<i32>> = jvm.get_field(this, "javax/microedition/lcdui/Graphics", "paintClip", "[I").await?;
+        if bounds.is_null() {
+            return Ok(clip);
+        }
+        let bounds: Vec<i32> = jvm.load_array(&bounds, 0, 4).await?;
+        Ok(clip.intersect(&Clip {
+            x: bounds[0],
+            y: bounds[1],
+            width: bounds[2] as _,
+            height: bounds[3] as _,
+        }))
+    }
+
+    async fn user_clip(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Clip> {
         let x: i32 = jvm.get_field(this, "javax/microedition/lcdui/Graphics", "clipX", "I").await?;
         let y: i32 = jvm.get_field(this, "javax/microedition/lcdui/Graphics", "clipY", "I").await?;
         let width: i32 = jvm.get_field(this, "javax/microedition/lcdui/Graphics", "clipWidth", "I").await?;
