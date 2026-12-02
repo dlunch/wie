@@ -5,3 +5,5 @@ pub const PENDING_TIMERS_HEAD: u32 = 0x7fff1024; // 4 bytes: pending timer list 
 pub const UIC_TEXT_CLASS: u32 = 0x7fff1028; // 28-byte class record followed by the NUL-terminated class name.
 pub const UIC_INPUT_COMPONENT: u32 = 0x7fff1054; // 4 bytes: custom handler input target (0 outside a handler, u32::MAX for a non-typing event).
 pub const UIC_LAST_DESTROYED: u32 = 0x7fff105c; // Most recently destroyed component handle.
+pub const CLIPS_HEAD: u32 = 0x7fff1060; // 4 bytes: live media clip list head.
+pub const LAST_CLIP_ID: u32 = 0x7fff1064; // 4 bytes: last assigned media clip ID.

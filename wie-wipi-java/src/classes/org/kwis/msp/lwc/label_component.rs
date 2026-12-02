@@ -4,26 +4,41 @@ use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::org::kwis::msp::lcdui::Image;
+use crate::classes::org::kwis::msp::lcdui::{Font, Graphics, Image};
+
+const INSET: i32 = 2;
 
 // class org.kwis.msp.lwc.LabelComponent
 #[java_class(name = "org/kwis/msp/lwc/LabelComponent", extends = "org/kwis/msp/lwc/Component", public)]
-pub struct LabelComponent;
+pub struct LabelComponent {
+    #[field(protected)]
+    m_ft: ClassInstanceRef<Font>,
+    #[field(protected)]
+    m_str: ClassInstanceRef<String>,
+}
 
 #[java_methods]
 impl LabelComponent {
     #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.lwc.LabelComponent::<init>({this:?})");
+        tracing::debug!("org.kwis.msp.lwc.LabelComponent::<init>({this:?})");
 
-        jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await
+        jvm.invoke_special(&this, "org/kwis/msp/lwc/LabelComponent", "<init>", "(Ljava/lang/String;)V", (None,))
+            .await
     }
 
     #[method(constructor, public)]
-    async fn init_with_label(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {label:?})");
+    async fn init_with_label(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {label:?})");
 
-        jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await
+        let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await?;
+        let font: ClassInstanceRef<Font> = jvm
+            .invoke_static("org/kwis/msp/lcdui/Font", "getDefaultFont", "()Lorg/kwis/msp/lcdui/Font;", ())
+            .await?;
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/LabelComponent", "m_ft", "Lorg/kwis/msp/lcdui/Font;", font)
+            .await?;
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;", label)
+            .await
     }
 
     #[method(constructor, public)]
@@ -36,7 +51,8 @@ impl LabelComponent {
     ) -> JvmResult<()> {
         tracing::warn!("stub org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {label:?}, {image:?})");
 
-        jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await
+        jvm.invoke_special(&this, "org/kwis/msp/lwc/LabelComponent", "<init>", "(Ljava/lang/String;)V", (label,))
+            .await
     }
 
     #[method(constructor, public)]
@@ -49,6 +65,69 @@ impl LabelComponent {
     ) -> JvmResult<()> {
         tracing::warn!("stub org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {label:?}, {resource:?})");
 
-        jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await
+        jvm.invoke_special(&this, "org/kwis/msp/lwc/LabelComponent", "<init>", "(Ljava/lang/String;)V", (label,))
+            .await
+    }
+
+    #[method(protected)]
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.LabelComponent::calcPreferredSize({this:?}, {width})");
+        let font: ClassInstanceRef<Font> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_ft", "Lorg/kwis/msp/lcdui/Font;")
+            .await?;
+        let label: ClassInstanceRef<String> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;")
+            .await?;
+        let label_width: i32 = if label.is_null() {
+            0
+        } else {
+            jvm.invoke_virtual(&font, "org/kwis/msp/lcdui/Font", "stringWidth", "(Ljava/lang/String;)I", (label,))
+                .await?
+        };
+        let font_height: i32 = jvm.invoke_virtual(&font, "org/kwis/msp/lcdui/Font", "getHeight", "()I", ()).await?;
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", label_width + 2 * INSET)
+            .await?;
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", font_height + 2 * INSET)
+            .await
+    }
+
+    #[method(public)]
+    async fn paint_content(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, g: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.LabelComponent::paintContent({this:?}, {g:?})");
+        let _: () = jvm
+            .invoke_special(
+                &this,
+                "org/kwis/msp/lwc/Component",
+                "paintContent",
+                "(Lorg/kwis/msp/lcdui/Graphics;)V",
+                (g.clone(),),
+            )
+            .await?;
+        let label: ClassInstanceRef<String> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;")
+            .await?;
+        if label.is_null() {
+            return Ok(());
+        }
+        let font: ClassInstanceRef<Font> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_ft", "Lorg/kwis/msp/lcdui/Font;")
+            .await?;
+        let color: i32 = jvm
+            .invoke_virtual(&this, "org/kwis/msp/lwc/Component", "getForeground", "()I", ())
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&g, "org/kwis/msp/lcdui/Graphics", "setColor", "(I)V", (color,))
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&g, "org/kwis/msp/lcdui/Graphics", "setFont", "(Lorg/kwis/msp/lcdui/Font;)V", (font,))
+            .await?;
+        jvm.invoke_virtual(
+            &g,
+            "org/kwis/msp/lcdui/Graphics",
+            "drawString",
+            "(Ljava/lang/String;III)V",
+            (label, INSET, INSET, 4),
+        )
+        .await
     }
 }

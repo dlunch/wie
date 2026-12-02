@@ -834,6 +834,22 @@ mod tests {
     const PIXEL_OPS: BuiltinPixelOps = BuiltinPixelOps { alpha: 0x2001, xor: 0x3001 };
 
     #[futures_test::test]
+    async fn offscreen_framebuffers_start_black() -> Result<()> {
+        let mut context = TestContext::new();
+        let next = context.alloc_raw(0)?;
+        context.write_bytes(next, &[0xff; 0x100])?;
+
+        let destination = create_offscreen_framebuffer(&mut context, 4, 4).await?;
+        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
+        let image = framebuffer.image(&mut context)?;
+        assert!((0..4).all(|y| (0..4).all(|x| {
+            let pixel = image.get_pixel(x, y);
+            (pixel.r, pixel.g, pixel.b) == (0, 0, 0)
+        })));
+        Ok(())
+    }
+
+    #[futures_test::test]
     async fn strings_are_positioned_at_the_requested_baseline() -> Result<()> {
         let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
         let mut context = TestContext::with_system(system);
