@@ -3,7 +3,7 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     io::{FileDescriptor, InputStream, OutputStream, RandomAccessFile},
     lang::String,
-    util::zip::ZipEntry,
+    util::jar::JarEntry,
 };
 
 use wie_jvm_support::{JvmSupport, WieJvmContext};
@@ -233,13 +233,13 @@ impl XFile {
             return Err(jvm.exception("java/io/IOException", "File not found").await);
         }
 
-        let zip = jvm.new_class("java/util/zip/ZipFile", "(Ljava/io/File;)V", (file,)).await?;
-        let entry: ClassInstanceRef<ZipEntry> = jvm
+        let jar = jvm.new_class("java/util/jar/JarFile", "(Ljava/io/File;)V", (file,)).await?;
+        let entry: ClassInstanceRef<JarEntry> = jvm
             .invoke_virtual(
-                &zip,
-                "java/util/zip/ZipFile",
-                "getEntry",
-                "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;",
+                &jar,
+                "java/util/jar/JarFile",
+                "getJarEntry",
+                "(Ljava/lang/String;)Ljava/util/jar/JarEntry;",
                 (name,),
             )
             .await?;
@@ -248,8 +248,8 @@ impl XFile {
         }
         let stream: ClassInstanceRef<InputStream> = jvm
             .invoke_virtual(
-                &zip,
-                "java/util/zip/ZipFile",
+                &jar,
+                "java/util/jar/JarFile",
                 "getInputStream",
                 "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;",
                 (entry,),
@@ -698,13 +698,7 @@ mod tests {
 
     #[test]
     fn jar_selection_reads_an_entry_of_a_stored_jar() {
-        // a stored (uncompressed) archive holding `entry.dat` = "wie"
-        const JAR: [i8; 119] = [
-            80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 33, 0, -2, -30, 24, 39, 3, 0, 0, 0, 3, 0, 0, 0, 9, 0, 0, 0, 101, 110, 116, 114, 121, 46, 100, 97,
-            116, 119, 105, 101, 80, 75, 1, 2, 20, 3, 20, 0, 0, 0, 0, 0, 0, 0, 33, 0, -2, -30, 24, 39, 3, 0, 0, 0, 3, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, -128, 1, 0, 0, 0, 0, 101, 110, 116, 114, 121, 46, 100, 97, 116, 80, 75, 5, 6, 0, 0, 0, 0, 1, 0, 1, 0, 55, 0, 0, 0, 42, 0, 0,
-            0, 0, 0,
-        ];
+        const JAR: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/resource.jar"));
 
         let result = run_jvm_test(
             Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
@@ -716,24 +710,24 @@ mod tests {
                     .await?
                     .into();
                 let mut source = jvm.instantiate_array("B", JAR.len()).await?;
-                jvm.store_array(&mut source, 0, JAR).await?;
+                jvm.store_array(&mut source, 0, JAR.iter().map(|byte| *byte as i8)).await?;
                 let _: i32 = jvm
                     .invoke_virtual(&output, "com/xce/io/XFile", "write", "([BII)I", (source, 0, JAR.len() as i32))
                     .await?;
                 let _: () = jvm.invoke_virtual(&output, "com/xce/io/XFile", "close", "()V", ()).await?;
 
-                let entry: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "entry.dat").await?.into();
+                let entry: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "data.bin").await?.into();
                 let file: ClassInstanceRef<XFile> = jvm
                     .new_class("com/xce/io/XFile", "(Ljava/lang/String;Ljava/lang/String;)V", (jar.clone(), entry))
                     .await?
                     .into();
-                assert_eq!(jvm.invoke_virtual::<_, i32>(&file, "com/xce/io/XFile", "available", "()I", ()).await?, 3);
-                let target: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 3).await?.into();
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&file, "com/xce/io/XFile", "available", "()I", ()).await?, 2);
+                let target: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 2).await?.into();
                 let read: i32 = jvm
-                    .invoke_virtual(&file, "com/xce/io/XFile", "read", "([BII)I", (target.clone(), 0, 3))
+                    .invoke_virtual(&file, "com/xce/io/XFile", "read", "([BII)I", (target.clone(), 0, 2))
                     .await?;
-                assert_eq!(read, 3);
-                assert_eq!(jvm.load_array::<i8>(&target, 0, 3).await?, [b'w' as i8, b'i' as i8, b'e' as i8]);
+                assert_eq!(read, 2);
+                assert_eq!(jvm.load_array::<i8>(&target, 0, 2).await?, [7, 8]);
                 let _: () = jvm.invoke_virtual(&file, "com/xce/io/XFile", "close", "()V", ()).await?;
 
                 let missing: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "missing.dat").await?.into();
