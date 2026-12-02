@@ -52,6 +52,9 @@ pub struct KtfJvmThreadContext {
     unk: [u32; 7],
     stack_limit: u32,
     current_java_exception_handler: u32,
+    /// Set nonzero by a native method body that stores its result in `native_result` instead of r0; 2 for an `int`.
+    native_result_type: u32,
+    native_result: u32,
 }
 
 #[repr(C)]
@@ -228,6 +231,27 @@ impl KtfJvmSupport {
         let thread_context: KtfJvmThreadContext = read_generic(core, ptr_thread_context)?;
 
         Ok(thread_context.current_java_exception_handler)
+    }
+
+    /// Replaces the r0 result of a native method body with the result it stored in the thread context, if any.
+    pub fn take_native_result(core: &mut ArmCore, result: JavaMethodRunResult) -> Result<JavaMethodRunResult> {
+        let ptr_thread_context = Self::current_thread_context(core)?;
+        let thread_context: KtfJvmThreadContext = read_generic(core, ptr_thread_context)?;
+        if thread_context.native_result_type == 0 {
+            return Ok(result);
+        }
+
+        // Cleared so that an enclosing body returning in r0 does not report the result of a native call it made.
+        write_generic(
+            core,
+            ptr_thread_context + offset_of!(KtfJvmThreadContext, native_result_type) as u32,
+            0u32,
+        )?;
+
+        Ok(JavaMethodRunResult {
+            result: thread_context.native_result,
+            ..result
+        })
     }
 
     pub fn set_current_thread_context(core: &mut ArmCore, ptr_thread_context: u32) -> Result<()> {
@@ -852,6 +876,13 @@ mod test {
             }
         }
 
+        async fn store_native_result(core: &mut ArmCore, _: &mut ()) -> Result<u32> {
+            let thread_context = KtfJvmSupport::current_thread_context(core)?;
+            write_generic(core, thread_context + offset_of!(KtfJvmThreadContext, native_result_type) as u32, 2u32)?;
+            write_generic(core, thread_context + offset_of!(KtfJvmThreadContext, native_result) as u32, 75u32)?;
+            Ok(0x2b1c)
+        }
+
         let clock = TestClock::new();
         clock.set(0x12345678_9abcdef0);
         let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
@@ -940,6 +971,18 @@ mod test {
                     write_generic(&mut core, method.ptr_raw, raw)?;
                 }
             }
+
+            // A native body may store its result in the thread context and leave r0 unrelated.
+            core.register_svc_handler(5, store_native_result, &())?;
+            let body = core.make_svc_stub(5, 0u32)?;
+            let ptr_interface = get_wipi_jb_interface(&mut core)?;
+            let interface: WIPIJBInterface = read_generic(&core, ptr_interface)?;
+            let ptr_data = Allocator::alloc(&mut core, 8)?;
+            let result: u32 = core.run_function(interface.fn_call_native, &[body, ptr_data]).await?;
+            let value: u32 = read_generic(&core, result)?;
+            assert_eq!(value, 75);
+            let thread_context: KtfJvmThreadContext = read_generic(&core, KtfJvmSupport::current_thread_context(&core)?)?;
+            assert_eq!(thread_context.native_result_type, 0);
 
             done_clone.store(true, Ordering::Relaxed);
             clock.advance(16);
