@@ -23,6 +23,18 @@ impl Filesystem for SqliteFilesystem {
             })
     }
 
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
+        self.store
+            .lock()
+            .unwrap()
+            .execute("UPDATE files SET path = ?3 WHERE pid = ?1 AND path = ?2", params![pid, from, to])
+            .map(|count| count != 0)
+            .unwrap_or_else(|error| {
+                tracing::warn!(pid, from, to, %error, "Failed to rename file");
+                false
+            })
+    }
+
     async fn usage(&self, pid: &str) -> u64 {
         self.store
             .lock()
@@ -148,12 +160,14 @@ mod tests {
             };
             assert_eq!(fs.write("app", "save", 2, b"record").await, 6);
             assert_eq!(fs.write("app", "save", 3, &[0xff, 0]).await, 2);
+            assert!(fs.rename("app", "save", "moved").await);
+            assert!(!fs.exists("app", "save").await);
             let mut bytes = [0; 8];
-            assert_eq!(fs.read("app", "save", 0, 8, &mut bytes).await, Some(8));
+            assert_eq!(fs.read("app", "moved", 0, 8, &mut bytes).await, Some(8));
             assert_eq!(&bytes, b"\0\0r\xff\0ord");
-            assert_eq!(fs.read("app", "save", 7, 8, &mut bytes).await, Some(1));
+            assert_eq!(fs.read("app", "moved", 7, 8, &mut bytes).await, Some(1));
             assert_eq!(&bytes, b"d\0r\xff\0ord");
-            assert_eq!(fs.read("app", "save", 8, 8, &mut bytes).await, Some(0));
+            assert_eq!(fs.read("app", "moved", 8, 8, &mut bytes).await, Some(0));
             assert_eq!(&bytes, b"d\0r\xff\0ord");
             assert_eq!(fs.read("app", "missing", 0, 8, &mut bytes).await, None);
         });

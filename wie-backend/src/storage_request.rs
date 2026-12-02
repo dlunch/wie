@@ -13,6 +13,7 @@ pub enum StorageRequest<S = String, B = Vec<u8>> {
     FileWrite { pid: S, path: S, offset: usize, data: B },
     FileTruncate { pid: S, path: S, length: usize },
     FileRemove { pid: S, path: S },
+    FileRename { pid: S, from: S, to: S },
     FileUsage { pid: S },
     DbCreate { pid: S, name: S },
     DbExists { pid: S, name: S },
