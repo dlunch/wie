@@ -25,8 +25,7 @@ impl ShellComponent {
         let display: ClassInstanceRef<Display> = jvm
             .invoke_static("org/kwis/msp/lcdui/Display", "getDefaultDisplay", "()Lorg/kwis/msp/lcdui/Display;", [])
             .await?;
-        let width: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getWidth", "()I", ()).await?;
-        let height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
+        let (width, height) = Display::default_card_size(jvm, &display).await?;
 
         jvm.invoke_special(&this, "org/kwis/msp/lwc/ShellComponent", "<init>", "(IIII)V", (0, 0, width, height))
             .await
@@ -286,7 +285,7 @@ mod test {
         classes::{
             net::wie::{CardCanvas, WIPIKeyCode},
             org::kwis::msp::{
-                lcdui::{Display, Graphics, Image},
+                lcdui::{Card, Display, Graphics, Image},
                 lwc::Component,
             },
         },
@@ -689,6 +688,55 @@ mod test {
                     .await?;
                 let object: ClassInstanceRef<Object> = jvm.get_field(&listener, "test/TestAction", "object", "Ljava/lang/Object;").await?;
                 assert!(source.equals(&*button)? && object.equals(&*tag)?);
+
+                // A shown opaque annunciator moves the card area below it: cards keep their own bounds, and cards without explicit bounds fill the smaller area.
+                let annunciator_class = "org/kwis/msp/lwc/AnnunciatorComponent";
+                let display_height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
+                let transparent_annunciator = jvm.new_class(annunciator_class, "(Z)V", (true,)).await?;
+                let _: () = jvm.invoke_virtual(&transparent_annunciator, annunciator_class, "show", "()V", ()).await?;
+                let annunciator = jvm.new_class(annunciator_class, "(Z)V", (false,)).await?;
+                let annunciator_height: i32 = jvm
+                    .invoke_virtual(&annunciator, "org/kwis/msp/lwc/Component", "getHeight", "()I", ())
+                    .await?;
+                assert!(annunciator_height > 0);
+                let proxy_class = "org/kwis/msp/lwc/ProxyCard";
+                let created_before_show = jvm
+                    .new_class(proxy_class, "(Lorg/kwis/msp/lwc/ContainerComponent;)V", (tracked_child.clone(),))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&annunciator, annunciator_class, "show", "()V", ()).await?;
+                let created_after_show = jvm
+                    .new_class(proxy_class, "(Lorg/kwis/msp/lwc/ContainerComponent;)V", (tracked_child.clone(),))
+                    .await?;
+                let explicit = jvm
+                    .new_class(
+                        proxy_class,
+                        "(Lorg/kwis/msp/lwc/ContainerComponent;IIII)V",
+                        (tracked_child.clone(), 1, 2, 30, 400),
+                    )
+                    .await?;
+                let default_shell = jvm.new_class(shell_class, "()V", ()).await?;
+                for (target, class, expected) in [
+                    (&created_before_show, "org/kwis/msp/lcdui/Card", (0, display_height)),
+                    (&created_after_show, "org/kwis/msp/lcdui/Card", (0, display_height - annunciator_height)),
+                    (&explicit, "org/kwis/msp/lcdui/Card", (2, 400)),
+                    (&default_shell, "org/kwis/msp/lwc/Component", (0, display_height - annunciator_height)),
+                ] {
+                    let y: i32 = jvm.invoke_virtual(target, class, "getY", "()I", ()).await?;
+                    let height: i32 = jvm.invoke_virtual(target, class, "getHeight", "()I", ()).await?;
+                    assert_eq!((y, height), expected);
+                }
+                let docked: ClassInstanceRef<Card> = jvm
+                    .invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getDockedCard", "()Lorg/kwis/msp/lcdui/Card;", ())
+                    .await?;
+                let annunciator_card: ClassInstanceRef<Card> = jvm
+                    .invoke_virtual(&annunciator, shell_class, "getCard", "()Lorg/kwis/msp/lcdui/Card;", ())
+                    .await?;
+                assert!(docked.equals(&**annunciator_card)?);
+                let result: JvmResult<()> = jvm.invoke_virtual(&annunciator, annunciator_class, "hide", "()V", ()).await;
+                let Err(JavaError::JavaException(exception)) = result else {
+                    panic!("expected IllegalStateException")
+                };
+                assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
                 Ok(())
             },
         )
