@@ -5,8 +5,7 @@ use bytemuck::{Pod, cast_slice_mut};
 
 use wipi_types::wipic::{WIPICFramebuffer, WIPICGraphicsContext, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::canvas::raster::Rasterizer;
-use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
+use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, PixelType, Rasterizer, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use crate::context::WIPICContext;
@@ -204,7 +203,7 @@ impl Rasterizer for PixelWrites {
 
     fn draw_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start: i32, sweep: i32, color: Color, clip: Clip) {
         // Rounded samples can hit the same pixel several times along one stroke.
-        wie_backend::canvas::raster::draw_arc(self, x, y, w, h, start, sweep, color, clip);
+        wie_backend::canvas::draw_arc(self, x, y, w, h, start, sweep, color, clip);
         let mut visited = BTreeSet::new();
         self.pixels.retain(|&(x, y, _)| visited.insert((x, y)));
     }
