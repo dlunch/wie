@@ -1,12 +1,13 @@
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeSet, vec, vec::Vec};
 use core::ops::{Deref, DerefMut};
 
 use bytemuck::{Pod, cast_slice_mut};
 
-use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICFramebuffer, WIPICGraphicsContext, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::canvas::{ArgbPixel, Canvas, Color, Image, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
-use wie_util::{Result, WieError, write_generic};
+use wie_backend::canvas::raster::Rasterizer;
+use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBuffer, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
+use wie_util::{Result, WieError, read_generic, write_generic};
 
 use crate::context::WIPICContext;
 
@@ -97,7 +98,7 @@ impl FrameBuffer {
     }
 
     pub fn canvas<'a>(&'a self, context: &'a mut dyn WIPICContext) -> Result<FramebufferCanvas<'a>> {
-        let canvas: Box<dyn Canvas> = match self.0.bpp {
+        let canvas: Box<dyn RasterCanvas> = match self.0.bpp {
             16 => Box::new(ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::from_raw(
                 self.0.width as _,
                 self.0.height as _,
@@ -119,6 +120,41 @@ impl FrameBuffer {
         })
     }
 
+    pub async fn draw(&self, context: &mut dyn WIPICContext, gc: &WIPICGraphicsContext, draw: impl FnOnce(&mut dyn Rasterizer)) -> Result<()> {
+        if gc.pixel_op_func_ptr == 0 {
+            let mut canvas = self.canvas(context)?;
+            draw(&mut *canvas.canvas);
+            return canvas.flush();
+        }
+        // KTF display pixels and both KTF framebuffer constructors use RGB565.
+        if self.0.bpp != 16 {
+            return Err(WieError::FatalError(alloc::format!(
+                "Pixel operation on unsupported {} bpp framebuffer",
+                self.0.bpp
+            )));
+        }
+        let mut writes = PixelWrites {
+            width: self.0.width,
+            height: self.0.height,
+            pixels: Vec::new(),
+        };
+        draw(&mut writes);
+        let base = context.data_ptr(self.0.buf)?;
+        for (x, y, color) in writes.pixels {
+            // A guest call can yield or inspect any pixel committed by an earlier call.
+            let offset = u64::from(y as u32) * u64::from(self.0.bpl) + u64::from(x as u32) * size_of::<u16>() as u64;
+            let address = u32::try_from(u64::from(base) + offset).map_err(|_| WieError::InvalidMemoryAccess(base))?;
+            let dst: u16 = read_generic(context, address)?;
+            let src = Rgb565Pixel::from_color(color);
+            let result = context
+                .call_function(gc.pixel_op_func_ptr, &[u32::from(src), u32::from(dst), gc.param1])
+                .await? as u16;
+            let result = if color.a == 255 { result } else { blend_rgb565(result, dst, color.a) };
+            write_generic(context, address, result)?;
+        }
+        Ok(())
+    }
+
     pub fn write(&self, context: &mut dyn WIPICContext, data: &[u8]) -> Result<()> {
         context.write_bytes(context.data_ptr(self.0.buf)?, data)
     }
@@ -131,10 +167,53 @@ impl FrameBuffer {
     }
 }
 
+pub fn blend_rgb565(src: u16, dst: u16, alpha: u8) -> u16 {
+    let a = u16::from(alpha);
+    let blend = |shift: u32, mask: u16| (((src >> shift) & mask) * a + ((dst >> shift) & mask) * (255 - a)) / 255;
+    (blend(11, 31) << 11) | (blend(5, 63) << 5) | blend(0, 31)
+}
+
+trait RasterCanvas: Canvas + Rasterizer {}
+impl<T: ImageBuffer + Image> RasterCanvas for ImageBufferCanvas<T> {}
+
+struct PixelWrites {
+    width: u32,
+    height: u32,
+    pixels: Vec<(i32, i32, Color)>,
+}
+
+impl Rasterizer for PixelWrites {
+    fn width(&self) -> u32 {
+        self.width
+    }
+    fn height(&self) -> u32 {
+        self.height
+    }
+
+    fn write_sample(&mut self, x: i32, y: i32, mut color: Color, blend: bool) {
+        if blend && color.a == 0 {
+            return;
+        }
+        if !blend {
+            color.a = 255;
+        }
+        if x >= 0 && y >= 0 && (x as u32) < self.width && (y as u32) < self.height {
+            self.pixels.push((x, y, color));
+        }
+    }
+
+    fn draw_arc(&mut self, x: i32, y: i32, w: u32, h: u32, start: i32, sweep: i32, color: Color, clip: Clip) {
+        // Rounded samples can hit the same pixel several times along one stroke.
+        wie_backend::canvas::raster::draw_arc(self, x, y, w, h, start, sweep, color, clip);
+        let mut visited = BTreeSet::new();
+        self.pixels.retain(|&(x, y, _)| visited.insert((x, y)));
+    }
+}
+
 pub struct FramebufferCanvas<'a> {
     framebuffer: &'a FrameBuffer,
     context: &'a mut dyn WIPICContext,
-    canvas: Box<dyn Canvas>,
+    canvas: Box<dyn RasterCanvas>,
     flushed: bool,
 }
 
@@ -162,15 +241,15 @@ impl Drop for FramebufferCanvas<'_> {
 }
 
 impl Deref for FramebufferCanvas<'_> {
-    type Target = Box<dyn Canvas>;
+    type Target = dyn Canvas;
 
     fn deref(&self) -> &Self::Target {
-        &self.canvas
+        &*self.canvas
     }
 }
 
 impl DerefMut for FramebufferCanvas<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.canvas
+        &mut *self.canvas
     }
 }
