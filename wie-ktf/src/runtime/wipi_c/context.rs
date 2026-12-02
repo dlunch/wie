@@ -42,7 +42,19 @@ impl WIPICContext for KtfWIPICContext {
         Ok(WIPICIndirectPtr(ptr))
     }
 
+    /// Frees a handle `alloc` gave out and ignores anything else. An app may free a handle twice, the
+    /// second time after the block has been reused; freeing it again would give away the block's new
+    /// owner or read a size from whatever the new owner wrote there.
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
+        let live = match read_generic::<[u32; 2], _>(&self.core, memory.0) {
+            Ok([base, size]) => base == memory.0 + 4 && Allocator::is_allocated(&self.core, memory.0, size + 12).unwrap_or(false),
+            Err(_) => false,
+        };
+        if !live {
+            tracing::warn!("Ignoring free of {:#x}, which is not a live allocation", memory.0);
+            return Ok(());
+        }
+
         let size: u32 = read_generic(&self.core, memory.0 + 4)?;
         Allocator::free(&mut self.core, memory.0, size + 12)?;
 
@@ -201,6 +213,8 @@ mod tests {
     use wie_util::{ByteRead, ByteWrite, Result, write_generic};
     use wie_wipi_c::{WIPICContext, api::kernel};
 
+    use wipi_types::wipic::WIPICIndirectPtr;
+
     use super::KtfWIPICContext;
     use crate::runtime::{KtfJvmSupport, KtfJvmThreadContext};
 
@@ -223,6 +237,28 @@ mod tests {
                 assert!(bytes.iter().all(|byte| *byte == 0));
                 kernel::free(&mut context, reused).await.unwrap();
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn free_ignores_handles_that_are_not_live() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = KtfWIPICContext::new(core, system, jvm);
+
+            // A handle freed twice, after its block went to another allocation, leaves that
+            // allocation alone; so does a pointer that was never a handle.
+            let memory = kernel::alloc(&mut context, 84).await.unwrap();
+            kernel::free(&mut context, memory).await.unwrap();
+            let raw = context.alloc_raw(96).unwrap();
+            assert_eq!(raw, memory.0);
+            context.write_bytes(raw, &[0x41, 0, 0x42, 0, 0x43, 0, 0x44, 0]).unwrap();
+            kernel::free(&mut context, memory).await.unwrap();
+            assert!(Allocator::is_allocated(&context.core, raw, 96).unwrap());
+            kernel::free(&mut context, WIPICIndirectPtr(raw + 16)).await.unwrap();
+            assert!(Allocator::is_allocated(&context.core, raw, 96).unwrap());
             Ok(())
         })
     }
