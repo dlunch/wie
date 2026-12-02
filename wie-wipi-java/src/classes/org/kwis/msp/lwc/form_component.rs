@@ -149,3 +149,34 @@ impl FormComponent {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod test {
+    use alloc::boxed::Box;
+
+    use test_utils::run_jvm_test;
+    use wie_util::Result;
+
+    use crate::get_protos;
+
+    #[test]
+    fn set_focus_selects_the_requested_child() -> Result<()> {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
+            let class = "org/kwis/msp/lwc/FormComponent";
+            let form = jvm.new_class(class, "()V", ()).await?;
+            let button = "org/kwis/msp/lwc/ButtonComponent";
+            let first = jvm.new_class(button, "()V", ()).await?;
+            let second = jvm.new_class(button, "()V", ()).await?;
+            for child in [first, second.clone()] {
+                let _: i32 = jvm
+                    .invoke_virtual(&form, class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (child,))
+                    .await?;
+            }
+            let _: () = jvm
+                .invoke_virtual(&form, class, "setFocus", "(Lorg/kwis/msp/lwc/Component;)V", (second.clone(),))
+                .await?;
+            assert!(jvm.invoke_virtual::<_, bool>(&second, button, "hasFocus", "()Z", ()).await?);
+            Ok(())
+        })
+    }
+}
