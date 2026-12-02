@@ -387,6 +387,11 @@ pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, width:
 
 pub async fn destroy_offscreen_framebuffer(context: &mut dyn WIPICContext, handle: WIPICIndirectPtr) -> Result<()> {
     tracing::debug!("MC_grpDestroyOffScreenFrameBuffer({:#x})", handle.0);
+
+    if handle.0 == 0 {
+        return Ok(());
+    }
+
     let public: LgtFramebuffer = read_record(context, handle)?;
     if public.owned_image == 0 || public.ptr_graphics == 0 || public.ptr_image == 0 {
         return Err(WieError::FatalError(alloc::format!("Invalid LGT off-screen framebuffer {:#x}", handle.0)));
@@ -990,9 +995,10 @@ mod tests {
 
     use super::{
         DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT, LgtDisplayProperties, LgtFramebuffer, LgtGraphicsContext, LgtGraphicsState, LgtGraphicsView,
-        LgtImage, LgtImageBacking, create_image, create_offscreen_framebuffer, destroy_image, draw_image, draw_string, get_context, get_display_info,
-        get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer, get_screen_framebuffer, init_context,
-        init_process_state, normalize_context, presentation_image, set_context, set_display_property, set_use_annunciator,
+        LgtImage, LgtImageBacking, create_image, create_offscreen_framebuffer, destroy_image, destroy_offscreen_framebuffer, draw_image, draw_string,
+        get_context, get_display_info, get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer,
+        get_screen_framebuffer, init_context, init_process_state, normalize_context, presentation_image, set_context, set_display_property,
+        set_use_annunciator,
     };
     use crate::runtime::{
         SVC_CATEGORY_WIPIC,
@@ -1054,6 +1060,7 @@ mod tests {
             }
 
             destroy_image(&mut context, image).await.unwrap();
+            destroy_offscreen_framebuffer(&mut context, WIPICIndirectPtr(0)).await.unwrap();
 
             for (address, size) in allocations {
                 assert!(!Allocator::is_allocated(&core, address, size).unwrap());
