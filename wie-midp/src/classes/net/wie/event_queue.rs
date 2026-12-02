@@ -1,4 +1,8 @@
-use alloc::{string::ToString, vec, vec::Vec};
+use alloc::{
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 use futures::TryFutureExt;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
@@ -216,7 +220,7 @@ impl EventQueue {
                     Event::Redraw => vec![EventQueueEvent::RepaintEvent as _, 0, 0, 0],
                     Event::Repaint => vec![EventQueueEvent::RepaintEvent as _, 1, 0, 0],
                     Event::Keydown(x) => {
-                        *context.system().dispatched_text() = None;
+                        *context.system().dispatched_text() = Some(String::new());
                         vec![
                             EventQueueEvent::KeyEvent as _,
                             KeyboardEventType::KeyPressed as _,
@@ -224,12 +228,15 @@ impl EventQueue {
                             0,
                         ]
                     }
-                    Event::Keyup(x) => vec![
-                        EventQueueEvent::KeyEvent as _,
-                        KeyboardEventType::KeyReleased as _,
-                        MIDPKeyCode::from_key_code(x) as _,
-                        0,
-                    ],
+                    Event::Keyup(x) => {
+                        *context.system().dispatched_text() = None;
+                        vec![
+                            EventQueueEvent::KeyEvent as _,
+                            KeyboardEventType::KeyReleased as _,
+                            MIDPKeyCode::from_key_code(x) as _,
+                            0,
+                        ]
+                    }
                     Event::Keyrepeat(x) => vec![
                         EventQueueEvent::KeyEvent as _,
                         KeyboardEventType::KeyRepeated as _,
@@ -665,6 +672,7 @@ mod test {
                 let event: ClassInstanceRef<Array<i32>> = jvm.instantiate_array("I", 4).await?.into();
                 for text in ["ab", "b"] {
                     for kind in [KeyboardEventType::KeyPressed, KeyboardEventType::KeyReleased] {
+                        let offered = matches!(kind, KeyboardEventType::KeyPressed).then_some(text);
                         let _: () = jvm
                             .invoke_virtual(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event.clone(),))
                             .await?;
@@ -672,7 +680,7 @@ mod test {
                             jvm.load_array::<i32>(&event, 0, 4).await?,
                             [EventQueueEvent::KeyEvent as i32, kind as i32, 49, 0]
                         );
-                        assert_eq!(system.dispatched_text().as_deref(), Some(text));
+                        assert_eq!(system.dispatched_text().as_deref(), offered);
                         assert_eq!(jvm.get_field::<i32>(&callback, "net/wie/RecurringCallback", "count", "I").await?, 0);
                     }
                 }
@@ -681,7 +689,7 @@ mod test {
                     .invoke_virtual(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event.clone(),))
                     .await?;
                 assert_eq!(jvm.load_array::<i32>(&event, 0, 4).await?, [EventQueueEvent::KeyEvent as i32, 1, 50, 0]);
-                assert!(system.dispatched_text().is_none());
+                assert_eq!(system.dispatched_text().as_deref(), Some(""));
                 assert_eq!(jvm.get_field::<i32>(&callback, "net/wie/RecurringCallback", "count", "I").await?, 0);
 
                 system.event_queue().push(Event::Keydown(KeyCode::NUM3));
