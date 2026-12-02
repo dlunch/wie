@@ -189,12 +189,13 @@ impl DialogComponent {
                 break action;
             }
             let timeout: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/DialogComponent", "timeout", "I").await?;
-            if timeout >= 0 && context.system().platform().now() >= start + timeout as u64 {
+            let deadline = (timeout >= 0).then(|| start + timeout as u64);
+            if deadline.is_some_and(|deadline| context.system().platform().now() >= deadline) {
                 jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", DLG_TIMEOUT)
                     .await?;
                 break DLG_TIMEOUT;
             }
-            if EventQueue::poll_event(jvm, context, &queue, &mut event).await? {
+            if EventQueue::poll_event(jvm, context, &queue, &mut event, deadline).await? {
                 let _: () = jvm
                     .invoke_virtual(&queue, "net/wie/EventQueue", "dispatchEvent", "([I)V", (event.clone(),))
                     .await?;

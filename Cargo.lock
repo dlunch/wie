@@ -7841,6 +7841,7 @@ dependencies = [
  "ab_glyph",
  "async-trait",
  "bytemuck",
+ "event-listener",
  "futures-test",
  "hashbrown 0.17.1",
  "image",
