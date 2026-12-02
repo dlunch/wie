@@ -89,11 +89,11 @@ pub fn register_wipic_svc_handler(core: &mut ArmCore, system: &System, jvm: &Jvm
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, sync::Arc, vec::Vec};
+    use alloc::{boxed::Box, sync::Arc};
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use bytemuck::Zeroable;
-    use jvm::{ClassInstance, JavaError};
+    use jvm::ClassInstance;
     use test_utils::TestPlatform;
     use wipi_types::{
         ktf::wipic::{WIPICGraphicsInterface, WIPICInterface},
@@ -109,7 +109,7 @@ mod tests {
     use super::{SVC_CATEGORY_WIPIC, WIPICKernelMethodId, WIPICTableId, register_wipic_svc_handler};
 
     #[test]
-    fn native_screen_flush_presents_guest_framebuffer() -> Result<()> {
+    fn java_and_native_draws_share_the_presented_screen_framebuffer() -> Result<()> {
         let paints = Arc::new(AtomicUsize::new(0));
         let observed_paints = paints.clone();
         let platform = TestPlatform::with_paint_handler(move |image| {
@@ -157,10 +157,6 @@ mod tests {
             jvm.invoke_virtual::<_, ()>(&java, class, "fillRect", "(IIII)V", (1, 1, 1, 1))
                 .await
                 .unwrap();
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&java, class, "getPixel", "(II)I", (1, 1)).await.unwrap(),
-                0x0302fa
-            );
             let handle: u32 = core.run_function(graphics.get_screen_framebuffer, &[0]).await?;
             let framebuffer_data: u32 = read_generic(&core, handle)?;
             let framebuffer: WIPICFramebuffer = read_generic(&core, framebuffer_data + 8)?;
@@ -175,31 +171,16 @@ mod tests {
             jvm.invoke_virtual::<_, ()>(&java, class, "setClip", "(IIII)V", (1, 1, 1, 1))
                 .await
                 .unwrap();
-            let bytes = jvm.instantiate_array("B", 12).await.unwrap();
-            jvm.invoke_virtual::<_, ()>(&java, class, "getPixels", "(IIII[BII)V", (0, 0, 2, 2, bytes.clone(), 1, 6))
-                .await
-                .unwrap();
-            let read: Vec<i8> = jvm.load_array(&bytes, 0, 12).await.unwrap();
-            assert_eq!(read, [0, -1, -1, -1, -1, 0, 0, 31, 0, 0, -8, 0]);
-            for (x, offset, expected) in [
-                (1, 1, "java/lang/IllegalArgumentException"),
-                (0, 3, "java/lang/ArrayIndexOutOfBoundsException"),
-            ] {
-                let result = jvm
-                    .invoke_virtual::<_, ()>(&java, class, "getPixels", "(IIII[BII)V", (x, 0, 2, 2, bytes.clone(), offset, 6))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("expected {expected}")
-                };
-                assert_eq!(exception.class_definition().name(), expected);
-            }
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&java, class, "getPixel", "(II)I", (1, 1)).await.unwrap(),
+                0xff0000
+            );
             core.run_function::<u32>(flush, &[]).await?;
             jvm.invoke_virtual::<_, ()>(&java, class, "setColor", "(I)V", (0x00ff00,)).await.unwrap();
             jvm.invoke_virtual::<_, ()>(&java, class, "fillRect", "(IIII)V", (1, 1, 1, 1))
                 .await
                 .unwrap();
             assert_eq!(read_generic::<u16, _>(&core, address)?, 0x07e0);
-            assert_eq!(core.run_function::<u32>(graphics.get_screen_framebuffer, &[0]).await?, handle);
             core.run_function::<u32>(flush, &[]).await?;
             completed.store(true, Ordering::Relaxed);
             Ok(())

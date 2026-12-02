@@ -1214,9 +1214,11 @@ impl Graphics {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::ClassInstanceRef;
+    use jvm::{ClassInstanceRef, JavaError};
     use rustjava_runtime::classes::java::lang::String;
     use test_utils::run_jvm_test;
+    use wie_backend::canvas::Rgb565Pixel;
+    use wie_midp::classes::javax::microedition::lcdui::{Display, Graphics as MidpGraphics};
     use wie_util::Result;
 
     use crate::{
@@ -1358,6 +1360,46 @@ mod test {
                 0
             );
 
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn test_get_pixels_copies_rgb565_rows_and_checks_bounds() -> Result<()> {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
+            let screen = Display::screen_buffer::<Rgb565Pixel>(&jvm).await?;
+            let midp: ClassInstanceRef<MidpGraphics> = jvm
+                .get_static_field(
+                    "javax/microedition/lcdui/Display",
+                    "screenGraphics",
+                    "Ljavax/microedition/lcdui/Graphics;",
+                )
+                .await?;
+            let class = "org/kwis/msp/lcdui/Graphics";
+            let java = jvm.new_class(class, "(Ljavax/microedition/lcdui/Graphics;)V", (midp,)).await?;
+            for (x, color) in [(1, 0x0000ff), (2, 0xff0000)] {
+                let _: () = jvm.invoke_virtual(&java, class, "setColor", "(I)V", (color,)).await?;
+                let _: () = jvm.invoke_virtual(&java, class, "fillRect", "(IIII)V", (x, 1, 1, 1)).await?;
+            }
+            let _: () = jvm.invoke_virtual(&java, class, "translate", "(II)V", (1, 0)).await?;
+            let _: () = jvm.invoke_virtual(&java, class, "setClip", "(IIII)V", (1, 1, 1, 1)).await?;
+            let bytes = jvm.instantiate_array("B", 12).await?;
+            jvm.invoke_virtual::<_, ()>(&java, class, "getPixels", "(IIII[BII)V", (0, 0, 2, 2, bytes.clone(), 1, 6))
+                .await?;
+            let read = jvm.load_array::<i8>(&bytes, 0, 12).await?;
+            assert_eq!(read, [0, -1, -1, -1, -1, 0, 0, 31, 0, 0, -8, 0]);
+            for (x, offset, expected) in [
+                (screen.width - 2, 1, "java/lang/IllegalArgumentException"),
+                (0, 3, "java/lang/ArrayIndexOutOfBoundsException"),
+            ] {
+                let result = jvm
+                    .invoke_virtual::<_, ()>(&java, class, "getPixels", "(IIII[BII)V", (x, 0, 2, 2, bytes.clone(), offset, 6))
+                    .await;
+                let Err(JavaError::JavaException(exception)) = result else {
+                    panic!("expected {expected}")
+                };
+                assert_eq!(exception.class_definition().name(), expected);
+            }
             Ok(())
         })
     }
