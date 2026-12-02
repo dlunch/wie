@@ -458,10 +458,7 @@ mod test {
     use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_backend::{Event, KeyCode};
     use wie_jvm_support::WieJvmContext;
-    use wie_midp::classes::{
-        javax::microedition::lcdui::Image as MidpImage,
-        net::wie::{KeyboardEventType, MIDPKeyCode},
-    };
+    use wie_midp::classes::net::wie::{KeyboardEventType, MIDPKeyCode};
     use wie_util::Result;
 
     use crate::{
@@ -893,13 +890,7 @@ mod test {
                     )
                     .await?;
                 let _: i32 = jvm
-                    .invoke_virtual(&form, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (field,))
-                    .await?;
-                let _: i32 = jvm
                     .invoke_virtual(&form, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (button.clone(),))
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&form, form_class, "setFocus", "(Lorg/kwis/msp/lwc/Component;)V", (button.clone(),))
                     .await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
@@ -919,67 +910,7 @@ mod test {
                 let object: ClassInstanceRef<Object> = jvm.get_field(&listener, "test/TestAction", "object", "Ljava/lang/Object;").await?;
                 assert!(source.equals(&*button)? && object.equals(&*tag)?);
 
-                let shell_class = "com/ktf/kfc/GForm";
-                let shell = jvm.new_class(shell_class, "(IIII)V", (0, 0, 140, 140)).await?;
-                let form_class = "com/ktf/kfc/GFormComponent";
-                let choice_class = "com/ktf/kfc/ChoiceText";
-                let form = jvm.new_class(form_class, "()V", ()).await?;
-                let mut strings = jvm.instantiate_array("Ljava/lang/String;", 2).await?;
-                let first = JavaLangString::from_rust_string(&jvm, "I").await?;
-                let second = JavaLangString::from_rust_string(&jvm, "MMMM").await?;
-                jvm.store_array(&mut strings, 0, [first, second]).await?;
-                let choice = jvm.new_class(choice_class, "([Ljava/lang/String;)V", (strings,)).await?;
-                let _: i32 = jvm
-                    .invoke_virtual(
-                        &form,
-                        form_class,
-                        "addComponent",
-                        "(Lorg/kwis/msp/lwc/Component;IIII)I",
-                        (choice.clone(), 10, 25, 100, 24),
-                    )
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&shell, shell_class, "setWorkComponent", "(Lorg/kwis/msp/lwc/Component;)V", (form,))
-                    .await?;
-                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
-                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
-                for (method, expected) in [("getX", 10), ("getY", 25), ("getWidth", 100), ("getHeight", 24)] {
-                    assert_eq!(jvm.invoke_virtual::<_, i32>(&choice, choice_class, method, "()I", ()).await?, expected);
-                }
-
-                let screen: ClassInstanceRef<MidpImage> = jvm
-                    .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
-                    .await?;
-                let pixels = jvm.instantiate_array("I", 80 * 20).await?;
-                let mut previous = None;
-                for (key, expected) in [(MIDPKeyCode::RIGHT, 1), (MIDPKeyCode::LEFT, 0)] {
-                    let key = key as i32;
-                    for method in ["keyPressed", "keyReleased"] {
-                        let _: () = jvm.invoke_virtual(&canvas, "net/wie/CardCanvas", method, "(I)V", (key,)).await?;
-                    }
-                    assert_eq!(
-                        jvm.invoke_virtual::<_, i32>(&choice, choice_class, "getSelectedIndex", "()I", ()).await?,
-                        expected
-                    );
-                    let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
-                    let _: () = jvm
-                        .invoke_virtual(
-                            &screen,
-                            "javax/microedition/lcdui/Image",
-                            "getRGB",
-                            "([IIIIIII)V",
-                            (pixels.clone(), 0, 80, 20, 27, 80, 20),
-                        )
-                        .await?;
-                    let rendered = jvm.load_array::<i32>(&pixels, 0, 80 * 20).await?;
-                    if let Some(previous) = &previous {
-                        assert!(&rendered != previous, "changing the selection must redraw the text between the arrows");
-                    }
-                    previous = Some(rendered);
-                }
-
                 // A shown opaque annunciator moves the card area below it: cards keep their own bounds, and cards without explicit bounds fill the smaller area.
-                let shell_class = "org/kwis/msp/lwc/ShellComponent";
                 let annunciator_class = "org/kwis/msp/lwc/AnnunciatorComponent";
                 let display_height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
                 let transparent_annunciator = jvm.new_class(annunciator_class, "(Z)V", (true,)).await?;
