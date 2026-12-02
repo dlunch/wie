@@ -836,6 +836,8 @@ mod test {
                 let object: ClassInstanceRef<Object> = jvm.get_field(&listener, "test/TestAction", "object", "Ljava/lang/Object;").await?;
                 assert!(source.equals(&*button)? && object.equals(&*tag)?);
 
+                let shell_class = "com/ktf/kfc/GForm";
+                let shell = jvm.new_class(shell_class, "(IIII)V", (0, 0, 140, 140)).await?;
                 let form_class = "com/ktf/kfc/GFormComponent";
                 let choice_class = "com/ktf/kfc/ChoiceText";
                 let form = jvm.new_class(form_class, "()V", ()).await?;
@@ -856,6 +858,7 @@ mod test {
                 let _: () = jvm
                     .invoke_virtual(&shell, shell_class, "setWorkComponent", "(Lorg/kwis/msp/lwc/Component;)V", (form,))
                     .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
                 for (method, expected) in [("getX", 10), ("getY", 25), ("getWidth", 100), ("getHeight", 24)] {
                     assert_eq!(jvm.invoke_virtual::<_, i32>(&choice, choice_class, method, "()I", ()).await?, expected);
@@ -893,6 +896,7 @@ mod test {
                 }
 
                 // A shown opaque annunciator moves the card area below it: cards keep their own bounds, and cards without explicit bounds fill the smaller area.
+                let shell_class = "org/kwis/msp/lwc/ShellComponent";
                 let annunciator_class = "org/kwis/msp/lwc/AnnunciatorComponent";
                 let display_height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
                 let transparent_annunciator = jvm.new_class(annunciator_class, "(Z)V", (true,)).await?;
