@@ -114,6 +114,17 @@ impl FilesystemOverlay {
         self.platform.filesystem().remove(&self.pid, &normalized).await
     }
 
+    pub async fn rename(&self, from: &str, to: &str) -> bool {
+        let (Some(from), Some(to)) = (normalize_guest_path(from), normalize_guest_path(to)) else {
+            return false;
+        };
+        // Moving a persistent override would expose the packaged file again at the old name.
+        if self.virtual_files.lock().contains_key(&from) {
+            return false;
+        }
+        self.platform.filesystem().rename(&self.pid, &from, &to).await
+    }
+
     pub async fn usage(&self) -> u64 {
         self.platform.filesystem().usage(&self.pid).await
     }
@@ -202,6 +213,15 @@ mod tests {
     impl Filesystem for StubFilesystem {
         async fn remove(&self, pid: &str, path: &str) -> bool {
             self.files.lock().remove(&(pid.to_string(), path.to_string())).is_some()
+        }
+
+        async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
+            let mut files = self.files.lock();
+            let Some(data) = files.remove(&(pid.to_string(), from.to_string())) else {
+                return false;
+            };
+            files.insert((pid.to_string(), to.to_string()), data);
+            true
         }
 
         async fn usage(&self, pid: &str) -> u64 {

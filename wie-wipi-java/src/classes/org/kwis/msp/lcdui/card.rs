@@ -1005,7 +1005,11 @@ mod test {
                     .await?
                     .into();
                 let drawing_card: ClassInstanceRef<TestCard> = jvm
-                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 5, 2, 2, 3, false))
+                    .new_class(
+                        "test/TestCard",
+                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
+                        (display.clone(), 5, 2, 2, 3, false),
+                    )
                     .await?
                     .into();
                 let _: () = jvm
@@ -1014,11 +1018,17 @@ mod test {
                         "net/wie/CardCanvas",
                         "pushCard",
                         "(Lorg/kwis/msp/lcdui/Card;)V",
-                        (mutating_card,),
+                        (mutating_card.clone(),),
                     )
                     .await?;
                 let _: () = jvm
-                    .invoke_virtual(&canvas, "net/wie/CardCanvas", "pushCard", "(Lorg/kwis/msp/lcdui/Card;)V", (drawing_card,))
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "pushCard",
+                        "(Lorg/kwis/msp/lcdui/Card;)V",
+                        (drawing_card.clone(),),
+                    )
                     .await?;
 
                 let image: ClassInstanceRef<MidpImage> = jvm
@@ -1108,6 +1118,45 @@ mod test {
                     let pixel = backend_image.get_pixel(x, y);
                     assert_eq!((pixel.r, pixel.g, pixel.b), expected, "pixel at ({x}, {y})");
                 }
+
+                let covering_card: ClassInstanceRef<TestCard> = jvm
+                    .new_class(
+                        "test/TestCard",
+                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
+                        (display.clone(), 0, 0, 10, 10, false),
+                    )
+                    .await?
+                    .into();
+                let overlay_card: ClassInstanceRef<TestCard> = jvm
+                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 0, 0, 10, 10, true))
+                    .await?
+                    .into();
+                let mutating_paint_count: i32 = jvm.get_field(&mutating_card, "test/TestCard", "paintCount", "I").await?;
+                let drawing_paint_count: i32 = jvm.get_field(&drawing_card, "test/TestCard", "paintCount", "I").await?;
+                for card in [&covering_card, &overlay_card] {
+                    let _: () = jvm
+                        .invoke_virtual(&canvas, "net/wie/CardCanvas", "pushCard", "(Lorg/kwis/msp/lcdui/Card;)V", (card.clone(),))
+                        .await?;
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &canvas,
+                            "net/wie/CardCanvas",
+                            "paint",
+                            "(Ljavax/microedition/lcdui/Graphics;)V",
+                            (graphics.clone(),),
+                        )
+                        .await?;
+                }
+                assert_eq!(
+                    jvm.get_field::<i32>(&mutating_card, "test/TestCard", "paintCount", "I").await?,
+                    mutating_paint_count
+                );
+                assert_eq!(
+                    jvm.get_field::<i32>(&drawing_card, "test/TestCard", "paintCount", "I").await?,
+                    drawing_paint_count
+                );
+                assert_eq!(jvm.get_field::<i32>(&covering_card, "test/TestCard", "paintCount", "I").await?, 2);
+                assert_eq!(jvm.get_field::<i32>(&overlay_card, "test/TestCard", "paintCount", "I").await?, 1);
 
                 Ok(())
             },

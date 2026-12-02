@@ -65,6 +65,9 @@ AOT-compiled methods live in the ARM binary. When one method calls another:
 3. The target method runs as ARM code and returns its result
 
 For JNI native methods, a separate native-call trampoline is used instead, passing arguments through a data pointer.
+The trampoline returns a pointer to the result, from which the caller reads one word, or two for a `long` or `double`.
+A native method body either returns its result in r0 (r1 for the high word), or stores a one-word result in the current
+JVM thread context together with a nonzero result type (2 for an `int`) and leaves r0 unrelated to the result.
 
 ## Exception Handling
 

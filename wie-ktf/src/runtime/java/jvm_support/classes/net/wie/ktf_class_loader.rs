@@ -14,9 +14,12 @@ use wipi_types::ktf::ExeInterfaceFunctions;
 
 use wie_backend::System;
 use wie_core_arm::{Allocator, ArmCore};
-use wie_util::{read_generic, write_null_terminated_string_bytes};
+use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
 
-use crate::runtime::{init::load_native, java::jvm_support::class_definition::JavaClassDefinition};
+use crate::runtime::{
+    init::load_native,
+    java::jvm_support::{JavaClassDefinition, KtfJvmSupport},
+};
 
 #[derive(Clone)]
 pub struct ClassLoaderContext {
@@ -55,7 +58,7 @@ impl KtfClassLoader {
             .await?;
 
         // load client.bin
-        let name_rust = JavaLangString::to_rust_string(jvm, &binary_name).await.unwrap();
+        let name_rust = JavaLangString::to_rust_string(jvm, &binary_name).await?;
         let data_stream: ClassInstanceRef<InputStream> = jvm
             .invoke_virtual(
                 &this,
@@ -64,12 +67,11 @@ impl KtfClassLoader {
                 "(Ljava/lang/String;)Ljava/io/InputStream;",
                 (binary_name,),
             )
-            .await
-            .unwrap();
-        let data = JavaIoInputStream::read_until_end(jvm, &data_stream).await.unwrap();
+            .await?;
+        let data = JavaIoInputStream::read_until_end(jvm, &data_stream).await?;
 
         // load binary
-        let native_functions = load_native(
+        let native_functions = match load_native(
             &mut context.core,
             &context.system,
             jvm,
@@ -79,7 +81,10 @@ impl KtfClassLoader {
             ptr_current_jvm_thread_context as _,
         )
         .await
-        .unwrap();
+        {
+            Ok(functions) => functions,
+            Err(error) => return Err(KtfJvmSupport::to_java_err(jvm, &context.core, error).await),
+        };
 
         jvm.put_field(&mut this, "net/wie/KtfClassLoader", "nativeFunctions", "I", native_functions as i32)
             .await?;
@@ -149,20 +154,20 @@ impl KtfClassLoader {
         if ptr_native_functions == 0 {
             return Ok(None.into());
         }
-        let native_functions: ExeInterfaceFunctions = read_generic(&context.core, ptr_native_functions as u32).unwrap();
+        let core = &mut context.core;
+        let native_functions: ExeInterfaceFunctions = match read_generic(core, ptr_native_functions as u32) {
+            Ok(functions) => functions,
+            Err(error) => return Err(KtfJvmSupport::to_java_err(jvm, core, error).await),
+        };
         if native_functions.fn_get_class == 0 {
             return Ok(None.into());
         }
 
-        // find from client.bin
         let name = JavaLangString::to_rust_string(jvm, &name).await?.replace('.', "/");
-
-        let ptr_name_size = (name.len() + 1) as u32;
-        let ptr_name = Allocator::alloc(&mut context.core, ptr_name_size).unwrap();
-        write_null_terminated_string_bytes(&mut context.core, ptr_name, name.as_bytes()).unwrap();
-
-        let ptr_raw = context.core.run_function(native_functions.fn_get_class, &[ptr_name]).await.unwrap();
-        Allocator::free(&mut context.core, ptr_name, ptr_name_size).unwrap();
+        let ptr_raw = match Self::find_native_class(core, native_functions.fn_get_class, &name).await {
+            Ok(ptr) => ptr,
+            Err(error) => return Err(KtfJvmSupport::to_java_err(jvm, core, error).await),
+        };
 
         if ptr_raw != 0 {
             let class = JavaClassDefinition::from_raw(ptr_raw, &context.core);
@@ -172,5 +177,20 @@ impl KtfClassLoader {
         } else {
             Ok(None.into())
         }
+    }
+}
+
+impl KtfClassLoader {
+    async fn find_native_class(core: &mut ArmCore, fn_get_class: u32, name: &str) -> Result<u32> {
+        let size = (name.len() + 1) as u32;
+        let ptr_name = Allocator::alloc(core, size)?;
+        let result = match write_null_terminated_string_bytes(core, ptr_name, name.as_bytes()) {
+            Ok(()) => core.run_function(fn_get_class, &[ptr_name]).await,
+            Err(error) => Err(error),
+        };
+        let freed = Allocator::free(core, ptr_name, size);
+        let ptr_raw = result?;
+        freed?;
+        Ok(ptr_raw)
     }
 }

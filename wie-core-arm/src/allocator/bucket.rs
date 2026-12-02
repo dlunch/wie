@@ -97,46 +97,47 @@ impl BucketAllocator {
     }
 
     pub fn free(core: &mut ArmCore, base_address: u32, address: u32, size: u32) -> Result<()> {
-        let bucket_index = Self::find_bucket_index(size);
-        let (slot_size, _) = BUCKETS[bucket_index];
-        let header_address = base_address + region_offset(bucket_index) as u32;
-        let header_len = header_length(bucket_index);
-
-        let offset = (address - header_address - header_len as u32) / slot_size as u32;
-        let index = offset / 8;
-        let bit = offset % 8;
-
+        let Some((header_address, bit)) = Self::slot_bit(base_address, address, size) else {
+            return Err(WieError::InvalidMemoryAccess(address));
+        };
         let mut header = [0u8; 1];
-        core.read_bytes(header_address + index, &mut header)?;
-        debug_assert!(header[0] & (1 << bit) == 0);
+        core.read_bytes(header_address, &mut header)?;
+        if header[0] & (1 << bit) != 0 {
+            return Err(WieError::InvalidMemoryAccess(address));
+        }
 
         header[0] |= 1 << bit;
 
-        core.write_bytes(header_address + index, &header)?;
+        core.write_bytes(header_address, &header)?;
 
         Ok(())
     }
 
     pub fn is_allocated(core: &ArmCore, base_address: u32, address: u32, size: u32) -> Result<bool> {
+        let Some((header_address, bit)) = Self::slot_bit(base_address, address, size) else {
+            return Ok(false);
+        };
+        let mut header = [0u8; 1];
+        core.read_bytes(header_address, &mut header)?;
+        Ok(header[0] & (1 << bit) == 0)
+    }
+
+    fn slot_bit(base_address: u32, address: u32, size: u32) -> Option<(u32, u32)> {
         let bucket_index = Self::find_bucket_index(size);
         let (slot_size, slot_count) = BUCKETS[bucket_index];
         let header_address = base_address + region_offset(bucket_index) as u32;
         let header_len = header_length(bucket_index) as u32;
-        let Some(offset) = address.checked_sub(header_address + header_len) else {
-            return Ok(false);
-        };
+        let offset = address.checked_sub(header_address + header_len)?;
         if offset % slot_size as u32 != 0 {
-            return Ok(false);
+            return None;
         }
 
         let slot = offset / slot_size as u32;
         if slot >= slot_count as u32 {
-            return Ok(false);
+            return None;
         }
 
-        let mut header = [0u8; 1];
-        core.read_bytes(header_address + slot / 8, &mut header)?;
-        Ok(header[0] & (1 << (slot % 8)) == 0)
+        Some((header_address + slot / 8, slot % 8))
     }
 
     fn find_bucket_index(size: u32) -> usize {
