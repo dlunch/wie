@@ -1,4 +1,4 @@
-use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
@@ -70,14 +70,20 @@ impl DataBase {
     ) -> JvmResult<ClassInstanceRef<DataBase>> {
         tracing::debug!("org.kwis.msp.db.DataBase::openDataBase({data_base_name:?}, {record_size}, {create}, {flags})");
 
-        let record_store: ClassInstanceRef<RecordStore> = jvm
+        let record_store: ClassInstanceRef<RecordStore> = match jvm
             .invoke_static(
                 "javax/microedition/rms/RecordStore",
                 "openRecordStore",
                 "(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;",
                 (data_base_name, create),
             )
-            .await?;
+            .await
+        {
+            Err(JavaError::JavaException(exception)) if jvm.is_instance(&*exception, "javax/microedition/rms/RecordStoreNotFoundException") => {
+                return Err(jvm.exception("org/kwis/msp/db/DataBaseException", "Database not found").await);
+            }
+            result => result?,
+        };
 
         let mut instance: ClassInstanceRef<DataBase> = jvm
             .new_class("org/kwis/msp/db/DataBase", "(Ljavax/microedition/rms/RecordStore;)V", (record_store,))
@@ -418,6 +424,19 @@ mod test {
     fn test_database_metadata_and_record_selection() -> Result<()> {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
             let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "storage-handset").await?.into();
+            let missing: JvmResult<ClassInstanceRef<DataBase>> = jvm
+                .invoke_static(
+                    "org/kwis/msp/db/DataBase",
+                    "openDataBase",
+                    "(Ljava/lang/String;IZ)Lorg/kwis/msp/db/DataBase;",
+                    (name.clone(), 32, false),
+                )
+                .await;
+            let Err(JavaError::JavaException(exception)) = missing else {
+                panic!("expected an exception opening a missing database");
+            };
+            assert!(jvm.is_instance(&*exception, "org/kwis/msp/db/DataBaseException"));
+
             let database: ClassInstanceRef<DataBase> = jvm
                 .invoke_static(
                     "org/kwis/msp/db/DataBase",
