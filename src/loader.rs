@@ -44,6 +44,8 @@ pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileT
             Ok(FileType::Lgt)
         } else if SktEmulator::loadable_archive(&files) {
             Ok(FileType::Skt)
+        } else if J2MEEmulator::loadable_archive(&files) {
+            Ok(FileType::J2me)
         } else {
             anyhow::bail!("Unknown archive format");
         }
@@ -85,6 +87,10 @@ pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -
             SktEmulator::archive_id(&files)
                 .zip(SktEmulator::archive_title(&files))
                 .map(|(id, title)| (id, title, SktEmulator::archive_icon(&files)))
+        }
+        FileType::J2me if lowercase_filename.ends_with(".zip") => {
+            let files = extract_zip(bytes)?;
+            J2MEEmulator::archive_title(&files).map(|title| (title.clone(), title, J2MEEmulator::archive_icon(&files)))
         }
         FileType::J2me => J2MEEmulator::jar_metadata(bytes)?.map(|(title, icon)| (title.clone(), title, icon)),
         _ => {
@@ -161,6 +167,7 @@ pub fn load_emulator(
             let id = &filename[..filename.len() - 4];
             Box::new(SktEmulator::from_jar(platform, filename, bytes, id, options)?)
         }
-        (FileType::J2me, _) => Box::new(J2MEEmulator::from_jar(platform, filename, bytes, options)?),
+        (FileType::J2me, Some(files)) => Box::new(J2MEEmulator::from_archive(platform, files, options)?),
+        (FileType::J2me, None) => Box::new(J2MEEmulator::from_jar(platform, filename, bytes, options)?),
     })
 }
