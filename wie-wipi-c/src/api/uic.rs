@@ -235,7 +235,7 @@ pub async fn paint(context: &mut dyn WIPICContext, cc: u32, graphics: u32) -> Re
                 height: fb.0.height,
             },
         );
-        Ok((fb, clip, gc.offset.map(|v| i32::from(v as i16))))
+        Ok((fb, clip, gc.offset))
     })
     .await
 }
