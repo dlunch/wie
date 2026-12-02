@@ -24,6 +24,10 @@ use self::grp_context::WIPICGraphicsContextIdx;
 
 const CONTEXT_CLIP_MASK: u32 = 1;
 const CONTEXT_OFFSET_MASK: u32 = 1 << 1;
+// WIE uses two free mask bits for the selected operation: a zeroed context draws normally,
+// whereas explicitly selecting alpha 0 leaves the destination untouched.
+const CONTEXT_XOR_MASK: u32 = 1 << 2;
+const CONTEXT_ALPHA_MASK: u32 = 1 << 3;
 const FRAMEBUFFER_DEPTH: u32 = 16; // XXX hardcode to 16bpp as some apps require a 16bpp framebuffer
 
 pub async fn fill_polygon(
@@ -104,11 +108,20 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         }
         WIPICGraphicsContextIdx::AlphaIdx => {
             grp_ctx.alpha = pv as _;
-            // grp_ctx.pixel_op_func_ptr = todo!();
-            // grp_ctx.param1 = todo!();
+            grp_ctx.param1 = pv;
+            grp_ctx.pixel_op_func_ptr = 0;
+            grp_ctx.mask = (grp_ctx.mask & !CONTEXT_XOR_MASK) | CONTEXT_ALPHA_MASK;
+        }
+        WIPICGraphicsContextIdx::XorModeIdx => {
+            grp_ctx.pixel_op_func_ptr = 0;
+            grp_ctx.mask &= !(CONTEXT_ALPHA_MASK | CONTEXT_XOR_MASK);
+            if pv == 1 {
+                grp_ctx.mask |= CONTEXT_XOR_MASK;
+            }
         }
         WIPICGraphicsContextIdx::PixelopIdx => {
             grp_ctx.pixel_op_func_ptr = pv;
+            grp_ctx.mask &= !(CONTEXT_ALPHA_MASK | CONTEXT_XOR_MASK);
         }
         WIPICGraphicsContextIdx::PixelParam1Idx => {
             grp_ctx.param1 = pv;
@@ -147,6 +160,7 @@ pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         WIPICGraphicsContextIdx::BgPixelIdx => write_generic(context, pv, grp_ctx.bgpxl)?,
         WIPICGraphicsContextIdx::TransPixelIdx => write_generic(context, pv, grp_ctx.transpxl)?,
         WIPICGraphicsContextIdx::AlphaIdx => write_generic(context, pv, grp_ctx.alpha)?,
+        WIPICGraphicsContextIdx::XorModeIdx => write_generic(context, pv, u32::from(grp_ctx.mask & CONTEXT_XOR_MASK != 0))?,
         WIPICGraphicsContextIdx::PixelopIdx => write_generic(context, pv, grp_ctx.pixel_op_func_ptr)?,
         WIPICGraphicsContextIdx::PixelParam1Idx => write_generic(context, pv, grp_ctx.param1)?,
         WIPICGraphicsContextIdx::FontIdx => write_generic(context, pv, grp_ctx.font)?,
@@ -1047,6 +1061,40 @@ mod tests {
             read_generic::<[u16; 3], _>(&context, context.data_ptr(framebuffer.0.buf)?)?,
             [0xf800, 0x07e0, 0xf800]
         );
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn default_pixel_operations_draw_into_the_framebuffer() -> Result<()> {
+        use WIPICGraphicsContextIdx::{AlphaIdx, FgPixelIdx, PixelParam1Idx, PixelopIdx, XorModeIdx};
+
+        let mut context = TestContext::new();
+        let destination = create_offscreen_framebuffer(&mut context, 1, 1).await?;
+        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
+        let pixel = context.data_ptr(framebuffer.0.buf)?;
+        let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        let value = context.alloc_raw(size_of::<u32>() as u32)?;
+        init_context(&mut context, gc).await?;
+        set_context(&mut context, gc, FgPixelIdx, 0xf800).await?;
+        put_pixel(&mut context, destination, 0, 0, gc).await?;
+        assert_eq!(read_generic::<u16, _>(&context, pixel)?, 0xf800);
+
+        set_context(&mut context, gc, PixelopIdx, 0x1001).await?;
+        for (op, setting, expected) in [(AlphaIdx, 0, 0x001f), (XorModeIdx, 1, 0xf81f), (AlphaIdx, 128, 0x780f)] {
+            let xor = matches!(op, XorModeIdx);
+            set_context(&mut context, gc, op, setting).await?;
+            get_context(&mut context, gc, XorModeIdx, value).await?;
+            assert_eq!(read_generic::<u32, _>(&context, value)?, u32::from(xor));
+            get_context(&mut context, gc, PixelopIdx, value).await?;
+            assert_eq!(read_generic::<u32, _>(&context, value)?, 0);
+            if !xor {
+                get_context(&mut context, gc, PixelParam1Idx, value).await?;
+                assert_eq!(read_generic::<u32, _>(&context, value)?, setting);
+            }
+            write_generic(&mut context, pixel, 0x001fu16)?;
+            put_pixel(&mut context, destination, 0, 0, gc).await?;
+            assert_eq!(read_generic::<u16, _>(&context, pixel)?, expected);
+        }
         Ok(())
     }
 

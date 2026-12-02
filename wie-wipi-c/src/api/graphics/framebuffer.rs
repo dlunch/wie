@@ -123,7 +123,9 @@ impl FrameBuffer {
     }
 
     pub async fn draw(&self, context: &mut dyn WIPICContext, gc: &WIPICGraphicsContext, draw: impl FnOnce(&mut dyn Rasterizer)) -> Result<()> {
-        if gc.pixel_op_func_ptr == 0 {
+        let xor = gc.mask & super::CONTEXT_XOR_MASK != 0;
+        let alpha = if gc.mask & super::CONTEXT_ALPHA_MASK != 0 { gc.alpha as u8 } else { 255 };
+        if gc.pixel_op_func_ptr == 0 && !xor && alpha == 255 {
             let mut canvas = self.canvas(context)?;
             draw(&mut *canvas.canvas);
             return canvas.flush();
@@ -148,9 +150,15 @@ impl FrameBuffer {
             let address = u32::try_from(u64::from(base) + offset).map_err(|_| WieError::InvalidMemoryAccess(base))?;
             let dst: u16 = read_generic(context, address)?;
             let src = Rgb565Pixel::from_color(color);
-            let result = context
-                .call_function(gc.pixel_op_func_ptr, &[u32::from(src), u32::from(dst), gc.param1])
-                .await? as u16;
+            let result = if gc.pixel_op_func_ptr != 0 {
+                context
+                    .call_function(gc.pixel_op_func_ptr, &[u32::from(src), u32::from(dst), gc.param1])
+                    .await? as u16
+            } else if xor {
+                src ^ dst
+            } else {
+                blend_rgb565(src, dst, alpha)
+            };
             let result = if color.a == 255 { result } else { blend_rgb565(result, dst, color.a) };
             write_generic(context, address, result)?;
         }
@@ -169,7 +177,7 @@ impl FrameBuffer {
     }
 }
 
-pub fn blend_rgb565(src: u16, dst: u16, alpha: u8) -> u16 {
+fn blend_rgb565(src: u16, dst: u16, alpha: u8) -> u16 {
     let a = u16::from(alpha);
     let blend = |shift: u32, mask: u16| (((src >> shift) & mask) * a + ((dst >> shift) & mask) * (255 - a)) / 255;
     (blend(11, 31) << 11) | (blend(5, 63) << 5) | blend(0, 31)
