@@ -1,3 +1,5 @@
+use alloc::vec;
+
 mod framebuffer;
 mod grp_context;
 mod image;
@@ -549,6 +551,19 @@ pub async fn get_font_descent(_: &mut dyn WIPICContext, font: i32) -> Result<i32
 pub async fn get_string_width(context: &mut dyn WIPICContext, font: i32, ptr_string: WIPICWord, length: i32) -> Result<i32> {
     tracing::debug!("MC_grpGetStringWidth({font}, {ptr_string:#x}, {length})");
 
+    // A length that ends on the lead byte of a two-byte character measures the whole character. Titles that wrap text by
+    // measuring one more byte at a time rely on this to break lines between characters.
+    let mut length = length;
+    if length > 0 {
+        let mut bytes = vec![0; length as usize];
+        context.read_bytes(ptr_string, &mut bytes)?;
+        let mut end = 0;
+        while end < bytes.len() {
+            end += if (0x81..=0xfe).contains(&bytes[end]) { 2 } else { 1 };
+        }
+        length = end as i32;
+    }
+
     let Some(string) = primitives::read_text(context, ptr_string, length)? else {
         return Ok(0);
     };
@@ -779,6 +794,19 @@ mod tests {
         let image = framebuffer.image(&mut context)?;
         assert!((0..16).any(|y| (0..32).any(|x| image.get_pixel(x, y).r != 0)));
         assert!((bottom..32).all(|y| (0..32).all(|x| image.get_pixel(x, y).r == 0)));
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn string_width_ending_on_a_lead_byte_measures_the_whole_character() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        let text = context.alloc_raw(3)?;
+        context.write_bytes(text, &[b'a', 0xb0, 0xa1])?;
+
+        let whole = get_string_width(&mut context, 0, text, 3).await?;
+        assert_eq!(get_string_width(&mut context, 0, text, 2).await?, whole);
+        assert!(get_string_width(&mut context, 0, text, 1).await? < whole);
         Ok(())
     }
 
