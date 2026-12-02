@@ -3,6 +3,7 @@ use core::{mem::size_of, str};
 
 use bytemuck::{Pod, Zeroable};
 
+use wie_backend::normalize_guest_path;
 use wie_util::{Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::context::WIPICContext;
@@ -13,9 +14,19 @@ struct FileHandle {
     magic: u32,
     position: i32,
     mode: i32,
-    name: [u8; 128],
+    name: [u8; MAX_FILENAME_LENGTH],
 }
 
+#[derive(Pod, Zeroable, Copy, Clone)]
+#[repr(C)]
+struct FileInfo {
+    attributes: u32,
+    creation_time: u32,
+    size: u32,
+}
+
+const MAX_FILENAME_LENGTH: usize = 128;
+const FILE_IS_DIR: u32 = 0x01;
 const FILE_HANDLE_MAGIC: u32 = 0x46534648;
 const STORAGE_LIMIT: u64 = 16 * 1024 * 1024;
 const OPEN_READ_ONLY: i32 = 1;
@@ -29,7 +40,7 @@ pub async fn open(context: &mut dyn WIPICContext, name: u32, mode: i32, access_m
         return Ok(-3); // M_E_BADFILENAME
     };
     let filesystem = context.system().filesystem().clone();
-    if name.len() >= 128 || !filesystem.is_valid_path(&name) {
+    if name.len() >= MAX_FILENAME_LENGTH || !filesystem.is_valid_path(&name) {
         return Ok(-3);
     }
 
@@ -45,7 +56,7 @@ pub async fn open(context: &mut dyn WIPICContext, name: u32, mode: i32, access_m
         magic: FILE_HANDLE_MAGIC,
         position: 0,
         mode,
-        name: [0; 128],
+        name: [0; MAX_FILENAME_LENGTH],
     };
     handle.name[..name.len()].copy_from_slice(name.as_bytes());
     let fd = context.alloc_raw(size_of::<FileHandle>() as u32)?;
@@ -173,10 +184,22 @@ pub async fn file_attribute(context: &mut dyn WIPICContext, name: u32, output: u
     if !filesystem.is_valid_path(&name) {
         return Ok(-3);
     }
-    let Some(size) = filesystem.size(&name).await else {
+    let (attributes, size) = if let Some(size) = filesystem.size(&name).await {
+        (0, size as u32)
+    } else if filesystem.is_directory(&name).await {
+        (FILE_IS_DIR, 0)
+    } else {
         return Ok(-12);
     };
-    write_generic(context, output, [0u32, 0, size as u32])?;
+    write_generic(
+        context,
+        output,
+        FileInfo {
+            attributes,
+            creation_time: 0,
+            size,
+        },
+    )?;
     Ok(0)
 }
 
@@ -189,7 +212,11 @@ pub async fn exists(context: &mut dyn WIPICContext, name: u32, access_mode: i32)
     if !filesystem.is_valid_path(&name) {
         return Ok(-3);
     }
-    if filesystem.exists(&name).await { Ok(0) } else { Ok(-12) }
+    if filesystem.exists(&name).await || filesystem.is_directory(&name).await {
+        Ok(0)
+    } else {
+        Ok(-12)
+    }
 }
 
 pub async fn remove(context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
@@ -235,12 +262,36 @@ pub async fn rename(context: &mut dyn WIPICContext, old_name: u32, new_name: u32
     if !filesystem.exists(&old_name).await {
         return Ok(-12); // M_E_NOENT
     }
-    if filesystem.rename(&old_name, &new_name).await { Ok(0) } else { Ok(-1) }
+    if filesystem.rename(&old_name, &new_name).await {
+        Ok(0)
+    } else if filesystem.is_directory(&new_name).await {
+        Ok(-5)
+    } else {
+        Ok(-1)
+    }
 }
 
-pub async fn make_directory(_context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
-    tracing::warn!("stub MC_fsMkDir({name:#x}, {access_mode})");
-    Ok(-1)
+pub async fn make_directory(context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
+    tracing::debug!("MC_fsMkDir({name:#x}, {access_mode})");
+    let Ok(name) = String::from_utf8(read_null_terminated_string_bytes(context, name)?) else {
+        return Ok(-3); // M_E_BADFILENAME
+    };
+    if name.len() > MAX_FILENAME_LENGTH {
+        return Ok(-11); // M_E_LONGNAME
+    }
+    let Some(path) = normalize_guest_path(&name) else {
+        return Ok(-3); // M_E_BADFILENAME
+    };
+    let filesystem = context.system().filesystem();
+    if filesystem.exists(&path).await || filesystem.is_directory(&path).await {
+        return Ok(-5); // M_E_EXIST
+    }
+    if let Some((parent, _)) = path.rsplit_once('/')
+        && !filesystem.is_directory(parent).await
+    {
+        return Ok(-12); // M_E_NOENT
+    }
+    if filesystem.create_directory(&path).await { Ok(0) } else { Ok(-1) } // M_E_ERROR on failure
 }
 
 pub async fn remove_directory(_context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
@@ -281,7 +332,9 @@ mod tests {
 
     use crate::{WIPICContext, context::test::TestContext};
 
-    use super::{OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, open, read, remove, rename, seek, tell, write};
+    use super::{
+        OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, make_directory, open, read, remove, rename, seek, tell, write,
+    };
 
     #[futures_test::test]
     async fn file_cursor_and_persistence_are_independent_of_database_records() {
@@ -380,6 +433,29 @@ mod tests {
         for path in [b"../save\0".as_slice(), b"\xff\0"] {
             context.write_bytes(0x1000, path).unwrap();
             assert_eq!(open(&mut context, 0x1000, 4, 1).await.unwrap(), -3);
+            assert_eq!(make_directory(&mut context, 0x1000, 1).await.unwrap(), -3);
         }
+    }
+
+    #[futures_test::test]
+    async fn make_directory_requires_an_existing_parent_and_reports_directories() {
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        context.system().filesystem().add_virtual("data/seed", b"seed".to_vec());
+        context.write_bytes(0x1000, b"data/seed\0").unwrap();
+
+        context.write_bytes(0x1100, b"/data/saves/slot\0").unwrap();
+        assert_eq!(make_directory(&mut context, 0x1100, 1).await.unwrap(), -12);
+        context.write_bytes(0x1200, b"/data/saves\0").unwrap();
+        assert_eq!(make_directory(&mut context, 0x1200, 1).await.unwrap(), 0);
+        assert_eq!(make_directory(&mut context, 0x1200, 1).await.unwrap(), -5);
+        assert_eq!(exists(&mut context, 0x1200, 1).await.unwrap(), 0);
+        assert_eq!(file_attribute(&mut context, 0x1200, 0x2100, 1).await.unwrap(), 0);
+        assert_eq!(read_generic::<[u32; 3], _>(&context, 0x2100).unwrap(), [1, 0, 0]);
+        assert_eq!(make_directory(&mut context, 0x1000, 1).await.unwrap(), -5);
+        assert_eq!(rename(&mut context, 0x1000, 0x1200, 1).await.unwrap(), -5);
+        let fd = open(&mut context, 0x1100, 4, 1).await.unwrap();
+        assert!(fd > 0);
+        assert_eq!(close(&mut context, fd).await.unwrap(), 0);
     }
 }

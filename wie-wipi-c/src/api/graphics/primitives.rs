@@ -1,6 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
-use alloc::{string::String, vec};
+use alloc::{string::String, vec, vec::Vec};
 
 use wie_backend::canvas::{Clip, Color, Image, PixelType, Rgb8Pixel};
 use wie_util::{Result, read_null_terminated_string_bytes};
@@ -26,7 +26,7 @@ where
     F: FnOnce(&mut dyn wie_backend::canvas::Canvas),
 {
     let mut canvas = framebuffer.canvas(context)?;
-    operation(&mut **canvas);
+    operation(&mut *canvas);
     canvas.flush()
 }
 
@@ -124,41 +124,6 @@ pub fn draw_image(
     })
 }
 
-pub fn copy_area(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    source_x: i32,
-    source_y: i32,
-    clip: Clip,
-) -> Result<()> {
-    let image = framebuffer.image(context)?;
-    write_canvas(context, framebuffer, |canvas| {
-        canvas.draw(x, y, width, height, &*image, source_x, source_y, clip)
-    })
-}
-
-pub fn copy_framebuffer(
-    context: &mut dyn WIPICContext,
-    destination: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    source: &FrameBuffer,
-    source_x: i32,
-    source_y: i32,
-    clip: Clip,
-) -> Result<()> {
-    let image = source.image(context)?;
-    write_canvas(context, destination, |canvas| {
-        canvas.draw(x, y, width, height, &*image, source_x, source_y, clip)
-    })
-}
-
 /// Draws `string` with its text cell's top-left corner at (`x`, `y`).
 pub fn draw_text(context: &mut dyn WIPICContext, framebuffer: &FrameBuffer, string: &str, x: i32, y: i32, color: Color, clip: Clip) -> Result<()> {
     let font = context.system().platform().font().clone();
@@ -229,40 +194,53 @@ pub fn set_rgb_pixels(
     source_bpl: i32,
     clip: Clip,
 ) -> Result<()> {
-    if height <= 0 {
-        return Ok(());
-    }
-    let Some(row_bytes) = rgb_row_bytes(width, source_bpl) else {
+    let Some(rows) = RgbRows::read(context, width, height, source, source_bpl)? else {
         return Ok(());
     };
-    let Some(total_bytes) = row_bytes.checked_mul(height as usize) else {
-        return Ok(());
-    };
+    write_canvas(context, framebuffer, |canvas| rows.draw(x, y, |x, y, c| canvas.put_pixel(x, y, c, clip)))
+}
 
-    let mut pixels = vec![0; total_bytes];
-    for row_index in 0..height {
-        let address = source
-            .checked_add(
-                (row_index as u32)
-                    .checked_mul(source_bpl as u32)
-                    .ok_or(wie_util::WieError::AllocationFailure)?,
-            )
-            .ok_or(wie_util::WieError::AllocationFailure)?;
-        let offset = row_index as usize * row_bytes;
-        context.read_bytes(address, &mut pixels[offset..offset + row_bytes])?;
-    }
+pub struct RgbRows {
+    pixels: Vec<u8>,
+    row_bytes: usize,
+}
 
-    write_canvas(context, framebuffer, |canvas| {
+impl RgbRows {
+    pub fn read(context: &dyn WIPICContext, width: i32, height: i32, source: u32, source_bpl: i32) -> Result<Option<Self>> {
+        if height <= 0 {
+            return Ok(None);
+        }
+        let Some(row_bytes) = rgb_row_bytes(width, source_bpl) else {
+            return Ok(None);
+        };
+        let Some(total_bytes) = row_bytes.checked_mul(height as usize) else {
+            return Ok(None);
+        };
+
+        let mut pixels = vec![0; total_bytes];
         for row_index in 0..height {
-            let row_offset = row_index as usize * row_bytes;
-            let row = &pixels[row_offset..row_offset + row_bytes];
-            for column in 0..width {
-                let offset = column as usize * 4;
-                let rgb = u32::from_le_bytes([row[offset], row[offset + 1], row[offset + 2], row[offset + 3]]);
-                canvas.put_pixel(x.wrapping_add(column), y.wrapping_add(row_index), Rgb8Pixel::to_color(rgb), clip);
+            let address = source
+                .checked_add(
+                    (row_index as u32)
+                        .checked_mul(source_bpl as u32)
+                        .ok_or(wie_util::WieError::AllocationFailure)?,
+                )
+                .ok_or(wie_util::WieError::AllocationFailure)?;
+            let offset = row_index as usize * row_bytes;
+            context.read_bytes(address, &mut pixels[offset..offset + row_bytes])?;
+        }
+
+        Ok(Some(Self { pixels, row_bytes }))
+    }
+
+    pub fn draw(&self, x: i32, y: i32, mut put: impl FnMut(i32, i32, Color)) {
+        for (row_index, row) in self.pixels.chunks_exact(self.row_bytes).enumerate() {
+            for (column, bytes) in row.as_chunks::<4>().0.iter().enumerate() {
+                let rgb = u32::from_le_bytes(*bytes);
+                put(x.wrapping_add(column as i32), y.wrapping_add(row_index as i32), Rgb8Pixel::to_color(rgb));
             }
         }
-    })
+    }
 }
 
 #[cfg(test)]

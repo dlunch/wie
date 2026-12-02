@@ -15,6 +15,8 @@ pub struct LabelComponent {
     m_ft: ClassInstanceRef<Font>,
     #[field(protected)]
     m_str: ClassInstanceRef<String>,
+    #[field(protected)]
+    m_image: ClassInstanceRef<Image>,
 }
 
 #[java_methods]
@@ -69,6 +71,30 @@ impl LabelComponent {
             .await
     }
 
+    #[method(public)]
+    async fn set_label(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.LabelComponent::setLabel({this:?}, {label:?})");
+        jvm.put_field(&mut this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;", label)
+            .await?;
+        let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
+        jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
+    }
+
+    #[method(public)]
+    async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.LabelComponent::setImage({this:?}, {image:?})");
+        jvm.put_field(
+            &mut this,
+            "org/kwis/msp/lwc/LabelComponent",
+            "m_image",
+            "Lorg/kwis/msp/lcdui/Image;",
+            image,
+        )
+        .await?;
+        let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
+        jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
+    }
+
     #[method(protected)]
     async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.LabelComponent::calcPreferredSize({this:?}, {width})");
@@ -85,10 +111,34 @@ impl LabelComponent {
                 .await?
         };
         let font_height: i32 = jvm.invoke_virtual(&font, "org/kwis/msp/lcdui/Font", "getHeight", "()I", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", label_width + 2 * INSET)
+        let image: ClassInstanceRef<Image> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_image", "Lorg/kwis/msp/lcdui/Image;")
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", font_height + 2 * INSET)
-            .await
+        let (image_width, image_height): (i32, i32) = if image.is_null() {
+            (0, 0)
+        } else {
+            (
+                jvm.invoke_virtual(&image, "org/kwis/msp/lcdui/Image", "getWidth", "()I", ()).await?,
+                jvm.invoke_virtual(&image, "org/kwis/msp/lcdui/Image", "getHeight", "()I", ()).await?,
+            )
+        };
+        let gap = if image_width > 0 && label_width > 0 { INSET } else { 0 };
+        jvm.put_field(
+            &mut this,
+            "org/kwis/msp/lwc/Component",
+            "prefW",
+            "I",
+            label_width + gap + image_width + 2 * INSET,
+        )
+        .await?;
+        jvm.put_field(
+            &mut this,
+            "org/kwis/msp/lwc/Component",
+            "prefH",
+            "I",
+            font_height.max(image_height) + 2 * INSET,
+        )
+        .await
     }
 
     #[method(public)]
@@ -103,6 +153,23 @@ impl LabelComponent {
                 (g.clone(),),
             )
             .await?;
+        let image: ClassInstanceRef<Image> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_image", "Lorg/kwis/msp/lcdui/Image;")
+            .await?;
+        let mut x = INSET;
+        if !image.is_null() {
+            let image_width: i32 = jvm.invoke_virtual(&image, "org/kwis/msp/lcdui/Image", "getWidth", "()I", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &g,
+                    "org/kwis/msp/lcdui/Graphics",
+                    "drawImage",
+                    "(Lorg/kwis/msp/lcdui/Image;III)V",
+                    (image, x, INSET, 4),
+                )
+                .await?;
+            x += image_width + INSET;
+        }
         let label: ClassInstanceRef<String> = jvm
             .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;")
             .await?;
@@ -126,7 +193,7 @@ impl LabelComponent {
             "org/kwis/msp/lcdui/Graphics",
             "drawString",
             "(Ljava/lang/String;III)V",
-            (label, INSET, INSET, 4),
+            (label, x, INSET, 4),
         )
         .await
     }

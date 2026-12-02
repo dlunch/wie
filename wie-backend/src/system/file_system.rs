@@ -71,6 +71,28 @@ impl FilesystemOverlay {
         normalize_guest_path(path).is_some()
     }
 
+    pub async fn is_directory(&self, path: &str) -> bool {
+        let Some(normalized) = normalize_guest_path(path) else {
+            return false;
+        };
+        if self
+            .virtual_files
+            .lock()
+            .keys()
+            .any(|key| key.strip_prefix(&normalized).is_some_and(|tail| tail.starts_with('/')))
+        {
+            return true;
+        }
+        self.platform.filesystem().is_directory(&self.pid, &normalized).await
+    }
+
+    pub async fn create_directory(&self, path: &str) -> bool {
+        let Some(normalized) = normalize_guest_path(path) else {
+            return false;
+        };
+        self.platform.filesystem().create_directory(&self.pid, &normalized).await
+    }
+
     async fn materialize_virtual(&self, normalized: &str) -> bool {
         let filesystem = self.platform.filesystem();
         if filesystem.exists(&self.pid, normalized).await {
@@ -211,6 +233,14 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl Filesystem for StubFilesystem {
+        async fn create_directory(&self, _pid: &str, _path: &str) -> bool {
+            false
+        }
+
+        async fn is_directory(&self, _pid: &str, _path: &str) -> bool {
+            false
+        }
+
         async fn remove(&self, pid: &str, path: &str) -> bool {
             self.files.lock().remove(&(pid.to_string(), path.to_string())).is_some()
         }

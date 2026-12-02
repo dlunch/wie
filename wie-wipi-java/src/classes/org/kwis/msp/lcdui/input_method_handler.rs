@@ -1,7 +1,8 @@
 use alloc::vec::Vec;
 
-use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
 use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
 
@@ -47,6 +48,15 @@ impl InputMethodHandler {
     async fn get_current_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::getCurrentMode({this:?})");
         jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I").await
+    }
+
+    #[method(public)]
+    async fn get_current_mode_code(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
+        tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::getCurrentModeCode({this:?})");
+        let mode: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I").await?;
+        Ok(JavaLangString::from_rust_string(jvm, ["EN/L", "EN/S", "KO", "N123"][mode as usize])
+            .await?
+            .into())
     }
 
     #[method(public)]

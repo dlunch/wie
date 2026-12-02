@@ -1,10 +1,12 @@
 use jvm::{ClassInstanceRef, JavaChar, Jvm, Result as JvmResult, runtime::JavaLangString};
 use jvm_class_proto::{java_class, java_methods};
-use rustjava_runtime::classes::java::lang::String;
+use rustjava_runtime::classes::java::lang::{Object, String};
 
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Canvas, Graphics};
 use wie_midp::classes::net::wie::MIDPKeyCode;
+
+use super::TextComponentHandler;
 
 // class com.xce.lcdui.XTextField
 #[java_class(name = "com/xce/lcdui/XTextField", public)]
@@ -124,7 +126,28 @@ impl XTextField {
     #[method(public)]
     async fn set_focus(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, focus: bool) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::setFocus({this:?}, {focus})");
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "focus", "Z", focus).await
+        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "focus", "Z", focus).await?;
+        let mut handler: ClassInstanceRef<TextComponentHandler> = jvm
+            .invoke_static(
+                "com/xce/lcdui/TextComponentHandler",
+                "getTextComponentHandler",
+                "()Lcom/xce/lcdui/TextComponentHandler;",
+                (),
+            )
+            .await?;
+        let target = if focus {
+            this
+        } else {
+            let current: ClassInstanceRef<Object> = jvm
+                .get_field(&handler, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;")
+                .await?;
+            if current.is_null() || !current.equals(&**this)? {
+                return Ok(());
+            }
+            ClassInstanceRef::new(None)
+        };
+        jvm.put_field(&mut handler, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;", target)
+            .await
     }
 
     #[method(public)]
@@ -179,7 +202,9 @@ impl XTextField {
         let constraints: i32 = jvm.get_field(&this, "com/xce/lcdui/XTextField", "constraints", "I").await?;
         // MIDP NUMERIC, PHONENUMBER, and DECIMAL fields take the typed character directly.
         if matches!(constraints & 0xffff, 2 | 3 | 5) {
-            return Self::input_char(jvm, context, this, key_code as JavaChar).await;
+            return jvm
+                .invoke_virtual(&this, "com/xce/lcdui/XTextField", "inputChar", "(C)V", (key_code as JavaChar,))
+                .await;
         }
         let text: ClassInstanceRef<String> = jvm.get_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;").await?;
         let initial = JavaLangString::to_rust_string(jvm, &text).await?;
@@ -732,9 +757,10 @@ mod tests {
                     .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "setFocus", "(Z)V", (true,))
                     .await?;
                 // A typing key edits the current text in the host input; the result replaces it up to the limit.
-                let _: () = jvm
-                    .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (57,))
-                    .await?;
+                assert!(
+                    jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (57,))
+                        .await?
+                );
                 let text: ClassInstanceRef<String> = jvm
                     .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
                     .await?;
