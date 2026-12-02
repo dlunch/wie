@@ -90,22 +90,26 @@ pub fn register_wipic_svc_handler(core: &mut ArmCore, system: &System, jvm: &Jvm
 #[cfg(test)]
 mod tests {
     use alloc::{boxed::Box, sync::Arc};
-    use core::sync::atomic::{AtomicUsize, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use bytemuck::Zeroable;
+    use jvm::ClassInstance;
+    use test_utils::TestPlatform;
     use wipi_types::{
         ktf::wipic::{WIPICGraphicsInterface, WIPICInterface},
         wipic::WIPICFramebuffer,
     };
 
-    use wie_backend::Options;
+    use wie_backend::{DefaultTaskRunner, Options, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, read_generic, write_generic};
+
+    use crate::runtime::{KtfJvmSupport, KtfJvmThreadContext};
 
     use super::{SVC_CATEGORY_WIPIC, WIPICKernelMethodId, WIPICTableId, register_wipic_svc_handler};
 
     #[test]
-    fn native_screen_flush_presents_guest_framebuffer() -> Result<()> {
+    fn java_and_native_draws_share_the_presented_screen_framebuffer() -> Result<()> {
         let paints = Arc::new(AtomicUsize::new(0));
         let observed_paints = paints.clone();
         let platform = TestPlatform::with_paint_handler(move |image| {
@@ -113,32 +117,77 @@ mod tests {
             let expected = [(255, 0, 0), (0, 255, 0)][observed_paints.fetch_add(1, Ordering::Relaxed)];
             let pixel = image.get_pixel(2, 1);
             assert_eq!((pixel.r, pixel.g, pixel.b), expected);
+            let neighbor = image.get_pixel(1, 1);
+            assert_eq!((neighbor.r, neighbor.g, neighbor.b), (0, 0, 255));
         });
-        run_jvm_test_with_system(Box::new([]), Box::new(platform), |jvm, system| async move {
-            system.platform().screen().resize(3, 2).unwrap();
-            let mut core = ArmCore::new(Options::default()).unwrap();
-            Allocator::init(&mut core).unwrap();
+        let system = System::new(Box::new(platform), "", "", DefaultTaskRunner);
+        system.platform().screen().resize(3, 2)?;
+        let done = Arc::new(AtomicBool::new(false));
+        let completed = done.clone();
+        let task_system = system.clone();
+        system.spawn(async move || {
+            let mut core = ArmCore::new(Options::default())?;
+            Allocator::init(&mut core)?;
             let mut registers = core.save_context();
-            registers.sp = Allocator::alloc(&mut core, 0x100).unwrap() + 0x100;
+            registers.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
             core.restore_context(&registers);
-            register_wipic_svc_handler(&mut core, &system, &jvm).unwrap();
-            let get_interfaces = core
-                .make_svc_stub(SVC_CATEGORY_WIPIC, WIPICTableId::Kernel.function_id(WIPICKernelMethodId::Reserved1))
+            let thread = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
+            write_generic(&mut core, thread, KtfJvmThreadContext::zeroed())?;
+            KtfJvmSupport::set_current_thread_context(&mut core, thread)?;
+            let (jvm, _) = KtfJvmSupport::init(&mut core, &task_system, None, &[]).await?;
+            register_wipic_svc_handler(&mut core, &task_system, &jvm)?;
+            let get_interfaces = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICTableId::Kernel.function_id(WIPICKernelMethodId::Reserved1))?;
+            let interfaces: u32 = core.run_function(get_interfaces, &[]).await?;
+            let interfaces: WIPICInterface = read_generic(&core, interfaces)?;
+            let graphics: WIPICGraphicsInterface = read_generic(&core, interfaces.graphics_interface)?;
+            let midp: Box<dyn ClassInstance> = jvm
+                .get_static_field(
+                    "javax/microedition/lcdui/Display",
+                    "screenGraphics",
+                    "Ljavax/microedition/lcdui/Graphics;",
+                )
+                .await
                 .unwrap();
-            let interfaces: u32 = core.run_function(get_interfaces, &[]).await.unwrap();
-            let interfaces: WIPICInterface = read_generic(&core, interfaces).unwrap();
-            let graphics: WIPICGraphicsInterface = read_generic(&core, interfaces.graphics_interface).unwrap();
-            let framebuffer: u32 = core.run_function(graphics.get_screen_framebuffer, &[0]).await.unwrap();
-            let framebuffer_data: u32 = read_generic(&core, framebuffer).unwrap();
-            let framebuffer: WIPICFramebuffer = read_generic(&core, framebuffer_data + 8).unwrap();
-            let pixels: u32 = read_generic(&core, framebuffer.buf.0).unwrap();
-            let flush: u32 = read_generic(&core, interfaces.interface_12 + 4).unwrap();
-            for color in [0xf800u16, 0x07e0u16] {
-                write_generic(&mut core, pixels + 8 + 10, color).unwrap();
-                core.run_function::<u32>(flush, &[]).await.unwrap();
-            }
+            let java = jvm
+                .new_class("org/kwis/msp/lcdui/Graphics", "(Ljavax/microedition/lcdui/Graphics;)V", (midp,))
+                .await
+                .unwrap();
+            let class = "org/kwis/msp/lcdui/Graphics";
+            jvm.invoke_virtual::<_, ()>(&java, class, "setColor", "(I)V", (0x0302fa,)).await.unwrap();
+            jvm.invoke_virtual::<_, ()>(&java, class, "fillRect", "(IIII)V", (1, 1, 1, 1))
+                .await
+                .unwrap();
+            let handle: u32 = core.run_function(graphics.get_screen_framebuffer, &[0]).await?;
+            let framebuffer_data: u32 = read_generic(&core, handle)?;
+            let framebuffer: WIPICFramebuffer = read_generic(&core, framebuffer_data + 8)?;
+            let pixels: u32 = read_generic(&core, framebuffer.buf.0)?;
+            let flush: u32 = read_generic(&core, interfaces.interface_12 + 4)?;
+            jvm.collect_garbage().unwrap();
+            assert_eq!(framebuffer.bpp, u16::BITS);
+            assert_eq!(read_generic::<u16, _>(&core, pixels + 8 + framebuffer.bpl + 2)?, 0x001f);
+            let address = pixels + 8 + framebuffer.bpl + 2 * size_of::<u16>() as u32;
+            write_generic(&mut core, address, 0xf800u16)?;
+            jvm.invoke_virtual::<_, ()>(&java, class, "translate", "(II)V", (1, 0)).await.unwrap();
+            jvm.invoke_virtual::<_, ()>(&java, class, "setClip", "(IIII)V", (1, 1, 1, 1))
+                .await
+                .unwrap();
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&java, class, "getPixel", "(II)I", (1, 1)).await.unwrap(),
+                0xff0000
+            );
+            core.run_function::<u32>(flush, &[]).await?;
+            jvm.invoke_virtual::<_, ()>(&java, class, "setColor", "(I)V", (0x00ff00,)).await.unwrap();
+            jvm.invoke_virtual::<_, ()>(&java, class, "fillRect", "(IIII)V", (1, 1, 1, 1))
+                .await
+                .unwrap();
+            assert_eq!(read_generic::<u16, _>(&core, address)?, 0x07e0);
+            core.run_function::<u32>(flush, &[]).await?;
+            completed.store(true, Ordering::Relaxed);
             Ok(())
-        })?;
+        });
+        while !done.load(Ordering::Relaxed) {
+            system.tick()?;
+        }
         assert_eq!(paints.load(Ordering::Relaxed), 2);
         Ok(())
     }

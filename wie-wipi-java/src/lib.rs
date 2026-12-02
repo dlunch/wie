@@ -6,8 +6,17 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 60] {
+pub fn get_protos() -> [WieJavaClassProto; 72] {
     [
+        crate::classes::com::ktf::kfc::ChoiceText::as_proto(),
+        crate::classes::com::ktf::kfc::GForm::as_proto(),
+        crate::classes::com::ktf::kfc::GFormBase::as_proto(),
+        crate::classes::com::ktf::kfc::GFormComponent::as_proto(),
+        crate::classes::com::ktf::kfc::GMenuBar::as_proto(),
+        crate::classes::com::ktf::kfc::GMenubarForm::as_proto(),
+        crate::classes::com::ktf::kfc::GTextField::as_proto(),
+        crate::classes::com::ktf::kfc::GTextListener::as_proto(),
+        crate::classes::com::ktf::kfc::GTextModeListener::as_proto(),
         crate::classes::java::io::UnavailableException::as_proto(),
         crate::classes::org::kwis::msf::io::Message::as_proto(),
         crate::classes::org::kwis::msf::io::Network::as_proto(),
@@ -41,6 +50,9 @@ pub fn get_protos() -> [WieJavaClassProto; 60] {
         crate::classes::org::kwis::msp::lwc::ActionListener::as_proto(),
         crate::classes::org::kwis::msp::lwc::ButtonComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::ChangeListener::as_proto(),
+        crate::classes::org::kwis::msp::lwc::Command::as_proto(),
+        crate::classes::org::kwis::msp::lwc::CommandBarComponent::as_proto(),
+        crate::classes::org::kwis::msp::lwc::CommandListener::as_proto(),
         crate::classes::org::kwis::msp::lwc::Component::as_proto(),
         crate::classes::org::kwis::msp::lwc::ContainerComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::DialogComponent::as_proto(),

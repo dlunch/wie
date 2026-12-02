@@ -16,6 +16,13 @@ use wie_jvm_support::{JvmSupport, WieJvmContext};
 
 use crate::classes::javax::microedition::lcdui::Graphics;
 
+pub struct PixelBuffer {
+    pub pixels: ClassInstanceRef<Array<i8>>,
+    pub width: i32,
+    pub height: i32,
+    pub stride: i32,
+}
+
 // class javax.microedition.lcdui.Image
 #[java_class(name = "javax/microedition/lcdui/Image", public)]
 pub struct Image {
@@ -357,6 +364,15 @@ impl Image {
             jvm.store_array(&mut rgb_data, destination as _, pixels).await?;
         }
         Ok(())
+    }
+
+    pub async fn pixel_buffer(jvm: &Jvm, image: &ClassInstanceRef<Image>) -> JvmResult<PixelBuffer> {
+        Ok(PixelBuffer {
+            pixels: jvm.get_field(image, "javax/microedition/lcdui/Image", "imgData", "[B").await?,
+            width: jvm.get_field(image, "javax/microedition/lcdui/Image", "w", "I").await?,
+            height: jvm.get_field(image, "javax/microedition/lcdui/Image", "h", "I").await?,
+            stride: jvm.get_field(image, "javax/microedition/lcdui/Image", "bpl", "I").await?,
+        })
     }
 
     pub async fn image(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Box<dyn BackendImage>> {

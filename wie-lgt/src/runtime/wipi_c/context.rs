@@ -10,7 +10,7 @@ use jvm::{
     ClassInstance, Jvm,
     runtime::{JavaIoInputStream, JavaLangString},
 };
-use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
 use wie_backend::{AsyncCallable, Event, Instant, System};
 use wie_core_arm::{Allocator, ArmCore};
@@ -36,6 +36,10 @@ impl LgtWIPICContext {
 
 #[async_trait::async_trait]
 impl WIPICContext for LgtWIPICContext {
+    async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
+        Ok(None)
+    }
+
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord> {
         Allocator::alloc(&mut self.core, size)
     }

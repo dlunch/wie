@@ -4,15 +4,19 @@ use jvm::{
     ClassInstance, Jvm,
     runtime::{JavaIoInputStream, JavaLangString},
 };
-use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::{AsyncCallable, Event, Instant, System};
+use wie_backend::{AsyncCallable, Event, Instant, System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
+use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{WIPICContext, WIPICMethodBody};
 
-use crate::runtime::with_arm_context;
+use crate::runtime::{KtfJvmSupport, with_arm_context};
+
+// All indirect allocations keep their data this far past the block pointer stored in the handle.
+const INDIRECT_DATA_OFFSET: WIPICWord = 8;
 
 #[derive(Clone)]
 pub struct KtfWIPICContext {
@@ -29,6 +33,24 @@ impl KtfWIPICContext {
 
 #[async_trait::async_trait]
 impl WIPICContext for KtfWIPICContext {
+    async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
+        let screen = match Display::screen_buffer::<Rgb565Pixel>(&self.jvm).await {
+            Ok(screen) => screen,
+            Err(error) => return Err(JvmSupport::to_wie_err(&self.jvm, error).await),
+        };
+        // Guest code reads pixels through this handle, so its block pointer must land on the Java array's elements.
+        let buf = self.alloc_raw(size_of::<WIPICWord>() as WIPICWord)?;
+        let elements = KtfJvmSupport::array_elements_raw(&screen.pixels)?;
+        write_generic(&mut self.core, buf, elements - INDIRECT_DATA_OFFSET)?;
+        Ok(Some(WIPICFramebuffer {
+            width: screen.width as u32,
+            height: screen.height as u32,
+            bpl: screen.stride as u32,
+            bpp: u16::BITS,
+            buf: WIPICIndirectPtr(buf),
+        }))
+    }
+
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord> {
         Allocator::alloc(&mut self.core, size)
     }
@@ -70,7 +92,7 @@ impl WIPICContext for KtfWIPICContext {
     fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<WIPICWord> {
         let base: WIPICWord = read_generic(&self.core, memory.0)?;
 
-        Ok(base + 8) // all data has offset of 8 bytes
+        Ok(base + INDIRECT_DATA_OFFSET)
     }
 
     fn system(&self) -> &System {

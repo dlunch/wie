@@ -1019,11 +1019,6 @@ mod test {
                         (docked_card.clone(),),
                     )
                     .await?;
-                assert!(
-                    jvm.invoke_virtual::<_, bool>(&docked_card, "org/kwis/msp/lcdui/Card", "isShown", "()Z", ())
-                        .await?
-                );
-                assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "showCount", "I").await?, 1);
                 let _: () = jvm
                     .invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "repaint", "(IIII)V", (1, 2, 3, 4))
                     .await?;
@@ -1044,7 +1039,7 @@ mod test {
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TestCanvas", "repaintY", "I").await?, 29);
 
                 // A card docked lower on the screen does not move the card area.
-                let lower_card: ClassInstanceRef<TestCard> = jvm
+                let docked_card: ClassInstanceRef<TestCard> = jvm
                     .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 0, 300, 30, 7, false))
                     .await?
                     .into();
@@ -1054,7 +1049,7 @@ mod test {
                         "net/wie/CardCanvas",
                         "setDockedCard",
                         "(Lorg/kwis/msp/lcdui/Card;)V",
-                        (lower_card,),
+                        (docked_card,),
                     )
                     .await?;
                 let _: () = jvm
@@ -1062,12 +1057,60 @@ mod test {
                     .await?;
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TestCanvas", "repaintY", "I").await?, 22);
 
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn test_docked_card_is_shown_while_docked_and_hidden_when_replaced() -> Result<()> {
+        let fixture: Box<[WieJavaClassProto]> = Vec::from([TestCard::as_proto(), TestCanvas::as_proto()]).into_boxed_slice();
+        run_jvm_test(
+            Box::new([wie_midp::get_protos().into(), get_protos().into(), fixture]),
+            |jvm| async move {
+                let display: ClassInstanceRef<Display> = jvm.instantiate_class("org/kwis/msp/lcdui/Display").await?.into();
+                let canvas: ClassInstanceRef<TestCanvas> = jvm.new_class("test/TestCanvas", "()V", ()).await?.into();
+                let docked_card: ClassInstanceRef<TestCard> = jvm
+                    .new_class(
+                        "test/TestCard",
+                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
+                        (display.clone(), 0, 0, 30, 7, false),
+                    )
+                    .await?
+                    .into();
+                let _: () = jvm
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "setDockedCard",
+                        "(Lorg/kwis/msp/lcdui/Card;)V",
+                        (docked_card.clone(),),
+                    )
+                    .await?;
+                assert!(
+                    jvm.invoke_virtual::<_, bool>(&docked_card, "org/kwis/msp/lcdui/Card", "isShown", "()Z", ())
+                        .await?
+                );
+                assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "showCount", "I").await?, 1);
+
+                let replacement: ClassInstanceRef<TestCard> = jvm
+                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 0, 0, 30, 7, false))
+                    .await?
+                    .into();
+                let _: () = jvm
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "setDockedCard",
+                        "(Lorg/kwis/msp/lcdui/Card;)V",
+                        (replacement,),
+                    )
+                    .await?;
                 assert!(
                     !jvm.invoke_virtual::<_, bool>(&docked_card, "org/kwis/msp/lcdui/Card", "isShown", "()Z", ())
                         .await?
                 );
                 assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "hideCount", "I").await?, 1);
-
                 Ok(())
             },
         )
