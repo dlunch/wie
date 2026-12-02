@@ -44,14 +44,14 @@ export class IndexedDBStore {
     });
   }
 
-  public get(key: IDBValidKey): Promise<Uint8Array | undefined> {
+  public get(key: IDBValidKey): Promise<Uint8Array | null | undefined> {
     return new Promise((resolve, reject) => {
       const transaction = this.db.transaction(this.store_name, "readonly");
       const store = transaction.objectStore(this.store_name);
       const request = store.get(key);
 
       request.onsuccess = () => {
-        resolve(request.result as Uint8Array | undefined);
+        resolve(request.result);
       };
 
       request.onerror = () => {
@@ -76,18 +76,48 @@ export class IndexedDBStore {
     });
   }
 
+  // Files and directories share a key. A null value denotes a directory, including an empty one.
+  public create_directory(key: IDBValidKey): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(this.store_name, "readwrite");
+      transaction.objectStore(this.store_name).add(null, key);
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  public update_file(key: IDBValidKey, offset: number, data?: Uint8Array): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(this.store_name, "readwrite");
+      const store = transaction.objectStore(this.store_name);
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const existing: Uint8Array | null | undefined = request.result;
+        if (existing === null) return;
+        // Without a payload the caller is truncating to the supplied length.
+        const length = data === undefined ? offset : Math.max(existing?.length ?? 0, offset + data.length);
+        const next = new Uint8Array(length);
+        if (existing) next.set(existing.subarray(0, length));
+        if (data) next.set(data, offset);
+        store.put(next, key);
+      };
+      transaction.oncomplete = () => resolve(request.result !== null);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
   public rename(from: IDBValidKey, to: IDBValidKey): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const transaction = this.db.transaction(this.store_name, "readwrite");
       const store = transaction.objectStore(this.store_name);
       const request = store.get(from);
       request.onsuccess = () => {
-        if (request.result !== undefined) {
-          store.put(request.result, to);
+        if (request.result instanceof Uint8Array) {
+          store.add(request.result, to);
           store.delete(from);
         }
       };
-      transaction.oncomplete = () => resolve(request.result !== undefined);
+      transaction.oncomplete = () => resolve(request.result instanceof Uint8Array);
       transaction.onabort = () => reject(transaction.error);
     });
   }

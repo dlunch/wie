@@ -40,6 +40,13 @@ pub fn normalize_guest_path(path: &str) -> Option<String> {
     if out.is_empty() { None } else { Some(out) }
 }
 
+pub enum CreateDirectoryError {
+    InvalidPath,
+    AlreadyExists,
+    ParentMissing,
+    Storage,
+}
+
 /// Unified filesystem view exposed by `System::filesystem()`.
 ///
 /// Wraps the persistent `Platform::filesystem()` backend and an in-memory
@@ -69,6 +76,40 @@ impl FilesystemOverlay {
 
     pub fn is_valid_path(&self, path: &str) -> bool {
         normalize_guest_path(path).is_some()
+    }
+
+    pub async fn is_directory(&self, path: &str) -> bool {
+        let Some(normalized) = normalize_guest_path(path) else {
+            return false;
+        };
+        if self
+            .virtual_files
+            .lock()
+            .keys()
+            .any(|key| key.strip_prefix(&normalized).is_some_and(|tail| tail.starts_with('/')))
+        {
+            return true;
+        }
+        self.platform.filesystem().is_directory(&self.pid, &normalized).await
+    }
+
+    pub async fn create_directory(&self, path: &str) -> Result<(), CreateDirectoryError> {
+        let normalized = normalize_guest_path(path).ok_or(CreateDirectoryError::InvalidPath)?;
+        if self.exists(&normalized).await || self.is_directory(&normalized).await {
+            return Err(CreateDirectoryError::AlreadyExists);
+        }
+        if let Some((parent, _)) = normalized.rsplit_once('/')
+            && !self.is_directory(parent).await
+        {
+            return Err(CreateDirectoryError::ParentMissing);
+        }
+        if self.platform.filesystem().create_directory(&self.pid, &normalized).await {
+            Ok(())
+        } else if self.exists(&normalized).await || self.is_directory(&normalized).await {
+            Err(CreateDirectoryError::AlreadyExists)
+        } else {
+            Err(CreateDirectoryError::Storage)
+        }
     }
 
     async fn materialize_virtual(&self, normalized: &str) -> bool {
@@ -189,7 +230,7 @@ mod tests {
         vec::Vec,
     };
 
-    use hashbrown::HashMap;
+    use hashbrown::{HashMap, HashSet};
     use spin::Mutex;
 
     use crate::{
@@ -206,17 +247,31 @@ mod tests {
     #[derive(Default)]
     struct StubFilesystem {
         files: Mutex<HashMap<(String, String), Vec<u8>>>,
+        directories: Mutex<HashSet<(String, String)>>,
         write_limit: Option<usize>,
         fail_truncate: bool,
     }
     #[async_trait::async_trait]
     impl Filesystem for StubFilesystem {
+        async fn create_directory(&self, pid: &str, path: &str) -> bool {
+            let key = (pid.to_string(), path.to_string());
+            let files = self.files.lock();
+            !files.contains_key(&key) && self.directories.lock().insert(key)
+        }
+
+        async fn is_directory(&self, pid: &str, path: &str) -> bool {
+            self.directories.lock().contains(&(pid.to_string(), path.to_string()))
+        }
+
         async fn remove(&self, pid: &str, path: &str) -> bool {
             self.files.lock().remove(&(pid.to_string(), path.to_string())).is_some()
         }
 
         async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
             let mut files = self.files.lock();
+            if self.directories.lock().contains(&(pid.to_string(), to.to_string())) {
+                return false;
+            }
             let Some(data) = files.remove(&(pid.to_string(), from.to_string())) else {
                 return false;
             };
@@ -255,6 +310,10 @@ mod tests {
         async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> usize {
             let write_len = self.write_limit.unwrap_or(data.len()).min(data.len());
             let mut files = self.files.lock();
+            if self.directories.lock().contains(&(pid.to_string(), path.to_string())) {
+                tracing::warn!(pid, path, "Cannot write to a directory");
+                return 0;
+            }
             let file = files.entry((pid.to_string(), path.to_string())).or_default();
             if file.len() < offset + write_len {
                 file.resize(offset + write_len, 0);
@@ -268,6 +327,9 @@ mod tests {
                 return;
             }
             let mut files = self.files.lock();
+            if self.directories.lock().contains(&(pid.to_string(), path.to_string())) {
+                return;
+            }
             let file = files.entry((pid.to_string(), path.to_string())).or_default();
             file.resize(len, 0);
         }

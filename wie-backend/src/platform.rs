@@ -22,6 +22,12 @@ pub trait Platform: Send + Sync {
 /// implementations MUST NOT cross pid boundaries.
 #[async_trait::async_trait]
 pub trait Filesystem: Send + Sync {
+    /// Create an entry after the overlay has checked its parent in the merged namespace.
+    async fn create_directory(&self, pid: &str, path: &str) -> bool;
+
+    /// Check whether the path is a directory in this backend.
+    async fn is_directory(&self, pid: &str, path: &str) -> bool;
+
     /// Remove a persistent file; returns false if missing or removal fails.
     async fn remove(&self, pid: &str, path: &str) -> bool;
 

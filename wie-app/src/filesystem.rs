@@ -11,11 +11,41 @@ pub(crate) struct SqliteFilesystem {
 
 #[async_trait::async_trait]
 impl Filesystem for SqliteFilesystem {
+    async fn create_directory(&self, pid: &str, path: &str) -> bool {
+        self.store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO files (pid, path, data, is_directory) VALUES (?1, ?2, X'', 1) ON CONFLICT DO NOTHING",
+                params![pid, path],
+            )
+            .map(|count| count != 0)
+            .unwrap_or_else(|error| {
+                tracing::warn!(pid, path, %error, "Failed to create directory");
+                false
+            })
+    }
+
+    async fn is_directory(&self, pid: &str, path: &str) -> bool {
+        self.store
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM files WHERE pid = ?1 AND path = ?2 AND is_directory)",
+                params![pid, path],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|error| {
+                tracing::warn!(pid, path, %error, "Failed to check directory existence");
+                false
+            })
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         self.store
             .lock()
             .unwrap()
-            .execute("DELETE FROM files WHERE pid = ?1 AND path = ?2", params![pid, path])
+            .execute("DELETE FROM files WHERE pid = ?1 AND path = ?2 AND NOT is_directory", params![pid, path])
             .map(|count| count != 0)
             .unwrap_or_else(|error| {
                 tracing::warn!(pid, path, %error, "Failed to remove file");
@@ -27,7 +57,10 @@ impl Filesystem for SqliteFilesystem {
         self.store
             .lock()
             .unwrap()
-            .execute("UPDATE files SET path = ?3 WHERE pid = ?1 AND path = ?2", params![pid, from, to])
+            .execute(
+                "UPDATE files SET path = ?3 WHERE pid = ?1 AND path = ?2 AND NOT is_directory",
+                params![pid, from, to],
+            )
             .map(|count| count != 0)
             .unwrap_or_else(|error| {
                 tracing::warn!(pid, from, to, %error, "Failed to rename file");
@@ -51,7 +84,7 @@ impl Filesystem for SqliteFilesystem {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM files WHERE pid = ?1 AND path = ?2)",
+                "SELECT EXISTS(SELECT 1 FROM files WHERE pid = ?1 AND path = ?2 AND NOT is_directory)",
                 params![pid, path],
                 |row| row.get(0),
             )
@@ -65,9 +98,11 @@ impl Filesystem for SqliteFilesystem {
         self.store
             .lock()
             .unwrap()
-            .query_row("SELECT length(data) FROM files WHERE pid = ?1 AND path = ?2", params![pid, path], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT length(data) FROM files WHERE pid = ?1 AND path = ?2 AND NOT is_directory",
+                params![pid, path],
+                |row| row.get(0),
+            )
             .optional()
             .unwrap_or_else(|error| {
                 tracing::warn!(pid, path, %error, "Failed to read file size");
@@ -79,9 +114,11 @@ impl Filesystem for SqliteFilesystem {
         let result = (|| -> Result<Option<usize>> {
             let connection = self.store.lock().unwrap();
             let rowid: Option<i64> = connection
-                .query_row("SELECT rowid FROM files WHERE pid = ?1 AND path = ?2", params![pid, path], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT rowid FROM files WHERE pid = ?1 AND path = ?2 AND NOT is_directory",
+                    params![pid, path],
+                    |row| row.get(0),
+                )
                 .optional()?;
             let Some(rowid) = rowid else {
                 return Ok(None);
@@ -106,12 +143,14 @@ impl Filesystem for SqliteFilesystem {
             )?;
             transaction.execute(
                 "UPDATE files SET data = CAST(data || zeroblob(?3 - length(data)) AS BLOB)
-                 WHERE pid = ?1 AND path = ?2 AND length(data) < ?3",
+                 WHERE pid = ?1 AND path = ?2 AND NOT is_directory AND length(data) < ?3",
                 params![pid, path, length],
             )?;
-            let rowid = transaction.query_row("SELECT rowid FROM files WHERE pid = ?1 AND path = ?2", params![pid, path], |row| {
-                row.get(0)
-            })?;
+            let rowid = transaction.query_row(
+                "SELECT rowid FROM files WHERE pid = ?1 AND path = ?2 AND NOT is_directory",
+                params![pid, path],
+                |row| row.get(0),
+            )?;
             let mut blob = transaction.blob_open(MAIN_DB, "files", "data", rowid, false)?;
             blob.write_at(data, offset)?;
             blob.close()?;
@@ -133,7 +172,7 @@ impl Filesystem for SqliteFilesystem {
              ON CONFLICT (pid, path) DO UPDATE SET data =
                  CASE WHEN ?3 < length(data) THEN substr(data, 1, ?3)
                       ELSE CAST(data || zeroblob(?3 - length(data)) AS BLOB) END
-             WHERE length(data) != ?3",
+             WHERE NOT is_directory AND length(data) != ?3",
             params![pid, path, len],
         );
         if let Err(error) = result {
@@ -160,6 +199,14 @@ mod tests {
             };
             assert_eq!(fs.write("app", "save", 2, b"record").await, 6);
             assert_eq!(fs.write("app", "save", 3, &[0xff, 0]).await, 2);
+            assert!(fs.create_directory("app", "empty").await);
+            assert!(fs.is_directory("app", "empty").await);
+            assert!(!fs.is_directory("other", "empty").await);
+            assert!(!fs.create_directory("app", "save").await);
+            assert_eq!(fs.write("app", "empty", 0, b"data").await, 0);
+            fs.truncate("app", "empty", 8).await;
+            assert_eq!(fs.usage("app").await, 8);
+            assert!(!fs.rename("app", "save", "empty").await);
             assert!(fs.rename("app", "save", "moved").await);
             assert!(!fs.exists("app", "save").await);
             let mut bytes = [0; 8];
