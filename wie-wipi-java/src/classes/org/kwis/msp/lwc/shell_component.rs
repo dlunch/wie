@@ -272,7 +272,7 @@ impl ShellComponent {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
 
     use rustjava_runtime::classes::java::lang::{Object, String};
@@ -286,7 +286,7 @@ mod test {
         classes::{
             net::wie::{CardCanvas, WIPIKeyCode},
             org::kwis::msp::{
-                lcdui::{Display, Graphics},
+                lcdui::{Display, Graphics, Image},
                 lwc::Component,
             },
         },
@@ -571,6 +571,64 @@ mod test {
                     .invoke_virtual(&form, form_class, "getComponent", "(I)Lorg/kwis/msp/lwc/Component;", (0,))
                     .await?;
                 assert!(first.is_null());
+                let progress_class = "org/kwis/msp/lwc/ProgressComponent";
+                let progress = jvm.new_class(progress_class, "(ZI)V", (true, 10)).await?;
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&progress, progress_class, "getStep", "()I", ()).await?, 1);
+                for (method, arg) in [("setStep", 0), ("setStep", 11), ("setMaxValue", 0)] {
+                    let result: JvmResult<()> = jvm.invoke_virtual(&progress, progress_class, method, "(I)V", (arg,)).await;
+                    let Err(JavaError::JavaException(exception)) = result else {
+                        panic!("expected IllegalArgumentException")
+                    };
+                    assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+                }
+                let _: i32 = jvm.invoke_virtual(&progress, progress_class, "setValue", "(I)I", (9,)).await?;
+                let _: () = jvm.invoke_virtual(&progress, progress_class, "setStep", "(I)V", (4,)).await?;
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&progress, progress_class, "getValue", "()I", ()).await?, 8);
+                let _: () = jvm.invoke_virtual(&progress, progress_class, "setMaxValue", "(I)V", (6,)).await?;
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&progress, progress_class, "getMaxValue", "()I", ()).await?,
+                    6
+                );
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&progress, progress_class, "getValue", "()I", ()).await?, 6);
+                for (input, expected) in [(7, 6), (-1, 0), (5, 4)] {
+                    assert_eq!(
+                        jvm.invoke_virtual::<_, i32>(&progress, progress_class, "setValue", "(I)I", (input,))
+                            .await?,
+                        expected
+                    );
+                }
+
+                let image: ClassInstanceRef<Image> = jvm
+                    .invoke_static("org/kwis/msp/lcdui/Image", "createImage", "(II)Lorg/kwis/msp/lcdui/Image;", (6, 3))
+                    .await?;
+                let graphics_class = "org/kwis/msp/lcdui/Graphics";
+                let graphics: ClassInstanceRef<Graphics> = jvm
+                    .invoke_virtual(&image, "org/kwis/msp/lcdui/Image", "getGraphics", "()Lorg/kwis/msp/lcdui/Graphics;", ())
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&progress, progress_class, "configure", "(IIIII)V", (0, 0, 6, 3, 3))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&progress, progress_class, "setBackground", "(I)V", (0xffffff,))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&progress, progress_class, "setMargin", "(II)V", (1, 1)).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &progress,
+                        progress_class,
+                        "paintContent",
+                        "(Lorg/kwis/msp/lcdui/Graphics;)V",
+                        (graphics.clone(),),
+                    )
+                    .await?;
+                for (x, y, color) in [(3, 0, 0xffffff), (3, 1, 0), (4, 1, 0xcccccc), (3, 2, 0xffffff)] {
+                    assert_eq!(
+                        jvm.invoke_virtual::<_, i32>(&graphics, graphics_class, "getPixel", "(II)I", (x, y))
+                            .await?,
+                        color
+                    );
+                }
+
                 let dialog_class = "org/kwis/msp/lwc/DialogComponent";
                 let name = jvm
                     .new_class("org/kwis/msp/lwc/TextFieldComponent", "(Ljava/lang/String;I)V", (None, 0))
