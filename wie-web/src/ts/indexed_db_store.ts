@@ -76,6 +76,22 @@ export class IndexedDBStore {
     });
   }
 
+  public rename(from: IDBValidKey, to: IDBValidKey): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(this.store_name, "readwrite");
+      const store = transaction.objectStore(this.store_name);
+      const request = store.get(from);
+      request.onsuccess = () => {
+        if (request.result !== undefined) {
+          store.put(request.result, to);
+          store.delete(from);
+        }
+      };
+      transaction.oncomplete = () => resolve(request.result !== undefined);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
   public delete(key: IDBValidKey | IDBKeyRange): Promise<void> {
     return new Promise((resolve, reject) => {
       const transaction = this.db.transaction(this.store_name, "readwrite");

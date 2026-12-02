@@ -47,6 +47,10 @@ impl Filesystem for WebFilesystem {
         true
     }
 
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
+        self.store().await.rename(make_key(pid, from), make_key(pid, to)).await
+    }
+
     async fn usage(&self, pid: &str) -> u64 {
         let store = self.store().await;
         let mut usage = 0;

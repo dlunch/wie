@@ -128,6 +128,7 @@ async fn dispatch_storage(request: StorageRequest, store: &Store) -> Value {
         StorageRequest::DbExists { pid, name } => json!(repository.exists(&name, &pid).await),
         StorageRequest::DbDelete { pid, name } => json!(repository.delete(&name, &pid).await),
         StorageRequest::FileRemove { pid, path } => json!(filesystem.remove(&pid, &path).await),
+        StorageRequest::FileRename { pid, from, to } => json!(filesystem.rename(&pid, &from, &to).await),
         StorageRequest::FileUsage { pid } => json!(filesystem.usage(&pid).await),
         StorageRequest::RecordNextId { pid, name } => json!(repository.open(&name, &pid).await.next_id().await),
         StorageRequest::RecordIds { pid, name } => json!(repository.open(&name, &pid).await.get_record_ids().await),

@@ -174,12 +174,18 @@ pub async fn unset_timer(context: &mut dyn WIPICContext, ptr_timer: WIPICWord) -
 pub async fn alloc(context: &mut dyn WIPICContext, size: WIPICWord) -> Result<WIPICIndirectPtr> {
     tracing::debug!("MC_knlAlloc({size:#x})");
 
-    context.alloc(size)
+    alloc_cleared(context, size)
 }
 
 pub async fn calloc(context: &mut dyn WIPICContext, size: WIPICWord) -> Result<WIPICIndirectPtr> {
     tracing::debug!("MC_knlCalloc({size:#x})");
 
+    alloc_cleared(context, size)
+}
+
+// The Java runtime frees its objects into the same heap, so a block is cleared rather than handed out
+// with what a freed object left in it: apps read fields of records they allocated but never set.
+fn alloc_cleared(context: &mut dyn WIPICContext, size: WIPICWord) -> Result<WIPICIndirectPtr> {
     let memory = context.alloc(size)?;
 
     let zero = iter::repeat_n(0, size as _).collect::<Vec<_>>();
@@ -468,6 +474,21 @@ mod test {
         assert_ne!(alloc(&mut context, 0).await.unwrap().0, 0);
         assert_ne!(calloc(&mut context, 0).await.unwrap().0, 0);
         assert_eq!(free(&mut context, wipi_types::wipic::WIPICIndirectPtr(0)).await.unwrap().0, 0);
+
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn test_alloc_clears_what_the_heap_held() -> Result<()> {
+        let mut context = TestContext::new();
+
+        let next = context.alloc_raw(0)?;
+        context.write_bytes(next, &[0xff; 32])?;
+
+        let memory = alloc(&mut context, 16).await?;
+        let mut data = [0xff; 16];
+        context.read_bytes(context.data_ptr(memory)?, &mut data)?;
+        assert_eq!(data, [0; 16]);
 
         Ok(())
     }

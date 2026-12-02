@@ -455,6 +455,7 @@ impl JavaClassDefinition {
 
         let mut descriptor = self.descriptor()?;
         let class_name = ClassDefinition::name(self);
+        let mut generated_interface_references = Vec::new();
         let interface_names = if descriptor.ptr_interface_names != 0 {
             ClassDefinition::interface_names(self)
         } else if descriptor.ptr_interface_references != 0 {
@@ -490,6 +491,7 @@ impl JavaClassDefinition {
                 }
 
                 let ptr_name = if ptr_generated_interface != 0 {
+                    generated_interface_references.push((ptr_generated_interface, ptr_reference));
                     let interface: RawJavaClass = read_generic(core, ptr_generated_interface)?;
                     let interface_descriptor: RawJavaClassDescriptor = read_generic(core, interface.ptr_descriptor)?;
                     interface_descriptor.ptr_name
@@ -693,7 +695,26 @@ impl JavaClassDefinition {
         write_generic(core, self.raw()?.ptr_descriptor, descriptor)?;
         let mut raw = self.raw()?;
         raw.unk1 = ptr_vtable;
-        write_generic(core, self.ptr_raw, raw)
+        write_generic(core, self.ptr_raw, raw)?;
+
+        // A reference to a generated interface is already a dispatch table: the interface followed by
+        // this class's implementation of each interface method in declaration order.
+        for (ptr_interface, ptr_reference) in generated_interface_references {
+            let interface = Self::from_raw(ptr_interface, core);
+            let entries = JavaVtable::build_interface_methods(&interface.methods()?)?
+                .into_iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    Ok(JavaVtableEntry {
+                        target: read_generic(core, ptr_reference + ((index + 1) * size_of::<u32>()) as u32)?,
+                        method: entry.method,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.add_interface_dispatch_table(&interface, &entries)?;
+        }
+
+        Ok(())
     }
 
     pub fn set_link_state(&self, link_state: u16) -> Result<()> {
@@ -812,8 +833,7 @@ impl JavaClassDefinition {
     pub async fn interface_dispatch_table(&self, jvm: &Jvm, interface: &Self) -> Result<u32> {
         // Keep resolved interface tables with the receiver class for its lifetime.
         let ptr_head = self.ptr_vtable()? + (u32::from(self.descriptor()?.vtable_count) + 1) * size_of::<u32>() as u32;
-        let head: u32 = read_generic(&self.core, ptr_head)?;
-        let mut entry = head;
+        let mut entry: u32 = read_generic(&self.core, ptr_head)?;
         while entry != 0 {
             let ptr_interface: u32 = read_generic(&self.core, entry + size_of::<u32>() as u32)?;
             if ptr_interface == interface.ptr_raw {
@@ -847,11 +867,17 @@ impl JavaClassDefinition {
             }
         }
 
+        self.add_interface_dispatch_table(interface, &entries)
+    }
+
+    fn add_interface_dispatch_table(&self, interface: &Self, entries: &[JavaVtableEntry]) -> Result<u32> {
+        let ptr_head = self.ptr_vtable()? + (u32::from(self.descriptor()?.vtable_count) + 1) * size_of::<u32>() as u32;
+        let head: u32 = read_generic(&self.core, ptr_head)?;
         let mut core = self.core.clone();
         let allocation = Allocator::alloc(&mut core, ((entries.len() + 2) * size_of::<u32>()) as u32)?;
         write_generic(&mut core, allocation, head)?;
         let ptr_table = allocation + size_of::<u32>() as u32;
-        JavaVtable::write(&mut core, ptr_table, interface.ptr_raw, &entries)?;
+        JavaVtable::write(&mut core, ptr_table, interface.ptr_raw, entries)?;
         write_generic(&mut core, ptr_head, allocation)?;
         Ok(ptr_table)
     }

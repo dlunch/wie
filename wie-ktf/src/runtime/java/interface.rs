@@ -305,7 +305,7 @@ async fn call_native(core: &mut ArmCore, _: &mut (), address: u32, ptr_data: u32
 
     let caller = core.save_context();
     let result = match core.run_function::<JavaMethodRunResult>(address, &[ptr_data]).await {
-        Ok(result) => result,
+        Ok(result) => KtfJvmSupport::take_native_result(core, result)?,
         Err(WieError::JavaExceptionUnwind {
             context_base,
             target,

@@ -1,6 +1,7 @@
 use alloc::format;
 use core::mem::size_of;
 
+use bytemuck::{Pod, Zeroable, pod_read_unaligned};
 use elf::{ElfBytes, endian::AnyEndian};
 
 use jvm::Jvm;
@@ -78,7 +79,7 @@ pub async fn load_native(core: &mut ArmCore, system: &System, jvm: &Jvm, jar_pat
 
     tracing::debug!("Calling entrypoint {entrypoint:#x}");
     let _: () = core
-        .run_function(entrypoint + 1, &[ptr_init_param_1, ptr_init_param_2, 0])
+        .run_function(entrypoint | 1, &[ptr_init_param_1, ptr_init_param_2, 0])
         .await
         .map_err(|error| with_arm_context(core, error))?;
 
@@ -129,6 +130,16 @@ async fn get_import_function(core: &mut ArmCore, import_table: u32, function_ind
     })
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct RaptorHeader {
+    magic: [u8; 4],
+    unk1: u32,
+    size: u32,
+    entry_offset: u32,
+    unk2: [u32; 8],
+}
+
 fn load_executable(core: &mut ArmCore, data: &[u8]) -> Result<u32> {
     let elf = ElfBytes::<AnyEndian>::minimal_parse(data).map_err(|x| WieError::FatalError(format!("Failed to parse ELF binary.mod: {x}")))?;
 
@@ -148,26 +159,51 @@ fn load_executable(core: &mut ArmCore, data: &[u8]) -> Result<u32> {
     let shdrs = shdrs_opt.ok_or_else(|| WieError::FatalError("ELF is missing section headers".into()))?;
     let strtab = strtab_opt.ok_or_else(|| WieError::FatalError("ELF is missing section name string table".into()))?;
 
+    let mut text = None;
+    let mut entry_offset = None;
     for shdr in shdrs {
         let section_name = strtab
             .get(shdr.sh_name as usize)
             .map_err(|x| WieError::FatalError(format!("Invalid ELF section name index {}: {x}", shdr.sh_name)))?;
 
+        if shdr.sh_addr == 0 && section_name != ".raptor" {
+            continue;
+        }
+
+        let data = elf
+            .section_data(&shdr)
+            .map_err(|x| WieError::FatalError(format!("Failed to read ELF section {section_name}: {x}")))?
+            .0;
+
+        if section_name == ".raptor" {
+            let bytes = data
+                .first_chunk::<{ size_of::<RaptorHeader>() }>()
+                .ok_or_else(|| WieError::FatalError("Truncated .raptor header".into()))?;
+            let header: RaptorHeader = pod_read_unaligned(bytes);
+            if header.magic != *b"RAPT" || u32::from_le(header.size) as usize != data.len() {
+                return Err(WieError::FatalError("Invalid .raptor record".into()));
+            }
+            entry_offset = Some(u32::from_le(header.entry_offset) & !1);
+        }
+
         if shdr.sh_addr != 0 {
             tracing::debug!("Section {section_name} at {:x}", shdr.sh_addr);
-
-            let data = elf
-                .section_data(&shdr)
-                .map_err(|x| WieError::FatalError(format!("Failed to read ELF section {section_name}: {x}")))?
-                .0;
-
             core.load(data, shdr.sh_addr as u32, shdr.sh_size as usize)?;
+            if section_name == ".text" && shdr.sh_flags & u64::from(elf::abi::SHF_EXECINSTR) != 0 {
+                text = Some(shdr);
+            }
         }
     }
 
-    tracing::debug!("Entrypoint: {:#x}", elf.ehdr.e_entry);
-
-    Ok(elf.ehdr.e_entry as u32)
+    let Some(offset) = entry_offset else {
+        return Ok(elf.ehdr.e_entry as u32);
+    };
+    let text = text
+        .filter(|text| u64::from(offset) + 2 <= text.sh_size)
+        .ok_or_else(|| WieError::FatalError("RAPT entry outside executable .text".into()))?;
+    (text.sh_addr as u32)
+        .checked_add(offset)
+        .ok_or_else(|| WieError::FatalError("RAPT entry address overflow".into()))
 }
 
 async fn get_application_jar_path(core: &mut ArmCore, ptr_jar_path: &mut u32, _a0: u32, _capacity: u32, path_output: u32) -> Result<u32> {
