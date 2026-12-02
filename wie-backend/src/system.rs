@@ -10,7 +10,7 @@ use wie_util::Result;
 
 use crate::{
     AsyncCallable,
-    executor::Executor,
+    executor::{Executor, NextTick},
     platform::Platform,
     task::{SleepFuture, YieldFuture},
     task_runner::TaskRunner,
@@ -69,7 +69,7 @@ impl System {
     }
 
     // Polled tasks take the locks behind the accessors below, so the single caller driving ticks must hold none of their guards.
-    pub fn tick(&self) -> Result<()> {
+    pub fn tick(&self) -> Result<NextTick> {
         self.inner.executor.tick(|| self.inner.platform.now())
     }
 

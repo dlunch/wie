@@ -65,6 +65,16 @@ struct ExecutorInner {
     last_task_id: usize,
 }
 
+/// When the executor next has work after a tick.
+pub enum NextTick {
+    /// A task is ready to run now.
+    Ready,
+    /// No task is ready; the earliest sleeping task resumes at this time.
+    At(Instant),
+    /// No task runs until one is woken.
+    Idle,
+}
+
 pub trait AsyncCallable<R>: Send
 where
     R: Send,
@@ -157,7 +167,7 @@ impl Executor {
     }
 
     // TODO we need to remove error handling from here. we need to JoinHandle like on spawn..
-    pub fn tick<T>(&self, now: T) -> Result<()>
+    pub fn tick<T>(&self, now: T) -> Result<NextTick>
     where
         T: Fn() -> Instant,
     {
@@ -165,13 +175,26 @@ impl Executor {
         loop {
             let now = now();
 
-            if now > end {
-                return Ok(());
+            if now > end || !self.step(now)? {
+                return Ok(self.next_tick());
             }
+        }
+    }
 
-            if !self.step(now)? {
-                return Ok(());
-            }
+    fn next_tick(&self) -> NextTick {
+        let inner = self.inner.lock();
+        if !inner.ready.is_empty() {
+            return NextTick::Ready;
+        }
+        // Entries of tasks that were woken early no longer resume anything.
+        let next_sleep = inner
+            .sleeping
+            .iter()
+            .rev()
+            .find(|(until, task_id)| inner.tasks.get(task_id).is_some_and(|entry| entry.sleep_until == Some(*until)));
+        match next_sleep {
+            Some(&(until, _)) => NextTick::At(until),
+            None => NextTick::Idle,
         }
     }
 
@@ -271,7 +294,7 @@ mod tests {
 
     use wie_util::WieError;
 
-    use super::Executor;
+    use super::{Executor, NextTick};
     use crate::{
         task::{SleepFuture, YieldFuture},
         time::Instant,
@@ -355,6 +378,25 @@ mod tests {
         waker.wake();
         executor.tick(advancing_clock(100)).unwrap();
         assert!(completed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn tick_reports_when_tasks_next_need_to_run() {
+        let executor = Executor::new();
+        let task_executor = executor.clone();
+        executor.spawn(move || async move {
+            SleepFuture::new(Instant::from_epoch_millis(100), &task_executor).await;
+            poll_fn(|_| Poll::<()>::Pending).await;
+        });
+        assert!(matches!(executor.tick(advancing_clock(0)).unwrap(), NextTick::At(until) if until == Instant::from_epoch_millis(100)));
+        assert!(matches!(executor.tick(advancing_clock(100)).unwrap(), NextTick::Idle));
+
+        executor.spawn(|| async {
+            for _ in 0..100 {
+                YieldFuture::new().await;
+            }
+        });
+        assert!(matches!(executor.tick(advancing_clock(200)).unwrap(), NextTick::Ready));
     }
 
     #[test]

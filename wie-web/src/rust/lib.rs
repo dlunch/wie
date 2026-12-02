@@ -28,14 +28,16 @@ use tracing_web::MakeConsoleWriter;
 use wasm_bindgen::{JsError, prelude::*};
 use web_sys::HtmlCanvasElement;
 
-use wie_backend::{DatabaseRepository as BackendDatabaseRepository, Emulator, Event, Filesystem, Font, Instant, KeyCode, Options, Platform, Screen};
+use wie_backend::{
+    DatabaseRepository as BackendDatabaseRepository, Emulator, Event, Filesystem, Font, Instant, KeyCode, NextTick, Options, Platform, Screen,
+};
 
 use self::{
     audio_sink::{AudioPlayer, AudioSink},
     database::DatabaseRepository,
     filesystem::WebFilesystem,
     host::WasmHost,
-    util::run_js_future,
+    util::{run_js_future, set_tick_request},
     window::WindowImpl,
 };
 
@@ -164,6 +166,7 @@ impl Drop for WieWeb {
     fn drop(&mut self) {
         // Runtime tasks can retain platform references after the view closes.
         self.audio_player.dispose();
+        set_tick_request(None);
     }
 }
 
@@ -217,6 +220,7 @@ pub fn validate_additional_archive(app_filename: &str, buf: &[u8]) -> Result<(),
 #[wasm_bindgen]
 impl WieWeb {
     #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         filename: &str,
         buf: &[u8],
@@ -224,9 +228,11 @@ impl WieWeb {
         canvas: HtmlCanvasElement,
         font_data: Vec<u8>,
         audio_player: AudioPlayer,
+        request_tick: js_sys::Function,
         host: Option<WasmHost>,
     ) -> Result<WieWeb, JsError> {
         (|| {
+            set_tick_request(Some(request_tick));
             let should_redraw = Arc::new(AtomicBool::new(true));
             let exited = Arc::new(AtomicBool::new(false));
             let window = WindowImpl::new(canvas, should_redraw.clone());
@@ -260,10 +266,12 @@ impl WieWeb {
         self.exited.load(Ordering::SeqCst)
     }
 
-    pub fn update(&mut self) -> Result<(), JsError> {
-        if self.should_redraw.load(Ordering::SeqCst) {
+    /// Queues the per-frame redraw request and key repeats; returns whether any event was queued.
+    pub fn frame(&mut self) -> bool {
+        let mut queued = false;
+        if self.should_redraw.swap(false, Ordering::SeqCst) {
             self.emulator.handle_event(Event::Redraw);
-            self.should_redraw.store(false, Ordering::SeqCst)
+            queued = true;
         }
 
         let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
@@ -272,10 +280,24 @@ impl WieWeb {
             if millis - *key_millis > 100.0 {
                 self.emulator.handle_event(Event::Keyrepeat(*key));
                 *key_millis = millis;
+                queued = true;
             }
         }
 
-        self.emulator.tick().map_err(|e| JsError::new(&e.to_string()))
+        queued
+    }
+
+    /// Runs one tick and returns the milliseconds until the emulator next needs one: 0 while a task is ready,
+    /// or `None` until a task is woken.
+    pub fn tick(&mut self) -> Result<Option<f64>, JsError> {
+        let next = self.emulator.tick().map_err(|e| JsError::new(&e.to_string()))?;
+        let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
+
+        Ok(match next {
+            NextTick::Ready => Some(0.0),
+            NextTick::At(until) => Some((until.raw() as f64 - millis).max(0.0)),
+            NextTick::Idle => None,
+        })
     }
 
     pub fn key_down(&mut self, key: String) -> Result<(), JsError> {
