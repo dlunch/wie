@@ -1,6 +1,6 @@
-use alloc::{boxed::Box, rc::Rc, string::ToString, vec};
+use alloc::{boxed::Box, rc::Rc, string::ToString};
 use core::cell::RefCell;
-use core::cmp::{max, min};
+use core::cmp::min;
 
 use wie_backend::Filesystem;
 
@@ -37,6 +37,14 @@ impl WebFilesystem {
 
 #[async_trait::async_trait]
 impl Filesystem for WebFilesystem {
+    async fn create_directory(&self, pid: &str, path: &str) -> bool {
+        self.store().await.create_directory(make_key(pid, path)).await
+    }
+
+    async fn is_directory(&self, pid: &str, path: &str) -> bool {
+        self.store().await.is_directory(make_key(pid, path)).await
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         let store = self.store().await;
         let key = make_key(pid, path);
@@ -85,28 +93,17 @@ impl Filesystem for WebFilesystem {
     }
 
     async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> usize {
-        let key = make_key(pid, path);
-        let store = self.store().await;
-        let existing = store.get(key.clone()).await.unwrap_or_default();
-        let new_len = max(existing.len(), offset + data.len());
-
-        let mut next = vec![0u8; new_len];
-        next[..existing.len()].copy_from_slice(&existing);
-        next[offset..offset + data.len()].copy_from_slice(data);
-
-        store.set(key, &next).await;
-        data.len()
+        if self.store().await.update_file(make_key(pid, path), offset, Some(data)).await {
+            data.len()
+        } else {
+            tracing::warn!(pid, path, "Failed to write file");
+            0
+        }
     }
 
     async fn truncate(&self, pid: &str, path: &str, len: usize) {
-        let key = make_key(pid, path);
-        let store = self.store().await;
-        let existing = store.get(key.clone()).await.unwrap_or_default();
-
-        let mut next = vec![0u8; len];
-        let copy_len = min(existing.len(), len);
-        next[..copy_len].copy_from_slice(&existing[..copy_len]);
-
-        store.set(key, &next).await;
+        if !self.store().await.update_file(make_key(pid, path), len, None).await {
+            tracing::warn!(pid, path, "Failed to truncate file");
+        }
     }
 }
