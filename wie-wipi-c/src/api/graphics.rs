@@ -581,7 +581,8 @@ pub async fn draw_string(
     };
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
-    primitives::draw_text(context, &framebuffer, &string, x, y, color, clip)
+    // WIPI supplies a baseline; the canvas places the baseline the fixed font size below the cell top.
+    primitives::draw_text(context, &framebuffer, &string, x, y.wrapping_sub(FONT_SIZE as i32), color, clip)
 }
 
 pub async fn repaint(context: &mut dyn WIPICContext, lcd: i32, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
