@@ -916,13 +916,13 @@ pub fn decode_image(data: &[u8]) -> Result<Box<dyn Image>> {
         return decode_lbmp(data);
     }
 
-    // WIPI indexed BMPs mark transparency in bfReserved1 and biClrImportant (0x100 | index).
+    // WIPI indexed BMPs mark transparency in bfReserved1 and store the palette index in biClrImportant, optionally tagged with 0x100.
     if data.len() >= 54
         && data.starts_with(b"BM")
         && data[6..10] == [1, 0, 0, 0]
         && data[14..18] == [40, 0, 0, 0]
         && data[28..30] == [8, 0]
-        && data[51..54] == [1, 0, 0]
+        && matches!(data[51..54], [0 | 1, 0, 0])
     {
         let mut decoder = BmpDecoder::new(Cursor::new(data)).map_err(|error| WieError::FatalError(error.to_string()))?;
         let palette = decoder

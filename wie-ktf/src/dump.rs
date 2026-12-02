@@ -7,25 +7,21 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, Result, WieError};
 
 use crate::{
-    adf::{KtfAdf, find_client_bin, parse_bss_size, validate_client_bin},
+    adf::{KtfAdf, archive_file, find_client_bin, parse_bss_size, validate_client_bin},
     emulator::IMAGE_BASE,
 };
 
 pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
     let files = extract_zip(zip)?;
 
-    let adf_bytes = files
-        .get("__adf__")
-        .ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".to_string()))?;
+    let adf_bytes = archive_file(&files, "__adf__").ok_or_else(|| WieError::FatalError("Missing __adf__ in KTF archive".to_string()))?;
     let adf = KtfAdf::parse(adf_bytes);
     if adf.aid.is_empty() {
         return Err(WieError::FatalError("Missing AID in __adf__".to_string()));
     }
 
     let jar_filename = format!("{}.jar", adf.aid);
-    let jar = files
-        .get(&jar_filename)
-        .ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
+    let jar = archive_file(&files, &jar_filename).ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
 
     let (client_bin_name, data) = find_client_bin(jar)?;
     validate_client_bin(&data)?;
