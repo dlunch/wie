@@ -92,6 +92,7 @@ mod tests {
     use alloc::{boxed::Box, sync::Arc, vec::Vec};
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    use bytemuck::Zeroable;
     use jvm::{ClassInstance, JavaError};
     use test_utils::TestPlatform;
     use wipi_types::{
@@ -99,10 +100,11 @@ mod tests {
         wipic::WIPICFramebuffer,
     };
 
-    use wie_backend::{DefaultTaskRunner, System};
+    use wie_backend::{DefaultTaskRunner, Options, System};
+    use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, read_generic, write_generic};
 
-    use crate::runtime::java::jvm_support::test::init_jvm;
+    use crate::runtime::{KtfJvmSupport, KtfJvmThreadContext};
 
     use super::{SVC_CATEGORY_WIPIC, WIPICKernelMethodId, WIPICTableId, register_wipic_svc_handler};
 
@@ -124,7 +126,15 @@ mod tests {
         let completed = done.clone();
         let task_system = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&task_system).await?;
+            let mut core = ArmCore::new(Options::default())?;
+            Allocator::init(&mut core)?;
+            let mut registers = core.save_context();
+            registers.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
+            core.restore_context(&registers);
+            let thread = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
+            write_generic(&mut core, thread, KtfJvmThreadContext::zeroed())?;
+            KtfJvmSupport::set_current_thread_context(&mut core, thread)?;
+            let (jvm, _) = KtfJvmSupport::init(&mut core, &task_system, None, &[]).await?;
             register_wipic_svc_handler(&mut core, &task_system, &jvm)?;
             let get_interfaces = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICTableId::Kernel.function_id(WIPICKernelMethodId::Reserved1))?;
             let interfaces: u32 = core.run_function(get_interfaces, &[]).await?;
