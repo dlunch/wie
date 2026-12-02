@@ -6,7 +6,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 56] {
+pub fn get_protos() -> [WieJavaClassProto; 58] {
     [
         crate::classes::java::io::UnavailableException::as_proto(),
         crate::classes::org::kwis::msf::io::Message::as_proto(),
