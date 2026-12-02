@@ -422,7 +422,7 @@ pub fn get_stub_method_table(interface: WIPICWord) -> Vec<WIPICMethodBody> {
     (0..64).map(|_| gen_stub(interface, "stub")).collect::<Vec<_>>()
 }
 
-pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPICMethodBody> {
+pub fn get_method_body(table_id: WIPICTableId, function_id: u16, ops: graphics::BuiltinPixelOps) -> Option<WIPICMethodBody> {
     match table_id {
         WIPICTableId::Kernel => match WIPICKernelMethodId::try_from(function_id).ok()? {
             WIPICKernelMethodId::Printk => Some(kernel::printk.into_body()),
@@ -495,16 +495,14 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
         WIPICTableId::Util => get_util_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Misc => get_misc_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Graphics => match WIPICGraphicsMethodId::try_from(function_id).ok()? {
-            WIPICGraphicsMethodId::AlphaPixelOp => Some(graphics::alpha_pixel_op.into_body()),
-            WIPICGraphicsMethodId::XorPixelOp => Some(graphics::xor_pixel_op.into_body()),
             WIPICGraphicsMethodId::GetImageProperty => Some(graphics::get_image_property.into_body()),
             WIPICGraphicsMethodId::GetImageFramebuffer => Some(graphics::get_image_framebuffer.into_body()),
             WIPICGraphicsMethodId::GetScreenFramebuffer => Some(graphics::get_screen_framebuffer.into_body()),
             WIPICGraphicsMethodId::DestroyOffscreenFramebuffer => Some(graphics::destroy_offscreen_framebuffer.into_body()),
             WIPICGraphicsMethodId::CreateOffscreenFramebuffer => Some(graphics::create_offscreen_framebuffer.into_body()),
             WIPICGraphicsMethodId::InitContext => Some(graphics::init_context.into_body()),
-            WIPICGraphicsMethodId::SetContext => Some(graphics::set_context.into_body()),
-            WIPICGraphicsMethodId::GetContext => Some(graphics::get_context.into_body()),
+            WIPICGraphicsMethodId::SetContext => Some(ops.set_context()),
+            WIPICGraphicsMethodId::GetContext => Some(ops.get_context()),
             WIPICGraphicsMethodId::PutPixel => Some(graphics::put_pixel.into_body()),
             WIPICGraphicsMethodId::DrawLine => Some(graphics::draw_line.into_body()),
             WIPICGraphicsMethodId::DrawRect => Some(graphics::draw_rect.into_body()),

@@ -3,14 +3,14 @@ use alloc::{boxed::Box, vec};
 use jvm::Jvm;
 use wie_backend::System;
 use wie_core_arm::{ArmCore, EmulatedFunction, EmulatedFunctionParam, ResultWriter, SvcId};
-use wie_util::{Result, WieError, write_generic};
+use wie_util::{Result, WieError};
 use wie_wipi_c::{
     WIPICMethodBody, WIPICResult,
-    api::graphics::{ALPHA_PIXEL_OP, XOR_PIXEL_OP},
+    api::graphics::{BuiltinPixelOps, blend_rgb565},
 };
 
-use crate::runtime::SVC_CATEGORY_WIPIC;
-use crate::runtime::svc_ids::{WIPICGraphicsMethodId, WIPICKernelMethodId, WIPICTableId};
+use crate::runtime::svc_ids::{WIPICKernelMethodId, WIPICTableId};
+use crate::runtime::{SVC_CATEGORY_PIXEL_OP, SVC_CATEGORY_WIPIC};
 
 mod context;
 pub mod interface;
@@ -60,7 +60,7 @@ impl EmulatedFunction<(), WIPICMethodResult, ()> for CMethodProxy {
     }
 }
 
-async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), id: SvcId) -> Result<()> {
+async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm, ops): &mut (System, Jvm, BuiltinPixelOps), id: SvcId) -> Result<()> {
     let _frame = jvm.push_native_frame(&[]);
     let table_id = WIPICTableId::try_from(id.0 >> 16)?;
     let function_id = id.0 as u16;
@@ -71,7 +71,7 @@ async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm),
             .write(core, lr);
     }
 
-    let body = method_table::get_method_body(table_id, function_id)
+    let body = method_table::get_method_body(table_id, function_id, *ops)
         .ok_or_else(|| WieError::FatalError(alloc::format!("Unknown KTF WIPIC SVC id {:#x}", id.0)))?;
 
     EmulatedFunction::call(
@@ -86,16 +86,30 @@ async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm),
     .write(core, lr)
 }
 
-pub fn register_wipic_svc_handler(core: &mut ArmCore, system: &System, jvm: &Jvm) -> Result<()> {
-    core.register_svc_handler(SVC_CATEGORY_WIPIC, handle_wipic_svc, &(system.clone(), jvm.clone()))?;
-    for (slot, id) in [
-        (ALPHA_PIXEL_OP, WIPICGraphicsMethodId::AlphaPixelOp),
-        (XOR_PIXEL_OP, WIPICGraphicsMethodId::XorPixelOp),
-    ] {
-        let address = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICTableId::Graphics.function_id(id))?;
-        write_generic(core, slot, address)?;
+const ALPHA_PIXEL_OP: u32 = 0;
+const XOR_PIXEL_OP: u32 = 1;
+
+async fn handle_pixel_op(_: &mut ArmCore, _: &mut (), src: u32, dst: u32, param: u32, id: SvcId) -> Result<u32> {
+    match id.0 {
+        ALPHA_PIXEL_OP => {
+            tracing::debug!("alpha_pixel_op({src:#x}, {dst:#x}, {param})");
+            Ok(u32::from(blend_rgb565(src as u16, dst as u16, param as u8)))
+        }
+        XOR_PIXEL_OP => {
+            tracing::debug!("xor_pixel_op({src:#x}, {dst:#x}, {param:#x})");
+            Ok((src ^ dst) & 0xffff)
+        }
+        id => Err(WieError::FatalError(alloc::format!("Unknown KTF pixel operation {id}"))),
     }
-    Ok(())
+}
+
+pub fn register_wipic_svc_handler(core: &mut ArmCore, system: &System, jvm: &Jvm) -> Result<()> {
+    core.register_svc_handler(SVC_CATEGORY_PIXEL_OP, handle_pixel_op, &())?;
+    let ops = BuiltinPixelOps {
+        alpha: core.make_svc_stub(SVC_CATEGORY_PIXEL_OP, ALPHA_PIXEL_OP)?,
+        xor: core.make_svc_stub(SVC_CATEGORY_PIXEL_OP, XOR_PIXEL_OP)?,
+    };
+    core.register_svc_handler(SVC_CATEGORY_WIPIC, handle_wipic_svc, &(system.clone(), jvm.clone(), ops))
 }
 
 #[cfg(test)]
@@ -154,6 +168,8 @@ mod tests {
             core.run_function::<()>(graphics.get_context, &[gc, 5, value]).await.unwrap();
             let xor: u32 = read_generic(&core, value).unwrap();
             assert_eq!(core.run_function::<u32>(xor, &[0xf800, 0x001f, 0]).await.unwrap(), 0xf81f);
+            core.run_function::<()>(graphics.get_context, &[gc, 9, value]).await.unwrap();
+            assert_eq!(read_generic::<u32, _>(&core, value).unwrap(), 1);
             core.run_function::<()>(graphics.set_context, &[gc, 5, alpha]).await.unwrap();
             core.run_function::<()>(graphics.get_context, &[gc, 9, value]).await.unwrap();
             assert_eq!(read_generic::<u32, _>(&core, value).unwrap(), 0);

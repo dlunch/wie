@@ -302,9 +302,6 @@ pub enum WIPICGraphicsMethodId {
     GetFontHelpLine = 57,
     EncodeImageEx = 58,
     GetImageInfo = 59,
-    // Internal callbacks are callable stubs, outside the public graphics table.
-    AlphaPixelOp = 0xfffe,
-    XorPixelOp = 0xffff,
 }
 
 impl From<WIPICGraphicsMethodId> for u16 {
@@ -378,8 +375,6 @@ impl TryFrom<u16> for WIPICGraphicsMethodId {
             57 => Self::GetFontHelpLine,
             58 => Self::EncodeImageEx,
             59 => Self::GetImageInfo,
-            0xfffe => Self::AlphaPixelOp,
-            0xffff => Self::XorPixelOp,
             _ => {
                 return Err(wie_util::WieError::FatalError(alloc::format!(
                     "Unknown KTF WIPIC graphics method id {value}"

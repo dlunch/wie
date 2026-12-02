@@ -5,11 +5,10 @@ mod grp_context;
 mod image;
 pub mod primitives;
 
-pub use crate::globals::{ALPHA_PIXEL_OP, XOR_PIXEL_OP};
-pub use framebuffer::FrameBuffer;
+pub use framebuffer::{FrameBuffer, blend_rgb565};
 pub use image::{decode_image_planes, image_buffer};
 
-use core::mem::size_of;
+use core::{future::ready, mem::size_of};
 
 use wie_backend::{
     Event,
@@ -19,7 +18,7 @@ use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICGraphicsContext, WIPICImage, WIPICIndirectPtr, WIPICWord};
 
-use crate::{context::WIPICContext, globals::SCREEN_FRAMEBUFFER_PTR};
+use crate::{MethodImpl, WIPICMethodBody, context::WIPICContext, globals::SCREEN_FRAMEBUFFER_PTR};
 
 use self::grp_context::WIPICGraphicsContextIdx;
 
@@ -70,7 +69,23 @@ pub async fn init_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord) 
     Ok(())
 }
 
-pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, op: WIPICGraphicsContextIdx, pv: WIPICWord) -> Result<()> {
+#[derive(Clone, Copy)]
+pub struct BuiltinPixelOps {
+    pub alpha: WIPICWord,
+    pub xor: WIPICWord,
+}
+
+impl BuiltinPixelOps {
+    pub fn set_context(self) -> WIPICMethodBody {
+        (move |ctx: &mut dyn WIPICContext, gc, op, value| ready(set_context(ctx, gc, op, value, self))).into_body()
+    }
+
+    pub fn get_context(self) -> WIPICMethodBody {
+        (move |ctx: &mut dyn WIPICContext, gc, op, value| ready(get_context(ctx, gc, op, value, self))).into_body()
+    }
+}
+
+fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, op: WIPICGraphicsContextIdx, pv: WIPICWord, ops: BuiltinPixelOps) -> Result<()> {
     tracing::debug!("MC_grpSetContext({p_grp_ctx:#x}, {op:?}, {pv:#x})");
 
     let mut grp_ctx: WIPICGraphicsContext = read_generic(context, p_grp_ctx)?;
@@ -95,11 +110,11 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         }
         WIPICGraphicsContextIdx::AlphaIdx => {
             grp_ctx.alpha = pv as _;
-            grp_ctx.pixel_op_func_ptr = read_generic(context, ALPHA_PIXEL_OP)?;
+            grp_ctx.pixel_op_func_ptr = ops.alpha;
             grp_ctx.param1 = pv;
         }
         WIPICGraphicsContextIdx::XorModeIdx => {
-            grp_ctx.pixel_op_func_ptr = if pv == 1 { read_generic(context, XOR_PIXEL_OP)? } else { 0 };
+            grp_ctx.pixel_op_func_ptr = if pv == 1 { ops.xor } else { 0 };
         }
         WIPICGraphicsContextIdx::PixelopIdx => {
             grp_ctx.pixel_op_func_ptr = pv;
@@ -131,7 +146,7 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
     Ok(())
 }
 
-pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, op: WIPICGraphicsContextIdx, pv: WIPICWord) -> Result<()> {
+fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, op: WIPICGraphicsContextIdx, pv: WIPICWord, ops: BuiltinPixelOps) -> Result<()> {
     tracing::debug!("MC_grpGetContext({p_grp_ctx:#x}, {op:?}, {pv:#x})");
 
     let grp_ctx: WIPICGraphicsContext = read_generic(context, p_grp_ctx)?;
@@ -142,7 +157,7 @@ pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         WIPICGraphicsContextIdx::TransPixelIdx => write_generic(context, pv, grp_ctx.transpxl)?,
         WIPICGraphicsContextIdx::AlphaIdx => write_generic(context, pv, grp_ctx.alpha)?,
         WIPICGraphicsContextIdx::XorModeIdx => {
-            let enabled = grp_ctx.pixel_op_func_ptr != 0 && grp_ctx.pixel_op_func_ptr == read_generic::<u32, _>(context, XOR_PIXEL_OP)?;
+            let enabled = grp_ctx.pixel_op_func_ptr == ops.xor;
             write_generic(context, pv, u32::from(enabled))?;
         }
         WIPICGraphicsContextIdx::PixelopIdx => write_generic(context, pv, grp_ctx.pixel_op_func_ptr)?,
@@ -154,16 +169,6 @@ pub async fn get_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
     }
 
     Ok(())
-}
-
-pub async fn alpha_pixel_op(_: &mut dyn WIPICContext, src: u32, dst: u32, alpha: u32) -> Result<u32> {
-    tracing::debug!("alpha_pixel_op({src:#x}, {dst:#x}, {alpha})");
-    Ok(u32::from(framebuffer::blend_rgb565(src as u16, dst as u16, alpha as u8)))
-}
-
-pub async fn xor_pixel_op(_: &mut dyn WIPICContext, src: u32, dst: u32, param: u32) -> Result<u32> {
-    tracing::debug!("xor_pixel_op({src:#x}, {dst:#x}, {param:#x})");
-    Ok((src ^ dst) & 0xffff)
 }
 
 pub async fn put_pixel(context: &mut dyn WIPICContext, dst_fb: WIPICIndirectPtr, x: i32, y: i32, p_gctx: WIPICWord) -> Result<()> {
@@ -826,6 +831,8 @@ mod tests {
 
     use super::*;
 
+    const PIXEL_OPS: BuiltinPixelOps = BuiltinPixelOps { alpha: 0x2001, xor: 0x3001 };
+
     #[futures_test::test]
     async fn strings_are_positioned_at_the_requested_baseline() -> Result<()> {
         let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
@@ -835,7 +842,7 @@ mod tests {
         framebuffer.write(&mut context, &[0; 32 * 32 * 2])?;
         let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
         init_context(&mut context, graphics).await?;
-        set_context(&mut context, graphics, WIPICGraphicsContextIdx::FgPixelIdx, 0xffff).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::FgPixelIdx, 0xffff, PIXEL_OPS)?;
         let text = context.alloc_raw(3)?;
         context.write_bytes(text, &[0xb0, 0xa1, 0])?;
         draw_string(&mut context, destination, 2, 16, text, -1, graphics).await?;
@@ -940,7 +947,7 @@ mod tests {
             let clip = context.alloc_raw(16)?;
             write_generic(&mut context, clip, [2i32, 0, 3, 1])?;
             for clip_ptr in [clip, 0] {
-                set_context(&mut context, graphics_context, WIPICGraphicsContextIdx::ClipIdx, clip_ptr).await?;
+                set_context(&mut context, graphics_context, WIPICGraphicsContextIdx::ClipIdx, clip_ptr, PIXEL_OPS)?;
                 framebuffer.write(&mut context, &[0xe0, 0x07, 0xe0, 0x07, 0xe0, 0x07, 0xe0, 0x07])?;
                 draw_image(&mut context, destination, 1, 0, 3, 1, image, 0, 0, graphics_context).await?;
 
@@ -1003,8 +1010,8 @@ mod tests {
             Ok(if src == key { dst } else { 0xf800 })
         }
         context.functions.push((0x1001, key.into_body().into()));
-        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelopIdx, 0x1001).await?;
-        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelParam1Idx, 0x001f).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelopIdx, 0x1001, PIXEL_OPS)?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::PixelParam1Idx, 0x001f, PIXEL_OPS)?;
         framebuffer.write(&mut context, &[0xe0, 0x07, 0xe0, 0x07, 0xe0, 0x07])?;
         draw_image(&mut context, destination, 0, 0, 3, 1, image, 0, 0, graphics).await?;
         assert_eq!(
@@ -1026,8 +1033,8 @@ mod tests {
         let output = context.alloc_raw(20)?;
         init_context(&mut context, ptr_context).await?;
 
-        let set = set_context.into_body();
-        let get = get_context.into_body();
+        let set = PIXEL_OPS.set_context();
+        let get = PIXEL_OPS.get_context();
         for (op, value) in [
             (1, 0x12345678),
             (2, 0x87654321),
