@@ -280,7 +280,7 @@ pub async fn make_directory(context: &mut dyn WIPICContext, name: u32, access_mo
         return Ok(-11); // M_E_LONGNAME
     }
     let Some(path) = normalize_guest_path(&name) else {
-        return Ok(-3);
+        return Ok(-3); // M_E_BADFILENAME
     };
     let filesystem = context.system().filesystem();
     if filesystem.exists(&path).await || filesystem.is_directory(&path).await {
@@ -291,7 +291,7 @@ pub async fn make_directory(context: &mut dyn WIPICContext, name: u32, access_mo
     {
         return Ok(-12); // M_E_NOENT
     }
-    if filesystem.create_directory(&path).await { Ok(0) } else { Ok(-1) }
+    if filesystem.create_directory(&path).await { Ok(0) } else { Ok(-1) } // M_E_ERROR on failure
 }
 
 pub async fn remove_directory(_context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
