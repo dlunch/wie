@@ -38,14 +38,7 @@ impl AudioSink {
 impl wie_backend::AudioSink for AudioSink {
     fn send(&self, command: AudioCommand) {
         match command {
-            AudioCommand::Play {
-                handle,
-                sequence,
-                repeat,
-                volume,
-            } => {
-                self.player.set_volume(volume);
-
+            AudioCommand::Play { handle, sequence, repeat } => {
                 let events = Array::new();
                 for event in &sequence.events {
                     let value = Array::new();

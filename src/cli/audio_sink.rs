@@ -114,17 +114,11 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
 
         if let Some(command) = command {
             match command {
-                AudioCommand::Play {
-                    handle,
-                    sequence,
-                    repeat,
-                    volume: playback_volume,
-                } => {
+                AudioCommand::Play { handle, sequence, repeat } => {
                     if let Some(mut playback) = playbacks.remove(&handle) {
                         cleanup(&mut midi_out, &mut playback);
                     }
                     playbacks.insert(handle, Playback::new(sequence, repeat));
-                    volume = set_volume(player.as_ref(), playback_volume);
                 }
                 AudioCommand::Stop { handle } => {
                     if let Some(mut playback) = playbacks.remove(&handle) {

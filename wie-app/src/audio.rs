@@ -181,13 +181,7 @@ fn run(rx: Receiver<Command>, mut output: Output, mut volumes: Volumes, warning:
         };
         match command {
             Some(Command::Shutdown) => break,
-            Some(Command::Audio(AudioCommand::Play {
-                handle,
-                sequence,
-                repeat,
-                volume,
-            })) => {
-                apply_device_volume(&mut output, &mut volumes, volume, &warning);
+            Some(Command::Audio(AudioCommand::Play { handle, sequence, repeat })) => {
                 schedule.stop(handle);
                 if let Err(error) = output.stop(handle) {
                     warning(format!("Audio stop failed: {error:#}"));

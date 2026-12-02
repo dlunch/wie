@@ -26,11 +26,11 @@ let audioReady: Promise<AudioState | null> | undefined;
 
 async function initAudio(ctx: AudioContext): Promise<AudioState> {
   const midiGain = ctx.createGain();
-  midiGain.gain.value = midiVolume * deviceVolume;
+  midiGain.gain.value = midiVolume;
   midiGain.connect(ctx.destination);
 
   const pcmGain = ctx.createGain();
-  pcmGain.gain.value = pcmVolume * deviceVolume;
+  pcmGain.gain.value = pcmVolume;
   pcmGain.connect(ctx.destination);
 
   let synth: WorkletSynthesizer | null = null;

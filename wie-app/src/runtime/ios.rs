@@ -254,6 +254,9 @@ pub(crate) enum AudioRequest {
     Stop {
         handle: u32,
     },
+    Volume {
+        volume: u8,
+    },
 }
 
 #[derive(Deserialize)]
@@ -277,6 +280,7 @@ impl TryFrom<AudioRequest> for AudioCommand {
     fn try_from(request: AudioRequest) -> Result<Self> {
         Ok(match request {
             AudioRequest::Stop { handle } => Self::Stop { handle },
+            AudioRequest::Volume { volume } => Self::Volume { volume },
             AudioRequest::Play {
                 handle,
                 duration,

@@ -48,7 +48,6 @@ impl Audio {
             handle: audio_handle,
             sequence,
             repeat,
-            volume: self.volume,
         });
 
         Ok(duration)
@@ -208,25 +207,17 @@ mod tests {
     }
 
     #[test]
-    fn playbacks_carry_the_device_volume() {
+    fn volume_changes_are_sent_once_and_clamped() {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let mut audio = Audio::new(Box::new(RecordingSink(commands.clone())));
-        let handle = audio.load_smaf(&[]).unwrap();
 
-        audio.play(handle, true).unwrap();
         audio.set_volume(30);
         audio.set_volume(30);
         audio.set_volume(200);
-        audio.play(handle, false).unwrap();
         assert_eq!(audio.volume(), 100);
-
-        let commands = commands.lock().unwrap();
-        assert!(matches!(commands[0], AudioCommand::Play { volume: 100, .. }));
         assert_eq!(
-            commands[1..3],
+            *commands.lock().unwrap(),
             [AudioCommand::Volume { volume: 30 }, AudioCommand::Volume { volume: 100 }]
         );
-        assert!(matches!(commands[4], AudioCommand::Play { volume: 100, .. }));
-        assert_eq!(commands.len(), 5);
     }
 }
