@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::util::Vector;
@@ -149,6 +151,7 @@ impl CardCanvas {
         let cards: ClassInstanceRef<Vector> = jvm.get_field(&this, "net/wie/CardCanvas", "cards", "Ljava/util/Vector;").await?;
         let length = jvm.invoke_virtual(&cards, "java/util/Vector", "size", "()I", ()).await?;
 
+        let mut visible_cards = Vec::new();
         for i in 0..length {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
@@ -157,7 +160,16 @@ impl CardCanvas {
             let y: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getY", "()I", ()).await?;
             let width: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getWidth", "()I", ()).await?;
             let height: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ()).await?;
+            let transparent: bool = jvm.get_field(&card, "org/kwis/msp/lcdui/Card", "transparent", "Z").await?;
 
+            // Only a transparent card is drawn over the card below it, so an opaque card covering the whole clip hides every lower card.
+            if !transparent && x <= clip_x && y <= clip_y && x + width >= clip_x + clip_width && y + height >= clip_y + clip_height {
+                visible_cards.clear();
+            }
+            visible_cards.push((card, x, y, width, height));
+        }
+
+        for (card, x, y, width, height) in visible_cards {
             let _: () = jvm.invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "reset", "()V", ()).await?;
             let _: () = jvm
                 .invoke_virtual(
