@@ -3,7 +3,7 @@ use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
 use wipi_types::{
-    lgt::wipic::{LgtFramebuffer, LgtGraphicsContext, LgtGraphicsView, LgtImage},
+    lgt::wipic::{LgtFramebuffer, LgtGraphicsContext, LgtGraphicsView, LgtImage, LgtImageBacking},
     wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
 };
 
@@ -18,21 +18,6 @@ use wie_wipi_c::{
 use crate::runtime::globals::{DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT};
 
 const FRAMEBUFFER_DEPTH: u32 = 16;
-
-// LGT views point directly to the inline color framebuffer at the start of this record.
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-struct LgtImageBacking {
-    img: WIPICFramebuffer,
-    mask: WIPICFramebuffer,
-    loop_count: i32,
-    delay: i32,
-    animated: i32,
-    buf: WIPICIndirectPtr,
-    offset: u32,
-    current: i32,
-    len: u32,
-}
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
