@@ -102,6 +102,10 @@ fn find_clip_link(context: &dyn WIPICContext, clip: WIPICWord) -> Result<Option<
 pub async fn clip_create(context: &mut dyn WIPICContext, ptr_type: WIPICWord, buf_size: WIPICWord, callback: WIPICWord) -> Result<WIPICWord> {
     tracing::debug!("MC_mdaClipCreate({ptr_type:#x}, {buf_size:#x}, {callback:#x})");
 
+    if buf_size == 0 {
+        return Ok(0);
+    }
+
     let clip = context.alloc_raw(size_of::<MdaClip>() as u32)?;
 
     let clip_id = read_generic::<i32, _>(context, LAST_CLIP_ID)?.wrapping_add(1);
@@ -326,9 +330,18 @@ pub async fn unk18(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<W
 
 #[cfg(test)]
 mod tests {
-    use super::{M_E_INVALID, clip_create, clip_free, play};
-    use crate::context::test::TestContext;
     use wie_util::Result;
+
+    use crate::context::test::TestContext;
+
+    use super::{M_E_INVALID, clip_create, clip_free, play};
+
+    #[futures_test::test]
+    async fn empty_clip_creation_fails() -> Result<()> {
+        let mut context = TestContext::new();
+        assert_eq!(clip_create(&mut context, 0, 0, 0).await?, 0);
+        Ok(())
+    }
 
     #[futures_test::test]
     async fn released_clips_are_invalid() -> Result<()> {

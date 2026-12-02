@@ -7,7 +7,7 @@ use alloc::{
 };
 use core::mem::{offset_of, size_of};
 
-use jvm::{Jvm, runtime::JavaLangString};
+use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
 use wipi_types::ktf::java::{JavaClass as RawJavaClass, WIPIJBInterface};
 
 use wie_core_arm::{Allocator, ArmCore, ArmCoreContext, EmulatedFunction, ResultWriter, SvcId};
@@ -281,8 +281,8 @@ async fn stack_overflow(_: &mut ArmCore, _: &mut (), a0: u32, a1: u32) -> Result
 async fn monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Result<u32> {
     tracing::debug!("monitor_enter({ptr_raw:#x})");
 
-    let instance = JavaClassInstance::from_raw(ptr_raw, core);
-    jvm.monitor_enter(&instance).await.unwrap();
+    let object = monitor_object(core, jvm, ptr_raw).await?;
+    jvm.monitor_enter(&*object).await.unwrap();
 
     Ok(0)
 }
@@ -290,10 +290,22 @@ async fn monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Resul
 async fn monitor_exit(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Result<u32> {
     tracing::debug!("monitor_exit({ptr_raw:#x})");
 
-    let instance = JavaClassInstance::from_raw(ptr_raw, core);
-    jvm.monitor_exit(&instance).await.unwrap();
+    let object = monitor_object(core, jvm, ptr_raw).await?;
+    jvm.monitor_exit(&*object).await.unwrap();
 
     Ok(0)
+}
+
+// Static synchronized code locks the class record, which is told apart from an instance by its first word pointing just past itself.
+// The record stands for the class's java.lang.Class object.
+async fn monitor_object(core: &ArmCore, jvm: &Jvm, ptr_raw: u32) -> Result<Box<dyn ClassInstance>> {
+    let ptr_next: u32 = read_generic(core, ptr_raw)?;
+    if ptr_next != ptr_raw + 4 {
+        return Ok(Box::new(JavaClassInstance::from_raw(ptr_raw, core)));
+    }
+
+    let name = JavaClassDefinition::from_raw(ptr_raw, core).name()?;
+    Ok(jvm.resolve_class(&name).await.unwrap().java_class())
 }
 
 async fn call_native(core: &mut ArmCore, _: &mut (), address: u32, ptr_data: u32) -> Result<JavaMethodResult> {

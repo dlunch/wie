@@ -41,6 +41,9 @@ impl FrameBuffer {
 
         let (size, bpl) = buffer_size(width, height, bytes_per_pixel)?;
         let buf = context.alloc(size)?;
+        // The heap hands back whatever a freed block held, so a new surface starts black rather than
+        // showing it until the app first draws over the whole surface.
+        context.write_bytes(context.data_ptr(buf)?, &vec![0; size as usize])?;
 
         Ok(Self(WIPICFramebuffer {
             width,
