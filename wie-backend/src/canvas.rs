@@ -1,5 +1,5 @@
 mod lbmp;
-pub mod raster;
+mod raster;
 mod res;
 
 use alloc::{borrow::Cow, boxed::Box, format, string::ToString, vec, vec::Vec};
@@ -19,7 +19,7 @@ use num_traits::{Num, Zero};
 use wie_util::{Result, WieError};
 
 use self::lbmp::decode_lbmp;
-pub use self::res::decode_res;
+pub use self::{raster::Rasterizer, res::decode_res};
 
 pub const FONT_SIZE: f32 = 10.0;
 
@@ -70,7 +70,7 @@ pub trait ImageBuffer: Send {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub trait Canvas: raster::Rasterizer + Send {
+pub trait Canvas: Rasterizer + Send {
     fn image(&self) -> &dyn Image;
     fn get_pixel(&self, x: i32, y: i32) -> Option<Color>;
     fn set_xor_mode(&mut self, xor_mode: bool);
@@ -338,7 +338,7 @@ where
     }
 }
 
-impl<T: ImageBuffer + Image> raster::Rasterizer for ImageBufferCanvas<T> {
+impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
     fn width(&self) -> u32 {
         self.image_buffer.width()
     }
@@ -670,8 +670,7 @@ mod tests {
     use alloc::{borrow::Cow, sync::Arc, vec, vec::Vec};
     use spin::Mutex;
 
-    use crate::canvas::raster::Rasterizer;
-    use crate::canvas::{Clip, Image, ImageBuffer, ImageBufferCanvas};
+    use crate::canvas::{Clip, Image, ImageBuffer, ImageBufferCanvas, Rasterizer};
 
     use super::{ArgbPixel, Canvas, Color, Font, Rgb332Pixel, TextAlignment, VecImageBuffer, string_width};
 
