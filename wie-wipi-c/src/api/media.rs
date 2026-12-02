@@ -99,10 +99,6 @@ fn find_clip_link(context: &dyn WIPICContext, clip: WIPICWord) -> Result<Option<
     }
 }
 
-fn clip_stub_result(context: &dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
-    Ok(if find_clip_link(context, clip)?.is_some() { 0 } else { M_E_INVALID })
-}
-
 pub async fn clip_create(context: &mut dyn WIPICContext, ptr_type: WIPICWord, buf_size: WIPICWord, callback: WIPICWord) -> Result<WIPICWord> {
     tracing::debug!("MC_mdaClipCreate({ptr_type:#x}, {buf_size:#x}, {callback:#x})");
 
@@ -135,10 +131,10 @@ pub async fn clip_free(context: &mut dyn WIPICContext, clip: WIPICWord) -> Resul
     Ok(0)
 }
 
-pub async fn clip_get_type(context: &mut dyn WIPICContext, clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<i32> {
+pub async fn clip_get_type(_context: &mut dyn WIPICContext, clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaClipGetType({clip:#x}, {buf:#x}, {buf_size:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
 pub async fn get_mute_state(_context: &mut dyn WIPICContext, source: WIPICWord) -> Result<WIPICWord> {
@@ -147,10 +143,16 @@ pub async fn get_mute_state(_context: &mut dyn WIPICContext, source: WIPICWord) 
     Ok(0)
 }
 
-pub async fn clip_get_info(context: &mut dyn WIPICContext, clip: WIPICWord, command: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<i32> {
+pub async fn clip_get_info(
+    _context: &mut dyn WIPICContext,
+    clip: WIPICWord,
+    command: WIPICWord,
+    buf: WIPICWord,
+    buf_size: WIPICWord,
+) -> Result<WIPICWord> {
     tracing::warn!("stub OEMC_mdaClipGetInfo({clip:#x}, {command:#x}, {buf:#x}, {buf_size:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
 pub async fn clip_put_data(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<i32> {
@@ -178,33 +180,33 @@ pub async fn clip_put_data(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, 
     Ok(buf_size as _)
 }
 
-pub async fn clip_get_data(context: &mut dyn WIPICContext, clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<i32> {
+pub async fn clip_get_data(_context: &mut dyn WIPICContext, clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaClipGetData({clip:#x}, {buf:#x}, {buf_size:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
-pub async fn clip_clear_data(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn clip_clear_data(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
     tracing::warn!("stub MC_mdaClipClearData({clip:#x})");
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
-pub async fn clip_set_position(context: &mut dyn WIPICContext, clip: WIPICWord, ms: WIPICWord) -> Result<i32> {
+pub async fn clip_set_position(_context: &mut dyn WIPICContext, clip: WIPICWord, ms: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaClipSetPosition({clip:#x}, {ms:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
-pub async fn clip_get_volume(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn clip_get_volume(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaClipGetVolume({clip:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
-pub async fn clip_set_volume(context: &mut dyn WIPICContext, clip: WIPICWord, volume: WIPICWord) -> Result<i32> {
+pub async fn clip_set_volume(_context: &mut dyn WIPICContext, clip: WIPICWord, volume: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaClipSetVolume({clip:#x}, {volume:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
 pub async fn get_volume(_context: &mut dyn WIPICContext) -> Result<WIPICWord> {
@@ -242,16 +244,16 @@ pub async fn play(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, repeat: W
     Ok(0)
 }
 
-pub async fn clip_alloc_player(context: &mut dyn WIPICContext, clip: WIPICWord, param: WIPICWord) -> Result<i32> {
+pub async fn clip_alloc_player(_context: &mut dyn WIPICContext, clip: WIPICWord, param: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaClipAllocPlayer({clip:#x}, {param:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
-pub async fn clip_free_player(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn clip_free_player(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaClipFreePlayer({clip:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
 pub async fn vibrator(context: &mut dyn WIPICContext, level: i32, timeout: i32) -> Result<WIPICWord> {
@@ -270,16 +272,16 @@ pub async fn set_mute_state(_context: &mut dyn WIPICContext, source: i32, b_mute
     Ok(0)
 }
 
-pub async fn pause(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn pause(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaPause({clip:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
-pub async fn resume(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn resume(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaResume({clip:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
 pub async fn stop(context: &mut dyn WIPICContext, ptr_clip: WIPICWord) -> Result<i32> {
@@ -298,16 +300,16 @@ pub async fn stop(context: &mut dyn WIPICContext, ptr_clip: WIPICWord) -> Result
     Ok(0)
 }
 
-pub async fn record(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn record(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaRecord({clip:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
-pub async fn unk7(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn unk7(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
     tracing::warn!("stub MC_mdaUnk7({clip:#x})");
 
-    clip_stub_result(context, clip)
+    Ok(0)
 }
 
 pub async fn unk17(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<WIPICWord> {
