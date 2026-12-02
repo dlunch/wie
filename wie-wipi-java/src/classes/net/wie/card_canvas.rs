@@ -419,12 +419,13 @@ impl CardCanvas {
             return Ok(0);
         }
 
+        // Only a card docked at the top of the screen, like the annunciator strip, pushes the card area down.
         let y: i32 = jvm.invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "getY", "()I", ()).await?;
-        let height: i32 = jvm
-            .invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ())
-            .await?;
+        if y != 0 {
+            return Ok(0);
+        }
 
-        Ok(y + height)
+        jvm.invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ()).await
     }
 
     #[method(public)]
