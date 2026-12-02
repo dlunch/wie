@@ -13,6 +13,7 @@ use wie_util::{Result, WieError, write_generic};
 
 use crate::{
     adf::{KtfAdf, archive_entries, archive_file, find_client_bin, validate_client_bin},
+    database::PackagedDatabases,
     runtime::{KtfJvmSupport, KtfJvmThreadContext},
 };
 
@@ -160,10 +161,12 @@ impl KtfEmulator {
         let mut core = ArmCore::new(options)?;
         let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone() });
 
+        let mut databases = PackagedDatabases::default();
         for (path, data) in files {
             if path == jar_filename {
                 Self::validate_jar(data)?;
             }
+            databases.collect(path, data);
             system.filesystem().add_virtual(path, data.clone());
         }
 
@@ -172,7 +175,10 @@ impl KtfEmulator {
         let mut core_clone = core.clone();
         let system_clone = system.clone();
         let jar_filename_clone = jar_filename.to_owned();
-        system.spawn(async move || Self::start(&mut core_clone, &system_clone, jar_filename_clone, adf, &phone_number).await);
+        system.spawn(async move || {
+            databases.populate(&system_clone).await?;
+            Self::start(&mut core_clone, &system_clone, jar_filename_clone, adf, &phone_number).await
+        });
 
         Ok(Self { core, system })
     }
@@ -239,15 +245,58 @@ impl Emulator for KtfEmulator {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, sync::Arc};
-    use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+    use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-    use test_utils::TestPlatform;
-    use wie_backend::{System, YieldFuture};
+    use futures::FutureExt;
+    use test_utils::{TestPlatform, TestPlatformEvent};
+    use wie_backend::{Emulator, System, YieldFuture, extract_zip};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, WieError};
 
-    use super::{KtfJvmSupport, KtfTaskRunner};
+    use super::{KtfEmulator, KtfJvmSupport, KtfTaskRunner};
+
+    #[test]
+    fn packaged_database_records_at_startup() -> Result<()> {
+        let mut archive = extract_zip(include_bytes!("../tests/data/helloworld_ktf.zip"))?;
+        let index = [b"qtpdb".as_slice(), &2u32.to_be_bytes(), &2u32.to_be_bytes(), &[0; 32]].concat();
+        archive.insert("P/save.idx".into(), index.clone());
+        archive.insert("P/save.db".into(), vec![1, 2, 3, 4]);
+        archive.insert("P/short.idx".into(), index.clone());
+        archive.insert("P/short.db".into(), vec![1, 2]);
+        archive.insert("P/existing.idx".into(), index);
+        archive.insert("P/existing.db".into(), vec![1, 2, 3, 4]);
+        archive.insert("P/empty.idx".into(), [b"qtpdb".as_slice(), &2u32.to_be_bytes(), &[0; 36]].concat());
+        let exited = Arc::new(AtomicBool::new(false));
+        let guest_exit = exited.clone();
+        let platform = TestPlatform::with_event_handler(move |event| {
+            if matches!(event, TestPlatformEvent::Exit) {
+                guest_exit.store(true, Ordering::Relaxed);
+            }
+        });
+        let mut emulator = KtfEmulator::from_archive(Box::new(platform), archive, Vec::new(), Default::default())?;
+        let system = emulator.system.clone();
+        let repository = system.platform().database_repository();
+        async {
+            repository.create("existing", system.pid()).await;
+            let mut existing = repository.open("existing", system.pid()).await;
+            assert!(existing.set(1, &[9]).await);
+
+            while !exited.load(Ordering::Relaxed) {
+                emulator.tick()?;
+            }
+            assert!(repository.exists("empty", system.pid()).await);
+            assert!(!repository.exists("short", system.pid()).await);
+            assert_eq!(existing.get(1).await, Some(vec![9]));
+            assert_eq!(existing.get(2).await, None);
+            let save = repository.open("save", system.pid()).await;
+            assert_eq!(save.get(1).await, Some(vec![1, 2]));
+            assert_eq!(save.get(2).await, Some(vec![3, 4]));
+            Ok(())
+        }
+        .now_or_never()
+        .unwrap()
+    }
 
     #[test]
     fn switches_jvm_thread_context_between_tasks() -> Result<()> {
