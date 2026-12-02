@@ -1,3 +1,5 @@
+use alloc::vec;
+
 mod framebuffer;
 mod grp_context;
 mod image;
@@ -549,6 +551,19 @@ pub async fn get_font_descent(_: &mut dyn WIPICContext, font: i32) -> Result<i32
 pub async fn get_string_width(context: &mut dyn WIPICContext, font: i32, ptr_string: WIPICWord, length: i32) -> Result<i32> {
     tracing::debug!("MC_grpGetStringWidth({font}, {ptr_string:#x}, {length})");
 
+    // A length that ends on the lead byte of a two-byte character measures the whole character. Titles that wrap text by
+    // measuring one more byte at a time rely on this to break lines between characters.
+    let mut length = length;
+    if length > 0 {
+        let mut bytes = vec![0; length as usize];
+        context.read_bytes(ptr_string, &mut bytes)?;
+        let mut end = 0;
+        while end < bytes.len() {
+            end += if (0x81..=0xfe).contains(&bytes[end]) { 2 } else { 1 };
+        }
+        length = end as i32;
+    }
+
     let Some(string) = primitives::read_text(context, ptr_string, length)? else {
         return Ok(0);
     };
@@ -581,7 +596,8 @@ pub async fn draw_string(
     };
 
     let color = framebuffer.pixel_to_color(gctx.fgpxl);
-    primitives::draw_text(context, &framebuffer, &string, x, y, color, clip)
+    // WIPI supplies a baseline; the canvas places the baseline the fixed font size below the cell top.
+    primitives::draw_text(context, &framebuffer, &string, x, y.wrapping_sub(FONT_SIZE as i32), color, clip)
 }
 
 pub async fn repaint(context: &mut dyn WIPICContext, lcd: i32, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
@@ -782,6 +798,19 @@ mod tests {
     }
 
     #[futures_test::test]
+    async fn string_width_ending_on_a_lead_byte_measures_the_whole_character() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        let text = context.alloc_raw(3)?;
+        context.write_bytes(text, &[b'a', 0xb0, 0xa1])?;
+
+        let whole = get_string_width(&mut context, 0, text, 3).await?;
+        assert_eq!(get_string_width(&mut context, 0, text, 2).await?, whole);
+        assert!(get_string_width(&mut context, 0, text, 1).await? < whole);
+        Ok(())
+    }
+
+    #[futures_test::test]
     async fn encoded_framebuffer_region_can_be_loaded_as_an_image() -> Result<()> {
         let mut context = TestContext::new();
         let source = create_offscreen_framebuffer(&mut context, 3, 2).await?;
@@ -817,7 +846,13 @@ mod tests {
 
     #[futures_test::test]
     async fn indexed_images_preserve_transparency_and_context_clipping() -> Result<()> {
-        for (reserved, important, transparent) in [(1u16, 0x101u32, Some(1)), (1, 0x100, Some(0)), (0, 0x101, None), (1, 3, None)] {
+        for (reserved, important, transparent) in [
+            (1u16, 0x101u32, Some(1)),
+            (1, 0x100, Some(0)),
+            (1, 1, Some(1)),
+            (0, 0x101, None),
+            (1, 3, None),
+        ] {
             let mut bmp = vec![0u8; 70];
             bmp[..2].copy_from_slice(b"BM");
             bmp[2..6].copy_from_slice(&70u32.to_le_bytes());

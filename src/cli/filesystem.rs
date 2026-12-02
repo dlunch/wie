@@ -66,6 +66,28 @@ impl Filesystem for CliFilesystem {
         }
     }
 
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
+        let (Some(from), Some(to)) = (self.path_for(pid, from), self.path_for(pid, to)) else {
+            return false;
+        };
+        if !from.is_file() {
+            return false;
+        }
+        if let Some(parent) = to.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            tracing::warn!(?to, %error, "Failed to create destination directory");
+            return false;
+        }
+        match fs::rename(&from, &to) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(?from, ?to, %error, "Failed to rename file");
+                false
+            }
+        }
+    }
+
     async fn usage(&self, pid: &str) -> u64 {
         let Some(root) = self.root(pid) else {
             return 0;

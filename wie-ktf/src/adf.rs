@@ -91,6 +91,17 @@ pub fn validate_client_bin(data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+pub fn archive_entries(files: &BTreeMap<String, Vec<u8>>) -> impl Iterator<Item = (&str, &Vec<u8>)> {
+    files.iter().map(|(path, data)| {
+        let path = path.strip_prefix("P/").or_else(|| path.strip_prefix("p/")).unwrap_or(path);
+        (path, data)
+    })
+}
+
+pub fn archive_file<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Option<&'a Vec<u8>> {
+    archive_entries(files).find(|(path, _)| *path == name).map(|(_, data)| data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{KtfAdf, parse_bss_size};

@@ -28,6 +28,15 @@ impl Filesystem for MemoryFilesystem {
         self.files.lock().remove(&(pid.to_string(), path.to_string())).is_some()
     }
 
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
+        let mut files = self.files.lock();
+        let Some(data) = files.remove(&(pid.to_string(), from.to_string())) else {
+            return false;
+        };
+        files.insert((pid.to_string(), to.to_string()), data);
+        true
+    }
+
     async fn usage(&self, pid: &str) -> u64 {
         self.files
             .lock()
