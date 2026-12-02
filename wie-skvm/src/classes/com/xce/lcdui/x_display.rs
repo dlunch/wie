@@ -1,7 +1,7 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::canvas::Color;
+use wie_backend::canvas::{Clip, Color};
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -157,7 +157,7 @@ impl XDisplay {
     #[allow(clippy::too_many_arguments)]
     #[method(name = "copyLCD", public, static)]
     async fn copy_lcd(
-        _jvm: &Jvm,
+        jvm: &Jvm,
         _context: &mut WieJvmContext,
         graphics: ClassInstanceRef<Graphics>,
         image: ClassInstanceRef<Image>,
@@ -166,7 +166,32 @@ impl XDisplay {
         width: i32,
         height: i32,
     ) -> JvmResult<()> {
-        tracing::warn!("stub com.xce.lcdui.XDisplay::copyLCD({graphics:?}, {image:?}, {x}, {y}, {width}, {height})",);
+        tracing::debug!("com.xce.lcdui.XDisplay::copyLCD({graphics:?}, {image:?}, {x}, {y}, {width}, {height})");
+        if image.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "image is null").await);
+        }
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        let screen: ClassInstanceRef<Image> = jvm
+            .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+            .await?;
+        let source = Image::image(jvm, &screen).await?;
+        Image::canvas(jvm, &image).await?.draw(
+            0,
+            0,
+            width as _,
+            height as _,
+            &*source,
+            x,
+            y,
+            Clip {
+                x: 0,
+                y: 0,
+                width: width as _,
+                height: height as _,
+            },
+        );
 
         Ok(())
     }
