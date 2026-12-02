@@ -1,5 +1,6 @@
 use alloc::{
     boxed::Box,
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -32,7 +33,14 @@ impl Filesystem for MemoryFilesystem {
     }
 
     async fn is_directory(&self, pid: &str, path: &str) -> bool {
-        self.directories.lock().contains(&(pid.to_string(), path.to_string()))
+        let prefix = format!("{path}/");
+        let files = self.files.lock();
+        let directories = self.directories.lock();
+        directories.contains(&(pid.to_string(), path.to_string()))
+            || files
+                .keys()
+                .chain(directories.iter())
+                .any(|(owner, key)| owner == pid && key.starts_with(&prefix))
     }
 
     async fn remove(&self, pid: &str, path: &str) -> bool {

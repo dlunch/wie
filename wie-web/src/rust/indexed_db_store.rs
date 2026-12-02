@@ -25,6 +25,9 @@ extern "C" {
     async fn create_directory(this: &IndexedDBStore, key: &JsValue) -> Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch)]
+    async fn is_directory(this: &IndexedDBStore, key: &JsValue) -> Result<bool, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
     async fn update_file(this: &IndexedDBStore, key: &JsValue, offset: usize, data: Option<Uint8Array>) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(method, catch)]
@@ -132,7 +135,7 @@ impl Store {
 
     pub async fn is_directory(&self, key: StoreKey) -> bool {
         let js: IndexedDBStore = self.js.clone().into();
-        run_js_future(async move { js.get(&key.into_js_value()).await.is_null() }).await
+        run_js_future(async move { js.is_directory(&key.into_js_value()).await.unwrap_or(false) }).await
     }
 
     pub async fn update_file(&self, key: StoreKey, offset: usize, data: Option<&[u8]>) -> bool {

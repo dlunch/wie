@@ -86,6 +86,19 @@ export class IndexedDBStore {
     });
   }
 
+  // Stored entries below a path also make it a directory, like the parents of host files.
+  public is_directory([pid, path]: [string, string]): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(this.store_name, "readonly");
+      const store = transaction.objectStore(this.store_name);
+      const entry = store.get([pid, path]);
+      // "0" sorts right after "/", so this range holds exactly the keys under `path/`.
+      const descendants = store.count(IDBKeyRange.bound([pid, `${path}/`], [pid, `${path}0`], false, true));
+      transaction.oncomplete = () => resolve(entry.result === null || descendants.result > 0);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
   public update_file(key: IDBValidKey, offset: number, data?: Uint8Array): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const transaction = this.db.transaction(this.store_name, "readwrite");

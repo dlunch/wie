@@ -25,7 +25,7 @@ pub trait Filesystem: Send + Sync {
     /// Create a directory entry; callers check name collisions and the parent in the merged namespace first.
     async fn create_directory(&self, pid: &str, path: &str) -> bool;
 
-    /// Check whether the path is a directory in this backend.
+    /// Check whether the path is a directory in this backend, either created explicitly or holding stored entries.
     async fn is_directory(&self, pid: &str, path: &str) -> bool;
 
     /// Remove a persistent file; returns false if missing or removal fails.

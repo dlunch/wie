@@ -31,7 +31,8 @@ impl Filesystem for SqliteFilesystem {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM files WHERE pid = ?1 AND path = ?2 AND is_directory)",
+                "SELECT EXISTS(SELECT 1 FROM files WHERE pid = ?1
+                 AND (path = ?2 AND is_directory OR substr(path, 1, length(?2) + 1) = ?2 || '/'))",
                 params![pid, path],
                 |row| row.get(0),
             )
@@ -202,10 +203,13 @@ mod tests {
             assert!(fs.create_directory("app", "empty").await);
             assert!(fs.is_directory("app", "empty").await);
             assert!(!fs.is_directory("other", "empty").await);
+            assert_eq!(fs.write("app", "legacy/save", 0, b"data").await, 4);
+            assert!(fs.is_directory("app", "legacy").await);
+            assert!(!fs.is_directory("app", "leg").await);
             assert!(!fs.create_directory("app", "save").await);
             assert_eq!(fs.write("app", "empty", 0, b"data").await, 0);
             fs.truncate("app", "empty", 8).await;
-            assert_eq!(fs.usage("app").await, 8);
+            assert_eq!(fs.usage("app").await, 12);
             assert!(!fs.rename("app", "save", "empty").await);
             assert!(fs.rename("app", "save", "moved").await);
             assert!(!fs.exists("app", "save").await);
