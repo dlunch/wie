@@ -444,7 +444,10 @@ impl Graphics {
         y: i32,
         anchor: Anchor,
     ) -> JvmResult<()> {
-        tracing::debug!("javax.microedition.lcdui.Graphics::drawChars({this:?}, {chars:?}, {offset}, {length}, {x}, {y}, {})", anchor.0);
+        tracing::debug!(
+            "javax.microedition.lcdui.Graphics::drawChars({this:?}, {chars:?}, {offset}, {length}, {x}, {y}, {})",
+            anchor.0
+        );
 
         let chars = jvm.load_array(&chars, offset as _, length as _).await?;
         let string = RustString::from_utf16(&chars).unwrap();
