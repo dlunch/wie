@@ -317,7 +317,7 @@ impl Card {
         let card_y: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/Card", "y", "I").await?;
         let card_width: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/Card", "w", "I").await?;
         let card_height: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/Card", "h", "I").await?;
-        let area_top = CardCanvas::card_area_top(jvm, &canvas).await?;
+        let area_top = CardCanvas::card_area_top(jvm, &canvas, Some(&this)).await?;
 
         let repaint_x = i64::from(x).max(0).min(i64::from(card_width));
         let repaint_y = i64::from(y).max(0).min(i64::from(card_height));
@@ -380,6 +380,12 @@ impl Card {
     async fn set_canvas(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Card>, canvas: ClassInstanceRef<Canvas>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Card::setCanvas({this:?}, {canvas:?})");
 
+        let shown = !canvas.is_null();
+        if !shown {
+            let _: () = jvm
+                .invoke_virtual(&this, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (false,))
+                .await?;
+        }
         jvm.put_field(
             &mut this,
             "org/kwis/msp/lcdui/Card",
@@ -387,7 +393,13 @@ impl Card {
             "Ljavax/microedition/lcdui/Canvas;",
             canvas,
         )
-        .await
+        .await?;
+        if shown {
+            let _: () = jvm
+                .invoke_virtual(&this, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (true,))
+                .await?;
+        }
+        Ok(())
     }
 
     #[method(protected)]
@@ -510,6 +522,15 @@ mod test {
                 .await?;
 
             if transparent {
+                // Sprite sheets may replace the clip with one extending above and below the repaint.
+                let _: () = jvm
+                    .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setClip", "(IIII)V", (0, -2, 1, 8))
+                    .await?;
+                for y in [-2, 4] {
+                    let _: () = jvm
+                        .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "fillRect", "(IIII)V", (0, y, 1, 1))
+                        .await?;
+                }
                 let _: () = jvm
                     .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "translate", "(II)V", (7, 8))
                     .await?;
@@ -995,9 +1016,13 @@ mod test {
                         "net/wie/CardCanvas",
                         "setDockedCard",
                         "(Lorg/kwis/msp/lcdui/Card;)V",
-                        (docked_card,),
+                        (docked_card.clone(),),
                     )
                     .await?;
+                let _: () = jvm
+                    .invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "repaint", "(IIII)V", (1, 2, 3, 4))
+                    .await?;
+                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TestCanvas", "repaintY", "I").await?, 2);
                 let _: () = jvm
                     .invoke_virtual(
                         &card,
@@ -1032,6 +1057,60 @@ mod test {
                     .await?;
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TestCanvas", "repaintY", "I").await?, 22);
 
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn test_docked_card_is_shown_while_docked_and_hidden_when_replaced() -> Result<()> {
+        let fixture: Box<[WieJavaClassProto]> = Vec::from([TestCard::as_proto(), TestCanvas::as_proto()]).into_boxed_slice();
+        run_jvm_test(
+            Box::new([wie_midp::get_protos().into(), get_protos().into(), fixture]),
+            |jvm| async move {
+                let display: ClassInstanceRef<Display> = jvm.instantiate_class("org/kwis/msp/lcdui/Display").await?.into();
+                let canvas: ClassInstanceRef<TestCanvas> = jvm.new_class("test/TestCanvas", "()V", ()).await?.into();
+                let docked_card: ClassInstanceRef<TestCard> = jvm
+                    .new_class(
+                        "test/TestCard",
+                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
+                        (display.clone(), 0, 0, 30, 7, false),
+                    )
+                    .await?
+                    .into();
+                let _: () = jvm
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "setDockedCard",
+                        "(Lorg/kwis/msp/lcdui/Card;)V",
+                        (docked_card.clone(),),
+                    )
+                    .await?;
+                assert!(
+                    jvm.invoke_virtual::<_, bool>(&docked_card, "org/kwis/msp/lcdui/Card", "isShown", "()Z", ())
+                        .await?
+                );
+                assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "showCount", "I").await?, 1);
+
+                let replacement: ClassInstanceRef<TestCard> = jvm
+                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 0, 0, 30, 7, false))
+                    .await?
+                    .into();
+                let _: () = jvm
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "setDockedCard",
+                        "(Lorg/kwis/msp/lcdui/Card;)V",
+                        (replacement,),
+                    )
+                    .await?;
+                assert!(
+                    !jvm.invoke_virtual::<_, bool>(&docked_card, "org/kwis/msp/lcdui/Card", "isShown", "()Z", ())
+                        .await?
+                );
+                assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "hideCount", "I").await?, 1);
                 Ok(())
             },
         )
@@ -1166,6 +1245,8 @@ mod test {
                 for (x, y, expected) in [
                     (0, 0, (0xff, 0xff, 0xff)),
                     (2, 2, (0xff, 0xff, 0xff)),
+                    (3, 0, (0xff, 0xff, 0xff)),
+                    (3, 6, (0xff, 0xff, 0xff)),
                     (3, 2, (0xff, 0, 0)),
                     (4, 3, (0xff, 0, 0)),
                     (7, 3, (0, 0xff, 0)),
@@ -1253,6 +1334,11 @@ mod test {
                 assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "paintCount", "I").await?, 1);
                 let pixel = MidpImage::image(&jvm, &image).await?.get_pixel(2, 0);
                 assert_eq!((pixel.r, pixel.g, pixel.b), (0, 0xff, 0));
+
+                let _: () = jvm
+                    .invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "serviceRepaints", "()V", ())
+                    .await?;
+                assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "paintCount", "I").await?, 2);
 
                 Ok(())
             },

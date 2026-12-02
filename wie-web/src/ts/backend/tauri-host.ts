@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type StorageRequest =
-  | { op: "fileExists" | "fileSize"; pid: string; path: string }
+  | { op: "fileExists" | "fileSize" | "fileCreateDirectory" | "fileIsDirectory"; pid: string; path: string }
   | { op: "fileRead"; pid: string; path: string; offset: number; count: number }
   | { op: "fileWrite"; pid: string; path: string; offset: number; data: number[] }
   | { op: "fileTruncate"; pid: string; path: string; length: number }

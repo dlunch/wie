@@ -6,7 +6,7 @@ use bytemuck::{Pod, cast_slice_mut};
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
 use wie_backend::canvas::{ArgbPixel, Canvas, Color, Image, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
-use wie_util::{Result, WieError};
+use wie_util::{Result, WieError, write_generic};
 
 use crate::context::WIPICContext;
 
@@ -26,6 +26,12 @@ fn buffer_size(width: u32, height: u32, bytes_per_pixel: u32) -> Result<(u32, u3
 pub struct FrameBuffer(pub WIPICFramebuffer);
 
 impl FrameBuffer {
+    pub fn into_handle(self, context: &mut dyn WIPICContext) -> Result<WIPICIndirectPtr> {
+        let handle = context.alloc(size_of::<WIPICFramebuffer>() as WIPICWord)?;
+        write_generic(context, context.data_ptr(handle)?, self.0)?;
+        Ok(handle)
+    }
+
     pub fn empty() -> Self {
         Self(WIPICFramebuffer {
             width: 0,

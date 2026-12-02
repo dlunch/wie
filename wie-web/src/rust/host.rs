@@ -153,6 +153,14 @@ impl Database for HostDatabase {
 
 #[async_trait::async_trait]
 impl Filesystem for WasmHost {
+    async fn create_directory(&self, pid: &str, path: &str) -> bool {
+        self.request(StorageRequest::FileCreateDirectory { pid, path }).await
+    }
+
+    async fn is_directory(&self, pid: &str, path: &str) -> bool {
+        self.request(StorageRequest::FileIsDirectory { pid, path }).await
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         self.request(StorageRequest::FileRemove { pid, path }).await
     }
