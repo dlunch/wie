@@ -1,6 +1,6 @@
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
 
-use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
 use wie_backend::{Instant, System};
 use wie_util::{ByteRead, ByteWrite, Result};
@@ -12,6 +12,9 @@ use crate::{
 
 #[async_trait::async_trait]
 pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
+    async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
+        Ok(None)
+    }
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord>;
     fn alloc(&mut self, size: WIPICWord) -> Result<WIPICIndirectPtr>;
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()>;

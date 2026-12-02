@@ -286,7 +286,7 @@ impl KtfJvmSupport {
 }
 
 #[cfg(test)]
-mod test {
+pub mod test {
     use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
     use core::{
         mem::{offset_of, size_of},
@@ -324,7 +324,7 @@ mod test {
 
     use test_utils::{TestClock, TestPlatform};
 
-    async fn init_jvm(system: &System) -> Result<(Jvm, ArmCore)> {
+    pub async fn init_jvm(system: &System) -> Result<(Jvm, ArmCore)> {
         let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 

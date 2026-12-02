@@ -4,15 +4,16 @@ use jvm::{
     ClassInstance, Jvm,
     runtime::{JavaIoInputStream, JavaLangString},
 };
-use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::{AsyncCallable, Event, Instant, System};
+use wie_backend::{AsyncCallable, Event, Instant, System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
+use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{WIPICContext, WIPICMethodBody};
 
-use crate::runtime::with_arm_context;
+use crate::runtime::{KtfJvmSupport, with_arm_context};
 
 #[derive(Clone)]
 pub struct KtfWIPICContext {
@@ -29,6 +30,22 @@ impl KtfWIPICContext {
 
 #[async_trait::async_trait]
 impl WIPICContext for KtfWIPICContext {
+    async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
+        let screen = match Display::screen_buffer::<Rgb565Pixel>(&self.jvm).await {
+            Ok(screen) => screen,
+            Err(error) => return Err(JvmSupport::to_wie_err(&self.jvm, error).await),
+        };
+        // Both KTF array elements and WIPI-C pixel data begin eight bytes after the handle's first pointer.
+        let buf = WIPICIndirectPtr(KtfJvmSupport::class_instance_raw(&screen.pixels));
+        Ok(Some(WIPICFramebuffer {
+            width: screen.width as u32,
+            height: screen.height as u32,
+            bpl: screen.stride as u32,
+            bpp: u16::BITS,
+            buf,
+        }))
+    }
+
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord> {
         Allocator::alloc(&mut self.core, size)
     }

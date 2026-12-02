@@ -7,12 +7,12 @@ use jvm::{ClassInstanceRef, JavaError, JavaValue, Jvm, Result as JvmResult, runt
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::{Runnable, String as JavaString};
 
-use wie_backend::{Event, text_layout::wrap};
+use wie_backend::{Event, canvas::PixelType, text_layout::wrap};
 use wie_jvm_support::{JvmSupport, WieJvmContext};
 
 use crate::classes::{
     javax::microedition::{
-        lcdui::{Alert, Displayable, Graphics, Image, Item, Ticker},
+        lcdui::{Alert, Displayable, Graphics, Image, Item, Ticker, image::PixelBuffer},
         midlet::MIDlet,
     },
     net::wie::EventQueue,
@@ -79,6 +79,30 @@ pub struct Display {
 
 #[java_methods]
 impl Display {
+    pub async fn screen_buffer<T: PixelType>(jvm: &Jvm) -> JvmResult<PixelBuffer> {
+        let mut image: ClassInstanceRef<Image> = jvm
+            .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+            .await?;
+        let mut buffer = Image::pixel_buffer(jvm, &image).await?;
+        let stride = buffer.width * size_of::<T::DataType>() as i32;
+        if buffer.stride == stride {
+            return Ok(buffer);
+        }
+
+        let mut pixels = jvm.instantiate_array("B", (stride * buffer.height) as usize).await?;
+        let colors = Image::image(jvm, &image).await?.colors();
+        let converted: Vec<_> = colors.into_iter().map(T::from_color).collect();
+        jvm.array_raw_buffer_mut(&mut pixels).await?.write(0, bytemuck::cast_slice(&converted))?;
+
+        // Existing Graphics objects retain this Image and acquire its current backing for each draw.
+        buffer.pixels = pixels.into();
+        buffer.stride = stride;
+        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "imgData", "[B", buffer.pixels.clone())
+            .await?;
+        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "bpl", "I", stride).await?;
+        Ok(buffer)
+    }
+
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::<clinit>()");

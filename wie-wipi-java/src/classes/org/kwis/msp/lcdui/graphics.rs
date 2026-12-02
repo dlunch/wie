@@ -982,18 +982,61 @@ impl Graphics {
 
     #[method(public)]
     async fn get_pixels(
-        _: &Jvm,
+        jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
         width: i32,
         height: i32,
-        pixels: ClassInstanceRef<Array<i8>>,
+        mut pixels: ClassInstanceRef<Array<i8>>,
         offset: i32,
         bytes_per_line: i32,
     ) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.lcdui.Graphics::getPixels({this:?}, {x}, {y}, {width}, {height}, {pixels:?}, {offset}, {bytes_per_line})");
+        let mut graphics: ClassInstanceRef<MidpGraphics> = jvm
+            .get_field(
+                &this,
+                "org/kwis/msp/lcdui/Graphics",
+                "midpGraphics",
+                "Ljavax/microedition/lcdui/Graphics;",
+            )
+            .await?;
+        let image = MidpGraphics::image(jvm, &mut graphics).await?;
+        let target = MidpImage::pixel_buffer(jvm, &image).await?;
+        let pixel_size = size_of::<u16>();
+        if target.stride.checked_div(target.width) != Some(pixel_size as i32) {
+            tracing::warn!(
+                "stub org.kwis.msp.lcdui.Graphics::getPixels({this:?}, {x}, {y}, {width}, {height}, {pixels:?}, {offset}, {bytes_per_line})"
+            );
+            return Ok(());
+        }
+
+        tracing::debug!("org.kwis.msp.lcdui.Graphics::getPixels({this:?}, {x}, {y}, {width}, {height}, {pixels:?}, {offset}, {bytes_per_line})");
+        if pixels.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "pixels is null").await);
+        }
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        let translate_x: i32 = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateX", "()I", ())
+            .await?;
+        let translate_y: i32 = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateY", "()I", ())
+            .await?;
+        let x = i64::from(x) + i64::from(translate_x);
+        let y = i64::from(y) + i64::from(translate_y);
+        if x < 0 || y < 0 || x + i64::from(width) > i64::from(target.width) || y + i64::from(height) > i64::from(target.height) {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "region exceeds image bounds").await);
+        }
+
+        for row in 0..height {
+            let source = (y as usize + row as usize) * target.stride as usize + x as usize * pixel_size;
+            let destination = i64::from(offset) + i64::from(row) * i64::from(bytes_per_line);
+            let bytes: Vec<i8> = jvm.load_array(&target.pixels, source, width as usize * pixel_size).await?;
+            jvm.store_array(&mut pixels, usize::try_from(destination).unwrap_or(usize::MAX), bytes)
+                .await?;
+        }
 
         Ok(())
     }
