@@ -278,8 +278,7 @@ impl DialogComponent {
             let display: ClassInstanceRef<Display> = jvm
                 .invoke_static("org/kwis/msp/lcdui/Display", "getDefaultDisplay", "()Lorg/kwis/msp/lcdui/Display;", ())
                 .await?;
-            let screen_w: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getWidth", "()I", ()).await?;
-            let screen_h: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
+            let (screen_w, screen_h) = Display::default_card_size(jvm, &display).await?;
             let mut widths = [0; 3];
             for (w, label) in widths.iter_mut().zip(labels) {
                 if label.is_null() {
