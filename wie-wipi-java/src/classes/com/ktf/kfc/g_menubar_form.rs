@@ -185,7 +185,10 @@ mod test {
         classes::{
             com::ktf::kfc::GMenuBar,
             net::wie::CardCanvas,
-            org::kwis::msp::{lcdui::Display, lwc::Command},
+            org::kwis::msp::{
+                lcdui::{Display, Image as WipiImage},
+                lwc::{Command, LabelComponent},
+            },
         },
         get_protos,
     };
@@ -246,6 +249,35 @@ mod test {
                 let form_class = "com/ktf/kfc/GMenubarForm";
                 let bar_class = "com/ktf/kfc/GMenuBar";
                 let _: () = jvm.invoke_special(&form, form_class, "<init>", "()V", ()).await?;
+                let caption = JavaLangString::from_rust_string(&jvm, "Name").await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &form,
+                        form_class,
+                        "setTitleData",
+                        "(Ljava/lang/String;Lorg/kwis/msp/lcdui/Image;)V",
+                        (caption.clone(), None),
+                    )
+                    .await?;
+                let title: ClassInstanceRef<LabelComponent> = jvm
+                    .invoke_virtual(&form, form_class, "getTitle", "()Lorg/kwis/msp/lwc/Component;", ())
+                    .await?;
+                let icon: ClassInstanceRef<WipiImage> = jvm
+                    .invoke_static("org/kwis/msp/lcdui/Image", "createImage", "(II)Lorg/kwis/msp/lcdui/Image;", (4, 35))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &form,
+                        form_class,
+                        "setTitleData",
+                        "(Ljava/lang/String;Lorg/kwis/msp/lcdui/Image;)V",
+                        (caption, icon),
+                    )
+                    .await?;
+                let updated: ClassInstanceRef<LabelComponent> = jvm
+                    .invoke_virtual(&form, form_class, "getTitle", "()Lorg/kwis/msp/lwc/Component;", ())
+                    .await?;
+                assert!(title.equals(&**updated)?);
                 let bar: ClassInstanceRef<GMenuBar> = jvm
                     .invoke_virtual(&form, form_class, "getGMenuBar", "()Lcom/ktf/kfc/GMenuBar;", ())
                     .await?;
@@ -257,6 +289,11 @@ mod test {
                 let _: () = jvm.invoke_virtual(&form, form_class, "show", "()V", ()).await?;
                 let _: () = jvm.invoke_virtual(&form, form_class, "serviceRepaints", "()V", ()).await?;
                 let height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
+                assert!(
+                    jvm.invoke_virtual::<_, i32>(&title, "org/kwis/msp/lwc/Component", "getHeight", "()I", ())
+                        .await?
+                        >= 35
+                );
                 let row_height: i32 = jvm.invoke_virtual(&bar, bar_class, "getHeight", "()I", ()).await?;
                 assert!(row_height > 0);
                 let screen: ClassInstanceRef<Image> = jvm

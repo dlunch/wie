@@ -6,7 +6,10 @@ use wie_jvm_support::WieJvmContext;
 
 use crate::classes::{
     net::wie::WIPIKeyCode,
-    org::kwis::msp::lcdui::{Graphics, Image},
+    org::kwis::msp::{
+        lcdui::{Graphics, Image},
+        lwc::LabelComponent,
+    },
 };
 
 // class com.ktf.kfc.GFormBase
@@ -58,6 +61,43 @@ impl GFormBase {
                 .await?;
         }
         Ok(())
+    }
+
+    #[method(public)]
+    async fn set_title_data(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        text: ClassInstanceRef<String>,
+        icon: ClassInstanceRef<Image>,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.ktf.kfc.GFormBase::setTitleData({this:?}, {text:?}, {icon:?})");
+        let mut label: ClassInstanceRef<LabelComponent> = jvm
+            .invoke_virtual(&this, "org/kwis/msp/lwc/ShellComponent", "getTitle", "()Lorg/kwis/msp/lwc/Component;", ())
+            .await?;
+        if label.is_null() {
+            label = jvm.new_class("org/kwis/msp/lwc/LabelComponent", "()V", ()).await?.into();
+            let _: () = jvm
+                .invoke_virtual(
+                    &this,
+                    "org/kwis/msp/lwc/ShellComponent",
+                    "setTitle",
+                    "(Lorg/kwis/msp/lwc/Component;)V",
+                    (label.clone(),),
+                )
+                .await?;
+        }
+        let _: () = jvm
+            .invoke_virtual(&label, "org/kwis/msp/lwc/LabelComponent", "setLabel", "(Ljava/lang/String;)V", (text,))
+            .await?;
+        jvm.invoke_virtual(
+            &label,
+            "org/kwis/msp/lwc/LabelComponent",
+            "setImage",
+            "(Lorg/kwis/msp/lcdui/Image;)V",
+            (icon,),
+        )
+        .await
     }
 
     #[method(public)]
