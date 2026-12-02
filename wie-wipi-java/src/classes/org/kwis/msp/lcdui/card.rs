@@ -6,7 +6,10 @@ use jvm_class_proto::{java_class, java_methods};
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::Canvas;
 
-use crate::classes::org::kwis::msp::lcdui::{Display, Graphics};
+use crate::classes::{
+    net::wie::CardCanvas,
+    org::kwis::msp::lcdui::{Display, Graphics},
+};
 
 // abstract class org.kwis.msp.lcdui.Card
 #[java_class(name = "org/kwis/msp/lcdui/Card", implements("org/kwis/msp/lcdui/JletEventListener"), public, abstract)]
@@ -71,8 +74,7 @@ impl Card {
             return Err(jvm.exception("java/lang/NullPointerException", "display is null").await);
         }
 
-        let width: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getWidth", "()I", []).await?;
-        let height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", []).await?;
+        let (width, height) = Display::default_card_size(jvm, &display).await?;
         let _: () = jvm
             .invoke_special(
                 &this,
@@ -123,8 +125,7 @@ impl Card {
             return Err(jvm.exception("java/lang/NullPointerException", "display is null").await);
         }
 
-        let width: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getWidth", "()I", []).await?;
-        let height: i32 = jvm.invoke_virtual(&display, "org/kwis/msp/lcdui/Display", "getHeight", "()I", []).await?;
+        let (width, height) = Display::default_card_size(jvm, &display).await?;
         let _: () = jvm
             .invoke_special(
                 &this,
@@ -305,7 +306,7 @@ impl Card {
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Card::repaint({this:?}, {x}, {y}, {width}, {height})");
 
-        let canvas: ClassInstanceRef<Canvas> = jvm
+        let canvas: ClassInstanceRef<CardCanvas> = jvm
             .get_field(&this, "org/kwis/msp/lcdui/Card", "canvas", "Ljavax/microedition/lcdui/Canvas;")
             .await?;
         if canvas.is_null() || width <= 0 || height <= 0 {
@@ -316,6 +317,7 @@ impl Card {
         let card_y: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/Card", "y", "I").await?;
         let card_width: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/Card", "w", "I").await?;
         let card_height: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/Card", "h", "I").await?;
+        let area_top = CardCanvas::card_area_top(jvm, &canvas).await?;
 
         let repaint_x = i64::from(x).max(0).min(i64::from(card_width));
         let repaint_y = i64::from(y).max(0).min(i64::from(card_height));
@@ -333,7 +335,7 @@ impl Card {
                 "(IIII)V",
                 (
                     card_x.saturating_add(repaint_x as i32),
-                    card_y.saturating_add(repaint_y as i32),
+                    area_top.saturating_add(card_y).saturating_add(repaint_y as i32),
                     (repaint_right - repaint_x) as i32,
                     (repaint_bottom - repaint_y) as i32,
                 ),
@@ -552,7 +554,7 @@ mod test {
         }
     }
 
-    #[java_class(name = "test/TestCanvas", extends = "javax/microedition/lcdui/Canvas", public)]
+    #[java_class(name = "test/TestCanvas", extends = "net/wie/CardCanvas", public)]
     struct TestCanvas {
         #[field(private)]
         repaintX: i32,
@@ -570,7 +572,7 @@ mod test {
     impl TestCanvas {
         #[method(constructor, public)]
         async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-            jvm.invoke_special(&this, "javax/microedition/lcdui/Canvas", "<init>", "()V", ()).await
+            jvm.invoke_special(&this, "net/wie/CardCanvas", "<init>", "()V", ()).await
         }
 
         #[method(protected)]
@@ -916,7 +918,11 @@ mod test {
             |jvm| async move {
                 let display: ClassInstanceRef<Display> = jvm.instantiate_class("org/kwis/msp/lcdui/Display").await?.into();
                 let card: ClassInstanceRef<TestCard> = jvm
-                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 10, 20, 30, 40, false))
+                    .new_class(
+                        "test/TestCard",
+                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
+                        (display.clone(), 10, 20, 30, 40, false),
+                    )
                     .await?
                     .into();
                 let canvas: ClassInstanceRef<TestCanvas> = jvm.new_class("test/TestCanvas", "()V", ()).await?.into();
@@ -973,6 +979,35 @@ mod test {
                         .await?
                 );
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TestCanvas", "repaintCount", "I").await?, 2);
+
+                // Card coordinates start below the docked card on the screen.
+                let docked_card: ClassInstanceRef<TestCard> = jvm
+                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 0, 0, 30, 7, false))
+                    .await?
+                    .into();
+                let _: () = jvm
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "setDockedCard",
+                        "(Lorg/kwis/msp/lcdui/Card;)V",
+                        (docked_card,),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &card,
+                        "org/kwis/msp/lcdui/Card",
+                        "setCanvas",
+                        "(Ljavax/microedition/lcdui/Canvas;)V",
+                        (canvas.clone(),),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "repaint", "(IIII)V", (1, 2, 3, 4))
+                    .await?;
+                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TestCanvas", "repaintX", "I").await?, 11);
+                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TestCanvas", "repaintY", "I").await?, 29);
 
                 Ok(())
             },
@@ -1128,7 +1163,11 @@ mod test {
                     .await?
                     .into();
                 let overlay_card: ClassInstanceRef<TestCard> = jvm
-                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 0, 0, 10, 10, true))
+                    .new_class(
+                        "test/TestCard",
+                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
+                        (display.clone(), 0, 0, 10, 10, true),
+                    )
                     .await?
                     .into();
                 let mutating_paint_count: i32 = jvm.get_field(&mutating_card, "test/TestCard", "paintCount", "I").await?;
@@ -1157,6 +1196,40 @@ mod test {
                 );
                 assert_eq!(jvm.get_field::<i32>(&covering_card, "test/TestCard", "paintCount", "I").await?, 2);
                 assert_eq!(jvm.get_field::<i32>(&overlay_card, "test/TestCard", "paintCount", "I").await?, 1);
+
+                // The docked card is painted above the stack.
+                let docked_card: ClassInstanceRef<TestCard> = jvm
+                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V", (display, 0, 0, 10, 1, false))
+                    .await?
+                    .into();
+                let _: () = jvm
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "setDockedCard",
+                        "(Lorg/kwis/msp/lcdui/Card;)V",
+                        (docked_card.clone(),),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &canvas,
+                        "net/wie/CardCanvas",
+                        "paint",
+                        "(Ljavax/microedition/lcdui/Graphics;)V",
+                        (graphics.clone(),),
+                    )
+                    .await?;
+                // Below the docked card the covering card still hides the cards under it.
+                assert_eq!(
+                    jvm.get_field::<i32>(&mutating_card, "test/TestCard", "paintCount", "I").await?,
+                    mutating_paint_count
+                );
+                assert_eq!(jvm.get_field::<i32>(&covering_card, "test/TestCard", "paintCount", "I").await?, 3);
+                assert_eq!(jvm.get_field::<i32>(&overlay_card, "test/TestCard", "paintCount", "I").await?, 2);
+                assert_eq!(jvm.get_field::<i32>(&docked_card, "test/TestCard", "paintCount", "I").await?, 1);
+                let pixel = MidpImage::image(&jvm, &image).await?.get_pixel(2, 0);
+                assert_eq!((pixel.r, pixel.g, pixel.b), (0, 0xff, 0));
 
                 Ok(())
             },
