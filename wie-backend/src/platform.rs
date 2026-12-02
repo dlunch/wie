@@ -25,6 +25,9 @@ pub trait Filesystem: Send + Sync {
     /// Remove a persistent file; returns false if missing or removal fails.
     async fn remove(&self, pid: &str, path: &str) -> bool;
 
+    /// Move a persistent file to an unused path in the same PID namespace.
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool;
+
     /// Total persistent file bytes owned by `pid`.
     async fn usage(&self, pid: &str) -> u64;
 

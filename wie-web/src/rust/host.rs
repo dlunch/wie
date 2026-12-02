@@ -157,6 +157,10 @@ impl Filesystem for WasmHost {
         self.request(StorageRequest::FileRemove { pid, path }).await
     }
 
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
+        self.request(StorageRequest::FileRename { pid, from, to }).await
+    }
+
     async fn usage(&self, pid: &str) -> u64 {
         self.request(StorageRequest::FileUsage { pid }).await
     }
