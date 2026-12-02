@@ -1,7 +1,7 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::canvas::{Clip, PixelType, Rgb8Pixel};
+use wie_backend::canvas::{PixelType, Rgb8Pixel};
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -99,25 +99,22 @@ impl Graphics2D {
             )
             .await?;
 
-        let screen: ClassInstanceRef<Image> = jvm
-            .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+        let graphics: ClassInstanceRef<Graphics> = jvm
+            .invoke_static(
+                "javax/microedition/lcdui/Display",
+                "getScreenGraphics",
+                "()Ljavax/microedition/lcdui/Graphics;",
+                (),
+            )
             .await?;
-        let source = Image::image(jvm, &screen).await?;
-        Image::canvas(jvm, &image).await?.draw(
-            0,
-            0,
-            width as _,
-            height as _,
-            &*source,
-            x,
-            y,
-            Clip {
-                x: 0,
-                y: 0,
-                width: width as _,
-                height: height as _,
-            },
-        );
+        let _: () = jvm
+            .invoke_static(
+                "com/xce/lcdui/XDisplay",
+                "copyLCD",
+                "(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IIII)V",
+                (graphics, image.clone(), x, y, width, height),
+            )
+            .await?;
 
         Ok(image)
     }
@@ -324,7 +321,7 @@ mod test {
     #[test]
     fn captured_lcd_region_is_an_independent_screen_snapshot() {
         run_jvm_test(
-            Box::new([wie_midp::get_protos().into(), [Graphics2D::as_proto()].into()]),
+            Box::new([wie_midp::get_protos().into(), [Graphics2D::as_proto(), XDisplay::as_proto()].into()]),
             |jvm| async move {
                 let graphics: ClassInstanceRef<Graphics> = jvm
                     .invoke_static(

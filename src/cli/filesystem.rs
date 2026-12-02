@@ -53,6 +53,30 @@ impl CliFilesystem {
 
 #[async_trait::async_trait]
 impl Filesystem for CliFilesystem {
+    async fn create_directory(&self, pid: &str, path: &str) -> bool {
+        let Some(path) = self.path_for(pid, path) else {
+            return false;
+        };
+        // The overlay may have resolved the parent from the archive.
+        if let Some(parent) = path.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            tracing::warn!(?path, %error, "Failed to create parent directory");
+            return false;
+        }
+        match fs::create_dir(&path) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(?path, %error, "Failed to create directory");
+                false
+            }
+        }
+    }
+
+    async fn is_directory(&self, pid: &str, path: &str) -> bool {
+        self.path_for(pid, path).is_some_and(|path| path.is_dir())
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         let Some(path) = self.path_for(pid, path) else {
             return false;
