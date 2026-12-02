@@ -139,12 +139,15 @@ impl SktEmulator {
         main_class_name: Option<String>,
         phone_number: &str,
     ) -> Result<()> {
+        let screen = system.platform().screen();
+        let lcd_pixel = format!("{:03}{:03}", screen.width(), screen.height());
         let system_properties = [
             ("wie.phoneNumber", phone_number),
             ("MIN", phone_number),
             // The subscriber number without the three-digit carrier prefix; a handset may have no number.
             ("m.MIN", phone_number.get(3..).unwrap_or_default()),
             ("m.COLOR", "7"),
+            ("m.LCD_PIXEL", lcd_pixel.as_str()),
             ("m.VENDER", "vender"),
             ("m.MODEL", "0"), // Stub model identifier.
             ("m.CARRIER", "SKT"),
