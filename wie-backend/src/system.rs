@@ -30,8 +30,8 @@ struct SystemInner {
     platform: Arc<Box<dyn Platform>>,
     filesystem: FilesystemOverlay,
     event_queue: RwLock<EventQueue>,
-    // The app receives only the key and may ask for its text later.
-    // Keep it until the app takes it or another press is delivered.
+    // The app receives only the key and may ask for its text later: empty until the host has been asked.
+    // None outside a key press, so input method calls the app makes on its own get no text.
     dispatched_text: RwLock<Option<String>>,
     audio: RwLock<Audio>,
     task_runner: Arc<dyn TaskRunner>,

@@ -19,8 +19,6 @@ pub struct Display {
     midpDisplay: ClassInstanceRef<MidpDisplay>,
     #[field(private)]
     cardCanvas: ClassInstanceRef<CardCanvas>,
-    #[field(private)]
-    dockedCard: ClassInstanceRef<Card>,
 }
 
 #[java_methods]
@@ -111,7 +109,10 @@ impl Display {
     async fn get_docked_card(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Card>> {
         tracing::debug!("org.kwis.msp.lcdui.Display::getDockedCard({this:?})");
 
-        jvm.get_field(&this, "org/kwis/msp/lcdui/Display", "dockedCard", "Lorg/kwis/msp/lcdui/Card;")
+        let card_canvas: ClassInstanceRef<CardCanvas> = jvm
+            .get_field(&this, "org/kwis/msp/lcdui/Display", "cardCanvas", "Lnet/wie/CardCanvas;")
+            .await?;
+        jvm.invoke_virtual(&card_canvas, "net/wie/CardCanvas", "getDockedCard", "()Lorg/kwis/msp/lcdui/Card;", ())
             .await
     }
 
@@ -119,14 +120,23 @@ impl Display {
     async fn set_docked_card(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         card: ClassInstanceRef<Card>,
         where_: i32,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Display::setDockedCard({this:?}, {card:?}, {where_})");
 
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Display", "dockedCard", "Lorg/kwis/msp/lcdui/Card;", card)
-            .await
+        let card_canvas: ClassInstanceRef<CardCanvas> = jvm
+            .get_field(&this, "org/kwis/msp/lcdui/Display", "cardCanvas", "Lnet/wie/CardCanvas;")
+            .await?;
+        jvm.invoke_virtual(
+            &card_canvas,
+            "net/wie/CardCanvas",
+            "setDockedCard",
+            "(Lorg/kwis/msp/lcdui/Card;)V",
+            (card,),
+        )
+        .await
     }
 
     #[method(public)]
@@ -431,6 +441,18 @@ impl Display {
     pub async fn midp_display(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<MidpDisplay>> {
         jvm.get_field(this, "org/kwis/msp/lcdui/Display", "midpDisplay", "Ljavax/microedition/lcdui/Display;")
             .await
+    }
+
+    // Cards and shells created without explicit bounds fill the card area below the docked card.
+    pub async fn default_card_size(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(i32, i32)> {
+        let width: i32 = jvm.invoke_virtual(this, "org/kwis/msp/lcdui/Display", "getWidth", "()I", ()).await?;
+        let height: i32 = jvm.invoke_virtual(this, "org/kwis/msp/lcdui/Display", "getHeight", "()I", ()).await?;
+        let card_canvas: ClassInstanceRef<CardCanvas> = jvm
+            .get_field(this, "org/kwis/msp/lcdui/Display", "cardCanvas", "Lnet/wie/CardCanvas;")
+            .await?;
+        let area_top = CardCanvas::card_area_top(jvm, &card_canvas).await?;
+
+        Ok((width, height - area_top))
     }
 }
 

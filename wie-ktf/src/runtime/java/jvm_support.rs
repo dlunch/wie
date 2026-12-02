@@ -693,6 +693,13 @@ pub mod test {
             let cloneable = jvm.resolve_class("java/lang/Cloneable").await.unwrap();
             assert!(cloneable.definition.access_flags().contains(ClassAccessFlags::INTERFACE));
 
+            // Static synchronized code locks the class record, which stands for the class object.
+            let ptr_interface = get_wipi_jb_interface(&mut core)?;
+            let interface: WIPIJBInterface = read_generic(&core, ptr_interface)?;
+            let ptr_class = KtfJvmSupport::class_definition_raw(&*cloneable.definition)?;
+            core.run_function::<u32>(interface.fn_monitor_enter, &[ptr_class]).await?;
+            assert!(jvm.monitor_exit(&*cloneable.java_class()).await.is_ok());
+
             done_clone.store(true, Ordering::Relaxed);
 
             Ok(())
