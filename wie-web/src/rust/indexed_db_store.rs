@@ -22,6 +22,15 @@ extern "C" {
     async fn set(this: &IndexedDBStore, key: &JsValue, data: Uint8Array);
 
     #[wasm_bindgen(method, catch)]
+    async fn create_directory(this: &IndexedDBStore, key: &JsValue) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    async fn is_directory(this: &IndexedDBStore, key: &JsValue) -> Result<bool, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    async fn update_file(this: &IndexedDBStore, key: &JsValue, offset: usize, data: Option<Uint8Array>) -> Result<bool, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
     async fn rename(this: &IndexedDBStore, from: &JsValue, to: &JsValue) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(method)]
@@ -100,7 +109,7 @@ impl Store {
         let js: IndexedDBStore = self.js.clone().into();
         run_js_future(async move {
             let data = js.get(&key.into_js_value()).await;
-            if data.is_undefined() {
+            if data.is_null() || data.is_undefined() {
                 None
             } else {
                 Some(Uint8Array::from(data).to_vec())
@@ -117,6 +126,27 @@ impl Store {
             js.set(&key.into_js_value(), array).await;
         })
         .await;
+    }
+
+    pub async fn create_directory(&self, key: StoreKey) -> bool {
+        let js: IndexedDBStore = self.js.clone().into();
+        run_js_future(async move { js.create_directory(&key.into_js_value()).await.is_ok() }).await
+    }
+
+    pub async fn is_directory(&self, key: StoreKey) -> bool {
+        let js: IndexedDBStore = self.js.clone().into();
+        run_js_future(async move { js.is_directory(&key.into_js_value()).await.unwrap_or(false) }).await
+    }
+
+    pub async fn update_file(&self, key: StoreKey, offset: usize, data: Option<&[u8]>) -> bool {
+        let js: IndexedDBStore = self.js.clone().into();
+        let data = data.map(|bytes| bytes.to_vec());
+        run_js_future(async move {
+            js.update_file(&key.into_js_value(), offset, data.as_deref().map(Uint8Array::from))
+                .await
+                .unwrap_or(false)
+        })
+        .await
     }
 
     pub async fn rename(&self, from: StoreKey, to: StoreKey) -> bool {

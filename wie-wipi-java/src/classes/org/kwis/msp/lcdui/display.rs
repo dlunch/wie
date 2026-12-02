@@ -450,7 +450,7 @@ impl Display {
         let card_canvas: ClassInstanceRef<CardCanvas> = jvm
             .get_field(this, "org/kwis/msp/lcdui/Display", "cardCanvas", "Lnet/wie/CardCanvas;")
             .await?;
-        let area_top = CardCanvas::card_area_top(jvm, &card_canvas).await?;
+        let area_top = CardCanvas::card_area_top(jvm, &card_canvas, None).await?;
 
         Ok((width, height - area_top))
     }
