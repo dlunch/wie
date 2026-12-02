@@ -6,12 +6,16 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 66] {
+pub fn get_protos() -> [WieJavaClassProto; 70] {
     [
         crate::classes::com::ktf::kfc::ChoiceText::as_proto(),
         crate::classes::com::ktf::kfc::GForm::as_proto(),
+        crate::classes::com::ktf::kfc::GFormBase::as_proto(),
         crate::classes::com::ktf::kfc::GFormComponent::as_proto(),
         crate::classes::java::io::UnavailableException::as_proto(),
+        crate::classes::com::ktf::kfc::GMenuBar::as_proto(),
+        crate::classes::com::ktf::kfc::GMenubarForm::as_proto(),
+        crate::classes::com::ktf::kfc::GTextModeListener::as_proto(),
         crate::classes::org::kwis::msf::io::Message::as_proto(),
         crate::classes::org::kwis::msf::io::Network::as_proto(),
         crate::classes::org::kwis::msf::io::SchemeNotFoundException::as_proto(),
