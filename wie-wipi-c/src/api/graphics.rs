@@ -846,7 +846,13 @@ mod tests {
 
     #[futures_test::test]
     async fn indexed_images_preserve_transparency_and_context_clipping() -> Result<()> {
-        for (reserved, important, transparent) in [(1u16, 0x101u32, Some(1)), (1, 0x100, Some(0)), (0, 0x101, None), (1, 3, None)] {
+        for (reserved, important, transparent) in [
+            (1u16, 0x101u32, Some(1)),
+            (1, 0x100, Some(0)),
+            (1, 1, Some(1)),
+            (0, 0x101, None),
+            (1, 3, None),
+        ] {
             let mut bmp = vec![0u8; 70];
             bmp[..2].copy_from_slice(b"BM");
             bmp[2..6].copy_from_slice(&70u32.to_le_bytes());
