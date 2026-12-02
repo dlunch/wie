@@ -110,6 +110,8 @@ impl WIPIKeyCode {
 pub struct CardCanvas {
     #[field(private)]
     cards: ClassInstanceRef<Vector>,
+    #[field(private)]
+    dockedCard: ClassInstanceRef<Card>,
 }
 
 #[java_methods]
@@ -151,19 +153,35 @@ impl CardCanvas {
         let cards: ClassInstanceRef<Vector> = jvm.get_field(&this, "net/wie/CardCanvas", "cards", "Ljava/util/Vector;").await?;
         let length = jvm.invoke_virtual(&cards, "java/util/Vector", "size", "()I", ()).await?;
 
-        let mut visible_cards = Vec::new();
+        // Stacked cards are laid out in the area below the docked card, which is drawn above them.
+        let area_top = Self::card_area_top(jvm, &this).await?;
+        let mut layers = Vec::new();
         for i in 0..length {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
+            layers.push((card, area_top));
+        }
+        let docked_card: ClassInstanceRef<Card> = jvm
+            .get_field(&this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;")
+            .await?;
+        if !docked_card.is_null() {
+            layers.push((docked_card, 0));
+        }
+
+        // The docked card always paints the clip above the card area, so coverage is tested on the rest of the clip.
+        let covered_top = clip_y.max(area_top);
+        let mut visible_cards = Vec::new();
+        for (card, top) in layers {
             let x: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getX", "()I", ()).await?;
             let y: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getY", "()I", ()).await?;
+            let y = top + y;
             let width: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getWidth", "()I", ()).await?;
             let height: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ()).await?;
             let transparent: bool = jvm.get_field(&card, "org/kwis/msp/lcdui/Card", "transparent", "Z").await?;
 
             // Only a transparent card is drawn over the card below it, so an opaque card covering the whole clip hides every lower card.
-            if !transparent && x <= clip_x && y <= clip_y && x + width >= clip_x + clip_width && y + height >= clip_y + clip_height {
+            if !transparent && x <= clip_x && y <= covered_top && x + width >= clip_x + clip_width && y + height >= clip_y + clip_height {
                 visible_cards.clear();
             }
             visible_cards.push((card, x, y, width, height));
@@ -391,6 +409,40 @@ impl CardCanvas {
         let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
 
         Ok(true)
+    }
+
+    pub async fn card_area_top(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<i32> {
+        let docked_card: ClassInstanceRef<Card> = jvm
+            .get_field(this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;")
+            .await?;
+        if docked_card.is_null() {
+            return Ok(0);
+        }
+
+        // Only a card docked at the top of the screen, like the annunciator strip, pushes the card area down.
+        let y: i32 = jvm.invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "getY", "()I", ()).await?;
+        if y != 0 {
+            return Ok(0);
+        }
+
+        jvm.invoke_virtual(&docked_card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ()).await
+    }
+
+    #[method(public)]
+    async fn get_docked_card(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Card>> {
+        tracing::debug!("net.wie.CardCanvas::getDockedCard({this:?})");
+
+        jvm.get_field(&this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;")
+            .await
+    }
+
+    #[method(public)]
+    async fn set_docked_card(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, card: ClassInstanceRef<Card>) -> JvmResult<()> {
+        tracing::debug!("net.wie.CardCanvas::setDockedCard({this:?}, {card:?})");
+
+        jvm.put_field(&mut this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;", card)
+            .await?;
+        jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await
     }
 
     #[method(public)]
