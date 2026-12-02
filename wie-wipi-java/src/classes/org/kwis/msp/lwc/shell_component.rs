@@ -1,5 +1,7 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::lang::String;
+
 use wie_jvm_support::WieJvmContext;
 
 use crate::classes::org::kwis::msp::{
@@ -12,6 +14,8 @@ use crate::classes::org::kwis::msp::{
 pub struct ShellComponent {
     #[field(protected)]
     cd: ClassInstanceRef<Card>,
+    #[field(protected)]
+    cmpTitle: ClassInstanceRef<Component>,
     #[field(protected)]
     cmpWork: ClassInstanceRef<Component>,
 }
@@ -103,26 +107,101 @@ impl ShellComponent {
         let _: () = jvm
             .invoke_special(&this, "org/kwis/msp/lwc/ContainerComponent", "removeComponent", "(I)V", (index,))
             .await?;
-        let work: ClassInstanceRef<Component> = jvm
-            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpWork", "Lorg/kwis/msp/lwc/Component;")
-            .await?;
-        if work.is_null() {
-            return Ok(());
-        }
-        let parent: ClassInstanceRef<Self> = jvm
-            .get_field(&work, "org/kwis/msp/lwc/Component", "parent", "Lorg/kwis/msp/lwc/ContainerComponent;")
-            .await?;
-        if parent.is_null() {
-            jvm.put_field(
-                &mut this,
-                "org/kwis/msp/lwc/ShellComponent",
-                "cmpWork",
-                "Lorg/kwis/msp/lwc/Component;",
-                ClassInstanceRef::<Component>::from(None),
-            )
-            .await?;
+        for field in ["cmpTitle", "cmpWork"] {
+            let slot: ClassInstanceRef<Component> = jvm
+                .get_field(&this, "org/kwis/msp/lwc/ShellComponent", field, "Lorg/kwis/msp/lwc/Component;")
+                .await?;
+            if slot.is_null() {
+                continue;
+            }
+            let parent: ClassInstanceRef<Self> = jvm
+                .get_field(&slot, "org/kwis/msp/lwc/Component", "parent", "Lorg/kwis/msp/lwc/ContainerComponent;")
+                .await?;
+            if parent.is_null() {
+                jvm.put_field(
+                    &mut this,
+                    "org/kwis/msp/lwc/ShellComponent",
+                    field,
+                    "Lorg/kwis/msp/lwc/Component;",
+                    ClassInstanceRef::<Component>::from(None),
+                )
+                .await?;
+            }
         }
         Ok(())
+    }
+
+    #[method(name = "setTitle", public)]
+    async fn set_title_component(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        mut this: ClassInstanceRef<Self>,
+        component: ClassInstanceRef<Component>,
+    ) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::setTitle({this:?}, {component:?})");
+        let old: ClassInstanceRef<Component> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpTitle", "Lorg/kwis/msp/lwc/Component;")
+            .await?;
+        if !old.is_null() {
+            let _: () = jvm
+                .invoke_virtual(
+                    &this,
+                    "org/kwis/msp/lwc/ContainerComponent",
+                    "removeComponent",
+                    "(Lorg/kwis/msp/lwc/Component;)V",
+                    (old,),
+                )
+                .await?;
+        }
+        if component.is_null() {
+            return Ok(());
+        }
+        // The title is an ordinary child so that validation and painting reach it; the shell's own addComponent
+        // would make it the work component.
+        let _: () = jvm
+            .invoke_special(
+                &this,
+                "org/kwis/msp/lwc/ContainerComponent",
+                "addComponent",
+                "(ILorg/kwis/msp/lwc/Component;)V",
+                (0, component.clone()),
+            )
+            .await?;
+        jvm.put_field(
+            &mut this,
+            "org/kwis/msp/lwc/ShellComponent",
+            "cmpTitle",
+            "Lorg/kwis/msp/lwc/Component;",
+            component,
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn set_title(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::setTitle({this:?}, {title:?})");
+        let label: ClassInstanceRef<Component> = if title.is_null() {
+            None.into()
+        } else {
+            jvm.new_class("org/kwis/msp/lwc/LabelComponent", "(Ljava/lang/String;)V", (title,))
+                .await?
+                .into()
+        };
+        jvm.invoke_virtual(
+            &this,
+            "org/kwis/msp/lwc/ShellComponent",
+            "setTitle",
+            "(Lorg/kwis/msp/lwc/Component;)V",
+            (label,),
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn get_title(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Component>> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::getTitle({this:?})");
+        jvm.get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpTitle", "Lorg/kwis/msp/lwc/Component;")
+            .await
     }
 
     #[method(public)]
@@ -254,16 +333,34 @@ impl ShellComponent {
     #[method(public)]
     async fn layout(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::layout({this:?})");
+        let width: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "w", "I").await?;
+        let height: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "h", "I").await?;
+        let title: ClassInstanceRef<Component> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpTitle", "Lorg/kwis/msp/lwc/Component;")
+            .await?;
+        let mut top = 0;
+        if !title.is_null() {
+            top = jvm
+                .invoke_virtual(&title, "org/kwis/msp/lwc/Component", "getPreferredHeight", "(I)I", (width,))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&title, "org/kwis/msp/lwc/Component", "configure", "(IIIII)V", (0, 0, width, top, 3))
+                .await?;
+        }
         let work: ClassInstanceRef<Component> = jvm
             .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpWork", "Lorg/kwis/msp/lwc/Component;")
             .await?;
         if work.is_null() {
             return Ok(());
         }
-        let width: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "w", "I").await?;
-        let height: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "h", "I").await?;
-        jvm.invoke_virtual(&work, "org/kwis/msp/lwc/Component", "configure", "(IIIII)V", (0, 0, width, height, 3))
-            .await
+        jvm.invoke_virtual(
+            &work,
+            "org/kwis/msp/lwc/Component",
+            "configure",
+            "(IIIII)V",
+            (0, top, width, height - top, 3),
+        )
+        .await
     }
 }
 
@@ -488,10 +585,51 @@ mod test {
                     .invoke_virtual(&outer, form_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (form.clone(),))
                     .await?;
                 let _: () = jvm
-                    .invoke_virtual(&shell, shell_class, "setWorkComponent", "(Lorg/kwis/msp/lwc/Component;)V", (outer,))
+                    .invoke_virtual(
+                        &shell,
+                        shell_class,
+                        "setWorkComponent",
+                        "(Lorg/kwis/msp/lwc/Component;)V",
+                        (outer.clone(),),
+                    )
                     .await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
+                let title = JavaLangString::from_rust_string(&jvm, "Title").await?;
+                let _: () = jvm
+                    .invoke_virtual(&shell, shell_class, "setTitle", "(Ljava/lang/String;)V", (title,))
+                    .await?;
+                let label: ClassInstanceRef<Component> = jvm
+                    .invoke_virtual(&shell, shell_class, "getTitle", "()Lorg/kwis/msp/lwc/Component;", ())
+                    .await?;
                 let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
+                let label_height: i32 = jvm.invoke_virtual(&label, shell_class, "getHeight", "()I", ()).await?;
+                assert!(label_height > 0);
+                assert_eq!(jvm.get_field::<i32>(&outer, "org/kwis/msp/lwc/Component", "y", "I").await?, label_height);
+                let title_component = jvm.instantiate_class("test/TestShell").await?;
+                let _: () = jvm
+                    .invoke_special(&title_component, shell_class, "<init>", "(IIII)V", (0, 0, 10, 10))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &shell,
+                        shell_class,
+                        "setTitle",
+                        "(Lorg/kwis/msp/lwc/Component;)V",
+                        (title_component.clone(),),
+                    )
+                    .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
+                assert!(jvm.get_field::<i32>(&title_component, "test/TestShell", "paintCount", "I").await? > 0);
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&shell, shell_class, "getIndexOf", "(Lorg/kwis/msp/lwc/Component;)I", (label,))
+                        .await?,
+                    -1
+                );
+                let _: () = jvm
+                    .invoke_virtual(&shell, shell_class, "setTitle", "(Ljava/lang/String;)V", (None,))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "serviceRepaints", "()V", ()).await?;
+                assert_eq!(jvm.get_field::<i32>(&outer, "org/kwis/msp/lwc/Component", "y", "I").await?, 0);
                 assert!(jvm.invoke_virtual::<_, i32>(&form, form_class, "getHeight", "()I", ()).await? > 0);
                 for (method, key, widget, expected) in [
                     ("keyPressed", MIDPKeyCode::FIRE, &field, "A"),
