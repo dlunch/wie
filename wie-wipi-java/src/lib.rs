@@ -6,8 +6,9 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 54] {
+pub fn get_protos() -> [WieJavaClassProto; 60] {
     [
+        crate::classes::java::io::UnavailableException::as_proto(),
         crate::classes::org::kwis::msf::io::Message::as_proto(),
         crate::classes::org::kwis::msf::io::Network::as_proto(),
         crate::classes::org::kwis::msf::io::SchemeNotFoundException::as_proto(),
@@ -37,6 +38,9 @@ pub fn get_protos() -> [WieJavaClassProto; 54] {
         crate::classes::org::kwis::msp::lcdui::Jlet::as_proto(),
         crate::classes::org::kwis::msp::lcdui::JletEventListener::as_proto(),
         crate::classes::org::kwis::msp::lcdui::JletWrapper::as_proto(),
+        crate::classes::org::kwis::msp::lwc::ActionListener::as_proto(),
+        crate::classes::org::kwis::msp::lwc::ButtonComponent::as_proto(),
+        crate::classes::org::kwis::msp::lwc::ChangeListener::as_proto(),
         crate::classes::org::kwis::msp::lwc::Component::as_proto(),
         crate::classes::org::kwis::msp::lwc::ContainerComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::DialogComponent::as_proto(),
@@ -44,6 +48,7 @@ pub fn get_protos() -> [WieJavaClassProto; 54] {
         crate::classes::org::kwis::msp::lwc::FormComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::GrabKeyListener::as_proto(),
         crate::classes::org::kwis::msp::lwc::LabelComponent::as_proto(),
+        crate::classes::org::kwis::msp::lwc::ProgressComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::ProxyCard::as_proto(),
         crate::classes::org::kwis::msp::lwc::ShellComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::AnnunciatorComponent::as_proto(),
@@ -60,6 +65,7 @@ pub fn get_protos() -> [WieJavaClassProto; 54] {
         crate::classes::net::wie::CardCanvas::as_proto(),
         crate::classes::net::wie::WIPIFileOutputStream::as_proto(),
         crate::classes::net::wie::WIPIMIDlet::as_proto(),
+        crate::classes::wec::DMInfo::as_proto(),
         crate::classes::wec::OEMDevice::as_proto(),
         crate::classes::wec::SYSTheme::as_proto(),
     ]

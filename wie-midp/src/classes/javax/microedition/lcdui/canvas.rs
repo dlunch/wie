@@ -291,8 +291,9 @@ impl Canvas {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid keyboard event type").await);
         };
 
+        // Polled game keys follow the device mapping even when the application overrides getGameAction.
         let action: i32 = jvm
-            .invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "getGameAction", "(I)I", (code,))
+            .invoke_special(&this, "javax/microedition/lcdui/Canvas", "getGameAction", "(I)I", (code,))
             .await?;
         if action != 0 {
             let held: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I").await?;
@@ -600,6 +601,11 @@ mod test {
                 .await
         }
 
+        #[method(public)]
+        async fn get_game_action(_: &Jvm, _: &mut WieJvmContext, _: ClassInstanceRef<Self>, _: i32) -> JvmResult<i32> {
+            Ok(-1)
+        }
+
         #[method(protected)]
         async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
             let count: i32 = jvm
@@ -687,7 +693,7 @@ mod test {
                         assert_eq!(
                             jvm.invoke_virtual::<_, i32>(&canvas, "javax/microedition/lcdui/Canvas", "getGameAction", "(I)I", (key,))
                                 .await?,
-                            action
+                            if game_canvas { -1 } else { action }
                         );
                     }
                     for action in [-1, 0, 3, 4, 7, 13] {

@@ -10,13 +10,13 @@ mod name;
 mod value;
 mod vtable;
 
-use alloc::boxed::Box;
+use alloc::{boxed::Box, format, string::ToString};
 use core::mem::{offset_of, size_of};
 use jvm_implementation::KtfJvmImplementation;
 
 use bytemuck::{Pod, Zeroable};
 
-use jvm::{ClassDefinition, ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
+use jvm::{ClassDefinition, ClassInstance, ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
 use rustjava_runtime::classes::java::{
     lang::String,
     util::{Enumeration, jar::JarEntry},
@@ -52,6 +52,9 @@ pub struct KtfJvmThreadContext {
     unk: [u32; 7],
     stack_limit: u32,
     current_java_exception_handler: u32,
+    /// Set nonzero by a native method body that stores its result in `native_result` instead of r0; 2 for an `int`.
+    native_result_type: u32,
+    native_result: u32,
 }
 
 #[repr(C)]
@@ -97,49 +100,23 @@ impl KtfJvmSupport {
         let jvm = JvmSupport::new_jvm(system, jar_name, Box::new(protos), properties, jvm_implementation.clone()).await?;
         register_java_interface_svc_handler(core, &jvm)?;
 
-        let system_class_loader: Box<dyn ClassInstance> = jvm
+        let system_class_loader: Box<dyn ClassInstance> = match jvm
             .invoke_static("java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", [])
             .await
-            .unwrap();
+        {
+            Ok(loader) => loader,
+            Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
+        };
 
         // used in tests
         if jar_name.is_none() {
             return Ok((jvm, system_class_loader));
         }
 
-        // find client.bin
-        let jar_name_java = JavaLangString::from_rust_string(&jvm, jar_name.unwrap()).await.unwrap();
-        let jar_file = jvm
-            .new_class("java/util/jar/JarFile", "(Ljava/lang/String;)V", (jar_name_java,))
-            .await
-            .unwrap();
-        let entries: ClassInstanceRef<Enumeration> = jvm
-            .invoke_virtual(&jar_file, "java/util/jar/JarFile", "entries", "()Ljava/util/Enumeration;", [])
-            .await
-            .unwrap();
-
-        let binary_name = loop {
-            let has_more_elements: bool = jvm
-                .invoke_virtual(&entries, "java/util/Enumeration", "hasMoreElements", "()Z", [])
-                .await
-                .unwrap();
-            if !has_more_elements {
-                return Err(WieError::FatalError("client.bin not found".into()));
-            }
-
-            let entry: ClassInstanceRef<JarEntry> = jvm
-                .invoke_virtual(&entries, "java/util/Enumeration", "nextElement", "()Ljava/lang/Object;", [])
-                .await
-                .unwrap();
-            let name: ClassInstanceRef<String> = jvm
-                .invoke_virtual(&entry, "java/util/jar/JarEntry", "getName", "()Ljava/lang/String;", [])
-                .await
-                .unwrap();
-            let name_rust = JavaLangString::to_rust_string(&jvm, &name).await.unwrap();
-
-            if name_rust.starts_with("client.bin") {
-                break name;
-            }
+        let binary_name = match Self::find_binary_name(&jvm, jar_name.unwrap()).await {
+            Ok(Some(name)) => name,
+            Ok(None) => return Err(WieError::FatalError("client.bin not found".into())),
+            Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
         };
 
         let class_loader_class = JavaClassDefinition::new(
@@ -154,9 +131,11 @@ impl KtfJvmSupport {
         )
         .await?;
 
-        jvm.register_class(Box::new(class_loader_class), None).await.unwrap();
+        if let Err(error) = jvm.register_class(Box::new(class_loader_class), None).await {
+            return Err(JvmSupport::to_wie_err(&jvm, error).await);
+        }
 
-        let class_loader = jvm
+        let class_loader = match jvm
             .new_class(
                 "net/wie/KtfClassLoader",
                 "(Ljava/lang/ClassLoader;Ljava/lang/String;II)V",
@@ -168,9 +147,49 @@ impl KtfJvmSupport {
                 ),
             )
             .await
-            .unwrap();
+        {
+            Ok(loader) => loader,
+            Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
+        };
 
         Ok((jvm, class_loader))
+    }
+
+    async fn find_binary_name(jvm: &Jvm, jar_name: &str) -> JvmResult<Option<ClassInstanceRef<String>>> {
+        let jar_name_java = JavaLangString::from_rust_string(jvm, jar_name).await?;
+        let jar_file = jvm.new_class("java/util/jar/JarFile", "(Ljava/lang/String;)V", (jar_name_java,)).await?;
+        let entries: ClassInstanceRef<Enumeration> = jvm
+            .invoke_virtual(&jar_file, "java/util/jar/JarFile", "entries", "()Ljava/util/Enumeration;", [])
+            .await?;
+
+        loop {
+            let has_more_elements: bool = jvm
+                .invoke_virtual(&entries, "java/util/Enumeration", "hasMoreElements", "()Z", [])
+                .await?;
+            if !has_more_elements {
+                return Ok(None);
+            }
+
+            let entry: ClassInstanceRef<JarEntry> = jvm
+                .invoke_virtual(&entries, "java/util/Enumeration", "nextElement", "()Ljava/lang/Object;", [])
+                .await?;
+            let name: ClassInstanceRef<String> = jvm
+                .invoke_virtual(&entry, "java/util/jar/JarEntry", "getName", "()Ljava/lang/String;", [])
+                .await?;
+            let name_rust = JavaLangString::to_rust_string(jvm, &name).await?;
+
+            if name_rust.starts_with("client.bin") {
+                return Ok(Some(name));
+            }
+        }
+    }
+
+    pub async fn to_java_err(jvm: &Jvm, core: &ArmCore, error: WieError) -> JavaError {
+        match error {
+            WieError::JavaException(ptr) => JavaError::JavaException(Box::new(JavaClassInstance::from_raw(ptr, core))),
+            WieError::JavaExceptionUnwind { .. } => jvm.exception("net/wie/WieError", "Java exception unwind crossed into JVM caller").await,
+            _ => jvm.exception("net/wie/WieError", &error.to_string()).await,
+        }
     }
 
     pub(crate) async fn disable_midp_paint(jvm: &Jvm) -> JvmResult<()> {
@@ -184,13 +203,13 @@ impl KtfJvmSupport {
     }
 
     pub fn class_definition_raw(definition: &dyn ClassDefinition) -> Result<u32> {
-        Ok(if let Some(x) = definition.as_any().downcast_ref::<JavaClassDefinition>() {
-            x.ptr_raw
-        } else {
-            let class = definition.as_any().downcast_ref::<JavaArrayClassDefinition>().unwrap();
-
-            class.class.ptr_raw
-        })
+        if let Some(class) = definition.as_any().downcast_ref::<JavaClassDefinition>() {
+            return Ok(class.ptr_raw);
+        }
+        if let Some(array) = definition.as_any().downcast_ref::<JavaArrayClassDefinition>() {
+            return Ok(array.class.ptr_raw);
+        }
+        Err(WieError::FatalError(format!("Class {} has no KTF native definition", definition.name())))
     }
 
     pub fn class_from_raw(core: &ArmCore, ptr_class: u32) -> JavaClassDefinition {
@@ -228,6 +247,27 @@ impl KtfJvmSupport {
         let thread_context: KtfJvmThreadContext = read_generic(core, ptr_thread_context)?;
 
         Ok(thread_context.current_java_exception_handler)
+    }
+
+    /// Replaces the r0 result of a native method body with the result it stored in the thread context, if any.
+    pub fn take_native_result(core: &mut ArmCore, result: JavaMethodRunResult) -> Result<JavaMethodRunResult> {
+        let ptr_thread_context = Self::current_thread_context(core)?;
+        let thread_context: KtfJvmThreadContext = read_generic(core, ptr_thread_context)?;
+        if thread_context.native_result_type == 0 {
+            return Ok(result);
+        }
+
+        // Cleared so that an enclosing body returning in r0 does not report the result of a native call it made.
+        write_generic(
+            core,
+            ptr_thread_context + offset_of!(KtfJvmThreadContext, native_result_type) as u32,
+            0u32,
+        )?;
+
+        Ok(JavaMethodRunResult {
+            result: thread_context.native_result,
+            ..result
+        })
     }
 
     pub fn set_current_thread_context(core: &mut ArmCore, ptr_thread_context: u32) -> Result<()> {
@@ -852,6 +892,13 @@ mod test {
             }
         }
 
+        async fn store_native_result(core: &mut ArmCore, _: &mut ()) -> Result<u32> {
+            let thread_context = KtfJvmSupport::current_thread_context(core)?;
+            write_generic(core, thread_context + offset_of!(KtfJvmThreadContext, native_result_type) as u32, 2u32)?;
+            write_generic(core, thread_context + offset_of!(KtfJvmThreadContext, native_result) as u32, 75u32)?;
+            Ok(0x2b1c)
+        }
+
         let clock = TestClock::new();
         clock.set(0x12345678_9abcdef0);
         let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
@@ -940,6 +987,18 @@ mod test {
                     write_generic(&mut core, method.ptr_raw, raw)?;
                 }
             }
+
+            // A native body may store its result in the thread context and leave r0 unrelated.
+            core.register_svc_handler(5, store_native_result, &())?;
+            let body = core.make_svc_stub(5, 0u32)?;
+            let ptr_interface = get_wipi_jb_interface(&mut core)?;
+            let interface: WIPIJBInterface = read_generic(&core, ptr_interface)?;
+            let ptr_data = Allocator::alloc(&mut core, 8)?;
+            let result: u32 = core.run_function(interface.fn_call_native, &[body, ptr_data]).await?;
+            let value: u32 = read_generic(&core, result)?;
+            assert_eq!(value, 75);
+            let thread_context: KtfJvmThreadContext = read_generic(&core, KtfJvmSupport::current_thread_context(&core)?)?;
+            assert_eq!(thread_context.native_result_type, 0);
 
             done_clone.store(true, Ordering::Relaxed);
             clock.advance(16);

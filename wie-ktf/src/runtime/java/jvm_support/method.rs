@@ -1,10 +1,9 @@
-use alloc::{borrow::Cow, boxed::Box, string::ToString, vec, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, vec, vec::Vec};
 use core::{
     fmt::{self, Debug, Formatter},
     mem::{offset_of, size_of},
     ops::{Deref, DerefMut},
 };
-use futures::TryFutureExt;
 use jvm::{ClassInstance, JavaError, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaMethodProto;
 use jvm_types::{JavaType, MethodAccessFlags};
@@ -157,7 +156,7 @@ impl JavaMethod {
 
             Allocator::free(&mut core, arg_container, (raw_args.len() as u32) * 4)?;
 
-            result?
+            KtfJvmSupport::take_native_result(&mut core, result?)?
         } else {
             let mut params = vec![0];
             params.extend(raw_args);
@@ -321,20 +320,10 @@ impl Method for JavaMethod {
     }
 
     async fn run(&self, jvm: &Jvm, args: Box<[JavaValue]>) -> JvmResult<JavaValue> {
-        let jvm_clone = jvm.clone();
-        self.run(args)
-            .or_else(async move |x| {
-                Err(match x {
-                    WieError::JavaException(x) => JavaError::JavaException(Box::new(JavaClassInstance::from_raw(x, &self.core))),
-                    WieError::JavaExceptionUnwind { .. } => {
-                        jvm_clone
-                            .exception("net/wie/WieError", "Java exception unwind crossed into JVM caller")
-                            .await
-                    }
-                    _ => jvm_clone.exception("net/wie/WieError", &x.to_string()).await,
-                })
-            })
-            .await
+        match self.run(args).await {
+            Ok(value) => Ok(value),
+            Err(error) => Err(KtfJvmSupport::to_java_err(jvm, &self.core, error).await),
+        }
     }
 
     fn access_flags(&self) -> MethodAccessFlags {

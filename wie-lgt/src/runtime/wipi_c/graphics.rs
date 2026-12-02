@@ -798,6 +798,7 @@ pub async fn draw_string(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
+    // LGT titles pass the top of the text cell rather than the baseline the WIPI specification describes.
     primitives::draw_text(
         context,
         &resolved.framebuffer,
@@ -978,9 +979,9 @@ mod tests {
 
     use super::{
         DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT, LgtDisplayProperties, LgtFramebuffer, LgtGraphicsContext, LgtGraphicsState, LgtGraphicsView,
-        LgtImage, create_image, create_offscreen_framebuffer, destroy_image, draw_image, get_context, get_display_info, get_framebuffer_bpl,
-        get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer, get_screen_framebuffer, init_context, init_process_state,
-        normalize_context, presentation_image, set_context, set_display_property, set_use_annunciator,
+        LgtImage, create_image, create_offscreen_framebuffer, destroy_image, draw_image, draw_string, get_context, get_display_info,
+        get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer, get_screen_framebuffer, init_context,
+        init_process_state, normalize_context, presentation_image, set_context, set_display_property, set_use_annunciator,
     };
     use crate::runtime::{
         SVC_CATEGORY_WIPIC,
@@ -1047,6 +1048,30 @@ mod tests {
                 assert!(!Allocator::is_allocated(&core, address, size).unwrap());
             }
             assert!(Allocator::is_allocated(&core, encoded.0 - 4, bmp.len() as u32 + 4).unwrap());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn strings_are_positioned_at_the_top_of_the_text_cell() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            init_process_state(&mut core, 240, 320).unwrap();
+            let mut context = LgtWIPICContext::new(core, system, jvm);
+            let destination = create_offscreen_framebuffer(&mut context, 32, 32).await.unwrap();
+            let pixels = get_framebuffer_pointer(&mut context, destination).await.unwrap();
+            write_generic(&mut context, pixels, [[0u16; 32]; 32]).unwrap();
+            let graphics = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
+            init_context(&mut context, graphics).await.unwrap();
+            set_context(&mut context, graphics, 1, 0xffff).await.unwrap();
+            let text = context.alloc_raw(3).unwrap();
+            context.write_bytes(text, &[0xb0, 0xa1, 0]).unwrap();
+            draw_string(&mut context, destination, 2, 16, text, -1, graphics).await.unwrap();
+
+            let rows: [[u16; 32]; 32] = read_generic(&context, pixels).unwrap();
+            assert!(rows[..16].iter().all(|row| row.iter().all(|&pixel| pixel == 0)));
+            assert!(rows[16..].iter().any(|row| row.iter().any(|&pixel| pixel != 0)));
             Ok(())
         })
     }

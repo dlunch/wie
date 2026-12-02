@@ -217,9 +217,25 @@ pub async fn available(context: &mut dyn WIPICContext) -> Result<i32> {
     Ok(STORAGE_LIMIT.saturating_sub(context.system().filesystem().usage().await) as i32)
 }
 
-pub async fn rename(_context: &mut dyn WIPICContext, old_name: u32, new_name: u32, access_mode: i32) -> Result<i32> {
-    tracing::warn!("stub MC_fsRename({old_name:#x}, {new_name:#x}, {access_mode})");
-    Ok(-1)
+pub async fn rename(context: &mut dyn WIPICContext, old_name: u32, new_name: u32, access_mode: i32) -> Result<i32> {
+    tracing::debug!("MC_fsRename({old_name:#x}, {new_name:#x}, {access_mode})");
+    let Ok(old_name) = String::from_utf8(read_null_terminated_string_bytes(context, old_name)?) else {
+        return Ok(-3);
+    };
+    let Ok(new_name) = String::from_utf8(read_null_terminated_string_bytes(context, new_name)?) else {
+        return Ok(-3);
+    };
+    let filesystem = context.system().filesystem();
+    if !filesystem.is_valid_path(&old_name) || !filesystem.is_valid_path(&new_name) {
+        return Ok(-3);
+    }
+    if filesystem.exists(&new_name).await {
+        return Ok(-5); // M_E_EXIST
+    }
+    if !filesystem.exists(&old_name).await {
+        return Ok(-12); // M_E_NOENT
+    }
+    if filesystem.rename(&old_name, &new_name).await { Ok(0) } else { Ok(-1) }
 }
 
 pub async fn make_directory(_context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
@@ -265,7 +281,7 @@ mod tests {
 
     use crate::{WIPICContext, context::test::TestContext};
 
-    use super::{OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, open, read, remove, seek, tell, write};
+    use super::{OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, open, read, remove, rename, seek, tell, write};
 
     #[futures_test::test]
     async fn file_cursor_and_persistence_are_independent_of_database_records() {
@@ -302,7 +318,13 @@ mod tests {
         assert_eq!(close(&mut context, fd).await.unwrap(), 0);
         assert_eq!(tell(&mut context, fd).await.unwrap(), -2);
 
-        let fd = open(&mut context, 0x1000, 1, 1).await.unwrap();
+        context.write_bytes(0x1100, b"final\0").unwrap();
+        assert_eq!(rename(&mut context, 0x1000, 0x1000, 1).await.unwrap(), -5);
+        assert_eq!(rename(&mut context, 0x1000, 0x1100, 1).await.unwrap(), 0);
+        assert_eq!(exists(&mut context, 0x1000, 1).await.unwrap(), -12);
+        context.write_bytes(0x1200, b"absent\0").unwrap();
+        assert_eq!(rename(&mut context, 0x1000, 0x1200, 1).await.unwrap(), -12);
+        let fd = open(&mut context, 0x1100, 1, 1).await.unwrap();
         assert_eq!(read(&mut context, fd, 0x2100, 8).await.unwrap(), 8);
         let mut contents = [0; 8];
         context.read_bytes(0x2100, &mut contents).unwrap();
@@ -313,6 +335,8 @@ mod tests {
         assert_eq!(close(&mut context, fd).await.unwrap(), 0);
 
         let fd = open(&mut context, 0x1000, 4, 1).await.unwrap();
+        assert_eq!(rename(&mut context, 0x1100, 0x1000, 1).await.unwrap(), -5);
+        assert_eq!(remove(&mut context, 0x1100, 1).await.unwrap(), 0);
         assert_eq!(context.system().filesystem().size("save").await, Some(0));
         assert_eq!(read(&mut context, fd, 0, 1).await.unwrap(), -24);
         assert_eq!(close(&mut context, fd).await.unwrap(), 0);
@@ -334,6 +358,10 @@ mod tests {
         assert_eq!(file_attribute(&mut context, 0x1000, 0x2100, 1).await.unwrap(), -12);
         context.system().filesystem().add_virtual("data/seed", b"seed".to_vec());
 
+        context.write_bytes(0x1100, b"unused\0").unwrap();
+        assert_eq!(rename(&mut context, 0x1000, 0x1100, 1).await.unwrap(), -1);
+        assert_eq!(exists(&mut context, 0x1100, 1).await.unwrap(), -12);
+
         let fd = open(&mut context, 0x1000, 8, 1).await.unwrap();
         assert_eq!(read(&mut context, fd, 0x2000, 4).await.unwrap(), 4);
         let mut contents = [0; 4];
@@ -343,6 +371,8 @@ mod tests {
         context.write_bytes(0x2000, b"n").unwrap();
         assert_eq!(write(&mut context, fd, 0x2000, 1).await.unwrap(), 1);
         assert_eq!(close(&mut context, fd).await.unwrap(), 0);
+        assert_eq!(rename(&mut context, 0x1000, 0x1100, 1).await.unwrap(), -1);
+        assert_eq!(exists(&mut context, 0x1100, 1).await.unwrap(), -12);
         assert_eq!(context.system().filesystem().read("data/seed", 0, 4, &mut contents).await, Some(4));
         assert_eq!(&contents, b"need");
         assert!(!context.system().platform().database_repository().exists("data/seed", "test-pid").await);

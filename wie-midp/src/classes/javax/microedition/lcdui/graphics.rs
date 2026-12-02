@@ -419,7 +419,7 @@ impl Graphics {
     async fn draw_char(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         ch: JavaChar,
         x: i32,
         y: i32,
@@ -427,35 +427,16 @@ impl Graphics {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::drawChar({this:?}, {ch}, {x}, {y}, {})", anchor.0);
 
-        let mut canvas = Self::canvas(jvm, &mut this).await?;
-
         let string = RustString::from_utf16(&[ch]).unwrap();
 
-        let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
-        let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
-
-        let color: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "color", "I").await?;
-
-        let clip = Self::clip(jvm, &this).await?;
-
-        canvas.draw_text(
-            context.system().platform().font(),
-            &string,
-            (translate_x + x) as _,
-            (translate_y + y) as _,
-            anchor.into(),
-            Rgb8Pixel::to_color(color as _),
-            clip,
-        );
-
-        Ok(())
+        Self::draw_text(jvm, context, this, &string, x, y, anchor).await
     }
 
     #[method(public)]
     async fn draw_chars(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         chars: ClassInstanceRef<Array<JavaChar>>,
         offset: i32,
         length: i32,
@@ -463,38 +444,19 @@ impl Graphics {
         y: i32,
         anchor: Anchor,
     ) -> JvmResult<()> {
-        tracing::debug!("javax.microedition.lcdui.Graphics::drawChar({this:?}, {chars:?}, {offset}, {length}, {x}, {y})");
-
-        let mut canvas = Self::canvas(jvm, &mut this).await?;
+        tracing::debug!("javax.microedition.lcdui.Graphics::drawChars({this:?}, {chars:?}, {offset}, {length}, {x}, {y}, {})", anchor.0);
 
         let chars = jvm.load_array(&chars, offset as _, length as _).await?;
         let string = RustString::from_utf16(&chars).unwrap();
 
-        let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
-        let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
-
-        let color: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "color", "I").await?;
-
-        let clip = Self::clip(jvm, &this).await?;
-
-        canvas.draw_text(
-            context.system().platform().font(),
-            &string,
-            (translate_x + x) as _,
-            (translate_y + y) as _,
-            anchor.into(),
-            Rgb8Pixel::to_color(color as _),
-            clip,
-        );
-
-        Ok(())
+        Self::draw_text(jvm, context, this, &string, x, y, anchor).await
     }
 
     #[method(public)]
     async fn draw_string(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         string: ClassInstanceRef<String>,
         x: i32,
         y: i32,
@@ -507,33 +469,14 @@ impl Graphics {
 
         let string = JavaLangString::to_rust_string(jvm, &string).await?;
 
-        let mut canvas = Self::canvas(jvm, &mut this).await?;
-
-        let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
-        let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
-
-        let color: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "color", "I").await?;
-
-        let clip = Self::clip(jvm, &this).await?;
-
-        canvas.draw_text(
-            context.system().platform().font(),
-            &string,
-            (translate_x + x) as _,
-            (translate_y + y) as _,
-            anchor.into(),
-            Rgb8Pixel::to_color(color as _),
-            clip,
-        );
-
-        Ok(())
+        Self::draw_text(jvm, context, this, &string, x, y, anchor).await
     }
 
     #[method(public)]
     async fn draw_substring(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         string: ClassInstanceRef<String>,
         offset: i32,
         len: i32,
@@ -546,26 +489,7 @@ impl Graphics {
         let string = JavaLangString::to_rust_string(jvm, &string).await?;
         let substring = string.chars().skip(offset as usize).take(len as usize).collect::<RustString>();
 
-        let mut canvas = Self::canvas(jvm, &mut this).await?;
-
-        let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
-        let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
-
-        let color: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "color", "I").await?;
-
-        let clip = Self::clip(jvm, &this).await?;
-
-        canvas.draw_text(
-            context.system().platform().font(),
-            &substring,
-            (translate_x + x) as _,
-            (translate_y + y) as _,
-            anchor.into(),
-            Rgb8Pixel::to_color(color as _),
-            clip,
-        );
-
-        Ok(())
+        Self::draw_text(jvm, context, this, &substring, x, y, anchor).await
     }
 
     #[method(public)]
@@ -1063,6 +987,51 @@ impl Graphics {
         y3: i32,
     ) -> JvmResult<()> {
         tracing::warn!("stub javax.microedition.lcdui.Graphics::fillTriangle({this:?}, {x1}, {y1}, {x2}, {y2}, {x3}, {y3})");
+
+        Ok(())
+    }
+
+    async fn draw_text(
+        jvm: &Jvm,
+        context: &mut WieJvmContext,
+        mut this: ClassInstanceRef<Self>,
+        text: &str,
+        x: i32,
+        y: i32,
+        anchor: Anchor,
+    ) -> JvmResult<()> {
+        let y = if anchor.intersects(Anchor::BOTTOM | Anchor::BASELINE) {
+            let font: ClassInstanceRef<Font> = jvm
+                .get_field(&this, "javax/microedition/lcdui/Graphics", "font", "Ljavax/microedition/lcdui/Font;")
+                .await?;
+            let metric = if anchor.contains(Anchor::BOTTOM) {
+                "getHeight"
+            } else {
+                "getBaselinePosition"
+            };
+            let offset: i32 = jvm.invoke_virtual(&font, "javax/microedition/lcdui/Font", metric, "()I", ()).await?;
+            y - offset
+        } else {
+            y
+        };
+
+        let mut canvas = Self::canvas(jvm, &mut this).await?;
+        let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
+        let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
+
+        let color: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "color", "I").await?;
+
+        let clip = Self::clip(jvm, &this).await?;
+
+        canvas.draw_text(
+            context.system().platform().font(),
+            text,
+            (translate_x + x) as _,
+            (translate_y + y) as _,
+            anchor.into(),
+            Rgb8Pixel::to_color(color as _),
+            clip,
+        );
 
         Ok(())
     }

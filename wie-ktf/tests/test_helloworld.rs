@@ -30,7 +30,12 @@ pub fn test_helloworld() -> Result<()> {
     let executor = TestNativeExecutor::new();
     let executed = executor.executed.clone();
 
-    for (aot, standalone_jar) in [(None, false), (Some(Box::new(executor) as _), false), (None, true)] {
+    for (aot, prefix) in [
+        (None, Some("")),
+        (Some(Box::new(executor) as _), Some("P/")),
+        (None, Some("p/")),
+        (None, None),
+    ] {
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let exited = Arc::new(AtomicBool::new(false));
 
@@ -47,15 +52,18 @@ pub fn test_helloworld() -> Result<()> {
 
         let platform = Box::new(TestPlatform::with_event_handler(event_handler));
 
-        let archive = extract_zip(include_bytes!("data/helloworld_ktf.zip"))?;
+        let mut archive = extract_zip(include_bytes!("data/helloworld_ktf.zip"))?;
         assert_eq!(KtfEmulator::archive_id(&archive).as_deref(), Some("PD000000"));
         let options = Options { aot, ..Default::default() };
-        let mut emulator = if standalone_jar {
+        let mut emulator = if let Some(prefix) = prefix {
+            let jar = archive.remove("00000000.jar").unwrap();
+            archive.insert(format!("{prefix}00000000.jar"), jar);
+            KtfEmulator::validate_archive(&archive)?;
+            KtfEmulator::from_archive(platform, archive, Vec::new(), options)?
+        } else {
             let mut jar = extract_zip(&archive["00000000.jar"])?;
             jar.insert("META-INF/MANIFEST.MF".into(), b"MIDlet-1: Hello, /icon.png,\r\n Clet\r\n".to_vec());
             KtfEmulator::from_jar(platform, "00000000.jar", zip_files(&jar), "", "", options)?
-        } else {
-            KtfEmulator::from_archive(platform, archive, Vec::new(), options)?
         };
 
         while !exited.load(Ordering::SeqCst) {
