@@ -17,10 +17,22 @@ struct ExecutorInner {
     current_task: Option<RunningTask>,
     now: Instant,
     first_error: Option<WieError>,
+    ticking: bool,
+    external_waker: Arc<dyn Fn() + Send + Sync>,
     ready: VecDeque<Runnable<usize>>,
     // Sorted by (deadline, task id), with the next deadline last.
     sleeping: Vec<(Instant, usize, Waker)>,
     last_task_id: usize,
+}
+
+/// When the executor next has work after a tick.
+pub enum NextTick {
+    /// A task is ready to run now.
+    Ready,
+    /// No task is ready; the earliest sleeping task resumes at this time.
+    At(Instant),
+    /// No task runs until one is woken.
+    Idle,
 }
 
 pub trait AsyncCallable<R>: Send
@@ -66,13 +78,17 @@ pub struct Executor {
 }
 
 impl Executor {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
+    pub fn new<P>(external_waker: P) -> Self
+    where
+        P: Fn() + Send + Sync + 'static,
+    {
         Self {
             inner: Arc::new(Mutex::new(ExecutorInner {
                 current_task: None,
                 now: Instant::from_epoch_millis(0),
                 first_error: None,
+                ticking: false,
+                external_waker: Arc::new(external_waker),
                 ready: VecDeque::new(),
                 sleeping: Vec::new(),
                 last_task_id: 0,
@@ -104,8 +120,14 @@ impl Executor {
                 }
             },
             move |runnable| {
-                if let Some(inner) = scheduler.upgrade() {
-                    inner.lock().ready.push_back(runnable);
+                let Some(executor) = scheduler.upgrade() else { return };
+                let mut inner = executor.lock();
+                let notify = !inner.ticking && inner.ready.is_empty();
+                inner.ready.push_back(runnable);
+                if notify {
+                    let wake = inner.external_waker.clone();
+                    drop(inner);
+                    wake();
                 }
             },
         );
@@ -115,21 +137,34 @@ impl Executor {
     }
 
     // TODO we need to remove error handling from here. we need to JoinHandle like on spawn..
-    pub fn tick<T>(&self, now: T) -> Result<()>
+    pub fn tick<T>(&self, now: T) -> Result<NextTick>
     where
         T: Fn() -> Instant,
     {
         let end = now() + 8; // TODO hardcoded
-        loop {
+        self.inner.lock().ticking = true;
+        let result = loop {
             let now = now();
-
             if now > end {
-                return Ok(());
+                break Ok(());
             }
+            match self.step(now) {
+                Ok(true) => {}
+                Ok(false) => break Ok(()),
+                Err(err) => break Err(err),
+            }
+        };
 
-            if !self.step(now)? {
-                return Ok(());
-            }
+        // Publish the next tick and resume host notifications under the same lock.
+        let mut inner = self.inner.lock();
+        inner.ticking = false;
+        result?;
+        if !inner.ready.is_empty() {
+            return Ok(NextTick::Ready);
+        }
+        match inner.sleeping.last() {
+            Some((until, _, _)) => Ok(NextTick::At(*until)),
+            None => Ok(NextTick::Idle),
         }
     }
 
@@ -204,7 +239,7 @@ mod tests {
 
     use wie_util::WieError;
 
-    use super::Executor;
+    use super::{Executor, NextTick};
     use crate::{
         task::{SleepFuture, YieldFuture},
         time::Instant,
@@ -222,7 +257,7 @@ mod tests {
     #[test]
     fn pending_tasks_are_polled_again_only_when_woken() {
         for wakes in [0, 2] {
-            let executor = Executor::new();
+            let executor = Executor::new(|| {});
             let polls = Arc::new(AtomicUsize::new(0));
             let observed = polls.clone();
             executor.spawn(move || async move {
@@ -243,7 +278,7 @@ mod tests {
 
     #[test]
     fn zero_duration_sleeps_and_newly_spawned_tasks_resume_in_the_same_tick() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let completed = Arc::new(AtomicBool::new(false));
         let observed = completed.clone();
         let task_executor = executor.clone();
@@ -259,7 +294,7 @@ mod tests {
 
     #[test]
     fn an_early_wake_resumes_a_sleeping_task() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let interrupt = Arc::new(Mutex::new((false, None)));
         let observed = interrupt.clone();
         let completed = Arc::new(AtomicBool::new(false));
@@ -295,8 +330,54 @@ mod tests {
     }
 
     #[test]
+    fn tick_reports_when_tasks_next_need_to_run() {
+        let executor = Executor::new(|| {});
+        let task_executor = executor.clone();
+        executor.spawn(move || async move {
+            SleepFuture::new(Instant::from_epoch_millis(100), &task_executor).await;
+            poll_fn(|_| Poll::<()>::Pending).await;
+        });
+        assert!(matches!(executor.tick(advancing_clock(0)).unwrap(), NextTick::At(until) if until == Instant::from_epoch_millis(100)));
+        assert!(matches!(executor.tick(advancing_clock(100)).unwrap(), NextTick::Idle));
+
+        executor.spawn(|| async {
+            for _ in 0..100 {
+                YieldFuture::new().await;
+            }
+        });
+        assert!(matches!(executor.tick(advancing_clock(200)).unwrap(), NextTick::Ready));
+    }
+
+    #[test]
+    fn external_waker_runs_when_a_task_becomes_ready_outside_a_tick() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let observed = wakes.clone();
+        let executor = Executor::new(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        });
+        let waker = Arc::new(Mutex::new(None));
+        let stored = waker.clone();
+        executor.spawn(move || async move {
+            YieldFuture::new().await;
+            poll_fn(|cx| {
+                *stored.lock() = Some(cx.waker().clone());
+                Poll::<()>::Pending
+            })
+            .await;
+        });
+        executor.spawn(|| async {});
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+        executor.tick(advancing_clock(0)).unwrap();
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+        waker.lock().take().unwrap().wake();
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
     fn test_failed_task_preserves_others() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
 
         executor.spawn(|| async { Err::<(), _>(WieError::FatalError("test error".into())) });
 
@@ -316,7 +397,7 @@ mod tests {
 
     #[test]
     fn yields_give_other_tasks_a_turn_within_the_tick_budget() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let polls = Arc::new(Mutex::new(Vec::new()));
         let ids = [(); 2].map(|_| {
             let polls = polls.clone();
@@ -337,7 +418,7 @@ mod tests {
 
     #[test]
     fn failed_task_preserves_sleeping_tasks_in_deadline_order() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let completed = Arc::new(Mutex::new(Vec::new()));
         for deadline in [150, 100] {
             let observed = completed.clone();
