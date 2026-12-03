@@ -85,6 +85,63 @@ impl From<JavaSvcId> for u32 {
 }
 
 #[derive(Copy, Clone)]
+#[repr(u32)]
+pub enum MnSvcId {
+    GetInterface = 0,
+    Throw = 1,
+    ThrowInstance = 2,
+    New = 3,
+    NewArray = 4,
+    LoadClass = 5,
+    GetClass = 6,
+    IsInstance = 7,
+    GetField = 8,
+    InitializeClass = 9,
+    GetMethod = 10,
+    GetArrayClass = 11,
+    NewPrimitiveArray = 12,
+    NewMultiArray = 13,
+    Call = 14,
+    MonitorEnter = 15,
+    MonitorExit = 16,
+    Safepoint = 17,
+}
+
+impl TryFrom<SvcId> for MnSvcId {
+    type Error = wie_util::WieError;
+
+    fn try_from(value: SvcId) -> Result<Self, Self::Error> {
+        Ok(match value.0 {
+            0 => Self::GetInterface,
+            1 => Self::Throw,
+            2 => Self::ThrowInstance,
+            3 => Self::New,
+            4 => Self::NewArray,
+            5 => Self::LoadClass,
+            6 => Self::GetClass,
+            7 => Self::IsInstance,
+            8 => Self::GetField,
+            9 => Self::InitializeClass,
+            10 => Self::GetMethod,
+            11 => Self::GetArrayClass,
+            12 => Self::NewPrimitiveArray,
+            13 => Self::NewMultiArray,
+            14 => Self::Call,
+            15 => Self::MonitorEnter,
+            16 => Self::MonitorExit,
+            17 => Self::Safepoint,
+            _ => return Err(wie_util::WieError::FatalError(alloc::format!("Unknown KTF MN SVC id {}", value.0))),
+        })
+    }
+}
+
+impl From<MnSvcId> for u32 {
+    fn from(value: MnSvcId) -> Self {
+        value as u32
+    }
+}
+
+#[derive(Copy, Clone)]
 #[repr(u16)]
 pub enum WIPICKernelMethodId {
     Printk = 0,

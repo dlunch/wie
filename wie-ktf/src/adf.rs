@@ -13,10 +13,7 @@ use encoding_rs::EUC_KR;
 use wipi_types::ktf::mn::{MN_IMAGE_MARKER, MnImageDescriptor, MnImageHeader};
 
 use wie_backend::extract_zip;
-use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError};
-
-use crate::emulator::IMAGE_BASE;
 
 const SELF_RELOCATING_SIGNATURE: [u8; 12] = [0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00];
 
@@ -93,30 +90,30 @@ fn parse_bss_size(filename: &str) -> Result<u32> {
         .map_err(|e| WieError::FatalError(format!("Invalid bss_size in filename {filename}: {e}")))
 }
 
-pub enum ClientBin<'a> {
-    SelfRelocating {
-        data: &'a [u8],
-        bss_size: u32,
-    },
-    Mn {
-        data: &'a [u8],
-        bss_size: u32,
-        relocations: &'a [u8],
-        got_start: usize,
-    },
+#[derive(Clone, Copy)]
+pub enum ClientBinLayout {
+    SelfRelocating,
+    Mn { image_offset: usize, got_start: usize },
 }
 
-impl<'a> ClientBin<'a> {
-    pub fn parse(filename: &str, data: &'a [u8]) -> Result<Self> {
-        let bss_size = parse_bss_size(filename)?;
-        if data.starts_with(&SELF_RELOCATING_SIGNATURE) {
-            return Ok(Self::SelfRelocating { data, bss_size });
-        }
+pub struct ClientBin {
+    pub data: Vec<u8>,
+    pub bss_size: u32,
+    pub layout: ClientBinLayout,
+}
 
-        Self::parse_mn(data, bss_size).ok_or_else(|| WieError::FatalError("Unsupported KTF client.bin format".into()))
+impl ClientBin {
+    pub fn parse(filename: &str, data: Vec<u8>) -> Result<Self> {
+        let bss_size = parse_bss_size(filename)?;
+        let layout = if data.starts_with(&SELF_RELOCATING_SIGNATURE) {
+            ClientBinLayout::SelfRelocating
+        } else {
+            Self::parse_mn(&data, bss_size).ok_or_else(|| WieError::FatalError("Unsupported KTF client.bin format".into()))?
+        };
+        Ok(Self { data, bss_size, layout })
     }
 
-    fn parse_mn(data: &'a [u8], bss_size: u32) -> Option<Self> {
+    fn parse_mn(data: &[u8], bss_size: u32) -> Option<ClientBinLayout> {
         const DESCRIPTOR_RELOCATIONS: [usize; 8] = [
             offset_of!(MnImageDescriptor, ptr_class_table),
             offset_of!(MnImageDescriptor, ptr_bss_data),
@@ -140,7 +137,7 @@ impl<'a> ClientBin<'a> {
                 .0
                 .iter()
                 .zip(DESCRIPTOR_RELOCATIONS)
-                .all(|(word, offset)| u32::from_le(pod_read_unaligned(word)) as usize == offset)
+                .all(|(word, offset)| u32::from_le_bytes(*word) as usize == offset)
         {
             return None;
         }
@@ -151,69 +148,17 @@ impl<'a> ClientBin<'a> {
         if u32::from_le(descriptor.marker1) != MN_IMAGE_MARKER
             || u32::from_le(descriptor.marker2) != MN_IMAGE_MARKER
             || u32::from_le(descriptor.ptr_got_end) as usize != image.len()
-            || !got_start.is_multiple_of(size_of::<u32>())
-            || !image.len().is_multiple_of(size_of::<u32>())
             || !(size_of::<MnImageDescriptor>()..got_start).contains(&entry)
-            || got_start > image.len()
+            || !image.get(got_start..)?.len().is_multiple_of(size_of::<u32>())
         {
             return None;
         }
 
-        u32::try_from(image.len()).ok()?.checked_add(bss_size)?.checked_add(IMAGE_BASE)?;
-
-        Some(Self::Mn {
-            data: image,
-            bss_size,
-            relocations,
+        Some(ClientBinLayout::Mn {
+            image_offset: size_of::<MnImageHeader>() + relocations.len(),
             got_start,
         })
     }
-
-    pub fn map(&self, core: &mut ArmCore) -> Result<usize> {
-        match *self {
-            Self::SelfRelocating { data, bss_size } => {
-                let size = data.len() + bss_size as usize;
-                core.load(data, IMAGE_BASE, size)?;
-                Ok(size)
-            }
-            Self::Mn {
-                data,
-                bss_size,
-                relocations,
-                got_start,
-            } => {
-                let mut image = data.to_vec();
-                let size = data.len() + bss_size as usize;
-                let mut next_offset = 0;
-                for word in relocations.as_chunks::<{ size_of::<u32>() }>().0 {
-                    let offset = u32::from_le(pod_read_unaligned(word)) as usize;
-                    if !offset.is_multiple_of(size_of::<u32>()) || !(next_offset..got_start).contains(&offset) {
-                        return Err(WieError::FatalError(format!("Invalid KTF relocation location {offset:#x}")));
-                    }
-                    next_offset = offset + size_of::<u32>();
-                    relocate_word(&mut image[offset..next_offset], size)?;
-                }
-                // The first three GOT slots are reserved and can remain null.
-                for word in image[got_start..].as_chunks_mut::<{ size_of::<u32>() }>().0 {
-                    if u32::from_le(pod_read_unaligned(word)) != 0 {
-                        relocate_word(word, size)?;
-                    }
-                }
-                core.load(&image, IMAGE_BASE, size)?;
-                Ok(size)
-            }
-        }
-    }
-}
-
-fn relocate_word(word: &mut [u8], image_size: usize) -> Result<()> {
-    let value = u32::from_le(pod_read_unaligned(word));
-    let address = IMAGE_BASE
-        .checked_add(value)
-        .filter(|_| (value as usize) <= image_size)
-        .ok_or_else(|| WieError::FatalError(format!("Invalid KTF relocation target {value:#x}")))?;
-    word.copy_from_slice(&address.to_le_bytes());
-    Ok(())
 }
 
 pub fn archive_entries(files: &BTreeMap<String, Vec<u8>>) -> impl Iterator<Item = (&str, &Vec<u8>)> {

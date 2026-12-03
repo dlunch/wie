@@ -15,7 +15,7 @@ use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
-use crate::runtime::SVC_CATEGORY_MN;
+use crate::runtime::{SVC_CATEGORY_MN, svc_ids::MnSvcId};
 
 use super::{
     interface::{
@@ -25,48 +25,26 @@ use super::{
     jvm_support::{JavaClassInstance, JavaMethod, JavaMethodResult, KtfJvmSupport},
 };
 
-#[repr(u32)]
-enum MnSvcId {
-    GetInterface,
-    Throw,
-    ThrowInstance,
-    New,
-    NewArray,
-    LoadClass,
-    GetClass,
-    IsInstance,
-    GetField,
-    InitializeClass,
-    GetMethod,
-    GetArrayClass,
-    NewPrimitiveArray,
-    NewMultiArray,
-    Call,
-    MonitorEnter,
-    MonitorExit,
-    Safepoint,
-}
-
 pub fn register_mn_svc_handler(core: &mut ArmCore, jvm: &Jvm) -> Result<()> {
     core.register_svc_handler(SVC_CATEGORY_MN, handle_mn_svc, jvm)
 }
 
 pub fn make_mn_interface_request(core: &mut ArmCore, ptr_dispatch: u32) -> Result<u32> {
     // Host methods provide a direct Java entry for both call slots.
-    let call = core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::Call as u32)?;
-    let monitor_enter = core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::MonitorEnter as u32)?;
+    let call = core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::Call)?;
+    let monitor_enter = core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::MonitorEnter)?;
     let dispatch = MnImageDispatch {
         fn_call_java: call,
         fn_call_native: call,
         fn_class_monitor_enter: monitor_enter,
-        fn_monitor_exit: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::MonitorExit as u32)?,
-        fn_safepoint: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::Safepoint as u32)?,
+        fn_monitor_exit: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::MonitorExit)?,
+        fn_safepoint: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::Safepoint)?,
         fn_monitor_enter: monitor_enter,
     };
     write_generic(core, ptr_dispatch, dispatch)?;
 
     let platform = MnPlatform {
-        fn_get_interface: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::GetInterface as u32)?,
+        fn_get_interface: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::GetInterface)?,
     };
     let address = Allocator::alloc(core, size_of::<MnPlatform>() as u32)?;
     write_generic(core, address, platform)?;
@@ -77,22 +55,22 @@ pub fn make_mn_interface_request(core: &mut ArmCore, ptr_dispatch: u32) -> Resul
 async fn handle_mn_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Result<JavaMethodResult> {
     let (_, lr) = core.read_pc_lr()?;
 
-    match id.0 {
-        id if id == MnSvcId::GetInterface as u32 => EmulatedFunction::call(&get_interface, core, &mut ()).await?.write(core, lr),
-        id if id == MnSvcId::Throw as u32 => return EmulatedFunction::call(&throw, core, jvm).await,
-        id if id == MnSvcId::ThrowInstance as u32 => return EmulatedFunction::call(&throw_instance, core, jvm).await,
-        id if id == MnSvcId::New as u32 => EmulatedFunction::call(&java_new, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::NewArray as u32 => EmulatedFunction::call(&java_array_new, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::LoadClass as u32 => EmulatedFunction::call(&load_class, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::GetClass as u32 => EmulatedFunction::call(&get_class, core, &mut ()).await?.write(core, lr),
-        id if id == MnSvcId::IsInstance as u32 => EmulatedFunction::call(&java_is_instance, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::GetField as u32 => EmulatedFunction::call(&get_field, core, &mut ()).await?.write(core, lr),
-        id if id == MnSvcId::InitializeClass as u32 => EmulatedFunction::call(&initialize_class, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::GetMethod as u32 => EmulatedFunction::call(&get_method, core, &mut ()).await?.write(core, lr),
-        id if id == MnSvcId::GetArrayClass as u32 => EmulatedFunction::call(&get_array_class, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::NewPrimitiveArray as u32 => EmulatedFunction::call(&new_primitive_array, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::NewMultiArray as u32 => return EmulatedFunction::call(&new_multi_array, core, jvm).await,
-        id if id == MnSvcId::Call as u32 => {
+    match MnSvcId::try_from(id)? {
+        MnSvcId::GetInterface => EmulatedFunction::call(&get_interface, core, &mut ()).await?.write(core, lr),
+        MnSvcId::Throw => return EmulatedFunction::call(&throw, core, jvm).await,
+        MnSvcId::ThrowInstance => return EmulatedFunction::call(&throw_instance, core, jvm).await,
+        MnSvcId::New => EmulatedFunction::call(&java_new, core, jvm).await?.write(core, lr),
+        MnSvcId::NewArray => EmulatedFunction::call(&java_array_new, core, jvm).await?.write(core, lr),
+        MnSvcId::LoadClass => EmulatedFunction::call(&load_class, core, jvm).await?.write(core, lr),
+        MnSvcId::GetClass => EmulatedFunction::call(&get_class, core, &mut ()).await?.write(core, lr),
+        MnSvcId::IsInstance => EmulatedFunction::call(&java_is_instance, core, jvm).await?.write(core, lr),
+        MnSvcId::GetField => EmulatedFunction::call(&get_field, core, &mut ()).await?.write(core, lr),
+        MnSvcId::InitializeClass => EmulatedFunction::call(&initialize_class, core, jvm).await?.write(core, lr),
+        MnSvcId::GetMethod => EmulatedFunction::call(&get_method, core, &mut ()).await?.write(core, lr),
+        MnSvcId::GetArrayClass => EmulatedFunction::call(&get_array_class, core, jvm).await?.write(core, lr),
+        MnSvcId::NewPrimitiveArray => EmulatedFunction::call(&new_primitive_array, core, jvm).await?.write(core, lr),
+        MnSvcId::NewMultiArray => return EmulatedFunction::call(&new_multi_array, core, jvm).await,
+        MnSvcId::Call => {
             let mut caller = core.save_context();
             tracing::debug!("MN call({:#x})", caller.r0);
             let method: RawJavaMethod = read_generic(core, caller.r0)?;
@@ -102,14 +80,13 @@ async fn handle_mn_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Result<J
             core.restore_context(&caller);
             return Ok(JavaMethodResult::new(vec![], Some(method.fn_body)));
         }
-        id if id == MnSvcId::MonitorEnter as u32 => EmulatedFunction::call(&monitor_enter, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::MonitorExit as u32 => EmulatedFunction::call(&monitor_exit, core, jvm).await?.write(core, lr),
-        id if id == MnSvcId::Safepoint as u32 => {
+        MnSvcId::MonitorEnter => EmulatedFunction::call(&monitor_enter, core, jvm).await?.write(core, lr),
+        MnSvcId::MonitorExit => EmulatedFunction::call(&monitor_exit, core, jvm).await?.write(core, lr),
+        MnSvcId::Safepoint => {
             tracing::debug!("MN safepoint()");
             // ARM execution yields at its instruction budget even across SVC calls.
             Ok(())
         }
-        _ => Err(WieError::FatalError(format!("Unknown KTF MN SVC id {}", id.0))),
     }?;
 
     Ok(JavaMethodResult::new(vec![], None))
@@ -123,7 +100,7 @@ async fn get_interface(core: &mut ArmCore, _: &mut (), ptr_name: u32, major: u32
         return Ok(0);
     }
 
-    let mut stub = |id: MnSvcId| core.make_svc_stub(SVC_CATEGORY_MN, id as u32);
+    let mut stub = |id: MnSvcId| core.make_svc_stub(SVC_CATEGORY_MN, id);
     let interface = MnInterface {
         ptr_name,
         fn_throw: stub(MnSvcId::Throw)?,

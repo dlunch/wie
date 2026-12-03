@@ -10,17 +10,15 @@ mod name;
 mod value;
 mod vtable;
 
-use alloc::{boxed::Box, format, string::ToString};
+use alloc::{boxed::Box, format, string::ToString, sync::Arc};
 use core::mem::{offset_of, size_of};
 use jvm_implementation::KtfJvmImplementation;
 
 use bytemuck::{Pod, Zeroable};
+use spin::Mutex;
 
-use jvm::{ClassDefinition, ClassInstance, ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
-use rustjava_runtime::classes::java::{
-    lang::String,
-    util::{Enumeration, jar::JarEntry},
-};
+use crate::adf::ClientBin;
+use jvm::{ClassDefinition, ClassInstance, ClassInstanceRef, JavaError, Jvm, Result as JvmResult};
 
 use wie_backend::System;
 use wie_core_arm::ArmCore;
@@ -74,7 +72,7 @@ pub const MN_NATIVE_STACK_SIZE: u32 = 0x10000;
 
 // Instance headers hold a signed 27-bit class offset from the class base,
 // so the base and host-defined classes are placed near the app image.
-const CLASS_AREA_BASE: u32 = 0x2000000;
+pub const CLASS_AREA_BASE: u32 = 0x2000000;
 const CLASS_AREA_SIZE: u32 = 0x100000;
 
 pub struct KtfJvmSupport;
@@ -83,7 +81,7 @@ impl KtfJvmSupport {
     pub async fn init(
         core: &mut ArmCore,
         system: &System,
-        jar_name: Option<&str>,
+        native_archive: Option<(&str, ClientBin)>,
         properties: &[(&str, &str)],
     ) -> Result<(Jvm, Box<dyn ClassInstance>)> {
         core.map(CLASS_AREA_BASE, CLASS_AREA_SIZE)?;
@@ -105,8 +103,15 @@ impl KtfJvmSupport {
         )?;
 
         let protos = [wie_wipi_java::get_protos().into(), wie_midp::get_protos().into()];
-        let jvm_implementation = KtfJvmImplementation::new(core);
-        let jvm = JvmSupport::new_jvm(system, jar_name, Box::new(protos), properties, jvm_implementation.clone()).await?;
+        let jvm_implementation = KtfJvmImplementation::new(core, ptr_mn_context != 0);
+        let jvm = JvmSupport::new_jvm(
+            system,
+            native_archive.as_ref().map(|(jar_name, _)| *jar_name),
+            Box::new(protos),
+            properties,
+            jvm_implementation.clone(),
+        )
+        .await?;
         register_java_interface_svc_handler(core, &jvm)?;
 
         let system_class_loader: Box<dyn ClassInstance> = match jvm
@@ -117,15 +122,8 @@ impl KtfJvmSupport {
             Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
         };
 
-        // used in tests
-        if jar_name.is_none() {
+        let Some((_, binary)) = native_archive else {
             return Ok((jvm, system_class_loader));
-        }
-
-        let binary_name = match Self::find_binary_name(&jvm, jar_name.unwrap()).await {
-            Ok(Some(name)) => name,
-            Ok(None) => return Err(WieError::FatalError("client.bin not found".into())),
-            Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
         };
 
         let class_loader_class = JavaClassDefinition::new(
@@ -135,6 +133,7 @@ impl KtfJvmSupport {
             Box::new(ClassLoaderContext {
                 core: core.clone(),
                 system: system.clone(),
+                binary: Arc::new(Mutex::new(Some(binary))),
             }) as Box<_>,
             jvm_implementation.java_functions(),
         )
@@ -147,10 +146,9 @@ impl KtfJvmSupport {
         let class_loader = match jvm
             .new_class(
                 "net/wie/KtfClassLoader",
-                "(Ljava/lang/ClassLoader;Ljava/lang/String;II)V",
+                "(Ljava/lang/ClassLoader;II)V",
                 (
                     system_class_loader,
-                    binary_name,
                     class_base as i32,
                     (SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_current_jvm_thread_context) as u32) as i32,
                 ),
@@ -162,35 +160,6 @@ impl KtfJvmSupport {
         };
 
         Ok((jvm, class_loader))
-    }
-
-    async fn find_binary_name(jvm: &Jvm, jar_name: &str) -> JvmResult<Option<ClassInstanceRef<String>>> {
-        let jar_name_java = JavaLangString::from_rust_string(jvm, jar_name).await?;
-        let jar_file = jvm.new_class("java/util/jar/JarFile", "(Ljava/lang/String;)V", (jar_name_java,)).await?;
-        let entries: ClassInstanceRef<Enumeration> = jvm
-            .invoke_virtual(&jar_file, "java/util/jar/JarFile", "entries", "()Ljava/util/Enumeration;", [])
-            .await?;
-
-        loop {
-            let has_more_elements: bool = jvm
-                .invoke_virtual(&entries, "java/util/Enumeration", "hasMoreElements", "()Z", [])
-                .await?;
-            if !has_more_elements {
-                return Ok(None);
-            }
-
-            let entry: ClassInstanceRef<JarEntry> = jvm
-                .invoke_virtual(&entries, "java/util/Enumeration", "nextElement", "()Ljava/lang/Object;", [])
-                .await?;
-            let name: ClassInstanceRef<String> = jvm
-                .invoke_virtual(&entry, "java/util/jar/JarEntry", "getName", "()Ljava/lang/String;", [])
-                .await?;
-            let name_rust = JavaLangString::to_rust_string(jvm, &name).await?;
-
-            if name_rust.starts_with("client.bin") {
-                return Ok(Some(name));
-            }
-        }
     }
 
     pub async fn to_java_err(jvm: &Jvm, core: &ArmCore, error: WieError) -> JavaError {
@@ -481,7 +450,15 @@ mod test {
             let thread_context = KtfJvmSupport::current_thread_context(&core)?;
             {
                 let _frame = jvm.push_native_frame(&[]);
-                load_native(&mut core, &task_system, &jvm, "client.bin0", &image, 0, thread_context).await?;
+                load_native(
+                    &mut core,
+                    &task_system,
+                    &jvm,
+                    super::ClientBin::parse("client.bin0", image)?,
+                    0,
+                    thread_context,
+                )
+                .await?;
             }
 
             let callback: u32 = read_generic(&core, 0x100110)?;
@@ -606,6 +583,7 @@ mod test {
                 Box::new(ClassLoaderContext {
                     core: core.clone(),
                     system: task_system.clone(),
+                    binary: Default::default(),
                 }),
                 java_functions,
             )

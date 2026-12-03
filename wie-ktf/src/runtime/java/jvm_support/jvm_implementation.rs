@@ -35,9 +35,9 @@ pub struct KtfJvmImplementation {
 }
 
 impl KtfJvmImplementation {
-    pub fn new(core: &mut ArmCore) -> Self {
+    pub fn new(core: &mut ArmCore, mn: bool) -> Self {
         let java_functions = Arc::new(Mutex::new(BTreeMap::new()));
-        register_java_svc_handler(core, &java_functions).unwrap();
+        register_java_svc_handler(core, &java_functions, mn).unwrap();
 
         Self {
             core: core.clone(),

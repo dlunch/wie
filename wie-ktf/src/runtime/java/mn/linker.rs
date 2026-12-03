@@ -80,7 +80,7 @@ async fn link_class(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescriptor, ptr
                 } else if flags.contains(FieldAccessFlags::FINAL)
                     && field.offset_or_value != 0
                     && !(IMAGE_BASE..image.ptr_got_end).contains(&field.offset_or_value)
-                    && read_generic::<u8, _>(core, field.ptr_name + 1)? == b'L'
+                    && KtfJvmSupport::read_name(core, field.ptr_name)?.descriptor() == "Ljava/lang/String;"
                 {
                     // The compiler leaves host addresses in ConstantValue slots. Compiled
                     // accesses use the inline literal pool, which links independently.

@@ -5,8 +5,9 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, Result, WieError};
 
 use crate::{
-    adf::{ClientBin, KtfAdf, archive_file, find_client_bin},
+    adf::{ClientBin, ClientBinLayout, KtfAdf, archive_file, find_client_bin},
     emulator::IMAGE_BASE,
+    runtime::init::map_client_bin,
 };
 
 pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
@@ -22,13 +23,14 @@ pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
     let jar = archive_file(&files, &jar_filename).ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
 
     let (client_bin_name, data) = find_client_bin(jar)?;
-    let binary = ClientBin::parse(&client_bin_name, &data)?;
+    let mut binary = ClientBin::parse(&client_bin_name, data)?;
 
     let mut core = ArmCore::new(wie_backend::Options::default())?;
     Allocator::init(&mut core)?;
-    let total = binary.map(&mut core)?;
+    let total = map_client_bin(&mut core, &mut binary)?;
 
-    if let ClientBin::SelfRelocating { bss_size, .. } = binary {
+    if let ClientBinLayout::SelfRelocating = binary.layout {
+        let bss_size = binary.bss_size;
         let mut thread_core = core.clone();
         core.run_in_thread(async move || thread_core.run_function(IMAGE_BASE + 1, &[bss_size]).await)?
             .await?;

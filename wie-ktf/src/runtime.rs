@@ -1,4 +1,4 @@
-mod init;
+pub mod init;
 mod java;
 mod svc_ids;
 mod wipi_c;

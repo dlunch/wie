@@ -9,7 +9,7 @@ use wipi_types::ktf::mn::{
 
 use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmSupport;
-use wie_util::{ByteRead, Result, read_generic, write_generic};
+use wie_util::{ByteRead, Result, WieError, read_generic, write_generic};
 
 use crate::{emulator::IMAGE_BASE, runtime::java::jvm_support::KtfJvmSupport};
 
@@ -20,12 +20,11 @@ pub async fn link_string_literals(core: &mut ArmCore, jvm: &Jvm, image: MnImageD
         .iter()
         .map(|word| IMAGE_BASE + u32::from_le_bytes(*word));
 
-    let mut literals = BTreeMap::new();
+    let mut records = Vec::new();
     for address in relocated_words.clone() {
         let ptr: u32 = read_generic(core, address)?;
         if !ptr.is_multiple_of(size_of::<u32>() as u32)
             || !(image.ptr_symbols..=image.ptr_got_start - size_of::<MnStringLiteral>() as u32).contains(&ptr)
-            || literals.contains_key(&ptr)
         {
             continue;
         }
@@ -50,7 +49,31 @@ pub async fn link_string_literals(core: &mut ArmCore, jvm: &Jvm, image: MnImageD
             continue;
         }
 
-        let mut payload = vec![0; chars.length as usize * size_of::<u16>()];
+        records.push((address, ptr, ptr_payload, chars.length));
+    }
+
+    let Some(&(first, ..)) = records.first() else {
+        return Ok(());
+    };
+    // No descriptor or relocated pointer names the pool. A literal directory is a
+    // counted run of relocations to self-referencing String/[C records and ends in zero.
+    let word_size = size_of::<u32>() as u32;
+    let count = records.len() as u32;
+    let end = first + count * word_size;
+    if read_generic::<u32, _>(core, first - word_size)? != count
+        || end >= image.ptr_got_start
+        || read_generic::<u32, _>(core, end)? != 0
+        || !records
+            .iter()
+            .zip((first..end).step_by(size_of::<u32>()))
+            .all(|(&(address, ..), expected)| address == expected)
+    {
+        return Err(WieError::FatalError("Invalid KTF MN literal directory".into()));
+    }
+
+    let mut literals = BTreeMap::new();
+    for (_, ptr, ptr_payload, length) in records {
+        let mut payload = vec![0; length as usize * size_of::<u16>()];
         core.read_bytes(ptr_payload, &mut payload)?;
         let utf16 = payload
             .as_chunks::<{ size_of::<u16>() }>()
