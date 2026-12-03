@@ -3,11 +3,7 @@ use jvm::{Jvm, Result as JvmResult};
 use wie_backend::AudioSequence;
 use wie_jvm_support::WieJvmContext;
 
-pub const NOTE_ON: u8 = 0x90;
-pub const NOTE_OFF: u8 = 0x80;
 pub const NOTE_VELOCITY: u8 = 100;
-pub const PROGRAM_CHANGE: u8 = 0xc0;
-pub const SQUARE_LEAD: u8 = 80;
 
 pub async fn replace_playback(jvm: &Jvm, context: &mut WieJvmContext, class: &str, playback: Option<(AudioSequence, bool)>) -> JvmResult<()> {
     // Store handle + 1 so the guest field's zero default represents silence.

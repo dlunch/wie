@@ -1,20 +1,19 @@
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::{AudioEventData, AudioSequence, TimedAudioEvent};
+use wie_backend::{AudioSequence, TimedAudioEvent, midi};
 use wie_jvm_support::WieJvmContext;
 
-use super::{
-    audio::{NOTE_OFF, NOTE_ON, NOTE_VELOCITY, PROGRAM_CHANGE, SQUARE_LEAD, replace_playback},
-    melody_composer::{
-        NO_TONE, TONE_A4, TONE_C0, TONE_MARK, TONE_REPEAT, TONE_REPEAT_MARK, TONE_REPEV, TONE_REPEV_MARK, TONE_REPON, TONE_REPON_MARK, TONE_STOP,
-        TONELENGTH_DOTTED_1_1,
-    },
+use super::melody_composer::{
+    NO_TONE, TONE_A4, TONE_C0, TONE_MARK, TONE_REPEAT, TONE_REPEAT_MARK, TONE_REPEV, TONE_REPEV_MARK, TONE_REPON, TONE_REPON_MARK, TONE_STOP,
+    TONELENGTH_DOTTED_1_1,
 };
+use crate::siemens_playback::{NOTE_VELOCITY, replace_playback};
 
 const C0_MIDI_NOTE: u8 = 12;
+const MELODY_MIDI_CHANNEL: u8 = 0;
 const MILLIS_PER_MINUTE: u64 = 60_000;
 const TICKS_PER_WHOLE_NOTE: u64 = 128;
 
@@ -88,11 +87,11 @@ impl Melody {
                         let pitch = C0_MIDI_NOTE + note as u8;
                         events.push(TimedAudioEvent {
                             time: start,
-                            data: AudioEventData::Midi(vec![NOTE_ON, pitch, NOTE_VELOCITY]),
+                            data: midi::note_on(MELODY_MIDI_CHANNEL, pitch, NOTE_VELOCITY),
                         });
                         events.push(TimedAudioEvent {
                             time: ticks,
-                            data: AudioEventData::Midi(vec![NOTE_OFF, pitch, 0]),
+                            data: midi::note_off(MELODY_MIDI_CHANNEL, pitch, 0),
                         });
                     }
                 }
@@ -141,7 +140,7 @@ impl Melody {
                 0,
                 TimedAudioEvent {
                     time: 0,
-                    data: AudioEventData::Midi(vec![PROGRAM_CHANGE, SQUARE_LEAD]),
+                    data: midi::program_change(MELODY_MIDI_CHANNEL, midi::SQUARE_LEAD),
                 },
             );
         }

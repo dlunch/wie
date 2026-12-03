@@ -1,19 +1,12 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::{AudioEventData, AudioSequence, TimedAudioEvent};
+use wie_backend::midi;
 use wie_jvm_support::WieJvmContext;
 
-use super::audio::{NOTE_OFF, NOTE_ON, NOTE_VELOCITY, PROGRAM_CHANGE, SQUARE_LEAD, replace_playback};
+use crate::siemens_playback::{NOTE_VELOCITY, replace_playback};
 
-const A4_FREQUENCY: f64 = 440.0;
-const A4_MIDI_NOTE: f64 = 69.0;
 const SOUND_MIDI_CHANNEL: u8 = 1;
-const PITCH_BEND: u8 = 0xe0;
-const PITCH_BEND_CENTER: f64 = 8192.0;
-const PITCH_BEND_SEMITONES: f64 = 2.0;
 
 // class com.siemens.mp.game.Sound
 #[java_class(name = "com/siemens/mp/game/Sound", public)]
@@ -38,38 +31,7 @@ impl Sound {
         if frequency <= 0 || duration <= 0 {
             return Ok(());
         }
-        let duration = duration as u64;
-
-        // Bend the nearest MIDI note to the requested frequency without rendering a duration-sized waveform.
-        let pitch = A4_MIDI_NOTE + 12.0 * libm::log2(f64::from(frequency) / A4_FREQUENCY);
-        let note = libm::round(pitch).clamp(0.0, 127.0);
-        let bend = libm::round(PITCH_BEND_CENTER * (1.0 + (pitch - note) / PITCH_BEND_SEMITONES)).clamp(0.0, 16383.0) as u16;
-        let note = note as u8;
-        let sequence = AudioSequence {
-            duration,
-            events: vec![
-                TimedAudioEvent {
-                    time: 0,
-                    data: AudioEventData::Midi(vec![PROGRAM_CHANGE | SOUND_MIDI_CHANNEL, SQUARE_LEAD]),
-                },
-                TimedAudioEvent {
-                    time: 0,
-                    data: AudioEventData::Midi(vec![PITCH_BEND | SOUND_MIDI_CHANNEL, (bend & 0x7f) as u8, (bend >> 7) as u8]),
-                },
-                TimedAudioEvent {
-                    time: 0,
-                    data: AudioEventData::Midi(vec![NOTE_ON | SOUND_MIDI_CHANNEL, note, NOTE_VELOCITY]),
-                },
-                TimedAudioEvent {
-                    time: duration,
-                    data: AudioEventData::Midi(vec![NOTE_OFF | SOUND_MIDI_CHANNEL, note, 0]),
-                },
-                TimedAudioEvent {
-                    time: duration,
-                    data: AudioEventData::Midi(vec![PITCH_BEND | SOUND_MIDI_CHANNEL, 0, 64]),
-                },
-            ],
-        };
+        let sequence = midi::tone(SOUND_MIDI_CHANNEL, midi::SQUARE_LEAD, NOTE_VELOCITY, frequency as u32, duration as u64);
         replace_playback(jvm, context, "com/siemens/mp/game/Sound", Some((sequence, false))).await
     }
 }

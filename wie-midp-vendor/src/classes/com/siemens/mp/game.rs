@@ -1,4 +1,3 @@
-mod audio;
 mod light;
 mod melody;
 mod melody_composer;

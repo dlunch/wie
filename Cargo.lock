@@ -7847,6 +7847,7 @@ dependencies = [
  "futures-test",
  "hashbrown 0.17.1",
  "image",
+ "libm",
  "midly",
  "num-traits",
  "serde",
@@ -8048,7 +8049,6 @@ version = "0.3.0"
 dependencies = [
  "jvm",
  "jvm-class-proto",
- "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
