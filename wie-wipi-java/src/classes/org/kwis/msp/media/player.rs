@@ -63,7 +63,7 @@ impl Player {
         if player.is_null() {
             return Ok(false);
         }
-        let _: () = jvm.invoke_virtual(&player, "net/wie/SmafPlayer", "start", "(Z)V", (repeat,)).await?;
+        let _: () = jvm.invoke_virtual(&player, "net/wie/SequencePlayer", "start", "(Z)V", (repeat,)).await?;
 
         Ok(true)
     }

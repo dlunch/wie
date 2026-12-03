@@ -1,5 +1,6 @@
 use alloc::{boxed::Box, collections::BTreeMap, collections::BTreeSet, sync::Arc, vec, vec::Vec};
 
+use midly::{MetaMessage, Smf, Timing, TrackEventKind};
 use smaf_player::{SmafEvent, parse_smaf};
 
 use crate::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink, TimedAudioEvent};
@@ -7,6 +8,7 @@ use crate::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink,
 #[derive(Debug)]
 pub enum AudioError {
     InvalidHandle,
+    InvalidData,
 }
 
 pub struct Audio {
@@ -29,13 +31,22 @@ impl Audio {
     }
 
     pub fn load_smaf(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
+        Ok(self.load_sequence(convert_smaf_events(parse_smaf(data))))
+    }
+
+    pub fn load_midi(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
+        let smf = Smf::parse(data).map_err(|_| AudioError::InvalidData)?;
+
+        Ok(self.load_sequence(convert_smf(&smf)?))
+    }
+
+    fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
         let audio_handle = self.last_audio_handle;
-        let sequence = Arc::new(convert_smaf_events(parse_smaf(data)));
 
         self.last_audio_handle += 1;
-        self.files.insert(audio_handle, sequence);
+        self.files.insert(audio_handle, Arc::new(sequence));
 
-        Ok(audio_handle)
+        audio_handle
     }
 
     pub fn play(&mut self, audio_handle: AudioHandle, repeat: bool) -> Result<u64, AudioError> {
@@ -117,6 +128,54 @@ fn convert_smaf_events(events: Vec<(usize, SmafEvent)>) -> AudioSequence {
     AudioSequence { duration, events }
 }
 
+// shortcut: format 2 (independent sequential tracks) is merged like format 1, upgrade if a game ships one.
+fn convert_smf(smf: &Smf) -> Result<AudioSequence, AudioError> {
+    // A tick lasts `tempo / ticks_per_tempo` microseconds; timecode ticks have a fixed length, so tempo events do not apply to them.
+    let (metrical, mut tempo, ticks_per_tempo) = match smf.header.timing {
+        Timing::Metrical(ticks_per_beat) => (true, 500_000, u64::from(ticks_per_beat.as_int())),
+        Timing::Timecode(fps, subframe) => (false, 1_000_000, u64::from(fps.as_int()) * u64::from(subframe)),
+    };
+    if ticks_per_tempo == 0 {
+        return Err(AudioError::InvalidData);
+    }
+
+    let mut track_events = smf
+        .tracks
+        .iter()
+        .flat_map(|track| {
+            track.iter().scan(0u64, |tick, event| {
+                *tick += u64::from(event.delta.as_int());
+                Some((*tick, event.kind))
+            })
+        })
+        .collect::<Vec<_>>();
+    // Stable sort keeps the track order among simultaneous events, so tempo changes in the first track apply first.
+    track_events.sort_by_key(|(tick, _)| *tick);
+
+    let (mut tempo_tick, mut tempo_micros) = (0, 0);
+    let mut duration = 0;
+    let mut events = Vec::new();
+    for (tick, kind) in track_events {
+        let micros = tempo_micros + (tick - tempo_tick) * tempo / ticks_per_tempo;
+        duration = micros / 1000;
+
+        if let TrackEventKind::Meta(MetaMessage::Tempo(new_tempo)) = kind
+            && metrical
+        {
+            (tempo_tick, tempo_micros, tempo) = (tick, micros, u64::from(new_tempo.as_int()));
+        } else if let Some(event) = kind.as_live_event() {
+            let mut data = Vec::new();
+            event.write(&mut data).map_err(|_| AudioError::InvalidData)?;
+            events.push(TimedAudioEvent {
+                time: duration,
+                data: AudioEventData::Midi(data),
+            });
+        }
+    }
+
+    Ok(AudioSequence { duration, events })
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -124,9 +183,10 @@ mod tests {
     use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
     use std::sync::Mutex;
 
+    use midly::Smf;
     use smaf_player::SmafEvent;
 
-    use super::{Audio, convert_smaf_events};
+    use super::{Audio, convert_smaf_events, convert_smf};
     use crate::{AudioCommand, AudioEventData, AudioSequence, AudioSink, TimedAudioEvent};
 
     struct RecordingSink(Arc<Mutex<Vec<AudioCommand>>>);
@@ -158,6 +218,45 @@ mod tests {
                         time: 10,
                         data: AudioEventData::Midi(vec![0xe3, 0x34, 0x24]),
                     },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn converts_merged_smf_tracks_with_tempo_change_to_milliseconds() {
+        #[rustfmt::skip]
+        let data = [
+            b'M', b'T', b'h', b'd', 0, 0, 0, 6, 0, 1, 0, 2, 0, 96,
+            // Tempo track: 500000us per beat, then 250000us per beat from tick 96.
+            b'M', b'T', b'r', b'k', 0, 0, 0, 18,
+            0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20,
+            96, 0xff, 0x51, 3, 0x03, 0xd0, 0x90,
+            0, 0xff, 0x2f, 0,
+            // Note track using running status.
+            b'M', b'T', b'r', b'k', 0, 0, 0, 18,
+            0, 0x90, 60, 100,
+            96, 60, 0,
+            0, 64, 100,
+            96, 0x80, 64, 0,
+            0, 0xff, 0x2f, 0,
+        ];
+
+        let sequence = convert_smf(&Smf::parse(&data).unwrap()).unwrap();
+
+        let midi = |time, data| TimedAudioEvent {
+            time,
+            data: AudioEventData::Midi(data),
+        };
+        assert_eq!(
+            sequence,
+            AudioSequence {
+                duration: 750,
+                events: vec![
+                    midi(0, vec![0x90, 60, 100]),
+                    midi(500, vec![0x90, 60, 0]),
+                    midi(500, vec![0x90, 64, 100]),
+                    midi(750, vec![0x80, 64, 0]),
                 ],
             }
         );

@@ -72,11 +72,11 @@ ndk = "0.9"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 wie-app-platform = { path = "platform" }
-midly = { version = "0.5", default-features = false, features = ["std"] }
+midly = { workspace = true, features = ["std"] }
 tauri-plugin-haptics = "2"
 
 [dev-dependencies]
 tauri = { version = "2.10.2", features = ["test"] }
 tempfile = "3"
-midly = { version = "0.5", default-features = false, features = ["std"] }
+midly = { workspace = true, features = ["std"] }
 zip = { workspace = true }

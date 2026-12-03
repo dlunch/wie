@@ -7846,6 +7846,7 @@ dependencies = [
  "futures-test",
  "hashbrown 0.17.1",
  "image",
+ "midly",
  "num-traits",
  "serde",
  "smaf",

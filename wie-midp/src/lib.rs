@@ -63,7 +63,7 @@ pub fn get_protos() -> [WieJavaClassProto; 58] {
         classes::net::wie::Launcher::as_proto(),
         classes::net::wie::RecordEnumeration::as_proto(),
         classes::net::wie::ResourceConnection::as_proto(),
-        classes::net::wie::SmafPlayer::as_proto(),
+        classes::net::wie::SequencePlayer::as_proto(),
         classes::net::wie::WieError::as_proto(),
     ]
 }
