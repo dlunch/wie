@@ -164,3 +164,4 @@ wie-core-arm-native = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-test = { workspace = true }
+zip = { workspace = true }

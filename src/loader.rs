@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use wie_backend::{Emulator, Options, Platform, extract_zip};
-use wie_j2me::J2MEEmulator;
+use wie_j2me::{J2MEEmulator, J2MESuite};
 use wie_ktf::KtfEmulator;
 use wie_lgt::LgtEmulator;
 use wie_skt::SktEmulator;
@@ -44,7 +44,7 @@ pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileT
             Ok(FileType::Lgt)
         } else if SktEmulator::loadable_archive(&files) {
             Ok(FileType::Skt)
-        } else if J2MEEmulator::loadable_archive(&files) {
+        } else if J2MESuite::loadable_archive(&files) {
             Ok(FileType::J2me)
         } else {
             anyhow::bail!("Unknown archive format");
@@ -90,12 +90,12 @@ pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -
         }
         FileType::J2me if lowercase_filename.ends_with(".zip") => {
             let files = extract_zip(bytes)?;
-            J2MEEmulator::archive_title(&files).map(|title| (title.clone(), title, J2MEEmulator::archive_icon(&files)))
+            J2MESuite::archive_title(&files).map(|title| (title.clone(), title, J2MESuite::archive_icon(&files)))
         }
-        FileType::J2me => J2MEEmulator::jar_metadata(bytes)?.map(|(title, icon)| (title.clone(), title, icon)),
+        FileType::J2me => J2MESuite::jar_metadata(bytes)?.map(|(title, icon)| (title.clone(), title, icon)),
         _ => {
             let id = &filename[..filename.len() - 4];
-            J2MEEmulator::jar_metadata(bytes)?.map(|(title, icon)| (id.to_owned(), title, icon))
+            J2MESuite::jar_metadata(bytes)?.map(|(title, icon)| (id.to_owned(), title, icon))
         }
     };
     let (id, title, icon) = metadata.ok_or_else(|| anyhow::anyhow!("App metadata does not contain an ID, title or entry point"))?;
@@ -107,12 +107,39 @@ const APPS_TOML: &str = include_str!("../data/apps.toml");
 #[derive(Deserialize)]
 struct Apps {
     app: Vec<App>,
+    j2me: Vec<J2meApp>,
 }
 
 #[derive(Deserialize)]
 struct App {
     pid: String,
     phone_number: String,
+}
+
+#[derive(Deserialize)]
+struct J2meApp {
+    name: String,
+    vendor: String,
+    screen_size: (u32, u32),
+}
+
+fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
+    if options.screen_size.is_none()
+        && let Some((name, vendor)) = suite.identity()
+    {
+        let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
+        options.screen_size = apps
+            .j2me
+            .into_iter()
+            .find(|app| app.name == name && app.vendor == vendor)
+            .map(|app| app.screen_size);
+    }
+    options
+}
+
+pub fn load_j2me(platform: Box<dyn Platform>, suite: J2MESuite, options: Options) -> anyhow::Result<Box<dyn Emulator>> {
+    let options = j2me_options(&suite, options);
+    Ok(Box::new(J2MEEmulator::new(platform, suite, options)?))
 }
 
 pub fn validate_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::Result<()> {
@@ -167,7 +194,33 @@ pub fn load_emulator(
             let id = &filename[..filename.len() - 4];
             Box::new(SktEmulator::from_jar(platform, filename, bytes, id, options)?)
         }
-        (FileType::J2me, Some(files)) => Box::new(J2MEEmulator::from_archive(platform, files, options)?),
-        (FileType::J2me, None) => Box::new(J2MEEmulator::from_jar(platform, filename, bytes, options)?),
+        (FileType::J2me, Some(files)) => load_j2me(platform, J2MESuite::from_archive(files)?, options)?,
+        (FileType::J2me, None) => load_j2me(platform, J2MESuite::from_jar(filename.to_owned(), bytes)?, options)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::BTreeMap,
+        io::{Cursor, Write},
+    };
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    use super::{J2MESuite, j2me_options};
+
+    #[test]
+    fn j2me_screen_size_matches_merged_suite_identity() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default()).unwrap();
+        writer
+            .write_all(b"MIDlet-Name: Original name\nMIDlet-Vendor: www.elkware.com\nMIDlet-1: Game, , example.Main\n")
+            .unwrap();
+        let jar = writer.finish().unwrap().into_inner();
+        let jad = b"MIDlet-Name: SpeedChaser\n".to_vec();
+        let suite = J2MESuite::from_archive(BTreeMap::from([("game.jad".into(), jad), ("game.jar".into(), jar)])).unwrap();
+
+        assert_eq!(j2me_options(&suite, Default::default()).screen_size, Some((101, 80)));
+    }
 }

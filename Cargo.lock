@@ -7776,6 +7776,7 @@ dependencies = [
  "wie-skt",
  "wie-util",
  "winit",
+ "zip",
 ]
 
 [[package]]
