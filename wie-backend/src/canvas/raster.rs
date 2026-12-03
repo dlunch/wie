@@ -1,3 +1,5 @@
+use hashbrown::HashSet;
+
 use super::{Clip, Color, FONT_SIZE, Font, GlyphFont, Image, ScaleFont, TextAlignment, clamp_span, clip_segment, point_in_sweep};
 
 /// Geometry shared by immediate canvases and consumers of ordered pixel writes.
@@ -50,38 +52,23 @@ pub trait Rasterizer {
     }
 
     fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color, clip: Clip) {
-        // pre-clip to image bounds: guest can pass extreme coordinates whose deltas
-        // overflow i32 and whose bresenham walk would take billions of steps
-        let Some((x1, y1, x2, y2)) = clip_segment(x1, y1, x2, y2, self.width(), self.height()) else {
-            return;
-        };
+        rasterize_line((x1, y1), (x2, y2), (self.width(), self.height()), |x, y| self.plot(x, y, color, &clip));
+    }
 
-        // bresenham's line drawing
-        let dx = (x2 - x1).abs();
-        let dy = (y2 - y1).abs();
-        let sx = if x1 < x2 { 1 } else { -1 };
-        let sy = if y1 < y2 { 1 } else { -1 };
-        let mut err = dx - dy;
+    fn draw_polygon(&mut self, points: &[(i32, i32)], color: Color, clip: Clip) {
+        if let &[(x1, y1), (x2, y2)] = points {
+            return self.draw_line(x1, y1, x2, y2, color, clip);
+        }
 
-        let mut x = x1;
-        let mut y = y1;
-
-        loop {
-            self.plot(x, y, color, &clip);
-
-            if x == x2 && y == y2 {
-                break;
-            }
-
-            let e2 = 2 * err;
-            if e2 > -dy {
-                err -= dy;
-                x += sx;
-            }
-            if e2 < dx {
-                err += dx;
-                y += sy;
-            }
+        let bounds = (self.width(), self.height());
+        let mut covered = HashSet::new();
+        for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
+            rasterize_line(start, end, bounds, |x, y| {
+                // Apply the pixel operation once where the polygon edges meet or overlap.
+                if covered.insert((x, y)) {
+                    self.plot(x, y, color, &clip);
+                }
+            });
         }
     }
 
@@ -318,6 +305,42 @@ pub trait Rasterizer {
                     self.plot(px, py, color, &clip);
                 }
             }
+        }
+    }
+}
+
+fn rasterize_line((x1, y1): (i32, i32), (x2, y2): (i32, i32), (width, height): (u32, u32), mut visit: impl FnMut(i32, i32)) {
+    // pre-clip to image bounds: guest can pass extreme coordinates whose deltas
+    // overflow i32 and whose bresenham walk would take billions of steps
+    let Some((x1, y1, x2, y2)) = clip_segment(x1, y1, x2, y2, width, height) else {
+        return;
+    };
+
+    // bresenham's line drawing
+    let dx = (x2 - x1).abs();
+    let dy = (y2 - y1).abs();
+    let sx = if x1 < x2 { 1 } else { -1 };
+    let sy = if y1 < y2 { 1 } else { -1 };
+    let mut err = dx - dy;
+
+    let mut x = x1;
+    let mut y = y1;
+
+    loop {
+        visit(x, y);
+
+        if x == x2 && y == y2 {
+            break;
+        }
+
+        let e2 = 2 * err;
+        if e2 > -dy {
+            err -= dy;
+            x += sx;
+        }
+        if e2 < dx {
+            err += dx;
+            y += sy;
         }
     }
 }

@@ -1,4 +1,4 @@
-use alloc::vec;
+use alloc::{vec, vec::Vec};
 use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
@@ -615,6 +615,40 @@ pub async fn draw_line(
         .await
 }
 
+pub async fn draw_polygon(
+    context: &mut dyn WIPICContext,
+    dst: WIPICIndirectPtr,
+    x_points: WIPICWord,
+    y_points: WIPICWord,
+    n_points: i32,
+    ptr_graphics: WIPICWord,
+) -> Result<()> {
+    tracing::debug!(
+        "MC_grpDrawPolygon({:#x}, {x_points:#x}, {y_points:#x}, {n_points}, {ptr_graphics:#x})",
+        dst.0
+    );
+    if n_points < 2 {
+        return Ok(());
+    }
+
+    let resolved = resolve_framebuffer(context, dst)?;
+    let graphics = resolve_context(context, &resolved, ptr_graphics)?;
+    let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
+    let mut points = Vec::new();
+    for index in 0..n_points as u32 {
+        let offset = index.wrapping_mul(size_of::<i32>() as u32);
+        let x: i32 = read_generic(context, x_points.wrapping_add(offset))?;
+        let y: i32 = read_generic(context, y_points.wrapping_add(offset))?;
+        points.push((x.wrapping_add(graphics.translation_x), y.wrapping_add(graphics.translation_y)));
+    }
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_polygon(&points, color, graphics.clip)
+        })
+        .await
+}
+
 pub async fn draw_rect(
     context: &mut dyn WIPICContext,
     dst: WIPICIndirectPtr,
@@ -1152,18 +1186,30 @@ mod tests {
             let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
             Allocator::init(&mut core).unwrap();
             init_process_state(&mut core, 240, 320).unwrap();
-            let mut context = LgtWIPICContext::new(core, system, jvm);
-            let dst = create_offscreen_framebuffer(&mut context, 1, 1).await.unwrap();
+            register_wipic_svc_handler(&mut core, &system, &jvm).unwrap();
+            let mut registers = core.save_context();
+            registers.sp = Allocator::alloc(&mut core, 0x100).unwrap() + 0x100;
+            core.restore_context(&registers);
+            let mut context = LgtWIPICContext::new(core.clone(), system, jvm);
+            let dst = create_offscreen_framebuffer(&mut context, 3, 3).await.unwrap();
             let pixels = get_framebuffer_pointer(&mut context, dst).await.unwrap();
             let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
             init_context(&mut context, gc).await.unwrap();
-            write_generic(&mut context, pixels, 0xffffu16).unwrap();
+            write_generic(&mut context, pixels, [0xffffu16; 9]).unwrap();
             set_context(&mut context, gc, 5, 0x2001).await.unwrap();
             set_context(&mut context, gc, 4, 170).await.unwrap();
             let raw: WIPICGraphicsContext = read_generic(&context, gc).unwrap();
             assert_eq!((raw.pixel_op, raw.pixel_param), (0, 170));
-            super::fill_rect(&mut context, dst, 0, 0, 1, 1, gc).await.unwrap();
-            assert_eq!(read_generic::<u16, _>(&context, pixels).unwrap(), 0x52aa);
+            let x = context.alloc_raw(size_of::<[i32; 3]>() as u32).unwrap();
+            let y = context.alloc_raw(size_of::<[i32; 3]>() as u32).unwrap();
+            write_generic(&mut context, x, [0i32, 2, 2]).unwrap();
+            write_generic(&mut context, y, [0i32, 0, 2]).unwrap();
+            let polygon = core.make_svc_stub(SVC_CATEGORY_WIPIC, 0xefu32).unwrap();
+            core.run_function::<()>(polygon, &[dst.0, x, y, 3, gc]).await.unwrap();
+            assert_eq!(
+                read_generic::<[[u16; 3]; 3], _>(&context, pixels).unwrap(),
+                [[0x52aa, 0x52aa, 0x52aa], [0xffff, 0x52aa, 0x52aa], [0xffff, 0xffff, 0x52aa]],
+            );
             Ok(())
         })
     }
