@@ -358,7 +358,7 @@ mod tests {
                     "Resource lookup strings must not accumulate in the guest frame"
                 );
             }
-            {
+            let copied = {
                 let _frame = jvm.push_native_frame(&[]);
                 let original = {
                     let _frame = jvm.push_native_frame(&[]);
@@ -373,7 +373,19 @@ mod tests {
                     .await
                     .unwrap();
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &thread_name).await.unwrap(), "copied thread");
-            }
+                copied
+            };
+            // Guest code may hold the only reference in a register.
+            let mut registers = core.save_context();
+            registers.r4 = copied.identity() as u32;
+            core.restore_context(&registers);
+            assert_eq!(
+                jvm.collect_garbage().unwrap(),
+                0,
+                "A guest register must keep the copied thread reachable"
+            );
+            registers.r4 = 0;
+            core.restore_context(&registers);
             assert!(
                 jvm.collect_garbage().unwrap() >= 3,
                 "The copied thread, name and character array must be released"

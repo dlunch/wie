@@ -1,7 +1,10 @@
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
+use core::ops::Range;
 
 use jvm::{ClassInstance, JavaValue};
 use jvm_types::JavaType;
+
+use wie_util::Result;
 
 pub trait NativeJavaValueCodec {
     fn object_from_raw(&self, raw: u32) -> Box<dyn ClassInstance>;
@@ -143,4 +146,21 @@ pub fn decode_array_values(codec: &impl NativeJavaValueCodec, element_type: &Jav
             .collect(),
         _ => unreachable!(),
     }
+}
+
+// Native code holds references in registers and stack slots the JVM cannot see, possibly as
+// interior pointers, so an object is rooted when any such word falls inside its guest storage.
+pub fn stack_referenced_objects(
+    stack_words: impl IntoIterator<Item = u32>,
+    objects: &[&dyn ClassInstance],
+    guest_ranges: impl Fn(&dyn ClassInstance) -> Result<[Range<u32>; 2]>,
+) -> Result<Vec<usize>> {
+    let words = stack_words.into_iter().collect::<BTreeSet<_>>();
+    let mut roots = Vec::new();
+    for object in objects {
+        if guest_ranges(*object)?.into_iter().any(|range| words.range(range).next().is_some()) {
+            roots.push(object.identity());
+        }
+    }
+    Ok(roots)
 }
