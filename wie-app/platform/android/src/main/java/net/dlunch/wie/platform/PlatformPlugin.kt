@@ -27,6 +27,11 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
 import com.google.android.libraries.ads.mobile.sdk.MobileAds
 import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
 import java.util.concurrent.CompletableFuture
 
 @TauriPlugin
@@ -39,6 +44,15 @@ class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
         webView.settings.setSupportMultipleWindows(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         webView.settings.mediaPlaybackRequiresUserGesture = false
+        val updates = AppUpdateManagerFactory.create(activity)
+        updates.appUpdateInfo.addOnSuccessListener { info ->
+            // Installing restarts the app, so a downloaded update is installed at the next launch instead of interrupting a session.
+            if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                updates.completeUpdate()
+            } else if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE && info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)) {
+                updates.startUpdateFlow(info, activity, AppUpdateOptions.defaultOptions(AppUpdateType.FLEXIBLE))
+            }
+        }
         Thread {
             try {
                 MobileAds.initialize(
