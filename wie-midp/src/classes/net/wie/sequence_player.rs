@@ -36,7 +36,7 @@ impl SequencePlayer {
         let data = JavaIoInputStream::read_until_end(jvm, &stream).await?;
         let audio_handle = match content_type_string.as_str() {
             "application/vnd.smaf" => context.system().audio().load_smaf(&data),
-            "audio/midi" | "audio/mid" | "audio/x-midi" => context.system().audio().load_midi(&data),
+            "audio/midi" | "audio/mid" | "audio/x-midi" | "audio/x-mid" => context.system().audio().load_midi(&data),
             _ => return Err(jvm.exception("javax/microedition/media/MediaException", "Unsupported media type").await),
         };
         let Ok(audio_handle) = audio_handle else {

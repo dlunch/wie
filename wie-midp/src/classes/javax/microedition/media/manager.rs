@@ -69,7 +69,7 @@ impl Manager {
             return Ok(jvm.instantiate_array("Ljava/lang/String;", 0).await?.into());
         }
 
-        let content_types = ["application/vnd.smaf", "audio/midi", "audio/mid", "audio/x-midi"];
+        let content_types = ["application/vnd.smaf", "audio/midi", "audio/mid", "audio/x-midi", "audio/x-mid"];
         let mut types = jvm.instantiate_array("Ljava/lang/String;", content_types.len()).await?;
         for (index, content_type) in content_types.into_iter().enumerate() {
             let content_type = JavaLangString::from_rust_string(jvm, content_type).await?;
@@ -107,7 +107,10 @@ mod test {
             for content_type in &content_types {
                 content_type_strings.push(JavaLangString::to_rust_string(&jvm, content_type).await?);
             }
-            assert_eq!(content_type_strings, ["application/vnd.smaf", "audio/midi", "audio/mid", "audio/x-midi"]);
+            assert_eq!(
+                content_type_strings,
+                ["application/vnd.smaf", "audio/midi", "audio/mid", "audio/x-midi", "audio/x-mid"]
+            );
             for protocol in ["http", "file", "", "unknown"] {
                 let protocol = JavaLangString::from_rust_string(&jvm, protocol).await?;
                 let types: ClassInstanceRef<Array<String>> = jvm
