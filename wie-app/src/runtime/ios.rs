@@ -99,6 +99,8 @@ async fn dispatch_storage(request: StorageRequest, store: &Store) -> Value {
     match request {
         StorageRequest::FileCreateDirectory { pid, path } => json!(filesystem.create_directory(&pid, &path).await),
         StorageRequest::FileIsDirectory { pid, path } => json!(filesystem.is_directory(&pid, &path).await),
+        StorageRequest::FileList { pid, path } => json!(filesystem.list(&pid, &path).await),
+        StorageRequest::FileRemoveDirectory { pid, path } => json!(filesystem.remove_directory(&pid, &path).await),
         StorageRequest::FileExists { pid, path } => json!(filesystem.exists(&pid, &path).await),
         StorageRequest::FileSize { pid, path } => json!(filesystem.size(&pid, &path).await),
         StorageRequest::FileRead { pid, path, offset, count } => {

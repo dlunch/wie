@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type StorageRequest =
-  | { op: "fileExists" | "fileSize" | "fileCreateDirectory" | "fileIsDirectory"; pid: string; path: string }
+  | { op: "fileExists" | "fileSize" | "fileCreateDirectory" | "fileIsDirectory" | "fileList" | "fileRemoveDirectory"; pid: string; path: string }
   | { op: "fileRead"; pid: string; path: string; offset: number; count: number }
   | { op: "fileWrite"; pid: string; path: string; offset: number; data: number[] }
   | { op: "fileTruncate"; pid: string; path: string; length: number }
@@ -13,7 +13,7 @@ export type StorageRequest =
   | { op: "recordAdd"; pid: string; name: string; data: number[] }
   | { op: "recordSet"; pid: string; name: string; id: number; data: number[] };
 
-export type StorageResult = null | boolean | number | number[];
+export type StorageResult = null | boolean | number | number[] | string[];
 export type HostLifecycle = { type: "lifecycle"; suspended: boolean; guestTimeMs: number };
 export type HostEvent = HostLifecycle
   | { type: "warning"; message: string }

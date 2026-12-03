@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, string::String};
+use alloc::{boxed::Box, string::String, vec::Vec};
 
 use crate::{audio_sink::AudioSink, canvas::Font, database::DatabaseRepository, screen::Screen, time::Instant};
 
@@ -30,6 +30,12 @@ pub trait Filesystem: Send + Sync {
 
     /// Check whether the path is a directory in this backend, either created explicitly or holding stored entries.
     async fn is_directory(&self, pid: &str, path: &str) -> bool;
+
+    /// Names of the files and directories directly under a directory in this backend; an empty `path` is the root.
+    async fn list(&self, pid: &str, path: &str) -> Vec<String>;
+
+    /// Remove a directory entry; callers check that the merged namespace holds nothing under it first.
+    async fn remove_directory(&self, pid: &str, path: &str) -> bool;
 
     /// Remove a persistent file; returns false if missing or removal fails.
     async fn remove(&self, pid: &str, path: &str) -> bool;

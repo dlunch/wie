@@ -1,4 +1,9 @@
-use alloc::{boxed::Box, rc::Rc, string::ToString};
+use alloc::{
+    boxed::Box,
+    rc::Rc,
+    string::{String, ToString},
+    vec::Vec,
+};
 use core::cell::RefCell;
 use core::cmp::min;
 
@@ -43,6 +48,14 @@ impl Filesystem for WebFilesystem {
 
     async fn is_directory(&self, pid: &str, path: &str) -> bool {
         self.store().await.is_directory(make_key(pid, path)).await
+    }
+
+    async fn list(&self, pid: &str, path: &str) -> Vec<String> {
+        self.store().await.list(make_key(pid, path)).await
+    }
+
+    async fn remove_directory(&self, pid: &str, path: &str) -> bool {
+        self.store().await.remove_directory(make_key(pid, path)).await
     }
 
     async fn remove(&self, pid: &str, path: &str) -> bool {
