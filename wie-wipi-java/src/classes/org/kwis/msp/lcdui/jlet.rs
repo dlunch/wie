@@ -131,9 +131,10 @@ impl Jlet {
         let midlet: ClassInstanceRef<WIPIMIDlet> = jvm
             .get_field(&this, "org/kwis/msp/lcdui/Jlet", "wipiMidlet", "Lnet/wie/WIPIMIDlet;")
             .await?;
-        let _: () = jvm.invoke_virtual(&midlet, "net/wie/WIPIMIDlet", "notifyDestroyed", "()V", ()).await?;
+        // WIPI runs the Jlet's destroyApp before the MIDlet notification ends the application.
+        Self::destroy(jvm, midlet.clone(), this, false).await?;
 
-        Self::destroy(jvm, midlet, this, false).await
+        jvm.invoke_virtual(&midlet, "net/wie/WIPIMIDlet", "notifyDestroyed", "()V", ()).await
     }
 
     pub async fn destroy(jvm: &Jvm, mut midlet: ClassInstanceRef<WIPIMIDlet>, jlet: ClassInstanceRef<Self>, unconditional: bool) -> JvmResult<()> {
@@ -178,12 +179,13 @@ impl Jlet {
 
 #[cfg(test)]
 mod test {
-    use alloc::boxed::Box;
+    use alloc::{boxed::Box, sync::Arc};
+    use core::sync::atomic::{AtomicU32, Ordering};
 
     use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
     use jvm_class_proto::{java_class, java_methods};
 
-    use test_utils::run_jvm_test;
+    use test_utils::{TestPlatform, TestPlatformEvent, run_jvm_test_with_system};
     use wie_jvm_support::WieJvmContext;
     use wie_util::Result;
 
@@ -200,20 +202,32 @@ mod test {
     #[java_methods]
     impl NotifyingJlet {
         #[method(protected)]
-        async fn destroy_app(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Jlet>, _unconditional: bool) -> JvmResult<()> {
+        async fn destroy_app(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Jlet>, _unconditional: bool) -> JvmResult<()> {
             let calls: i32 = jvm.get_static_field("test/NotifyingJlet", "calls", "I").await?;
             assert_eq!(calls, 0, "destroyApp re-entered");
             jvm.put_static_field("test/NotifyingJlet", "calls", "I", calls + 1).await?;
+            context.system().platform().write_stdout(b"cleanup");
 
             jvm.invoke_virtual(&this, "org/kwis/msp/lcdui/Jlet", "notifyDestroyed", "()V", ()).await
         }
     }
 
     #[test]
-    fn destroy_app_runs_once_when_it_notifies_destroyed() -> Result<()> {
-        run_jvm_test(
+    fn destroy_app_runs_once_before_notify_destroyed_ends_the_application() -> Result<()> {
+        // Counts exits; a cleanup after an exit marks the ordering violation.
+        let exits = Arc::new(AtomicU32::new(0));
+        let recorded = exits.clone();
+        let platform = TestPlatform::with_event_handler(move |event| match event {
+            TestPlatformEvent::Stdout(_) => assert_eq!(recorded.load(Ordering::SeqCst), 0, "the application ended before destroyApp"),
+            TestPlatformEvent::Exit => {
+                recorded.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let observed = exits.clone();
+        run_jvm_test_with_system(
             Box::new([wie_midp::get_protos().into(), get_protos().into(), Box::new([NotifyingJlet::as_proto()])]),
-            |jvm| async move {
+            Box::new(platform),
+            move |jvm, _system| async move {
                 for platform_requested in [false, true] {
                     jvm.put_static_field("test/NotifyingJlet", "calls", "I", 0).await?;
                     let midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
@@ -230,6 +244,7 @@ mod test {
 
                     let calls: i32 = jvm.get_static_field("test/NotifyingJlet", "calls", "I").await?;
                     assert_eq!(calls, 1);
+                    assert!(observed.swap(0, Ordering::SeqCst) > 0);
                 }
 
                 Ok(())
