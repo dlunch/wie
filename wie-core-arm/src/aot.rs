@@ -22,7 +22,7 @@ const MAX_REGION_INSTRUCTIONS: usize = 4096;
 const MAX_REGION_BLOCKS: usize = 512;
 
 struct Recompilation {
-    manifest: ManifestRegion,
+    manifest: Arc<ManifestRegion>,
     future: PreparationFuture,
     invalidated: bool,
 }
@@ -33,7 +33,8 @@ pub(crate) struct Aot {
     pub entries: HashMap<RegionKey, CompiledHandle>,
     ranges: Vec<Range<u64>>,
     regions: Vec<CompiledRegion>,
-    invalidated: Vec<ManifestRegion>,
+    // Invalidated regions by each instruction they cover, so that a lookup miss finds the region to recompile directly.
+    invalidated: HashMap<RegionKey, Arc<ManifestRegion>>,
     recompilations: Vec<Recompilation>,
 }
 
@@ -45,7 +46,7 @@ impl Aot {
             entries: HashMap::new(),
             ranges: Vec::new(),
             regions: Vec::new(),
-            invalidated: Vec::new(),
+            invalidated: HashMap::new(),
             recompilations: Vec::new(),
         }
     }
@@ -111,22 +112,30 @@ impl Aot {
                 self.entries.remove(&RegionKey { pc, ..region.manifest.entry });
             }
             self.executor.release(region.handle);
-            self.invalidated.push(region.manifest);
+            self.park_invalidated(Arc::new(region.manifest));
         }
         for pending in &mut self.recompilations {
             pending.invalidated |= overlaps(&pending.manifest);
         }
     }
 
+    fn park_invalidated(&mut self, manifest: Arc<ManifestRegion>) {
+        for &pc in &manifest.instruction_pcs {
+            self.invalidated.insert(RegionKey { pc, ..manifest.entry }, manifest.clone());
+        }
+    }
+
     pub fn recompile(&mut self, key: &RegionKey, memory: &EmulatedMemory) {
-        let Some(index) = self.invalidated.iter().position(|region| {
-            region.entry.thumb == key.thumb
-                && region.entry.cpu_mode == key.cpu_mode
-                && region.code_ranges.iter().any(|range| range.contains(&u64::from(key.pc)))
-        }) else {
+        let Some(manifest) = self.invalidated.get(key).cloned() else {
             return;
         };
-        let manifest = self.invalidated.swap_remove(index);
+        for &pc in &manifest.instruction_pcs {
+            let key = RegionKey { pc, ..manifest.entry };
+            // Overlapping regions may have claimed the same instruction later.
+            if self.invalidated.get(&key).is_some_and(|parked| Arc::ptr_eq(parked, &manifest)) {
+                self.invalidated.remove(&key);
+            }
+        }
         let request = match compile_request(memory, manifest.code_ranges.clone(), Some(manifest.entry.thumb)) {
             Ok(request) => request,
             Err(error) => {
@@ -156,7 +165,7 @@ impl Aot {
                         self.executor.release(region.handle);
                     }
                 }
-                self.invalidated.push(pending.manifest);
+                self.park_invalidated(pending.manifest);
             } else {
                 match result {
                     Ok(artifact) => self.install(artifact),
