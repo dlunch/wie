@@ -2,10 +2,10 @@
 
 use alloc::{string::String, vec, vec::Vec};
 
-use wie_backend::canvas::{Clip, Color, Image, PixelType, Rgb8Pixel};
+use wie_backend::canvas::{Color, Image, PixelType, Rgb8Pixel};
 use wie_util::{Result, read_null_terminated_string_bytes};
 
-use crate::{WIPICContext, api::graphics::FrameBuffer};
+use crate::WIPICContext;
 
 pub fn read_text(context: &dyn WIPICContext, address: u32, length: i32) -> Result<Option<String>> {
     let bytes = if length == -1 {
@@ -19,117 +19,6 @@ pub fn read_text(context: &dyn WIPICContext, address: u32, length: i32) -> Resul
     };
 
     Ok(Some(encoding_rs::EUC_KR.decode(&bytes).0.into_owned()))
-}
-
-fn write_canvas<F>(context: &mut dyn WIPICContext, framebuffer: &FrameBuffer, operation: F) -> Result<()>
-where
-    F: FnOnce(&mut dyn wie_backend::canvas::Canvas),
-{
-    let mut canvas = framebuffer.canvas(context)?;
-    operation(&mut *canvas);
-    canvas.flush()
-}
-
-pub fn put_pixel(context: &mut dyn WIPICContext, framebuffer: &FrameBuffer, x: i32, y: i32, color: Color, clip: Clip) -> Result<()> {
-    write_canvas(context, framebuffer, |canvas| canvas.put_pixel(x, y, color, clip))
-}
-
-pub fn fill_rect(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    color: Color,
-    clip: Clip,
-) -> Result<()> {
-    write_canvas(context, framebuffer, |canvas| canvas.fill_rect(x, y, width, height, color, clip))
-}
-
-pub fn draw_line(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x1: i32,
-    y1: i32,
-    x2: i32,
-    y2: i32,
-    color: Color,
-    clip: Clip,
-) -> Result<()> {
-    write_canvas(context, framebuffer, |canvas| canvas.draw_line(x1, y1, x2, y2, color, clip))
-}
-
-pub fn draw_rect(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    color: Color,
-    clip: Clip,
-) -> Result<()> {
-    write_canvas(context, framebuffer, |canvas| canvas.draw_rect(x, y, width, height, color, clip))
-}
-
-pub fn draw_arc(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    start_angle: i32,
-    arc_angle: i32,
-    color: Color,
-    clip: Clip,
-) -> Result<()> {
-    write_canvas(context, framebuffer, |canvas| {
-        canvas.draw_arc(x, y, width, height, start_angle, arc_angle, color, clip)
-    })
-}
-
-pub fn fill_arc(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    start_angle: i32,
-    arc_angle: i32,
-    color: Color,
-    clip: Clip,
-) -> Result<()> {
-    write_canvas(context, framebuffer, |canvas| {
-        canvas.fill_arc(x, y, width, height, start_angle, arc_angle, color, clip)
-    })
-}
-
-pub fn draw_image(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    image: &dyn Image,
-    source_x: i32,
-    source_y: i32,
-    clip: Clip,
-) -> Result<()> {
-    write_canvas(context, framebuffer, |canvas| {
-        canvas.draw(x, y, width, height, image, source_x, source_y, clip)
-    })
-}
-
-/// Draws `string` with its text cell's top-left corner at (`x`, `y`).
-pub fn draw_text(context: &mut dyn WIPICContext, framebuffer: &FrameBuffer, string: &str, x: i32, y: i32, color: Color, clip: Clip) -> Result<()> {
-    let font = context.system().platform().font().clone();
-    write_canvas(context, framebuffer, |canvas| {
-        canvas.draw_text(&font, string, x, y, wie_backend::canvas::TextAlignment::Left, color, clip)
-    })
 }
 
 fn rgb_row_bytes(width: i32, stride: i32) -> Option<usize> {
@@ -183,23 +72,6 @@ pub fn get_rgb_pixels(
     Ok(())
 }
 
-pub fn set_rgb_pixels(
-    context: &mut dyn WIPICContext,
-    framebuffer: &FrameBuffer,
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-    source: u32,
-    source_bpl: i32,
-    clip: Clip,
-) -> Result<()> {
-    let Some(rows) = RgbRows::read(context, width, height, source, source_bpl)? else {
-        return Ok(());
-    };
-    write_canvas(context, framebuffer, |canvas| rows.draw(x, y, |x, y, c| canvas.put_pixel(x, y, c, clip)))
-}
-
 pub struct RgbRows {
     pixels: Vec<u8>,
     row_bytes: usize,
@@ -240,46 +112,5 @@ impl RgbRows {
                 put(x.wrapping_add(column as i32), y.wrapping_add(row_index as i32), Rgb8Pixel::to_color(rgb));
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use wie_backend::canvas::{Clip, Color};
-    use wie_util::Result;
-
-    use crate::{
-        api::graphics::{
-            FrameBuffer,
-            primitives::{fill_rect, put_pixel},
-        },
-        context::test::TestContext,
-    };
-
-    #[test]
-    fn drawing_primitives_write_the_guest_framebuffer() -> Result<()> {
-        let mut context = TestContext::new();
-        let framebuffer = FrameBuffer::new(&mut context, 4, 4, 16)?;
-        let clip = Clip {
-            x: 0,
-            y: 0,
-            width: 4,
-            height: 4,
-        };
-        let red = Color {
-            a: 0xff,
-            r: 0xff,
-            g: 0,
-            b: 0,
-        };
-
-        fill_rect(&mut context, &framebuffer, 1, 1, 2, 2, red, clip)?;
-        put_pixel(&mut context, &framebuffer, 0, 0, red, clip)?;
-
-        let image = framebuffer.image(&mut context)?;
-        assert_eq!(image.get_pixel(0, 0).r, 255);
-        assert_eq!(image.get_pixel(1, 1).r, 255);
-        assert_eq!(image.get_pixel(3, 3).r, 0);
-        Ok(())
     }
 }

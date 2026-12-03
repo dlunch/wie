@@ -7,12 +7,12 @@ use wipi_types::{
     wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
 };
 
-use wie_backend::canvas::{ArgbPixel, Clip, Color, Image, PixelType, VecImageBuffer};
+use wie_backend::canvas::{ArgbPixel, Clip, Color, Image, PixelType, TextAlignment, VecImageBuffer};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
     WIPICContext,
-    api::graphics::{FrameBuffer, decode_image_planes, image_buffer, primitives},
+    api::graphics::{FrameBuffer, PixelOperation, PixelOrder, decode_image_planes, image_buffer, primitives},
 };
 
 use crate::runtime::globals::{DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT};
@@ -61,6 +61,7 @@ struct ResolvedContext {
     translation_x: i32,
     translation_y: i32,
     foreground: u32,
+    operation: PixelOperation,
 }
 
 pub fn init_process_state(core: &mut ArmCore, physical_width: u32, physical_height: u32) -> Result<()> {
@@ -305,6 +306,15 @@ fn normalize_context(raw: LgtGraphicsContext, framebuffer: LgtFramebuffer, view:
         translation_x: raw.offset_x,
         translation_y: raw.offset_y.wrapping_add(adjust_y),
         foreground: raw.foreground,
+        operation: match raw.pixel_op {
+            1 if raw.xor_enabled != 0 => PixelOperation::Xor,
+            0 => PixelOperation::Alpha(raw.alpha as u8),
+            address => PixelOperation::Guest {
+                address,
+                param: raw.pixel_param,
+                order: PixelOrder::DestinationFirst,
+            },
+        },
     }
 }
 
@@ -478,12 +488,24 @@ pub async fn set_context(context: &mut dyn WIPICContext, ptr_context: WIPICWord,
         1 => graphics.foreground = value,
         2 => graphics.background = value,
         3 => {}
-        4 if value <= 255 => graphics.alpha = value,
-        5 => graphics.pixel_op = value,
+        4 if value <= 255 => {
+            graphics.alpha = value;
+            graphics.pixel_op = 0;
+            graphics.pixel_param = value;
+            graphics.xor_enabled = 0;
+        }
+        5 => {
+            graphics.pixel_op = value;
+            graphics.xor_enabled = 0;
+            if value == 0 {
+                graphics.alpha = 255;
+            }
+        }
         6 => graphics.pixel_param = value,
         7 => graphics.font = value,
         8 => graphics.style = value,
         9 if value == 0 => {
+            graphics.alpha = 255;
             graphics.pixel_op = 0;
             graphics.xor_enabled = 0;
         }
@@ -532,14 +554,17 @@ pub async fn put_pixel(context: &mut dyn WIPICContext, dst: WIPICIndirectPtr, x:
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::put_pixel(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.put_pixel(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn fill_rect(
@@ -557,16 +582,19 @@ pub async fn fill_rect(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::fill_rect(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.fill_rect(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn draw_line(
@@ -581,16 +609,19 @@ pub async fn draw_line(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::draw_line(
-        context,
-        &resolved.framebuffer,
-        x1.wrapping_add(graphics.translation_x),
-        y1.wrapping_add(graphics.translation_y),
-        x2.wrapping_add(graphics.translation_x),
-        y2.wrapping_add(graphics.translation_y),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_line(
+                x1.wrapping_add(graphics.translation_x),
+                y1.wrapping_add(graphics.translation_y),
+                x2.wrapping_add(graphics.translation_x),
+                y2.wrapping_add(graphics.translation_y),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn draw_rect(
@@ -608,16 +639,19 @@ pub async fn draw_rect(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::draw_rect(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width.saturating_sub(1) as u32,
-        height.saturating_sub(1) as u32,
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_rect(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width.saturating_sub(1) as u32,
+                height.saturating_sub(1) as u32,
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -638,18 +672,21 @@ pub async fn draw_arc(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::draw_arc(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width.saturating_sub(1) as u32,
-        height.saturating_sub(1) as u32,
-        start_angle,
-        end_angle.wrapping_sub(start_angle),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_arc(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width.saturating_sub(1) as u32,
+                height.saturating_sub(1) as u32,
+                start_angle,
+                end_angle.wrapping_sub(start_angle),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -670,18 +707,21 @@ pub async fn fill_arc(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::fill_arc(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        start_angle,
-        end_angle.wrapping_sub(start_angle),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.fill_arc(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                start_angle,
+                end_angle.wrapping_sub(start_angle),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -709,18 +749,21 @@ pub async fn draw_image(
     let source = image_buffer(context, image.img, image.mask)?;
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::draw_image(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        &*source,
-        source_x,
-        source_y,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                &*source,
+                source_x,
+                source_y,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -742,18 +785,21 @@ pub async fn copy_frame_buffer(
     let source = resolve_framebuffer(context, source)?.framebuffer.image(context)?;
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::draw_image(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        &*source,
-        source_x,
-        source_y,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                &*source,
+                source_x,
+                source_y,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -774,18 +820,21 @@ pub async fn copy_area(
     let resolved = resolve_framebuffer(context, dst)?;
     let source = resolved.framebuffer.image(context)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::draw_image(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        &*source,
-        source_x.wrapping_add(graphics.translation_x),
-        source_y.wrapping_add(graphics.translation_y),
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                &*source,
+                source_x.wrapping_add(graphics.translation_x),
+                source_y.wrapping_add(graphics.translation_y),
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn draw_string(
@@ -804,15 +853,21 @@ pub async fn draw_string(
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
     // LGT titles pass the top of the text cell rather than the baseline the WIPI specification describes.
-    primitives::draw_text(
-        context,
-        &resolved.framebuffer,
-        &string,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        color,
-        graphics.clip,
-    )
+    let font = context.system().platform().font().clone();
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_text(
+                &font,
+                &string,
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                TextAlignment::Left,
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -850,17 +905,19 @@ pub async fn set_rgb_pixels(
     }
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::set_rgb_pixels(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width,
-        height,
-        source,
-        source_bpl,
-        graphics.clip,
-    )
+    let Some(rows) = primitives::RgbRows::read(context, width, height, source, source_bpl)? else {
+        return Ok(());
+    };
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            rows.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                |px, py, color| canvas.put_pixel(px, py, color, graphics.clip),
+            )
+        })
+        .await
 }
 
 pub async fn flush_lcd(
@@ -1090,6 +1147,58 @@ mod tests {
             let rows: [[u16; 32]; 32] = read_generic(&context, pixels).unwrap();
             assert!(rows[..16].iter().all(|row| row.iter().all(|&pixel| pixel == 0)));
             assert!(rows[16..].iter().any(|row| row.iter().any(|&pixel| pixel != 0)));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn alpha_selection_blends_the_lgt_framebuffer() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            init_process_state(&mut core, 240, 320).unwrap();
+            let mut context = LgtWIPICContext::new(core, system, jvm);
+            let dst = create_offscreen_framebuffer(&mut context, 1, 1).await.unwrap();
+            let pixels = get_framebuffer_pointer(&mut context, dst).await.unwrap();
+            let gc = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
+            init_context(&mut context, gc).await.unwrap();
+            write_generic(&mut context, pixels, 0xffffu16).unwrap();
+            set_context(&mut context, gc, 5, 0x2001).await.unwrap();
+            set_context(&mut context, gc, 4, 170).await.unwrap();
+            let raw: LgtGraphicsContext = read_generic(&context, gc).unwrap();
+            assert_eq!((raw.pixel_op, raw.pixel_param), (0, 170));
+            super::fill_rect(&mut context, dst, 0, 0, 1, 1, gc).await.unwrap();
+            assert_eq!(read_generic::<u16, _>(&context, pixels).unwrap(), 0x52aa);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn framebuffer_copy_calls_the_operation_in_the_lgt_record() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            init_process_state(&mut core, 240, 320).unwrap();
+            let mut registers = core.save_context();
+            registers.sp = Allocator::alloc(&mut core, 0x100).unwrap() + 0x100;
+            core.restore_context(&registers);
+            // Thumb: return (destination - source) ^ (param >> 16).
+            core.load(&[0x40, 0x1a, 0x12, 0x0c, 0x50, 0x40, 0x70, 0x47], 0x2000, 0x1000).unwrap();
+            let mut context = LgtWIPICContext::new(core, system, jvm);
+            let dst = create_offscreen_framebuffer(&mut context, 2, 1).await.unwrap();
+            let pixels = get_framebuffer_pointer(&mut context, dst).await.unwrap();
+            write_generic(&mut context, pixels, [0x1234u16, 0xabcd]).unwrap();
+            let gc = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
+            init_context(&mut context, gc).await.unwrap();
+            let mut raw: LgtGraphicsContext = read_generic(&context, gc).unwrap();
+            raw.pixel_op = 0x2001;
+            raw.pixel_param = 0xbeef0000;
+            write_generic(&mut context, gc, raw).unwrap();
+            super::copy_area(&mut context, dst, 1, 0, 1, 1, 0, 0, gc).await.unwrap();
+            assert_eq!(
+                read_generic::<[u16; 2], _>(&context, pixels).unwrap(),
+                [0x1234, (0xabcd - 0x1234) ^ 0xbeef]
+            );
             Ok(())
         })
     }

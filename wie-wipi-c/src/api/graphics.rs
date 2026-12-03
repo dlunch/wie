@@ -5,7 +5,7 @@ mod grp_context;
 mod image;
 pub mod primitives;
 
-pub use framebuffer::FrameBuffer;
+pub use framebuffer::{FrameBuffer, PixelOperation, PixelOrder};
 pub use image::{decode_image_planes, image_buffer};
 
 use core::mem::size_of;
