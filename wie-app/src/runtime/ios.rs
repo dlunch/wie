@@ -119,10 +119,7 @@ async fn dispatch_storage(request: StorageRequest, store: &Store) -> Value {
         StorageRequest::FileWrite { pid, path, offset, data } => {
             json!(filesystem.write(&pid, &path, offset, &data).await)
         }
-        StorageRequest::FileTruncate { pid, path, length } => {
-            filesystem.truncate(&pid, &path, length).await;
-            Value::Null
-        }
+        StorageRequest::FileTruncate { pid, path, length } => json!(filesystem.truncate(&pid, &path, length).await),
         StorageRequest::DbCreate { pid, name } => {
             repository.create(&name, &pid).await;
             Value::Null

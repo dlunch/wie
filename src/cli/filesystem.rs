@@ -239,28 +239,30 @@ impl Filesystem for CliFilesystem {
         }
     }
 
-    async fn truncate(&self, pid: &str, path: &str, len: usize) {
+    async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool {
         let Some(disk_path) = self.path_for(pid, path) else {
-            return;
+            return false;
         };
 
         if let Some(parent) = disk_path.parent()
             && let Err(err) = fs::create_dir_all(parent)
         {
             tracing::warn!(pid, path, error = %err, "truncate: create parent dir failed");
-            return;
+            return false;
         }
 
         let file = match OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&disk_path) {
             Ok(f) => f,
             Err(err) => {
                 tracing::warn!(pid, path, error = %err, "truncate: open failed");
-                return;
+                return false;
             }
         };
 
         if let Err(err) = file.set_len(len as u64) {
             tracing::warn!(pid, path, error = %err, "truncate: set_len failed");
+            return false;
         }
+        true
     }
 }

@@ -104,12 +104,13 @@ impl Filesystem for MemoryFilesystem {
         data.len()
     }
 
-    async fn truncate(&self, pid: &str, path: &str, len: usize) {
+    async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool {
         let mut files = self.files.lock();
         if self.directories.lock().contains(&(pid.to_string(), path.to_string())) {
-            return;
+            return false;
         }
         let file = files.entry((pid.to_string(), path.to_string())).or_default();
         file.resize(len, 0);
+        true
     }
 }

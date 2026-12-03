@@ -69,8 +69,8 @@ pub trait Filesystem: Send + Sync {
     async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> usize;
 
     /// Truncate the file to exactly `len` bytes. Creates the file if
-    /// missing.
+    /// missing. Returns whether truncation succeeded.
     /// - `len > current_size` → zero-fill extend.
     /// - `len < current_size` → tail bytes dropped.
-    async fn truncate(&self, pid: &str, path: &str, len: usize);
+    async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool;
 }
