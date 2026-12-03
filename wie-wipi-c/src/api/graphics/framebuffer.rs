@@ -3,7 +3,10 @@ use core::ops::{Deref, DerefMut};
 
 use bytemuck::{Pod, cast_slice_mut};
 
-use wipi_types::wipic::{WIPICFramebuffer, WIPICGraphicsContext, WIPICIndirectPtr, WIPICWord};
+use wipi_types::{
+    ktf::wipic::WIPICGraphicsContext,
+    wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
+};
 
 use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, PixelType, Rasterizer, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
 use wie_util::{Result, WieError, read_generic, write_generic};
