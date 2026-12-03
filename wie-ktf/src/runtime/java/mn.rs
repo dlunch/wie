@@ -181,7 +181,10 @@ async fn new_object(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Result
     tracing::debug!("MN new_object({ptr_class:#x})");
     let name = KtfJvmSupport::class_from_raw(core, ptr_class).name()?;
     let _frame = jvm.push_native_frame(&[]);
-    finish_allocation(core, jvm, jvm.instantiate_class(&name).await).await
+    match jvm.instantiate_class(&name).await {
+        Ok(instance) => Ok(JavaMethodResult::new(vec![KtfJvmSupport::class_instance_raw(&instance)], None)),
+        Err(JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
+    }
 }
 
 async fn new_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, length_word: u32) -> Result<JavaMethodResult> {
@@ -193,7 +196,10 @@ async fn new_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, length_wor
     }
     let name = KtfJvmSupport::class_from_raw(core, ptr_class).name()?;
     let _frame = jvm.push_native_frame(&[]);
-    finish_allocation(core, jvm, jvm.instantiate_array(&name[1..], length as usize).await).await
+    match jvm.instantiate_array(&name[1..], length as usize).await {
+        Ok(instance) => Ok(JavaMethodResult::new(vec![KtfJvmSupport::class_instance_raw(&instance)], None)),
+        Err(JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
+    }
 }
 
 async fn load_class(core: &mut ArmCore, context: &mut MnSvcContext, ptr_class: u32, ptr_name: u32) -> Result<JavaMethodResult> {
@@ -318,7 +324,10 @@ async fn new_primitive_array(core: &mut ArmCore, jvm: &mut Jvm, element_type: u3
     };
 
     let _frame = jvm.push_native_frame(&[]);
-    finish_allocation(core, jvm, jvm.instantiate_array(descriptor, length as usize).await).await
+    match jvm.instantiate_array(descriptor, length as usize).await {
+        Ok(instance) => Ok(JavaMethodResult::new(vec![KtfJvmSupport::class_instance_raw(&instance)], None)),
+        Err(JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
+    }
 }
 
 async fn new_multi_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, dimensions: u32, ptr_lengths: u32) -> Result<JavaMethodResult> {
@@ -338,19 +347,15 @@ async fn new_multi_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, dime
     }
 
     let _frame = jvm.push_native_frame(&[]);
-    finish_allocation(core, jvm, allocate_multi_array(jvm, &class_name[1..], &lengths).await).await
+    match allocate_multi_array(jvm, &class_name[1..], &lengths).await {
+        Ok(instance) => Ok(JavaMethodResult::new(vec![KtfJvmSupport::class_instance_raw(&instance)], None)),
+        Err(JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
+    }
 }
 
 async fn throw_negative_array_size(core: &mut ArmCore, jvm: &Jvm) -> Result<JavaMethodResult> {
     let JavaError::JavaException(exception) = jvm.exception("java/lang/NegativeArraySizeException", "").await;
     JavaMethod::handle_exception(core, jvm, exception).await
-}
-
-async fn finish_allocation(core: &mut ArmCore, jvm: &Jvm, result: jvm::Result<Box<dyn ClassInstance>>) -> Result<JavaMethodResult> {
-    match result {
-        Ok(instance) => Ok(JavaMethodResult::new(vec![KtfJvmSupport::class_instance_raw(&instance)], None)),
-        Err(JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
-    }
 }
 
 #[async_recursion::async_recursion]
