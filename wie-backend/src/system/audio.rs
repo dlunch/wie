@@ -1,6 +1,6 @@
 use alloc::{boxed::Box, collections::BTreeMap, collections::BTreeSet, sync::Arc, vec, vec::Vec};
 
-use midly::{MetaMessage, Smf, Timing, TrackEventKind};
+use midly::{Fps, MetaMessage, Smf, Timing, TrackEventKind};
 use smaf_player::{SmafEvent, parse_smaf};
 
 use crate::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink, TimedAudioEvent};
@@ -128,12 +128,18 @@ fn convert_smaf_events(events: Vec<(usize, SmafEvent)>) -> AudioSequence {
     AudioSequence { duration, events }
 }
 
-// shortcut: format 2 (independent sequential tracks) is merged like format 1, upgrade if a game ships one.
 fn convert_smf(smf: &Smf) -> Result<AudioSequence, AudioError> {
     // A tick lasts `tempo / ticks_per_tempo` microseconds; timecode ticks have a fixed length, so tempo events do not apply to them.
     let (metrical, mut tempo, ticks_per_tempo) = match smf.header.timing {
         Timing::Metrical(ticks_per_beat) => (true, 500_000, u64::from(ticks_per_beat.as_int())),
-        Timing::Timecode(fps, subframe) => (false, 1_000_000, u64::from(fps.as_int()) * u64::from(subframe)),
+        Timing::Timecode(fps, subframe) => {
+            // 29.97 fps timecode runs at exactly 30000/1001 frames per second.
+            let (micros, frames) = match fps {
+                Fps::Fps29 => (1_001_000, 30),
+                _ => (1_000_000, u64::from(fps.as_int())),
+            };
+            (false, micros, frames * u64::from(subframe))
+        }
     };
     if ticks_per_tempo == 0 {
         return Err(AudioError::InvalidData);
@@ -155,22 +161,45 @@ fn convert_smf(smf: &Smf) -> Result<AudioSequence, AudioError> {
     let (mut tempo_tick, mut tempo_micros) = (0, 0);
     let mut duration = 0;
     let mut events = Vec::new();
+    // A SysEx message may be split into an F0 event and F7 continuation events; it is sent once its final F7 arrives.
+    let mut sysex: Option<Vec<u8>> = None;
     for (tick, kind) in track_events {
         let micros = tempo_micros + (tick - tempo_tick) * tempo / ticks_per_tempo;
         duration = micros / 1000;
 
-        if let TrackEventKind::Meta(MetaMessage::Tempo(new_tempo)) = kind
-            && metrical
-        {
-            (tempo_tick, tempo_micros, tempo) = (tick, micros, u64::from(new_tempo.as_int()));
-        } else if let Some(event) = kind.as_live_event() {
-            let mut data = Vec::new();
-            event.write(&mut data).map_err(|_| AudioError::InvalidData)?;
-            events.push(TimedAudioEvent {
-                time: duration,
-                data: AudioEventData::Midi(data),
-            });
-        }
+        let data = match kind {
+            TrackEventKind::Meta(MetaMessage::Tempo(new_tempo)) if metrical => {
+                (tempo_tick, tempo_micros, tempo) = (tick, micros, u64::from(new_tempo.as_int()));
+                continue;
+            }
+            TrackEventKind::SysEx(data) if data.last() != Some(&0xf7) => {
+                sysex = Some([&[0xf0], data].concat());
+                continue;
+            }
+            TrackEventKind::Escape(data) => {
+                let Some(mut message) = sysex.take() else {
+                    continue;
+                };
+                message.extend_from_slice(data);
+                if data.last() != Some(&0xf7) {
+                    sysex = Some(message);
+                    continue;
+                }
+                message
+            }
+            kind => {
+                let Some(event) = kind.as_live_event() else {
+                    continue;
+                };
+                let mut data = Vec::new();
+                event.write(&mut data).map_err(|_| AudioError::InvalidData)?;
+                data
+            }
+        };
+        events.push(TimedAudioEvent {
+            time: duration,
+            data: AudioEventData::Midi(data),
+        });
     }
 
     Ok(AudioSequence { duration, events })
@@ -233,8 +262,10 @@ mod tests {
             0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20,
             96, 0xff, 0x51, 3, 0x03, 0xd0, 0x90,
             0, 0xff, 0x2f, 0,
-            // Note track using running status.
-            b'M', b'T', b'r', b'k', 0, 0, 0, 18,
+            // Note track with a SysEx message split into a continuation event, then notes using running status.
+            b'M', b'T', b'r', b'k', 0, 0, 0, 29,
+            0, 0xf0, 3, 0x7e, 0x7f, 0x09,
+            0, 0xf7, 2, 0x01, 0xf7,
             0, 0x90, 60, 100,
             96, 60, 0,
             0, 64, 100,
@@ -253,6 +284,7 @@ mod tests {
             AudioSequence {
                 duration: 750,
                 events: vec![
+                    midi(0, vec![0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7]),
                     midi(0, vec![0x90, 60, 100]),
                     midi(500, vec![0x90, 60, 0]),
                     midi(500, vec![0x90, 64, 100]),
