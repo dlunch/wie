@@ -95,7 +95,7 @@ impl FilesystemOverlay {
 
     async fn materialize_virtual(&self, normalized: &str) -> bool {
         let filesystem = self.platform.filesystem();
-        if filesystem.exists(&self.pid, normalized).await {
+        if !self.virtual_files.lock().contains_key(normalized) || filesystem.exists(&self.pid, normalized).await {
             return true;
         }
 
@@ -195,9 +195,7 @@ impl FilesystemOverlay {
         if !self.materialize_virtual(&normalized).await {
             return false;
         }
-        let filesystem = self.platform.filesystem();
-        filesystem.truncate(&self.pid, &normalized, len).await;
-        filesystem.size(&self.pid, &normalized).await == Some(len)
+        self.platform.filesystem().truncate(&self.pid, &normalized, len).await
     }
 }
 
@@ -293,13 +291,14 @@ mod tests {
             write_len
         }
 
-        async fn truncate(&self, pid: &str, path: &str, len: usize) {
+        async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool {
             if self.fail_truncate {
-                return;
+                return false;
             }
             let mut files = self.files.lock();
             let file = files.entry((pid.to_string(), path.to_string())).or_default();
             file.resize(len, 0);
+            true
         }
     }
 
@@ -392,6 +391,7 @@ mod tests {
         });
         assert_eq!(failed_truncate_fs.write("truncate.dat", 0, &[1, 2, 3, 4]).await, 4);
         assert!(!failed_truncate_fs.truncate("truncate.dat", 2).await);
+        assert!(!failed_truncate_fs.truncate("truncate.dat", 4).await);
         assert_eq!(failed_truncate_fs.size("truncate.dat").await, Some(4));
     }
 }
