@@ -9,8 +9,8 @@ use core::{
 
 use hashbrown::HashMap;
 use wie_core_arm_aot::{
-    CompileRequest, CompiledArtifact, CompiledExecutor, CompiledHandle, CompiledRegion, ManifestRegion, PreparationFuture, PreparationState,
-    RegionKey,
+    CodeImage, CompileRequest, CompiledArtifact, CompiledExecutor, CompiledHandle, CompiledRegion, ManifestRegion, PreparationFuture,
+    PreparationState, RegionKey,
 };
 use wie_util::Result;
 
@@ -23,6 +23,7 @@ const MAX_REGION_BLOCKS: usize = 512;
 
 struct Recompilation {
     manifest: Arc<ManifestRegion>,
+    source: Arc<[CodeImage]>,
     future: PreparationFuture,
     invalidated: bool,
 }
@@ -32,7 +33,9 @@ pub(crate) struct Aot {
     pub state: PreparationState,
     pub entries: HashMap<RegionKey, CompiledHandle>,
     ranges: Vec<Range<u64>>,
-    regions: Vec<CompiledRegion>,
+    // Each installed region with the code it was compiled from.
+    regions: Vec<(CompiledRegion, Arc<[CodeImage]>)>,
+    preparing_source: Option<Arc<[CodeImage]>>,
     // Invalidated regions by each instruction they cover, so that a lookup miss finds the region to recompile directly.
     invalidated: HashMap<RegionKey, Arc<ManifestRegion>>,
     recompilations: Vec<Recompilation>,
@@ -46,6 +49,7 @@ impl Aot {
             entries: HashMap::new(),
             ranges: Vec::new(),
             regions: Vec::new(),
+            preparing_source: None,
             invalidated: HashMap::new(),
             recompilations: Vec::new(),
         }
@@ -67,6 +71,7 @@ impl Aot {
             return Ok(None);
         }
         self.state = PreparationState::Preparing;
+        self.preparing_source = Some(request.images.clone());
         Ok(Some(self.executor.prepare(request)))
     }
 
@@ -75,8 +80,9 @@ impl Aot {
             return false;
         }
         self.state = PreparationState::Ready;
+        let source = self.preparing_source.take().unwrap();
         match result {
-            Ok(artifact) => self.install(artifact),
+            Ok(artifact) => self.install(artifact, source),
             Err(error) => {
                 tracing::warn!(%error, "ARM AOT preparation failed; using interpreter");
                 return false;
@@ -86,7 +92,7 @@ impl Aot {
         true
     }
 
-    fn install(&mut self, artifact: CompiledArtifact) {
+    fn install(&mut self, artifact: CompiledArtifact, source: Arc<[CodeImage]>) {
         for region in artifact.regions {
             self.entries.extend(
                 region
@@ -95,19 +101,21 @@ impl Aot {
                     .iter()
                     .map(|&pc| (RegionKey { pc, ..region.manifest.entry }, region.handle)),
             );
-            self.regions.push(region);
+            self.regions.push((region, source.clone()));
         }
     }
 
-    pub fn invalidate(&mut self, range: Range<u64>) {
+    pub fn invalidate(&mut self, range: Range<u64>, memory: &EmulatedMemory) {
         let overlaps = |manifest: &ManifestRegion| manifest.code_ranges.iter().any(|code| code.start < range.end && range.start < code.end);
         let mut index = 0;
         while index < self.regions.len() {
-            if !overlaps(&self.regions[index].manifest) {
+            let (region, source) = &self.regions[index];
+            // Guest runtimes invalidate the whole instruction cache after loading code that rarely touches compiled regions.
+            if !overlaps(&region.manifest) || compiled_code_unchanged(memory, &region.manifest, source) {
                 index += 1;
                 continue;
             }
-            let region = self.regions.swap_remove(index);
+            let (region, _) = self.regions.swap_remove(index);
             for &pc in &region.manifest.instruction_pcs {
                 self.entries.remove(&RegionKey { pc, ..region.manifest.entry });
             }
@@ -145,6 +153,7 @@ impl Aot {
         };
         self.recompilations.push(Recompilation {
             manifest,
+            source: request.images.clone(),
             future: self.executor.prepare(request),
             invalidated: false,
         });
@@ -168,12 +177,28 @@ impl Aot {
                 self.park_invalidated(pending.manifest);
             } else {
                 match result {
-                    Ok(artifact) => self.install(artifact),
+                    Ok(artifact) => self.install(artifact, pending.source),
                     Err(error) => tracing::warn!(%error, "ARM AOT recompilation failed; using interpreter"),
                 }
             }
         }
     }
+}
+
+fn compiled_code_unchanged(memory: &EmulatedMemory, manifest: &ManifestRegion, source: &[CodeImage]) -> bool {
+    manifest.code_ranges.iter().all(|code| {
+        source.iter().any(|image| {
+            let start = u64::from(image.address);
+            if code.start < start || code.end > start + image.bytes.len() as u64 {
+                return false;
+            }
+            let offset = (code.start - start) as usize;
+            let len = (code.end - code.start) as usize;
+            memory
+                .code_image(code.start as u32, len)
+                .is_ok_and(|current| current.bytes == image.bytes[offset..offset + len])
+        })
+    })
 }
 
 fn compile_request(memory: &EmulatedMemory, mut ranges: Vec<Range<u64>>, mode: Option<bool>) -> Result<CompileRequest> {
