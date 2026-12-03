@@ -159,7 +159,6 @@ fn load_executable(core: &mut ArmCore, data: &[u8]) -> Result<u32> {
     let shdrs = shdrs_opt.ok_or_else(|| WieError::FatalError("ELF is missing section headers".into()))?;
     let strtab = strtab_opt.ok_or_else(|| WieError::FatalError("ELF is missing section name string table".into()))?;
 
-    let mut text = None;
     let mut entry_offset = None;
     for shdr in shdrs {
         let section_name = strtab
@@ -189,21 +188,26 @@ fn load_executable(core: &mut ArmCore, data: &[u8]) -> Result<u32> {
         if shdr.sh_addr != 0 {
             tracing::debug!("Section {section_name} at {:x}", shdr.sh_addr);
             core.load(data, shdr.sh_addr as u32, shdr.sh_size as usize)?;
-            if section_name == ".text" && shdr.sh_flags & u64::from(elf::abi::SHF_EXECINSTR) != 0 {
-                text = Some(shdr);
-            }
         }
     }
 
     let Some(offset) = entry_offset else {
         return Ok(elf.ehdr.e_entry as u32);
     };
-    let text = text
-        .filter(|text| u64::from(offset) + 2 <= text.sh_size)
-        .ok_or_else(|| WieError::FatalError("RAPT entry outside executable .text".into()))?;
-    (text.sh_addr as u32)
-        .checked_add(offset)
-        .ok_or_else(|| WieError::FatalError("RAPT entry address overflow".into()))
+    let loaded = || shdrs.iter().filter(|shdr| shdr.sh_addr != 0);
+    let image_base = loaded()
+        .map(|shdr| shdr.sh_addr)
+        .min()
+        .ok_or_else(|| WieError::FatalError("ELF has no loaded sections".into()))?;
+    let entry = image_base + u64::from(offset);
+    // The bootstrap's first Thumb instruction must lie in loaded code.
+    if !loaded()
+        .any(|shdr| shdr.sh_flags & u64::from(elf::abi::SHF_EXECINSTR) != 0 && shdr.sh_addr <= entry && entry + 2 <= shdr.sh_addr + shdr.sh_size)
+    {
+        return Err(WieError::FatalError("RAPT entry outside loaded code".into()));
+    }
+
+    Ok(entry as u32)
 }
 
 async fn get_application_jar_path(core: &mut ArmCore, ptr_jar_path: &mut u32, _a0: u32, _capacity: u32, path_output: u32) -> Result<u32> {
