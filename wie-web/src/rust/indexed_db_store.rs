@@ -28,6 +28,12 @@ extern "C" {
     async fn is_directory(this: &IndexedDBStore, key: &JsValue) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(method, catch)]
+    async fn list(this: &IndexedDBStore, key: &JsValue) -> Result<Array, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    async fn remove_directory(this: &IndexedDBStore, key: &JsValue) -> Result<bool, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
     async fn update_file(this: &IndexedDBStore, key: &JsValue, offset: usize, data: Option<Uint8Array>) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(method, catch)]
@@ -136,6 +142,22 @@ impl Store {
     pub async fn is_directory(&self, key: StoreKey) -> bool {
         let js: IndexedDBStore = self.js.clone().into();
         run_js_future(async move { js.is_directory(&key.into_js_value()).await.unwrap_or(false) }).await
+    }
+
+    pub async fn list(&self, key: StoreKey) -> Vec<String> {
+        let js: IndexedDBStore = self.js.clone().into();
+        run_js_future(async move {
+            js.list(&key.into_js_value())
+                .await
+                .map(|names| names.iter().filter_map(|name| name.as_string()).collect())
+                .unwrap_or_default()
+        })
+        .await
+    }
+
+    pub async fn remove_directory(&self, key: StoreKey) -> bool {
+        let js: IndexedDBStore = self.js.clone().into();
+        run_js_future(async move { js.remove_directory(&key.into_js_value()).await.unwrap_or(false) }).await
     }
 
     pub async fn update_file(&self, key: StoreKey, offset: usize, data: Option<&[u8]>) -> bool {

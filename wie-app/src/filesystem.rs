@@ -42,6 +42,36 @@ impl Filesystem for SqliteFilesystem {
             })
     }
 
+    async fn list(&self, pid: &str, path: &str) -> Vec<String> {
+        let prefix = if path.is_empty() { String::new() } else { format!("{path}/") };
+        let result = (|| -> Result<Vec<String>> {
+            let connection = self.store.lock().unwrap();
+            // The first segment after the prefix names the child, whether the row is the child or lies deeper.
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT CASE instr(tail, '/') WHEN 0 THEN tail ELSE substr(tail, 1, instr(tail, '/') - 1) END
+                 FROM (SELECT substr(path, length(?2) + 1) AS tail FROM files
+                       WHERE pid = ?1 AND substr(path, 1, length(?2)) = ?2)",
+            )?;
+            Ok(statement.query_map(params![pid, prefix], |row| row.get(0))?.collect::<Result<_, _>>()?)
+        })();
+        result.unwrap_or_else(|error| {
+            tracing::warn!(pid, path, %error, "Failed to list directory");
+            Vec::new()
+        })
+    }
+
+    async fn remove_directory(&self, pid: &str, path: &str) -> bool {
+        self.store
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM files WHERE pid = ?1 AND path = ?2 AND is_directory", params![pid, path])
+            .map(|count| count != 0)
+            .unwrap_or_else(|error| {
+                tracing::warn!(pid, path, %error, "Failed to remove directory");
+                false
+            })
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         self.store
             .lock()
@@ -238,6 +268,17 @@ mod tests {
             assert!(!fs.truncate("app", "empty", 8).await);
             assert_eq!(fs.usage("app").await, 10);
             assert!(!fs.rename("app", "save", "empty").await);
+
+            let mut names = fs.list("app", "").await;
+            names.sort();
+            assert_eq!(names, ["empty", "legacy", "save"]);
+            assert_eq!(fs.list("app", "legacy").await, ["save"]);
+            assert!(fs.list("app", "empty").await.is_empty());
+            assert!(fs.list("other", "").await.is_empty());
+            assert!(!fs.remove_directory("app", "save").await);
+            assert!(!fs.remove_directory("other", "empty").await);
+            assert!(fs.remove_directory("app", "empty").await);
+            assert!(!fs.is_directory("app", "empty").await);
         });
     }
 
