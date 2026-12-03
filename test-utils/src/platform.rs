@@ -174,6 +174,9 @@ impl Platform for TestPlatform {
 
     fn vibrate(&self, _duration_ms: u64, _intensity: u8) {}
 
+    // Tests tick in their own loops.
+    fn pend(&self) {}
+
     async fn text_input(&self, initial: &str) -> Option<String> {
         // The simulated user types after the prefilled text.
         self.text_input.as_ref().map(|typed| format!("{initial}{typed}"))

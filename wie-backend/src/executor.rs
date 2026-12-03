@@ -38,7 +38,7 @@ impl Wake for TaskWaker {
             return;
         }
         let Some(executor) = self.executor.upgrade() else { return };
-        executor.lock().ready.push_back(self.id);
+        executor.lock().schedule(self.id);
     }
 }
 
@@ -57,12 +57,26 @@ struct RunningTask {
 
 struct ExecutorInner {
     current_task: Option<RunningTask>,
+    ticking: bool,
+    // embassy-executor's pender: tells the host to tick when a task becomes ready outside a tick.
+    pender: Box<dyn Fn() + Send + Sync>,
     now: Instant,
     tasks: BTreeMap<usize, TaskEntry>,
     ready: VecDeque<usize>,
     // Sorted with the next deadline last; entries for tasks woken early are skipped when they come due.
     sleeping: Vec<(Instant, usize)>,
     last_task_id: usize,
+}
+
+impl ExecutorInner {
+    fn schedule(&mut self, task_id: usize) {
+        let was_empty = self.ready.is_empty();
+        self.ready.push_back(task_id);
+        // A running tick reports pending work itself.
+        if was_empty && !self.ticking {
+            (self.pender)();
+        }
+    }
 }
 
 /// When the executor next has work after a tick.
@@ -118,11 +132,15 @@ pub struct Executor {
 }
 
 impl Executor {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
+    pub fn new<P>(pender: P) -> Self
+    where
+        P: Fn() + Send + Sync + 'static,
+    {
         Self {
             inner: Arc::new(Mutex::new(ExecutorInner {
                 current_task: None,
+                ticking: false,
+                pender: Box::new(pender),
                 now: Instant::from_epoch_millis(0),
                 tasks: BTreeMap::new(),
                 ready: VecDeque::new(),
@@ -161,7 +179,7 @@ impl Executor {
                 sleep_until: None,
             },
         );
-        inner.ready.push_back(task_id);
+        inner.schedule(task_id);
 
         task_id
     }
@@ -172,13 +190,23 @@ impl Executor {
         T: Fn() -> Instant,
     {
         let end = now() + 8; // TODO hardcoded
-        loop {
+        self.inner.lock().ticking = true;
+        let result = loop {
             let now = now();
 
-            if now > end || !self.step(now)? {
-                return Ok(self.next_tick());
+            if now > end {
+                break Ok(self.next_tick());
             }
-        }
+
+            match self.step(now) {
+                Ok(true) => {}
+                Ok(false) => break Ok(self.next_tick()),
+                Err(err) => break Err(err),
+            }
+        };
+        self.inner.lock().ticking = false;
+
+        result
     }
 
     fn next_tick(&self) -> NextTick {
@@ -312,7 +340,7 @@ mod tests {
     #[test]
     fn pending_tasks_are_polled_again_only_when_woken() {
         for wakes in [0, 2] {
-            let executor = Executor::new();
+            let executor = Executor::new(|| {});
             let polls = Arc::new(AtomicUsize::new(0));
             let observed = polls.clone();
             executor.spawn(move || async move {
@@ -333,7 +361,7 @@ mod tests {
 
     #[test]
     fn zero_duration_sleeps_and_newly_spawned_tasks_resume_in_the_same_tick() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let completed = Arc::new(AtomicBool::new(false));
         let observed = completed.clone();
         let task_executor = executor.clone();
@@ -349,7 +377,7 @@ mod tests {
 
     #[test]
     fn an_early_wake_resumes_a_sleeping_task() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let interrupt = Arc::new(Mutex::new((false, None)));
         let observed = interrupt.clone();
         let completed = Arc::new(AtomicBool::new(false));
@@ -382,7 +410,7 @@ mod tests {
 
     #[test]
     fn tick_reports_when_tasks_next_need_to_run() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let task_executor = executor.clone();
         executor.spawn(move || async move {
             SleepFuture::new(Instant::from_epoch_millis(100), &task_executor).await;
@@ -400,8 +428,35 @@ mod tests {
     }
 
     #[test]
+    fn pender_runs_when_a_task_becomes_ready_outside_a_tick() {
+        let pends = Arc::new(AtomicUsize::new(0));
+        let observed = pends.clone();
+        let executor = Executor::new(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        });
+        let waker = Arc::new(Mutex::new(None));
+        let stored = waker.clone();
+        executor.spawn(move || async move {
+            YieldFuture::new().await;
+            poll_fn(|cx| {
+                *stored.lock() = Some(cx.waker().clone());
+                Poll::<()>::Pending
+            })
+            .await;
+        });
+        executor.spawn(|| async {});
+        assert_eq!(pends.load(Ordering::Relaxed), 1);
+
+        executor.tick(advancing_clock(0)).unwrap();
+        assert_eq!(pends.load(Ordering::Relaxed), 1);
+
+        waker.lock().take().unwrap().wake();
+        assert_eq!(pends.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
     fn test_failed_task_preserves_others() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
 
         executor.spawn(|| async { Err::<(), _>(WieError::FatalError("test error".into())) });
 
@@ -421,7 +476,7 @@ mod tests {
 
     #[test]
     fn yields_give_other_tasks_a_turn_within_the_tick_budget() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let polls = Arc::new(Mutex::new(Vec::new()));
         let ids = [(); 2].map(|_| {
             let polls = polls.clone();
@@ -442,7 +497,7 @@ mod tests {
 
     #[test]
     fn failed_task_preserves_sleeping_tasks_in_deadline_order() {
-        let executor = Executor::new();
+        let executor = Executor::new(|| {});
         let completed = Arc::new(Mutex::new(Vec::new()));
         for deadline in [150, 100] {
             let observed = completed.clone();
