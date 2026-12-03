@@ -1,5 +1,5 @@
 use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
-use core::{mem::size_of, slice::from_ref};
+use core::{mem::size_of, ops::Range, slice::from_ref};
 
 use bytemuck::cast_slice;
 use spin::Mutex;
@@ -8,7 +8,7 @@ use wie_backend::{Options, ProfileCallback, ProfileSample, YieldFuture};
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 
 use crate::{
-    EmulatedFunction, ResultWriter, ThreadId,
+    Allocator, EmulatedFunction, ResultWriter, ThreadId,
     context::ArmCoreContext,
     engine::{Arm32CpuEngine, ArmEngine, ArmRegister, DebugInner, DebuggedArm32CpuEngine, EngineStopReason, MemoryPermission},
     function::{RegisteredFunction, RegisteredFunctionHolder},
@@ -154,16 +154,7 @@ impl ArmCore {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        self.run_in_thread_with_context(|_| {}, entry)
-    }
-
-    pub fn run_in_thread_with_context<F, Fut>(&self, initialize: impl FnOnce(&mut ArmCoreContext), entry: F) -> Result<ArmCoreThreadWrapper>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<()>> + Send + 'static,
-    {
-        let mut state = ThreadState::new(self.clone())?;
-        initialize(&mut state.context);
+        let state = ThreadState::new(self.clone())?;
 
         let thread_id = {
             let mut inner = self.inner.lock();
@@ -205,25 +196,51 @@ impl ArmCore {
         self.threads.lock().keys().cloned().collect()
     }
 
+    /// Allocates a stack that the current guest thread may switch to. Nested switches
+    /// follow allocation order. Keep the handle alive until the thread switches back.
+    pub fn allocate_alternate_stack(&mut self, size: u32) -> Result<AlternateStack> {
+        let sp = self.save_context().sp;
+        let thread_id = self
+            .threads
+            .lock()
+            .iter()
+            .find(|(_, thread)| thread.stacks().any(|range| (range.start..=range.end).contains(&sp)))
+            .map(|(&id, _)| id)
+            .ok_or_else(|| WieError::FatalError(format!("No ARM thread stack contains SP {sp:#x}")))?;
+        let base = Allocator::alloc(self, size)?;
+        let range = base..((base + size) & !7);
+        self.threads.lock().get_mut(&thread_id).unwrap().alternate_stacks.push(range.clone());
+        Ok(AlternateStack {
+            core: self.clone(),
+            thread_id,
+            range,
+            size,
+        })
+    }
+
     /// Reads registers and live stack words from the current and suspended ARM threads.
     pub fn stack_words(&self) -> Result<Vec<u32>> {
         let current = self.save_context();
         let mut words = cast_slice::<ArmCoreContext, u32>(from_ref(&current)).to_vec();
         for thread in self.threads.lock().values() {
-            let end = (thread.stack_base + thread.stack_size) as u32;
-            let context = if (thread.stack_base as u32..=end).contains(&current.sp) {
-                &current
+            let stacks = thread.stacks();
+            let (context, active) = if let Some(active) = stacks.clone().position(|range| (range.start..=range.end).contains(&current.sp)) {
+                (&current, active)
             } else {
-                words.extend_from_slice(cast_slice::<ArmCoreContext, u32>(from_ref(&thread.context)));
-                &thread.context
+                let context = &thread.context;
+                words.extend_from_slice(cast_slice::<ArmCoreContext, u32>(from_ref(context)));
+                let active = stacks.clone().position(|range| (range.start..=range.end).contains(&context.sp));
+                (context, active.ok_or(WieError::InvalidMemoryAccess(context.sp))?)
             };
-            if !(thread.stack_base as u32..=end).contains(&context.sp) {
-                return Err(WieError::InvalidMemoryAccess(context.sp));
-            }
-            if context.sp < end {
-                let mut stack = vec![0; (end - context.sp) as usize];
-                self.read_bytes(context.sp, &mut stack)?;
-                words.extend(stack.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)));
+            for (index, range) in stacks.take(active + 1).enumerate() {
+                // A guest switch does not expose the suspended SP to the core. Scan the
+                // whole preceding stack conservatively while the alternate stack is live.
+                let start = if index == active { context.sp } else { range.start };
+                if start != range.end {
+                    let mut stack = vec![0; (range.end - start) as usize];
+                    self.read_bytes(start, &mut stack)?;
+                    words.extend(stack.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)));
+                }
             }
         }
         Ok(words)
@@ -761,6 +778,30 @@ struct ContextGuard {
 impl Drop for ContextGuard {
     fn drop(&mut self) {
         self.core.restore_context(&self.context);
+    }
+}
+
+pub struct AlternateStack {
+    core: ArmCore,
+    thread_id: ThreadId,
+    range: Range<u32>,
+    size: u32,
+}
+
+impl AlternateStack {
+    pub fn top(&self) -> u32 {
+        self.range.end
+    }
+}
+
+impl Drop for AlternateStack {
+    fn drop(&mut self) {
+        if let Some(thread) = self.core.threads.lock().get_mut(&self.thread_id) {
+            thread.alternate_stacks.retain(|range| *range != self.range);
+        }
+        if let Err(error) = Allocator::free(&mut self.core, self.range.start, self.size) {
+            tracing::error!("Failed to free alternate stack: {error}");
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-use alloc::{borrow::Cow, boxed::Box, string::String, vec, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, vec, vec::Vec};
 use core::{
     fmt::{self, Debug, Formatter},
     mem::{offset_of, size_of},
@@ -23,11 +23,11 @@ use wie_core_arm::{
     Allocator, ArmCore, EmulatedFunction, EmulatedFunctionParam, RUN_FUNCTION_LR, RegisteredFunction, RegisteredFunctionHolder, ResultWriter, SvcId,
 };
 use wie_jvm_support::native::{NativeJavaValueCodec, decode_method_arguments, encode_method_arguments, method_argument_word_count};
-use wie_util::{ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
+use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 
 use crate::{
     emulator::IMAGE_BASE,
-    runtime::{SVC_CATEGORY_JAVA, java::JavaSvcFunctions, java::jvm_support::JavaClassDefinition, with_arm_context},
+    runtime::{SVC_CATEGORY_JAVA, java::JavaSvcFunctions, java::jvm_support::JavaClassDefinition, java::mn::read_symbol, with_arm_context},
 };
 
 use super::{
@@ -128,8 +128,8 @@ impl JavaMethod {
         // outermost frame whose caller is the Rust JVM rather than another ARM trampoline.
         async fn run_with_unwind(core: &mut ArmCore, mut pc: u32, mut args: Vec<u32>) -> Result<JavaMethodRunResult> {
             let caller_context = core.save_context();
-            let ptr_mn_context = KtfJvmSupport::current_mn_thread_context(core)?;
-            if ptr_mn_context != 0 {
+            if KtfJvmSupport::is_mn(core)? {
+                let ptr_mn_context = KtfJvmSupport::current_mn_thread_context(core)?;
                 let saved: MnThreadContext = read_generic(core, ptr_mn_context)?;
                 let mut context = saved;
                 // The JVM propagates exceptions across this call boundary. Guest catches
@@ -137,10 +137,10 @@ impl JavaMethod {
                 context.ptr_exception_handler = 0;
                 // Resolver helpers may save Java SP on the native stack instead of in the
                 // thread record. Keep the active stack and give reentrant helpers their own.
-                let native_stack = if (saved.native_sp - MN_NATIVE_STACK_SIZE..=saved.native_sp).contains(&caller_context.sp) {
-                    let ptr_stack = Allocator::alloc(core, MN_NATIVE_STACK_SIZE)?;
-                    context.native_sp = (ptr_stack + MN_NATIVE_STACK_SIZE) & !7;
-                    Some(ptr_stack)
+                let _native_stack = if (saved.native_sp - MN_NATIVE_STACK_SIZE..=saved.native_sp).contains(&caller_context.sp) {
+                    let stack = core.allocate_alternate_stack(MN_NATIVE_STACK_SIZE)?;
+                    context.native_sp = stack.top();
+                    Some(stack)
                 } else {
                     None
                 };
@@ -148,9 +148,6 @@ impl JavaMethod {
                 let result = core.run_function(pc, &args).await.map_err(|error| with_arm_context(core, error));
                 core.restore_context(&caller_context);
                 write_generic(core, ptr_mn_context, saved)?;
-                if let Some(ptr_stack) = native_stack {
-                    Allocator::free(core, ptr_stack, MN_NATIVE_STACK_SIZE)?;
-                }
                 return result;
             }
             loop {
@@ -249,8 +246,8 @@ impl JavaMethod {
     pub async fn handle_exception(core: &mut ArmCore, jvm: &Jvm, exception: Box<dyn ClassInstance>) -> Result<JavaMethodResult> {
         tracing::warn!("Java exception thrown: {exception:?}");
 
-        let ptr_mn_context = KtfJvmSupport::current_mn_thread_context(core)?;
-        if ptr_mn_context != 0 {
+        if KtfJvmSupport::is_mn(core)? {
+            let ptr_mn_context = KtfJvmSupport::current_mn_thread_context(core)?;
             let ptr_exception = KtfJvmSupport::class_instance_raw(&exception);
             return Self::handle_mn_exception(core, jvm, &*exception, ptr_exception, ptr_mn_context);
         }
@@ -322,9 +319,7 @@ impl JavaMethod {
                     let matches = if entry.ptr_class & 1 == 0 {
                         Self::exception_class_matches(core, jvm, exception, entry.ptr_class)?
                     } else {
-                        let ptr_name = read_generic(core, ptr_symbols + (entry.ptr_class >> 1) * size_of::<u32>() as u32)?;
-                        let name = read_null_terminated_string_bytes(core, ptr_name)?;
-                        jvm.is_instance(exception, &String::from_utf8_lossy(&name))
+                        jvm.is_instance(exception, &read_symbol(core, ptr_symbols, entry.ptr_class)?)
                     };
                     if !matches {
                         continue;
@@ -470,7 +465,7 @@ where
         let codec = JavaValueCodec::new(core);
         let args = decode_method_arguments(&codec, &self.parameter_types, &raw_args);
         let support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
-        let _frame = (support.ptr_visit_gc_root != 0).then(|| self.jvm.push_native_frame(&args));
+        let _frame = (support.ptr_visit_gc_root != 0 || support.is_mn != 0).then(|| self.jvm.push_native_frame(&args));
 
         let mut context = self.context.clone();
         let (_, lr) = core.read_pc_lr()?;

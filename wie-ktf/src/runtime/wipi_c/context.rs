@@ -238,7 +238,7 @@ mod tests {
     use wipi_types::wipic::WIPICIndirectPtr;
 
     use super::KtfWIPICContext;
-    use crate::runtime::{KtfJvmSupport, KtfJvmThreadContext};
+    use crate::runtime::{KtfJvmSupport, java::jvm_support::KtfJvmThreadContext};
 
     #[test]
     fn indirect_allocations_clear_reused_payloads() -> Result<()> {

@@ -1,4 +1,4 @@
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use core::mem::{offset_of, size_of};
 
 use jvm::Jvm;
@@ -8,20 +8,17 @@ use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
-use wipi_types::ktf::{
-    ExeInterface, ExeInterfaceFunctions, InitParam0, InitParam3, InitParam4, WipiExe,
-    mn::{MnImageDescriptor, MnImageHeader},
-};
+use wipi_types::ktf::{ExeInterface, ExeInterfaceFunctions, InitParam0, InitParam3, InitParam4, WipiExe};
 
 use crate::{
-    adf::{ClientBin, ClientBinLayout},
     emulator::IMAGE_BASE,
     runtime::{
         SVC_CATEGORY_INIT,
+        image::{ClientBin, map_client_bin},
         java::{
             interface::{get_wipi_jb_interface, java_array_new, java_class_load, java_is_instance, java_new, java_throw, java_throw_instance},
-            jvm_support::{CLASS_AREA_BASE, KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE},
-            mn::{linker::link_classes, literals::link_string_literals, make_mn_interface_request, register_mn_svc_handler},
+            jvm_support::{KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE},
+            mn::loader::load_mn,
         },
         svc_ids::InitSvcId,
         wipi_c::{
@@ -52,84 +49,35 @@ async fn handle_init_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Result
     }
 }
 
-pub fn map_client_bin(core: &mut ArmCore, binary: &mut ClientBin) -> Result<usize> {
-    let image_offset = match binary.layout {
-        ClientBinLayout::SelfRelocating => 0,
-        ClientBinLayout::Mn { image_offset, .. } => image_offset,
-    };
-    let (header, image) = binary.data.split_at_mut(image_offset);
-    let size = image.len() as u64 + u64::from(binary.bss_size);
-    if size > u64::from(CLASS_AREA_BASE - IMAGE_BASE) {
-        return Err(WieError::FatalError("KTF native image overlaps the JVM class area".into()));
-    }
-
-    if let ClientBinLayout::Mn { got_start, .. } = binary.layout {
-        if !got_start.is_multiple_of(size_of::<u32>()) {
-            return Err(WieError::FatalError("Unaligned KTF MN GOT".into()));
-        }
-        let (body, got) = image.split_at_mut(got_start);
-        let mut next_offset = 0;
-        for word in header[size_of::<MnImageHeader>()..].as_chunks::<{ size_of::<u32>() }>().0 {
-            let offset = u32::from_le_bytes(*word) as usize;
-            if !offset.is_multiple_of(size_of::<u32>()) || offset < next_offset {
-                return Err(WieError::FatalError(format!("Invalid KTF relocation location {offset:#x}")));
-            }
-            let Some(word) = body.get_mut(offset..).and_then(|tail| tail.first_chunk_mut()) else {
-                return Err(WieError::FatalError(format!("Invalid KTF relocation location {offset:#x}")));
-            };
-            next_offset = offset + size_of::<u32>();
-            relocate_word(word, size)?;
-        }
-        for word in got.as_chunks_mut::<{ size_of::<u32>() }>().0 {
-            if u32::from_le_bytes(*word) != 0 {
-                relocate_word(word, size)?;
-            }
-        }
-    }
-
-    core.load(image, IMAGE_BASE, size as usize)?;
-    Ok(size as usize)
-}
-
-fn relocate_word(word: &mut [u8; size_of::<u32>()], image_size: u64) -> Result<()> {
-    let value = u32::from_le_bytes(*word);
-    let address = IMAGE_BASE
-        .checked_add(value)
-        .filter(|_| u64::from(value) <= image_size)
-        .ok_or_else(|| WieError::FatalError(format!("Invalid KTF relocation target {value:#x}")))?;
-    *word = address.to_le_bytes();
-    Ok(())
-}
-
 pub async fn load_native(
     core: &mut ArmCore,
     system: &System,
     jvm: &Jvm,
-    mut binary: ClientBin,
+    (filename, data): (&str, Vec<u8>),
     ptr_class_base: u32,
     ptr_current_jvm_thread_context: u32,
 ) -> Result<u32> {
+    let mut binary = ClientBin::parse(filename, data)?;
     map_client_bin(core, &mut binary)?;
     core.prepare_execution().await?;
 
-    if let ClientBinLayout::Mn { image_offset, .. } = binary.layout {
-        let image: MnImageDescriptor = read_generic(core, IMAGE_BASE)?;
-        KtfJvmSupport::set_mn_thread_context_slot(core, IMAGE_BASE + offset_of!(MnImageDescriptor, marker1) as u32)?;
-        tracing::debug!("Loaded MN image at {IMAGE_BASE:#x}, entry {:#x}", image.fn_entry);
-        register_mn_svc_handler(core, jvm)?;
-        let ptr_platform = make_mn_interface_request(core, image.ptr_dispatch)?;
-        let result = core
-            .run_function::<u32>(image.fn_entry, &[ptr_platform])
-            .await
-            .map_err(|error| with_arm_context(core, error))?;
-        if result != 0 {
-            return Err(WieError::FatalError(format!("MN entry failed with code {result:#x}")));
+    match &binary.mn {
+        None => load_self_relocating(core, system, jvm, &binary, ptr_class_base, ptr_current_jvm_thread_context).await,
+        Some(layout) => {
+            load_mn(core, jvm, &binary.data[..layout.image_offset]).await?;
+            Ok(0)
         }
-        link_classes(core, jvm, image).await?;
-        link_string_literals(core, jvm, image, &binary.data[size_of::<MnImageHeader>()..image_offset]).await?;
-        return Ok(0);
     }
+}
 
+async fn load_self_relocating(
+    core: &mut ArmCore,
+    system: &System,
+    jvm: &Jvm,
+    binary: &ClientBin,
+    ptr_class_base: u32,
+    ptr_current_jvm_thread_context: u32,
+) -> Result<u32> {
     let bss_size = binary.bss_size;
     register_wipic_svc_handler(core, system, jvm)?;
     register_init_svc_handler(core, jvm)?;

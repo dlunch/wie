@@ -5,9 +5,9 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, Result, WieError};
 
 use crate::{
-    adf::{ClientBin, ClientBinLayout, KtfAdf, archive_file, find_client_bin},
+    adf::{KtfAdf, archive_file, find_client_bin},
     emulator::IMAGE_BASE,
-    runtime::init::map_client_bin,
+    runtime::image::{ClientBin, map_client_bin},
 };
 
 pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
@@ -29,7 +29,7 @@ pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
     Allocator::init(&mut core)?;
     let total = map_client_bin(&mut core, &mut binary)?;
 
-    if let ClientBinLayout::SelfRelocating = binary.layout {
+    if binary.mn.is_none() {
         let bss_size = binary.bss_size;
         let mut thread_core = core.clone();
         core.run_in_thread(async move || thread_core.run_function(IMAGE_BASE + 1, &[bss_size]).await)?

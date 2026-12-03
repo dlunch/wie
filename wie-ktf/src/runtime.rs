@@ -1,4 +1,5 @@
-pub mod init;
+pub mod image;
+mod init;
 mod java;
 mod svc_ids;
 mod wipi_c;
@@ -16,7 +17,7 @@ const SVC_CATEGORY_WIPIC: u32 = 3;
 const SVC_CATEGORY_JAVA: u32 = 4;
 const SVC_CATEGORY_MN: u32 = 5;
 
-pub use self::java::jvm_support::{KtfJvmSupport, KtfJvmThreadContext, MN_NATIVE_STACK_SIZE};
+pub use self::java::jvm_support::{KtfJvmSupport, KtfTaskRunner};
 
 pub fn with_arm_context(core: &ArmCore, error: WieError) -> WieError {
     match error {

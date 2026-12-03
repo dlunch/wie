@@ -1,5 +1,6 @@
 pub mod linker;
 pub mod literals;
+pub mod loader;
 
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::mem::{offset_of, size_of};
@@ -12,24 +13,41 @@ use wipi_types::ktf::{
 };
 
 use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
-use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
 use crate::runtime::{SVC_CATEGORY_MN, svc_ids::MnSvcId};
 
 use super::{
-    interface::{
-        CLASS_INITIALIZED, find_java_method, java_array_new, java_class_load, java_is_instance, java_new, java_throw, java_throw_instance,
-        monitor_enter, monitor_exit,
-    },
+    interface::{CLASS_INITIALIZED, find_java_method, java_is_instance, java_throw_instance, monitor_enter, monitor_exit},
     jvm_support::{JavaClassInstance, JavaMethod, JavaMethodResult, KtfJvmSupport},
 };
 
-pub fn register_mn_svc_handler(core: &mut ArmCore, jvm: &Jvm) -> Result<()> {
-    core.register_svc_handler(SVC_CATEGORY_MN, handle_mn_svc, jvm)
+const INTERFACE_NAME: &[u8] = b"MNInterface";
+const CLASS_NOT_FOUND: &[u8] = b"java/lang/NoClassDefFoundError";
+
+#[derive(Clone)]
+struct MnSvcContext {
+    jvm: Jvm,
+    ptr_interface: u32,
+    ptr_class_not_found: u32,
 }
 
-pub fn make_mn_interface_request(core: &mut ArmCore, ptr_dispatch: u32) -> Result<u32> {
+pub fn install_mn_platform(core: &mut ArmCore, jvm: &Jvm, ptr_dispatch: u32) -> Result<u32> {
+    let ptr_interface = Allocator::alloc(core, size_of::<MnInterface>() as u32)?;
+    let ptr_name = Allocator::alloc(core, (INTERFACE_NAME.len() + 1) as u32)?;
+    write_null_terminated_string_bytes(core, ptr_name, INTERFACE_NAME)?;
+    let ptr_class_not_found = Allocator::alloc(core, (CLASS_NOT_FOUND.len() + 1) as u32)?;
+    write_null_terminated_string_bytes(core, ptr_class_not_found, CLASS_NOT_FOUND)?;
+    core.register_svc_handler(
+        SVC_CATEGORY_MN,
+        handle_mn_svc,
+        &MnSvcContext {
+            jvm: jvm.clone(),
+            ptr_interface,
+            ptr_class_not_found,
+        },
+    )?;
+
     // Host methods provide a direct Java entry for both call slots.
     let call = core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::Call)?;
     let monitor_enter = core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::MonitorEnter)?;
@@ -43,6 +61,25 @@ pub fn make_mn_interface_request(core: &mut ArmCore, ptr_dispatch: u32) -> Resul
     };
     write_generic(core, ptr_dispatch, dispatch)?;
 
+    let interface = MnInterface {
+        ptr_name,
+        fn_throw: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::Throw)?,
+        fn_throw_instance: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::ThrowInstance)?,
+        fn_new: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::New)?,
+        fn_new_array: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::NewArray)?,
+        fn_load_class: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::LoadClass)?,
+        fn_get_class: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::GetClass)?,
+        fn_is_instance: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::IsInstance)?,
+        fn_get_field: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::GetField)?,
+        fn_initialize_class: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::InitializeClass)?,
+        fn_get_method: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::GetMethod)?,
+        fn_get_array_class: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::GetArrayClass)?,
+        fn_new_primitive_array: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::NewPrimitiveArray)?,
+        fn_new_multi_array: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::NewMultiArray)?,
+        ..MnInterface::zeroed()
+    };
+    write_generic(core, ptr_interface, interface)?;
+
     let platform = MnPlatform {
         fn_get_interface: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::GetInterface)?,
     };
@@ -52,34 +89,26 @@ pub fn make_mn_interface_request(core: &mut ArmCore, ptr_dispatch: u32) -> Resul
     Ok(address)
 }
 
-async fn handle_mn_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Result<JavaMethodResult> {
+async fn handle_mn_svc(core: &mut ArmCore, context: &mut MnSvcContext, id: SvcId) -> Result<JavaMethodResult> {
     let (_, lr) = core.read_pc_lr()?;
+    let jvm = &mut context.jvm;
 
     match MnSvcId::try_from(id)? {
-        MnSvcId::GetInterface => EmulatedFunction::call(&get_interface, core, &mut ()).await?.write(core, lr),
+        MnSvcId::GetInterface => EmulatedFunction::call(&get_interface, core, context).await?.write(core, lr),
         MnSvcId::Throw => return EmulatedFunction::call(&throw, core, jvm).await,
         MnSvcId::ThrowInstance => return EmulatedFunction::call(&throw_instance, core, jvm).await,
-        MnSvcId::New => EmulatedFunction::call(&java_new, core, jvm).await?.write(core, lr),
-        MnSvcId::NewArray => EmulatedFunction::call(&java_array_new, core, jvm).await?.write(core, lr),
-        MnSvcId::LoadClass => EmulatedFunction::call(&load_class, core, jvm).await?.write(core, lr),
+        MnSvcId::New => return EmulatedFunction::call(&new_object, core, jvm).await,
+        MnSvcId::NewArray => return EmulatedFunction::call(&new_array, core, jvm).await,
+        MnSvcId::LoadClass => return EmulatedFunction::call(&load_class, core, context).await,
         MnSvcId::GetClass => EmulatedFunction::call(&get_class, core, &mut ()).await?.write(core, lr),
         MnSvcId::IsInstance => EmulatedFunction::call(&java_is_instance, core, jvm).await?.write(core, lr),
         MnSvcId::GetField => EmulatedFunction::call(&get_field, core, &mut ()).await?.write(core, lr),
-        MnSvcId::InitializeClass => EmulatedFunction::call(&initialize_class, core, jvm).await?.write(core, lr),
+        MnSvcId::InitializeClass => return EmulatedFunction::call(&initialize_class, core, jvm).await,
         MnSvcId::GetMethod => EmulatedFunction::call(&get_method, core, &mut ()).await?.write(core, lr),
-        MnSvcId::GetArrayClass => EmulatedFunction::call(&get_array_class, core, jvm).await?.write(core, lr),
-        MnSvcId::NewPrimitiveArray => EmulatedFunction::call(&new_primitive_array, core, jvm).await?.write(core, lr),
+        MnSvcId::GetArrayClass => return EmulatedFunction::call(&get_array_class, core, jvm).await,
+        MnSvcId::NewPrimitiveArray => return EmulatedFunction::call(&new_primitive_array, core, jvm).await,
         MnSvcId::NewMultiArray => return EmulatedFunction::call(&new_multi_array, core, jvm).await,
-        MnSvcId::Call => {
-            let mut caller = core.save_context();
-            tracing::debug!("MN call({:#x})", caller.r0);
-            let method: RawJavaMethod = read_generic(core, caller.r0)?;
-            let registers: [u32; 2] = read_generic(core, caller.sp)?;
-            [caller.r2, caller.r3] = registers;
-            caller.sp += size_of_val(&registers) as u32;
-            core.restore_context(&caller);
-            return Ok(JavaMethodResult::new(vec![], Some(method.fn_body)));
-        }
+        MnSvcId::Call => return EmulatedFunction::call(&call_method, core, &mut ()).await,
         MnSvcId::MonitorEnter => EmulatedFunction::call(&monitor_enter, core, jvm).await?.write(core, lr),
         MnSvcId::MonitorExit => EmulatedFunction::call(&monitor_exit, core, jvm).await?.write(core, lr),
         MnSvcId::Safepoint => {
@@ -92,50 +121,43 @@ async fn handle_mn_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Result<J
     Ok(JavaMethodResult::new(vec![], None))
 }
 
-async fn get_interface(core: &mut ArmCore, _: &mut (), ptr_name: u32, major: u32, minor: u32) -> Result<u32> {
+async fn call_method(core: &mut ArmCore, _: &mut (), ptr_method: u32) -> Result<JavaMethodResult> {
+    tracing::debug!("MN call({ptr_method:#x})");
+    let mut caller = core.save_context();
+    let method: RawJavaMethod = read_generic(core, ptr_method)?;
+    let registers: [u32; 2] = read_generic(core, caller.sp)?;
+    [caller.r2, caller.r3] = registers;
+    caller.sp += size_of_val(&registers) as u32;
+    core.restore_context(&caller);
+    Ok(JavaMethodResult::new(vec![], Some(method.fn_body)))
+}
+
+async fn get_interface(core: &mut ArmCore, context: &mut MnSvcContext, ptr_name: u32, major: u32, minor: u32) -> Result<u32> {
     let name = read_null_terminated_string_bytes(core, ptr_name)?;
     tracing::debug!("MN get_interface({ptr_name:#x}, {}, {})", major as i32, minor as i32);
 
-    if name != b"MNInterface" || major as i32 > 1 || minor as i32 > 0 {
+    if name != INTERFACE_NAME || major as i32 > 1 || minor as i32 > 0 {
         return Ok(0);
     }
 
-    let mut stub = |id: MnSvcId| core.make_svc_stub(SVC_CATEGORY_MN, id);
-    let interface = MnInterface {
-        ptr_name,
-        fn_throw: stub(MnSvcId::Throw)?,
-        fn_throw_instance: stub(MnSvcId::ThrowInstance)?,
-        fn_new: stub(MnSvcId::New)?,
-        fn_new_array: stub(MnSvcId::NewArray)?,
-        fn_load_class: stub(MnSvcId::LoadClass)?,
-        fn_get_class: stub(MnSvcId::GetClass)?,
-        fn_is_instance: stub(MnSvcId::IsInstance)?,
-        fn_get_field: stub(MnSvcId::GetField)?,
-        fn_initialize_class: stub(MnSvcId::InitializeClass)?,
-        fn_get_method: stub(MnSvcId::GetMethod)?,
-        fn_get_array_class: stub(MnSvcId::GetArrayClass)?,
-        fn_new_primitive_array: stub(MnSvcId::NewPrimitiveArray)?,
-        fn_new_multi_array: stub(MnSvcId::NewMultiArray)?,
-        ..MnInterface::zeroed()
-    };
-    let address = Allocator::alloc(core, size_of::<MnInterface>() as u32)?;
-    write_generic(core, address, interface)?;
-
-    Ok(address)
+    Ok(context.ptr_interface)
 }
 
 async fn throw(core: &mut ArmCore, jvm: &mut Jvm, ptr_class_name: u32, ptr_message: u32) -> Result<JavaMethodResult> {
     tracing::debug!("MN throw({ptr_class_name:#x}, {ptr_message:#x})");
 
-    if ptr_message == 0 {
-        return java_throw(core, jvm, ptr_class_name, 0).await;
-    }
-
     let class_name = read_null_terminated_string_bytes(core, ptr_class_name)?;
-    let message = read_null_terminated_string_bytes(core, ptr_message)?;
-    let JavaError::JavaException(exception) = jvm
-        .exception(&String::from_utf8_lossy(&class_name), &String::from_utf8_lossy(&message))
-        .await;
+    let class_name = String::from_utf8_lossy(&class_name);
+    let _frame = jvm.push_native_frame(&[]);
+    let exception = if ptr_message == 0 {
+        match jvm.new_class(&class_name, "()V", ()).await {
+            Ok(exception) | Err(JavaError::JavaException(exception)) => exception,
+        }
+    } else {
+        let message = read_null_terminated_string_bytes(core, ptr_message)?;
+        let JavaError::JavaException(exception) = jvm.exception(&class_name, &String::from_utf8_lossy(&message)).await;
+        exception
+    };
     JavaMethod::handle_exception(core, jvm, exception).await
 }
 
@@ -146,24 +168,52 @@ async fn throw_instance(core: &mut ArmCore, jvm: &mut Jvm, ptr_exception: u32, p
         return java_throw_instance(core, jvm, ptr_exception, ptr_message).await;
     }
 
+    let _frame = jvm.push_native_frame(&[]);
     let exception = match jvm.new_class("java/lang/OutOfMemoryError", "()V", ()).await {
-        Ok(exception) => exception,
-        Err(error) => return Err(JvmSupport::to_wie_err(jvm, error).await),
+        Ok(exception) | Err(JavaError::JavaException(exception)) => exception,
     };
     JavaMethod::handle_exception(core, jvm, exception).await
 }
 
-async fn load_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, ptr_name: u32) -> Result<u32> {
+async fn new_object(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Result<JavaMethodResult> {
+    tracing::debug!("MN new_object({ptr_class:#x})");
+    let name = KtfJvmSupport::class_from_raw(core, ptr_class).name()?;
+    let _frame = jvm.push_native_frame(&[]);
+    finish_allocation(core, jvm, jvm.instantiate_class(&name).await).await
+}
+
+async fn new_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, length: u32) -> Result<JavaMethodResult> {
+    tracing::debug!("MN new_array({ptr_class:#x}, {length})");
+    let name = KtfJvmSupport::class_from_raw(core, ptr_class).name()?;
+    let _frame = jvm.push_native_frame(&[]);
+    finish_allocation(core, jvm, jvm.instantiate_array(&name[1..], length as usize).await).await
+}
+
+async fn load_class(core: &mut ArmCore, context: &mut MnSvcContext, ptr_class: u32, ptr_name: u32) -> Result<JavaMethodResult> {
     tracing::debug!("MN load_class({ptr_class:#x}, {ptr_name:#x})");
+    let bytes = read_null_terminated_string_bytes(core, ptr_name)?;
+    let name = String::from_utf8_lossy(&bytes);
+    let jvm = &context.jvm;
+    let _frame = jvm.push_native_frame(&[]);
+    let status = match jvm.resolve_class(&name).await {
+        Ok(class) => {
+            write_generic(core, ptr_class, KtfJvmSupport::class_definition_raw(&*class.definition)?)?;
+            0
+        }
+        Err(JavaError::JavaException(exception)) => {
+            if !jvm.is_instance(&*exception, "java/lang/NoClassDefFoundError") && !jvm.is_instance(&*exception, "java/lang/ClassNotFoundException") {
+                return JavaMethod::handle_exception(core, jvm, exception).await;
+            }
+            context.ptr_class_not_found
+        }
+    };
+    Ok(JavaMethodResult::new(vec![status], None))
+}
 
-    if java_class_load(core, jvm, ptr_class, ptr_name).await? == 0 {
-        return Ok(0);
-    }
-
-    let name = b"java/lang/NoClassDefFoundError";
-    let address = Allocator::alloc(core, (name.len() + 1) as u32)?;
-    write_null_terminated_string_bytes(core, address, name)?;
-    Ok(address)
+pub fn read_symbol(core: &ArmCore, ptr_symbols: u32, tagged_reference: u32) -> Result<String> {
+    let ptr_name = read_generic(core, ptr_symbols + (tagged_reference >> 1) * size_of::<u32>() as u32)?;
+    let bytes = read_null_terminated_string_bytes(core, ptr_name)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 async fn get_class(core: &mut ArmCore, _: &mut (), ptr_object: u32) -> Result<u32> {
@@ -203,24 +253,25 @@ async fn get_method(core: &mut ArmCore, _: &mut (), ptr_class: u32, ptr_name: u3
         .map_or(0, |method| method.ptr_raw))
 }
 
-async fn initialize_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Result<()> {
+async fn initialize_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Result<JavaMethodResult> {
     tracing::debug!("MN initialize_class({ptr_class:#x})");
 
     let name = KtfJvmSupport::class_from_raw(core, ptr_class).name()?;
     let class = match jvm.resolve_class(&name).await {
         Ok(class) => class,
-        Err(error) => return Err(JvmSupport::to_wie_err(jvm, error).await),
+        Err(JavaError::JavaException(exception)) => return JavaMethod::handle_exception(core, jvm, exception).await,
     };
-    if let Err(error) = jvm.ensure_initialized(&class).await {
-        return Err(JvmSupport::to_wie_err(jvm, error).await);
+    if let Err(JavaError::JavaException(exception)) = jvm.ensure_initialized(&class).await {
+        return JavaMethod::handle_exception(core, jvm, exception).await;
     }
 
     let flag_address = ptr_class + offset_of!(RawJavaClass, unk_flag) as u32;
     let flags: u16 = read_generic(core, flag_address)?;
-    write_generic(core, flag_address, flags | CLASS_INITIALIZED)
+    write_generic(core, flag_address, flags | CLASS_INITIALIZED)?;
+    Ok(JavaMethodResult::new(vec![], None))
 }
 
-async fn get_array_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_element_class: u32) -> Result<u32> {
+async fn get_array_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_element_class: u32) -> Result<JavaMethodResult> {
     tracing::debug!("MN get_array_class({ptr_element_class:#x})");
 
     let element_name = KtfJvmSupport::class_from_raw(core, ptr_element_class).name()?;
@@ -230,12 +281,15 @@ async fn get_array_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_element_class: u
         format!("[L{element_name};")
     };
     match jvm.resolve_class(&array_name).await {
-        Ok(class) => KtfJvmSupport::class_definition_raw(&*class.definition),
-        Err(error) => Err(JvmSupport::to_wie_err(jvm, error).await),
+        Ok(class) => Ok(JavaMethodResult::new(
+            vec![KtfJvmSupport::class_definition_raw(&*class.definition)?],
+            None,
+        )),
+        Err(JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
     }
 }
 
-async fn new_primitive_array(_: &mut ArmCore, jvm: &mut Jvm, element_type: u32, length: u32) -> Result<u32> {
+async fn new_primitive_array(core: &mut ArmCore, jvm: &mut Jvm, element_type: u32, length: u32) -> Result<JavaMethodResult> {
     tracing::debug!("MN new_primitive_array({element_type:#x}, {length})");
 
     // MN passes the JVM newarray atype code shifted left by two.
@@ -251,10 +305,8 @@ async fn new_primitive_array(_: &mut ArmCore, jvm: &mut Jvm, element_type: u32, 
         _ => return Err(WieError::FatalError(format!("Unknown KTF MN primitive array type {element_type:#x}"))),
     };
 
-    match jvm.instantiate_array(descriptor, length as usize).await {
-        Ok(array) => Ok(KtfJvmSupport::class_instance_raw(&array)),
-        Err(error) => Err(JvmSupport::to_wie_err(jvm, error).await),
-    }
+    let _frame = jvm.push_native_frame(&[]);
+    finish_allocation(core, jvm, jvm.instantiate_array(descriptor, length as usize).await).await
 }
 
 async fn new_multi_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, dimensions: u32, ptr_lengths: u32) -> Result<JavaMethodResult> {
@@ -274,9 +326,14 @@ async fn new_multi_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, dime
         return JavaMethod::handle_exception(core, jvm, exception).await;
     }
 
-    match allocate_multi_array(jvm, &class_name[1..], &lengths).await {
-        Ok(array) => Ok(JavaMethodResult::new(alloc::vec![KtfJvmSupport::class_instance_raw(&array)], None)),
-        Err(jvm::JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
+    let _frame = jvm.push_native_frame(&[]);
+    finish_allocation(core, jvm, allocate_multi_array(jvm, &class_name[1..], &lengths).await).await
+}
+
+async fn finish_allocation(core: &mut ArmCore, jvm: &Jvm, result: jvm::Result<Box<dyn ClassInstance>>) -> Result<JavaMethodResult> {
+    match result {
+        Ok(instance) => Ok(JavaMethodResult::new(vec![KtfJvmSupport::class_instance_raw(&instance)], None)),
+        Err(JavaError::JavaException(exception)) => JavaMethod::handle_exception(core, jvm, exception).await,
     }
 }
 

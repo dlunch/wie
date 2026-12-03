@@ -16,6 +16,6 @@ pub type ThreadId = usize;
 pub use self::{
     allocator::Allocator,
     context::ArmCoreContext,
-    core::{ArmCore, RUN_FUNCTION_LR, RunFunctionResult},
+    core::{AlternateStack, ArmCore, RUN_FUNCTION_LR, RunFunctionResult},
     function::{AlreadyWritten, EmulatedFunction, EmulatedFunctionParam, JumpTo, RegisteredFunction, RegisteredFunctionHolder, ResultWriter, SvcId},
 };

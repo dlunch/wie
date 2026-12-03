@@ -35,9 +35,9 @@ pub struct KtfJvmImplementation {
 }
 
 impl KtfJvmImplementation {
-    pub fn new(core: &mut ArmCore, mn: bool) -> Self {
+    pub fn new(core: &mut ArmCore) -> Self {
         let java_functions = Arc::new(Mutex::new(BTreeMap::new()));
-        register_java_svc_handler(core, &java_functions, mn).unwrap();
+        register_java_svc_handler(core, &java_functions).unwrap();
 
         Self {
             core: core.clone(),
@@ -87,11 +87,10 @@ impl ExternalRoots for KtfJvmImplementation {
         let mut core = self.core.clone();
         let context: KtfJvmSupportContext = read_generic(&core, SUPPORT_CONTEXT_BASE)?;
         let mut roots = Vec::new();
-        if context.ptr_visit_gc_root == 0 && context.ptr_mn_thread_context_slot == 0 {
-            return Ok(roots);
-        }
-
-        if context.ptr_visit_gc_root != 0 {
+        if context.is_mn == 0 {
+            if context.ptr_visit_gc_root == 0 {
+                return Ok(roots);
+            }
             tracing::debug!("ktf.visit_gc_roots()");
             core.run_function_sync::<()>(context.ptr_visit_gc_root, &[], |core, category| {
                 let id = SvcId::get(core, 0);

@@ -111,22 +111,25 @@ fn test_unsupported_client_header() -> Result<()> {
 fn test_dump_mn_client_image() -> Result<()> {
     const DUMP_BASE: u32 = 0x100000;
 
-    let descriptor_relocations = [
-        offset_of!(MnImageDescriptor, ptr_class_table) as u32,
+    let code_start = size_of::<MnImageDescriptor>() as u32;
+    let data_start = code_start + size_of::<u32>() as u32;
+    let relocations = [
+        data_start + size_of::<u32>() as u32,
         offset_of!(MnImageDescriptor, ptr_bss_data) as u32,
+        offset_of!(MnImageDescriptor, ptr_class_table) as u32,
         offset_of!(MnImageDescriptor, ptr_runtime_strings) as u32,
         offset_of!(MnImageDescriptor, ptr_symbols) as u32,
         offset_of!(MnImageDescriptor, ptr_dispatch) as u32,
         offset_of!(MnImageDescriptor, ptr_got_start) as u32,
         offset_of!(MnImageDescriptor, ptr_got_end) as u32,
         offset_of!(MnImageDescriptor, fn_entry) as u32,
+        data_start,
     ];
     let header = MnImageHeader {
         bss_size: size_of::<u32>() as u32,
-        relocation_count: descriptor_relocations.len() as u32,
+        relocation_count: relocations.len() as u32,
     };
-    let code_start = size_of::<MnImageDescriptor>() as u32;
-    let code = [0x4770_2000u32];
+    let code = [0x4770_2000u32, code_start, code_start + 1];
     let got_start = code_start + size_of_val(&code) as u32;
     let got = [0, 0, 0, code_start + 1];
     let got_end = got_start + size_of_val(&got) as u32;
@@ -143,15 +146,15 @@ fn test_dump_mn_client_image() -> Result<()> {
         fn_entry: code_start + 1,
         marker2: MN_IMAGE_MARKER,
     };
-    let binary = [
+    let mut binary = [
         bytes_of(&header),
-        cast_slice(&descriptor_relocations),
+        cast_slice(&relocations),
         bytes_of(&descriptor),
         cast_slice(&code),
         cast_slice(&got),
     ]
     .concat();
-    let jar = zip_files(&BTreeMap::from([("client.bin4".into(), binary)]));
+    let jar = zip_files(&BTreeMap::from([("client.bin4".into(), binary.clone())]));
     KtfEmulator::validate_jar(&jar)?;
     let archive = zip_files(&BTreeMap::from([("__adf__".into(), b"AID:test\n".to_vec()), ("test.jar".into(), jar)]));
     let image = dump_image(&archive)
@@ -162,9 +165,21 @@ fn test_dump_mn_client_image() -> Result<()> {
     assert_eq!(descriptor.ptr_bss_data, DUMP_BASE + got_end);
     assert_eq!(descriptor.ptr_got_start, DUMP_BASE + got_start);
     assert_eq!(
+        &image[data_start as usize..got_start as usize],
+        cast_slice::<_, u8>(&[DUMP_BASE + code_start, DUMP_BASE + code_start + 1]),
+    );
+    assert_eq!(
         &image[got_start as usize..got_end as usize],
         cast_slice::<_, u8>(&[0u32, 0, 0, DUMP_BASE + code_start + 1]),
     );
     assert_eq!(&image[got_end as usize..], &[0; 4]);
+
+    binary[size_of::<MnImageHeader>()..size_of::<MnImageHeader>() + size_of::<u32>()].copy_from_slice(&got_start.to_le_bytes());
+    let jar = zip_files(&BTreeMap::from([("client.bin4".into(), binary)]));
+    KtfEmulator::validate_jar(&jar)?;
+    let archive = zip_files(&BTreeMap::from([("__adf__".into(), b"AID:test\n".to_vec()), ("test.jar".into(), jar)]));
+    let result = dump_image(&archive).now_or_never().unwrap();
+    assert!(matches!(result, Err(WieError::FatalError(message)) if message.contains("relocation location")));
+
     Ok(())
 }

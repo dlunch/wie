@@ -1,28 +1,30 @@
-use alloc::{boxed::Box, sync::Arc};
+use alloc::boxed::Box;
 
-use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
+use bytemuck::cast_slice;
+use jvm::{
+    ClassInstanceRef, Jvm, Result as JvmResult,
+    runtime::{JavaIoInputStream, JavaLangString},
+};
 use jvm_class_proto::{java_class, java_methods};
-use rustjava_runtime::classes::java::lang::{Class, ClassLoader, String};
-use spin::Mutex;
+use rustjava_runtime::classes::java::{
+    io::InputStream,
+    lang::{Class, ClassLoader, String},
+};
 use wipi_types::ktf::ExeInterfaceFunctions;
 
 use wie_backend::System;
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
 
-use crate::{
-    adf::ClientBin,
-    runtime::{
-        init::load_native,
-        java::jvm_support::{JavaClassDefinition, KtfJvmSupport},
-    },
+use crate::runtime::{
+    init::load_native,
+    java::jvm_support::{JavaClassDefinition, KtfJvmSupport},
 };
 
 #[derive(Clone)]
 pub struct ClassLoaderContext {
     pub core: ArmCore,
     pub system: System,
-    pub binary: Arc<Mutex<Option<ClientBin>>>,
 }
 
 // class net.wie.KtfClassLoader
@@ -42,10 +44,11 @@ impl KtfClassLoader {
         context: &mut ClassLoaderContext,
         mut this: ClassInstanceRef<Self>,
         parent: ClassInstanceRef<ClassLoader>,
+        binary_name: ClassInstanceRef<String>,
         ptr_class_base: i32,
         ptr_current_jvm_thread_context: i32,
     ) -> JvmResult<()> {
-        tracing::debug!("net.wie.KtfClassLoader::<init>({this:?}, {parent:?})");
+        tracing::debug!("net.wie.KtfClassLoader::<init>({this:?}, {parent:?}, {binary_name:?})");
 
         let _: () = jvm
             .invoke_special(&this, "java/lang/ClassLoader", "<init>", "(Ljava/lang/ClassLoader;)V", (parent,))
@@ -54,17 +57,23 @@ impl KtfClassLoader {
         jvm.put_static_field("net/wie/KtfClassLoader", "instance", "Lnet/wie/KtfClassLoader;", this.clone())
             .await?;
 
-        // Bootstrap runs in this Java frame so native classes resolve through this loader.
-        let binary = context.binary.lock().take();
-        let Some(binary) = binary else {
-            return Err(jvm.exception("java/lang/IllegalStateException", "KTF native image already loaded").await);
-        };
+        let name_rust = JavaLangString::to_rust_string(jvm, &binary_name).await?;
+        let data_stream: ClassInstanceRef<InputStream> = jvm
+            .invoke_virtual(
+                &this,
+                "net/wie/KtfClassLoader",
+                "getResourceAsStream",
+                "(Ljava/lang/String;)Ljava/io/InputStream;",
+                (binary_name,),
+            )
+            .await?;
+        let data = JavaIoInputStream::read_until_end(jvm, &data_stream).await?;
 
         let native_functions = match load_native(
             &mut context.core,
             &context.system,
             jvm,
-            binary,
+            (&name_rust, cast_slice(&data).to_vec()),
             ptr_class_base as _,
             ptr_current_jvm_thread_context as _,
         )

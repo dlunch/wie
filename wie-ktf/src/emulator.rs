@@ -1,84 +1,25 @@
-use core::{mem::size_of, pin::Pin, task::Poll};
-
 use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, vec, vec::Vec};
 
-use bytemuck::Zeroable;
-use futures::future::poll_fn;
 use jvm::{ClassInstance, Result as JvmResult, runtime::JavaLangString};
-use wipi_types::ktf::mn::context::MnThreadContext;
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, TaskRunner, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
-use wie_util::{Result, WieError, write_generic};
+use wie_util::{Result, WieError};
 
 use crate::{
-    adf::{ClientBin, ClientBinLayout, KtfAdf, archive_entries, archive_file, find_client_bin},
+    adf::{KtfAdf, archive_entries, archive_file, find_client_bin},
     database::PackagedDatabases,
-    runtime::{KtfJvmSupport, KtfJvmThreadContext, MN_NATIVE_STACK_SIZE},
+    runtime::{
+        KtfJvmSupport, KtfTaskRunner,
+        image::{ClientBin, ClientBinLayout},
+    },
 };
 
 pub const IMAGE_BASE: u32 = 0x100000;
 
 fn is_clet_mode(main_class_name: &str) -> bool {
     main_class_name == "Clet"
-}
-
-struct KtfTaskRunner {
-    core: ArmCore,
-    layout: ClientBinLayout,
-}
-
-#[async_trait::async_trait]
-impl TaskRunner for KtfTaskRunner {
-    async fn run(&self, mut future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
-        let mut core = self.core.clone();
-        type SetCurrentContext = fn(&mut ArmCore, u32) -> Result<()>;
-        let (ptr_thread_context, context_size, frame_pointer, set_current_context): (_, _, _, SetCurrentContext) = match self.layout {
-            ClientBinLayout::SelfRelocating => {
-                let size = size_of::<KtfJvmThreadContext>() as u32;
-                let ptr = Allocator::alloc(&mut core, size)?;
-                write_generic(&mut core, ptr, KtfJvmThreadContext::zeroed())?;
-                (ptr, size, 0, KtfJvmSupport::set_current_thread_context)
-            }
-            ClientBinLayout::Mn { .. } => {
-                let size = MN_NATIVE_STACK_SIZE + size_of::<MnThreadContext>().next_multiple_of(8) as u32;
-                let ptr = Allocator::alloc(&mut core, size)?;
-                write_generic(
-                    &mut core,
-                    ptr,
-                    MnThreadContext {
-                        native_sp: (ptr + size) & !7,
-                        class_base: IMAGE_BASE,
-                        ..MnThreadContext::zeroed()
-                    },
-                )?;
-                (ptr, size, ptr, KtfJvmSupport::set_current_mn_thread_context)
-            }
-        };
-
-        let mut poll_core = self.core.clone();
-        let result = self
-            .core
-            .run_in_thread_with_context(
-                |context| context.fp = frame_pointer,
-                move || {
-                    poll_fn(move |context| {
-                        let result = set_current_context(&mut poll_core, ptr_thread_context);
-                        if let Err(error) = result {
-                            return Poll::Ready(Err(error));
-                        }
-
-                        future.as_mut().poll(context)
-                    })
-                },
-            )?
-            .await;
-
-        Allocator::free(&mut core, ptr_thread_context, context_size)?;
-
-        result
-    }
 }
 
 pub struct KtfEmulator {
@@ -172,7 +113,7 @@ impl KtfEmulator {
 
     pub fn validate_jar(jar: &[u8]) -> Result<()> {
         let (filename, client_bin) = find_client_bin(jar)?;
-        ClientBin::parse(&filename, client_bin)?;
+        ClientBin::probe(&filename, &client_bin)?;
         Ok(())
     }
 
@@ -192,16 +133,8 @@ impl KtfEmulator {
             .rfind(|(path, _)| *path == jar_filename)
             .ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
         let (filename, data) = find_client_bin(jar)?;
-        let binary = ClientBin::parse(&filename, data)?;
-        let system = System::new(
-            platform,
-            &adf.pid,
-            &adf.aid,
-            KtfTaskRunner {
-                core: core.clone(),
-                layout: binary.layout,
-            },
-        );
+        let layout = ClientBin::probe(&filename, &data)?;
+        let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone(), layout });
 
         let mut databases = PackagedDatabases::default();
         for (path, data) in files {
@@ -216,19 +149,26 @@ impl KtfEmulator {
         let jar_filename_clone = jar_filename.to_owned();
         system.spawn(async move || {
             databases.populate(&system_clone).await?;
-            Self::start(&mut core_clone, &system_clone, jar_filename_clone, binary, adf, &phone_number).await
+            Self::start(&mut core_clone, &system_clone, jar_filename_clone, layout, adf, &phone_number).await
         });
 
         Ok(Self { core, system })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
-    async fn start(core: &mut ArmCore, system: &System, jar_filename: String, binary: ClientBin, adf: KtfAdf, phone_number: &str) -> Result<()> {
+    async fn start(
+        core: &mut ArmCore,
+        system: &System,
+        jar_filename: String,
+        layout: ClientBinLayout,
+        adf: KtfAdf,
+        phone_number: &str,
+    ) -> Result<()> {
         let mut properties = vec![("wie.phoneNumber", phone_number)];
         if let Some(slvl) = &adf.slvl {
             properties.push(("wie.slvl", slvl));
         }
-        let (jvm, class_loader) = KtfJvmSupport::init(core, system, Some((&jar_filename, binary)), &properties).await?;
+        let (jvm, class_loader) = KtfJvmSupport::init(core, system, Some((&jar_filename, layout)), &properties).await?;
         let clet_mode = is_clet_mode(&adf.mclass);
 
         if adf.mclass.is_empty() {
@@ -339,14 +279,8 @@ mod tests {
 
     #[test]
     fn switches_jvm_thread_context_between_tasks() -> Result<()> {
-        for layout in [
-            ClientBinLayout::SelfRelocating,
-            ClientBinLayout::Mn {
-                image_offset: 0,
-                got_start: 0,
-            },
-        ] {
-            let mn = matches!(layout, ClientBinLayout::Mn { .. });
+        for layout in [ClientBinLayout::SelfRelocating, ClientBinLayout::Mn] {
+            let mn = matches!(layout, ClientBinLayout::Mn);
             let mut core = ArmCore::new(wie_backend::Options::default())?;
             Allocator::init(&mut core)?;
 

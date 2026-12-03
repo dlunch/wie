@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, collections::BTreeSet, format, string::String};
+use alloc::{boxed::Box, collections::BTreeSet, format, vec::Vec};
 use core::mem::size_of;
 
 use jvm::{ClassDefinition, Jvm};
@@ -10,7 +10,7 @@ use wipi_types::ktf::{
 
 use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmSupport;
-use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, read_null_terminated_table, write_generic};
+use wie_util::{Result, WieError, read_generic, read_null_terminated_table, write_generic};
 
 use crate::{
     emulator::IMAGE_BASE,
@@ -24,12 +24,26 @@ pub async fn link_classes(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescripto
     let table: MnClassTable = read_generic(core, image.ptr_class_table)?;
     tracing::debug!("Linking {} MN classes", table.class_count);
 
-    let mut linking = BTreeSet::new();
+    let mut classes = Vec::new();
+    let mut seen_classes = BTreeSet::new();
     for index in 0..table.bucket_count {
         let ptr_class: u32 = read_generic(core, table.ptr_buckets + index * size_of::<u32>() as u32)?;
-        link_class(core, jvm, image, ptr_class, &mut linking).await?;
+        if ptr_class != 0 && seen_classes.insert(ptr_class) {
+            classes.push(ptr_class);
+        }
+    }
+    if classes.len() != table.class_count as usize {
+        return Err(WieError::FatalError(format!(
+            "KTF MN class table declares {} classes but contains {} distinct bucket entries",
+            table.class_count,
+            classes.len()
+        )));
     }
 
+    let mut linking = BTreeSet::new();
+    for ptr_class in classes {
+        link_class(core, jvm, image, ptr_class, &mut linking).await?;
+    }
     Ok(())
 }
 
@@ -83,7 +97,7 @@ async fn link_class(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescriptor, ptr
                     && KtfJvmSupport::read_name(core, field.ptr_name)?.descriptor() == "Ljava/lang/String;"
                 {
                     // The compiler leaves host addresses in ConstantValue slots. Compiled
-                    // accesses use the inline literal pool, which links independently.
+                    // accesses use the separate inline literal pool. JVM reads return null.
                     field.offset_or_value = 0;
                     write_generic(core, ptr_field, field)?;
                 }
@@ -110,9 +124,7 @@ async fn link_reference(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescriptor,
         return Ok(reference);
     }
 
-    let ptr_name = read_generic(core, image.ptr_symbols + (reference >> 1) * size_of::<u32>() as u32)?;
-    let bytes = read_null_terminated_string_bytes(core, ptr_name)?;
-    let name = String::from_utf8_lossy(&bytes);
+    let name = super::read_symbol(core, image.ptr_symbols, reference)?;
     match jvm.resolve_class(&name).await {
         Ok(class) => KtfJvmSupport::class_definition_raw(&*class.definition),
         Err(error) => Err(JvmSupport::to_wie_err(jvm, error).await),

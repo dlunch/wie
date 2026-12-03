@@ -1,21 +1,13 @@
-use core::mem::{offset_of, size_of};
-
 use alloc::{
     collections::BTreeMap,
-    format,
     string::{String, ToString},
     vec::Vec,
 };
 
-use bytemuck::pod_read_unaligned;
 use encoding_rs::EUC_KR;
-
-use wipi_types::ktf::mn::{MN_IMAGE_MARKER, MnImageDescriptor, MnImageHeader};
 
 use wie_backend::extract_zip;
 use wie_util::{Result, WieError};
-
-const SELF_RELOCATING_SIGNATURE: [u8; 12] = [0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00];
 
 pub struct KtfAdf {
     pub name: String,
@@ -82,85 +74,6 @@ pub fn find_client_bin(jar: &[u8]) -> Result<(String, Vec<u8>)> {
         .ok_or_else(|| WieError::FatalError("client.bin* not found in jar".to_string()))
 }
 
-fn parse_bss_size(filename: &str) -> Result<u32> {
-    filename
-        .strip_prefix("client.bin")
-        .ok_or_else(|| WieError::FatalError(format!("Filename does not start with 'client.bin': {filename}")))?
-        .parse::<u32>()
-        .map_err(|e| WieError::FatalError(format!("Invalid bss_size in filename {filename}: {e}")))
-}
-
-#[derive(Clone, Copy)]
-pub enum ClientBinLayout {
-    SelfRelocating,
-    Mn { image_offset: usize, got_start: usize },
-}
-
-pub struct ClientBin {
-    pub data: Vec<u8>,
-    pub bss_size: u32,
-    pub layout: ClientBinLayout,
-}
-
-impl ClientBin {
-    pub fn parse(filename: &str, data: Vec<u8>) -> Result<Self> {
-        let bss_size = parse_bss_size(filename)?;
-        let layout = if data.starts_with(&SELF_RELOCATING_SIGNATURE) {
-            ClientBinLayout::SelfRelocating
-        } else {
-            Self::parse_mn(&data, bss_size).ok_or_else(|| WieError::FatalError("Unsupported KTF client.bin format".into()))?
-        };
-        Ok(Self { data, bss_size, layout })
-    }
-
-    fn parse_mn(data: &[u8], bss_size: u32) -> Option<ClientBinLayout> {
-        const DESCRIPTOR_RELOCATIONS: [usize; 8] = [
-            offset_of!(MnImageDescriptor, ptr_class_table),
-            offset_of!(MnImageDescriptor, ptr_bss_data),
-            offset_of!(MnImageDescriptor, ptr_runtime_strings),
-            offset_of!(MnImageDescriptor, ptr_symbols),
-            offset_of!(MnImageDescriptor, ptr_dispatch),
-            offset_of!(MnImageDescriptor, ptr_got_start),
-            offset_of!(MnImageDescriptor, ptr_got_end),
-            offset_of!(MnImageDescriptor, fn_entry),
-        ];
-        let (header, payload) = data.split_at_checked(size_of::<MnImageHeader>())?;
-        let header: MnImageHeader = pod_read_unaligned(header);
-        if u32::from_le(header.bss_size) != bss_size {
-            return None;
-        }
-        let count = u32::from_le(header.relocation_count) as usize;
-        let (relocations, image) = payload.split_at_checked(count.checked_mul(size_of::<u32>())?)?;
-        if count < DESCRIPTOR_RELOCATIONS.len()
-            || !relocations
-                .as_chunks::<{ size_of::<u32>() }>()
-                .0
-                .iter()
-                .zip(DESCRIPTOR_RELOCATIONS)
-                .all(|(word, offset)| u32::from_le_bytes(*word) as usize == offset)
-        {
-            return None;
-        }
-
-        let descriptor: MnImageDescriptor = pod_read_unaligned(image.get(..size_of::<MnImageDescriptor>())?);
-        let got_start = u32::from_le(descriptor.ptr_got_start) as usize;
-        let entry = (u32::from_le(descriptor.fn_entry) & !1) as usize;
-        if u32::from_le(descriptor.marker1) != MN_IMAGE_MARKER
-            || u32::from_le(descriptor.marker2) != MN_IMAGE_MARKER
-            || u32::from_le(descriptor.ptr_got_end) as usize != image.len()
-            || !(size_of::<MnImageDescriptor>()..got_start).contains(&entry)
-            || !image.get(got_start..)?.len().is_multiple_of(size_of::<u32>())
-        {
-            return None;
-        }
-
-        Some(ClientBinLayout::Mn {
-            image_offset: size_of::<MnImageHeader>() + relocations.len(),
-            got_start,
-        })
-    }
-}
-
 pub fn archive_entries(files: &BTreeMap<String, Vec<u8>>) -> impl Iterator<Item = (&str, &Vec<u8>)> {
     files.iter().map(|(path, data)| {
         let path = path.strip_prefix("P/").or_else(|| path.strip_prefix("p/")).unwrap_or(path);
@@ -174,7 +87,7 @@ pub fn archive_file<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use super::{KtfAdf, parse_bss_size};
+    use super::KtfAdf;
 
     #[test]
     fn parse_adf_full() {
@@ -203,11 +116,5 @@ mod tests {
     fn parse_adf_display_size_variants() {
         assert_eq!(KtfAdf::parse(b"DisplaySize: 176 x 220\r\n").display_size, Some((176, 220)));
         assert_eq!(KtfAdf::parse(b"DisplaySize:176X220\n").display_size, Some((176, 220)));
-    }
-
-    #[test]
-    fn parse_bss_size_ok() {
-        assert_eq!(parse_bss_size("client.bin12345").unwrap(), 12345);
-        assert_eq!(parse_bss_size("client.bin0").unwrap(), 0);
     }
 }
