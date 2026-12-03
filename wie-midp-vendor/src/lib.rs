@@ -5,8 +5,10 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 41] {
+pub fn get_protos() -> [WieJavaClassProto; 43] {
     [
+        classes::com::nokia::mid::sound::Sound::as_proto(),
+        classes::com::nokia::mid::sound::SoundListener::as_proto(),
         classes::com::nokia::mid::ui::DeviceControl::as_proto(),
         classes::com::nokia::mid::ui::DirectGraphics::as_proto(),
         classes::net::wie::NokiaDirectGraphics::as_proto(),
