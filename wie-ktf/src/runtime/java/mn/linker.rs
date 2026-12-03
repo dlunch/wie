@@ -12,9 +12,9 @@ use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_table, write_generic};
 
-use crate::{
-    emulator::IMAGE_BASE,
-    runtime::java::{
+use crate::runtime::{
+    image::IMAGE_BASE,
+    java::{
         interface::register_native_class,
         jvm_support::{JavaArrayClassDefinition, JavaClassDefinition, KtfJvmSupport},
     },

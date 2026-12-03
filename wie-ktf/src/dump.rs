@@ -6,8 +6,7 @@ use wie_util::{ByteRead, Result, WieError};
 
 use crate::{
     adf::{KtfAdf, archive_file, find_client_bin},
-    emulator::IMAGE_BASE,
-    runtime::image::{ClientBin, map_client_bin},
+    runtime::image::{ClientBin, IMAGE_BASE, map_client_bin},
 };
 
 pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {

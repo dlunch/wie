@@ -3,14 +3,13 @@ use alloc::{format, vec::Vec};
 use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError};
 
-use crate::emulator::IMAGE_BASE;
-
 use super::java::{
     jvm_support::CLASS_AREA_BASE,
     mn::loader::{MnImageLayout, probe_mn, relocate_mn},
+    self_relocating::SELF_RELOCATING_SIGNATURE,
 };
 
-const SELF_RELOCATING_SIGNATURE: [u8; 12] = [0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00];
+pub const IMAGE_BASE: u32 = 0x100000;
 
 fn parse_bss_size(filename: &str) -> Result<u32> {
     filename

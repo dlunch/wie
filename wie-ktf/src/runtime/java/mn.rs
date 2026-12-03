@@ -1,6 +1,8 @@
+pub mod execution;
 pub mod linker;
 pub mod literals;
 pub mod loader;
+pub mod thread_context;
 
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::mem::{offset_of, size_of};

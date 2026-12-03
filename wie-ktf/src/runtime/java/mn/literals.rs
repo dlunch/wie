@@ -11,7 +11,7 @@ use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmSupport;
 use wie_util::{ByteRead, Result, WieError, read_generic, write_generic};
 
-use crate::{emulator::IMAGE_BASE, runtime::java::jvm_support::KtfJvmSupport};
+use crate::runtime::{image::IMAGE_BASE, java::jvm_support::KtfJvmSupport};
 
 pub async fn link_string_literals(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescriptor, relocations: &[u8]) -> Result<()> {
     let relocated_words = relocations

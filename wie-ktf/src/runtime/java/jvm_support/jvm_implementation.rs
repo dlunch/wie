@@ -16,15 +16,11 @@ use jvm_class_proto::JavaClassProto;
 use spin::Mutex;
 use wipi_types::ktf::java::JavaClassInstance as RawJavaClassInstance;
 
-use wie_core_arm::{ArmCore, EmulatedFunctionParam, ResultWriter, SvcId};
+use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmImplementation;
-use wie_util::{WieError, read_generic};
+use wie_util::read_generic;
 
-use crate::runtime::{
-    SVC_CATEGORY_INIT,
-    java::{JavaSvcFunctions, register_java_svc_handler},
-    svc_ids::InitSvcId,
-};
+use crate::runtime::java::{JavaSvcFunctions, register_java_svc_handler, self_relocating::visit_gc_roots};
 
 use super::{JavaArrayClassDefinition, JavaClassDefinition, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE};
 
@@ -86,29 +82,14 @@ impl ExternalRoots for KtfJvmImplementation {
     fn roots(&self, objects: &[&dyn ClassInstance]) -> anyhow::Result<Vec<usize>> {
         let mut core = self.core.clone();
         let context: KtfJvmSupportContext = read_generic(&core, SUPPORT_CONTEXT_BASE)?;
-        let mut roots = Vec::new();
-        if context.is_mn == 0 {
-            if context.ptr_visit_gc_root == 0 {
-                return Ok(roots);
-            }
-            tracing::debug!("ktf.visit_gc_roots()");
-            core.run_function_sync::<()>(context.ptr_visit_gc_root, &[], |core, category| {
-                let id = SvcId::get(core, 0);
-                if category != SVC_CATEGORY_INIT || id.0 != InitSvcId::VisitGcRoot as u32 {
-                    return Err(WieError::FatalError(format!(
-                        "Unexpected SVC during root visitation: {category}:{:#x}",
-                        id.0
-                    )));
-                }
-                let root = core.read_param(0)?;
-                tracing::debug!("ktf.visit_gc_root({root:#x})");
-                if root != 0 {
-                    roots.push(root as usize);
-                }
-                let (_, lr) = core.read_pc_lr()?;
-                ().write(core, lr)
-            })?;
-        }
+        let mut roots = if context.is_mn == 0 {
+            let Some(roots) = visit_gc_roots(&mut core, context.ptr_visit_gc_root)? else {
+                return Ok(Vec::new());
+            };
+            roots
+        } else {
+            Vec::new()
+        };
         let words = core.stack_words()?.into_iter().collect::<BTreeSet<_>>();
         for object in objects {
             let identity = object.identity() as u32;

@@ -1,17 +1,15 @@
 use alloc::boxed::Box;
-use core::{mem::size_of, pin::Pin, task::Poll};
+use core::{pin::Pin, task::Poll};
 
-use bytemuck::Zeroable;
 use futures::future::poll_fn;
-use wipi_types::ktf::mn::context::MnThreadContext;
 
 use wie_backend::TaskRunner;
 use wie_core_arm::{Allocator, ArmCore};
-use wie_util::{Result, write_generic};
+use wie_util::Result;
 
-use crate::{
-    emulator::IMAGE_BASE,
-    runtime::{KtfJvmSupport, KtfJvmThreadContext, image::ClientBinLayout, java::jvm_support::MN_NATIVE_STACK_SIZE},
+use super::{
+    image::ClientBinLayout,
+    java::{mn, self_relocating},
 };
 
 pub struct KtfTaskRunner {
@@ -29,28 +27,12 @@ impl TaskRunner for KtfTaskRunner {
                 type SetCurrentContext = fn(&mut ArmCore, u32) -> Result<()>;
                 let (ptr_context, size, set_current_context, _native_stack): (_, _, SetCurrentContext, _) = match layout {
                     ClientBinLayout::SelfRelocating => {
-                        let size = size_of::<KtfJvmThreadContext>() as u32;
-                        let ptr = Allocator::alloc(&mut core, size)?;
-                        write_generic(&mut core, ptr, KtfJvmThreadContext::zeroed())?;
-                        (ptr, size, KtfJvmSupport::set_current_thread_context, None)
+                        let (ptr, size) = self_relocating::thread_context::allocate_thread_context(&mut core)?;
+                        (ptr, size, self_relocating::thread_context::set_current_thread_context, None)
                     }
                     ClientBinLayout::Mn => {
-                        let stack = core.allocate_alternate_stack(MN_NATIVE_STACK_SIZE)?;
-                        let size = size_of::<MnThreadContext>() as u32;
-                        let ptr = Allocator::alloc(&mut core, size)?;
-                        write_generic(
-                            &mut core,
-                            ptr,
-                            MnThreadContext {
-                                native_sp: stack.top(),
-                                class_base: IMAGE_BASE,
-                                ..MnThreadContext::zeroed()
-                            },
-                        )?;
-                        let mut registers = core.save_context();
-                        registers.fp = ptr;
-                        core.restore_context(&registers);
-                        (ptr, size, KtfJvmSupport::set_current_mn_thread_context, Some(stack))
+                        let (ptr, size, stack) = mn::thread_context::allocate_thread_context(&mut core)?;
+                        (ptr, size, mn::thread_context::set_current_mn_thread_context, Some(stack))
                     }
                 };
                 let result = poll_fn(|context| {
@@ -64,5 +46,79 @@ impl TaskRunner for KtfTaskRunner {
                 result
             })?
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::{boxed::Box, sync::Arc};
+    use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+    use test_utils::TestPlatform;
+    use wie_backend::{System, YieldFuture};
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::{Result, WieError, read_generic};
+
+    use crate::runtime::{
+        image::IMAGE_BASE,
+        java::{
+            mn::thread_context::{current_mn_thread_context, set_mn_thread_context_slot},
+            self_relocating::thread_context::current_thread_context,
+        },
+    };
+
+    use super::{ClientBinLayout, KtfTaskRunner};
+
+    #[test]
+    fn switches_jvm_thread_context_between_tasks() -> Result<()> {
+        for layout in [ClientBinLayout::SelfRelocating, ClientBinLayout::Mn] {
+            let mn = matches!(layout, ClientBinLayout::Mn);
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
+            Allocator::init(&mut core)?;
+
+            if mn {
+                core.map(IMAGE_BASE, size_of::<u32>() as u32)?;
+                set_mn_thread_context_slot(&mut core, IMAGE_BASE)?;
+            }
+            let current_context = if mn { current_mn_thread_context } else { current_thread_context };
+            let system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone(), layout });
+            let contexts = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+            let completed = Arc::new(AtomicUsize::new(0));
+
+            for index in 0..2 {
+                let core = core.clone();
+                let contexts = contexts.clone();
+                let completed = completed.clone();
+                system.spawn(async move || {
+                    let before = current_context(&core)?;
+                    YieldFuture::new().await;
+                    let after = current_context(&core)?;
+                    if before != after {
+                        return Err(WieError::FatalError("KTF JVM thread context changed while the task was suspended".into()));
+                    }
+
+                    if mn {
+                        assert_eq!(core.save_context().fp, after);
+                        assert_eq!(read_generic::<u32, _>(&core, IMAGE_BASE)?, after);
+                    }
+                    contexts[index].store(before, Ordering::Relaxed);
+                    completed.fetch_add(1, Ordering::Relaxed);
+
+                    Ok(())
+                });
+            }
+
+            while completed.load(Ordering::Relaxed) != 2 {
+                system.tick()?;
+            }
+
+            let first = contexts[0].load(Ordering::Relaxed);
+            let second = contexts[1].load(Ordering::Relaxed);
+            assert_ne!(first, 0);
+            assert_ne!(second, 0);
+            assert_ne!(first, second);
+        }
+
+        Ok(())
     }
 }

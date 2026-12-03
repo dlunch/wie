@@ -1,32 +1,34 @@
-use alloc::{format, string::String};
+pub mod execution;
+pub mod thread_context;
+
+use alloc::{format, string::String, vec::Vec};
 use core::mem::{offset_of, size_of};
 
 use jvm::Jvm;
 
 use wie_backend::System;
-use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
+use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, EmulatedFunctionParam, ResultWriter, SvcId};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use wipi_types::ktf::{ExeInterface, ExeInterfaceFunctions, InitParam0, InitParam3, InitParam4, WipiExe};
 
-use crate::{
-    emulator::IMAGE_BASE,
-    runtime::{
-        SVC_CATEGORY_INIT,
-        image::ClientBin,
-        java::{
-            interface::{get_wipi_jb_interface, java_array_new, java_class_load, java_is_instance, java_new, java_throw, java_throw_instance},
-            jvm_support::{KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE},
-        },
-        svc_ids::InitSvcId,
-        wipi_c::{
-            interface::{get_user_memory_interface, get_wipic_knl_interface},
-            register_wipic_svc_handler,
-        },
-        with_arm_context,
+use crate::runtime::{
+    SVC_CATEGORY_INIT,
+    image::{ClientBin, IMAGE_BASE},
+    java::{
+        interface::{get_wipi_jb_interface, java_array_new, java_class_load, java_is_instance, java_new, java_throw, java_throw_instance},
+        jvm_support::{KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE},
     },
+    svc_ids::InitSvcId,
+    wipi_c::{
+        interface::{get_user_memory_interface, get_wipic_knl_interface},
+        register_wipic_svc_handler,
+    },
+    with_arm_context,
 };
+
+pub const SELF_RELOCATING_SIGNATURE: [u8; 12] = [0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00];
 
 async fn handle_init_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Result<()> {
     let (_, lr) = core.read_pc_lr()?;
@@ -170,4 +172,30 @@ async fn alloc(core: &mut ArmCore, _: &mut (), a0: u32) -> Result<u32> {
     tracing::trace!("alloc({a0})");
 
     Allocator::alloc(core, a0)
+}
+
+pub fn visit_gc_roots(core: &mut ArmCore, ptr_visit_gc_root: u32) -> Result<Option<Vec<usize>>> {
+    if ptr_visit_gc_root == 0 {
+        return Ok(None);
+    }
+
+    let mut roots = Vec::new();
+    tracing::debug!("ktf.visit_gc_roots()");
+    core.run_function_sync::<()>(ptr_visit_gc_root, &[], |core, category| {
+        let id = SvcId::get(core, 0);
+        if category != SVC_CATEGORY_INIT || id.0 != InitSvcId::VisitGcRoot as u32 {
+            return Err(WieError::FatalError(format!(
+                "Unexpected SVC during root visitation: {category}:{:#x}",
+                id.0
+            )));
+        }
+        let root = core.read_param(0)?;
+        tracing::debug!("ktf.visit_gc_root({root:#x})");
+        if root != 0 {
+            roots.push(root as usize);
+        }
+        let (_, lr) = core.read_pc_lr()?;
+        ().write(core, lr)
+    })?;
+    Ok(Some(roots))
 }
