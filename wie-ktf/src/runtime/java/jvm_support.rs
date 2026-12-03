@@ -28,7 +28,7 @@ use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::midlet::MIDlet;
 use wie_util::{Result, WieError, read_generic, write_generic};
 
-use wipi_types::ktf::java::JavaClass as RawJavaClass;
+use wipi_types::ktf::{java::JavaClass as RawJavaClass, mn::context::MnThreadContext};
 
 use self::{
     array_class_instance::JavaArrayClassInstance,
@@ -65,9 +65,12 @@ pub struct KtfJvmSupportContext {
     ptr_current_jvm_thread_context: u32,
     /// Nonzero once native root tables are ready and callback-local references can be released.
     pub ptr_visit_gc_root: u32,
+    ptr_mn_thread_context: u32,
+    ptr_mn_thread_context_slot: u32,
 }
 
 pub const SUPPORT_CONTEXT_BASE: u32 = 0x7fff0000;
+pub const MN_NATIVE_STACK_SIZE: u32 = 0x10000;
 
 // Instance headers hold a signed 27-bit class offset from the class base,
 // so the base and host-defined classes are placed near the app image.
@@ -84,10 +87,16 @@ impl KtfJvmSupport {
         properties: &[(&str, &str)],
     ) -> Result<(Jvm, Box<dyn ClassInstance>)> {
         core.map(CLASS_AREA_BASE, CLASS_AREA_SIZE)?;
+        let ptr_mn_context = Self::current_mn_thread_context(core)?;
+        let class_base = if ptr_mn_context == 0 {
+            CLASS_AREA_BASE
+        } else {
+            read_generic::<MnThreadContext, _>(core, ptr_mn_context)?.class_base
+        };
         write_generic(
             core,
             SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_class_base) as u32,
-            CLASS_AREA_BASE,
+            class_base,
         )?;
         write_generic(
             core,
@@ -142,7 +151,7 @@ impl KtfJvmSupport {
                 (
                     system_class_loader,
                     binary_name,
-                    CLASS_AREA_BASE as i32,
+                    class_base as i32,
                     (SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_current_jvm_thread_context) as u32) as i32,
                 ),
             )
@@ -256,6 +265,10 @@ impl KtfJvmSupport {
 
     /// Replaces the r0 result of a native method body with the result it stored in the thread context, if any.
     pub fn take_native_result(core: &mut ArmCore, result: JavaMethodRunResult) -> Result<JavaMethodRunResult> {
+        if Self::current_mn_thread_context(core)? != 0 {
+            return Ok(result);
+        }
+
         let ptr_thread_context = Self::current_thread_context(core)?;
         let thread_context: KtfJvmThreadContext = read_generic(core, ptr_thread_context)?;
         if thread_context.native_result_type == 0 {
@@ -280,6 +293,35 @@ impl KtfJvmSupport {
             core,
             SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_current_jvm_thread_context) as u32,
             ptr_thread_context,
+        )
+    }
+
+    pub fn set_current_mn_thread_context(core: &mut ArmCore, ptr_thread_context: u32) -> Result<()> {
+        let support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
+        if support.ptr_mn_thread_context_slot != 0 {
+            write_generic(core, support.ptr_mn_thread_context_slot, ptr_thread_context)?;
+        }
+        write_generic(
+            core,
+            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_mn_thread_context) as u32,
+            ptr_thread_context,
+        )
+    }
+
+    pub fn set_mn_thread_context_slot(core: &mut ArmCore, ptr_slot: u32) -> Result<()> {
+        let ptr_context = Self::current_mn_thread_context(core)?;
+        write_generic(core, ptr_slot, ptr_context)?;
+        write_generic(
+            core,
+            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_mn_thread_context_slot) as u32,
+            ptr_slot,
+        )
+    }
+
+    pub fn current_mn_thread_context(core: &ArmCore) -> Result<u32> {
+        read_generic(
+            core,
+            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_mn_thread_context) as u32,
         )
     }
 
@@ -383,8 +425,9 @@ mod test {
             let register_string = core.make_svc_stub(SVC_CATEGORY_JAVA_INTERFACE, JavaSvcId::RegisterJavaString)?;
             let mut image = vec![0; 0x1c0];
             // Thumb entry returns WipiExe; init stores the fifth argument's root callback.
-            image[..8].copy_from_slice(&[0x00, 0x48, 0x70, 0x47, 0x80, 0x00, 0x10, 0x00]);
-            image[0x10..0x24].copy_from_slice(&[
+            image[..0xc].copy_from_slice(&[0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00]);
+            image[0xc..0x14].copy_from_slice(&[0x00, 0x48, 0x70, 0x47, 0x80, 0x00, 0x10, 0x00]);
+            image[0x24..0x38].copy_from_slice(&[
                 0x00, 0x98, 0xc0, 0x69, 0x02, 0x49, 0x08, 0x60, 0x48, 0x60, 0x88, 0x60, 0x00, 0x20, 0x70, 0x47, 0x10, 0x01, 0x10, 0x00,
             ]);
             // ARM visitor reads three guest slots and calls the supplied callback with each value.
@@ -412,7 +455,7 @@ mod test {
             interface.ptr_functions = 0x1000e0;
             image[0xb0..0xb0 + size_of::<ExeInterface>()].copy_from_slice(bytes_of(&interface));
             let mut functions = ExeInterfaceFunctions::zeroed();
-            functions.fn_init = 0x100011;
+            functions.fn_init = 0x100025;
             image[0xe0..0xe0 + size_of::<ExeInterfaceFunctions>()].copy_from_slice(bytes_of(&functions));
             // Register a native literal, store it in the guest pool, then collect during initialization.
             let init = [

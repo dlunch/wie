@@ -1,3 +1,5 @@
+use core::mem::{offset_of, size_of};
+
 use alloc::{
     collections::BTreeMap,
     format,
@@ -5,10 +7,18 @@ use alloc::{
     vec::Vec,
 };
 
+use bytemuck::pod_read_unaligned;
 use encoding_rs::EUC_KR;
 
+use wipi_types::ktf::mn::{MN_IMAGE_MARKER, MnImageDescriptor, MnImageHeader};
+
 use wie_backend::extract_zip;
+use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError};
+
+use crate::emulator::IMAGE_BASE;
+
+const SELF_RELOCATING_SIGNATURE: [u8; 12] = [0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00];
 
 pub struct KtfAdf {
     pub name: String,
@@ -75,7 +85,7 @@ pub fn find_client_bin(jar: &[u8]) -> Result<(String, Vec<u8>)> {
         .ok_or_else(|| WieError::FatalError("client.bin* not found in jar".to_string()))
 }
 
-pub fn parse_bss_size(filename: &str) -> Result<u32> {
+fn parse_bss_size(filename: &str) -> Result<u32> {
     filename
         .strip_prefix("client.bin")
         .ok_or_else(|| WieError::FatalError(format!("Filename does not start with 'client.bin': {filename}")))?
@@ -83,11 +93,126 @@ pub fn parse_bss_size(filename: &str) -> Result<u32> {
         .map_err(|e| WieError::FatalError(format!("Invalid bss_size in filename {filename}: {e}")))
 }
 
-pub fn validate_client_bin(data: &[u8]) -> Result<()> {
-    // The supported image starts with a Thumb branch followed by the KTF format header.
-    if !data.starts_with(&[0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00]) {
-        return Err(WieError::FatalError("Unsupported KTF client.bin format".into()));
+pub enum ClientBin<'a> {
+    SelfRelocating {
+        data: &'a [u8],
+        bss_size: u32,
+    },
+    Mn {
+        data: &'a [u8],
+        bss_size: u32,
+        relocations: &'a [u8],
+        got_start: usize,
+    },
+}
+
+impl<'a> ClientBin<'a> {
+    pub fn parse(filename: &str, data: &'a [u8]) -> Result<Self> {
+        let bss_size = parse_bss_size(filename)?;
+        if data.starts_with(&SELF_RELOCATING_SIGNATURE) {
+            return Ok(Self::SelfRelocating { data, bss_size });
+        }
+
+        Self::parse_mn(data, bss_size).ok_or_else(|| WieError::FatalError("Unsupported KTF client.bin format".into()))
     }
+
+    fn parse_mn(data: &'a [u8], bss_size: u32) -> Option<Self> {
+        const DESCRIPTOR_RELOCATIONS: [usize; 8] = [
+            offset_of!(MnImageDescriptor, ptr_class_table),
+            offset_of!(MnImageDescriptor, ptr_bss_data),
+            offset_of!(MnImageDescriptor, ptr_runtime_strings),
+            offset_of!(MnImageDescriptor, ptr_symbols),
+            offset_of!(MnImageDescriptor, ptr_dispatch),
+            offset_of!(MnImageDescriptor, ptr_got_start),
+            offset_of!(MnImageDescriptor, ptr_got_end),
+            offset_of!(MnImageDescriptor, fn_entry),
+        ];
+        let (header, payload) = data.split_at_checked(size_of::<MnImageHeader>())?;
+        let header: MnImageHeader = pod_read_unaligned(header);
+        if u32::from_le(header.bss_size) != bss_size {
+            return None;
+        }
+        let count = u32::from_le(header.relocation_count) as usize;
+        let (relocations, image) = payload.split_at_checked(count.checked_mul(size_of::<u32>())?)?;
+        if count < DESCRIPTOR_RELOCATIONS.len()
+            || !relocations
+                .as_chunks::<{ size_of::<u32>() }>()
+                .0
+                .iter()
+                .zip(DESCRIPTOR_RELOCATIONS)
+                .all(|(word, offset)| u32::from_le(pod_read_unaligned(word)) as usize == offset)
+        {
+            return None;
+        }
+
+        let descriptor: MnImageDescriptor = pod_read_unaligned(image.get(..size_of::<MnImageDescriptor>())?);
+        let got_start = u32::from_le(descriptor.ptr_got_start) as usize;
+        let entry = (u32::from_le(descriptor.fn_entry) & !1) as usize;
+        if u32::from_le(descriptor.marker1) != MN_IMAGE_MARKER
+            || u32::from_le(descriptor.marker2) != MN_IMAGE_MARKER
+            || u32::from_le(descriptor.ptr_got_end) as usize != image.len()
+            || !got_start.is_multiple_of(size_of::<u32>())
+            || !image.len().is_multiple_of(size_of::<u32>())
+            || !(size_of::<MnImageDescriptor>()..got_start).contains(&entry)
+            || got_start > image.len()
+        {
+            return None;
+        }
+
+        u32::try_from(image.len()).ok()?.checked_add(bss_size)?.checked_add(IMAGE_BASE)?;
+
+        Some(Self::Mn {
+            data: image,
+            bss_size,
+            relocations,
+            got_start,
+        })
+    }
+
+    pub fn map(&self, core: &mut ArmCore) -> Result<usize> {
+        match *self {
+            Self::SelfRelocating { data, bss_size } => {
+                let size = data.len() + bss_size as usize;
+                core.load(data, IMAGE_BASE, size)?;
+                Ok(size)
+            }
+            Self::Mn {
+                data,
+                bss_size,
+                relocations,
+                got_start,
+            } => {
+                let mut image = data.to_vec();
+                let size = data.len() + bss_size as usize;
+                let mut next_offset = 0;
+                for word in relocations.as_chunks::<{ size_of::<u32>() }>().0 {
+                    let offset = u32::from_le(pod_read_unaligned(word)) as usize;
+                    if !offset.is_multiple_of(size_of::<u32>()) || !(next_offset..got_start).contains(&offset) {
+                        return Err(WieError::FatalError(format!("Invalid KTF relocation location {offset:#x}")));
+                    }
+                    next_offset = offset + size_of::<u32>();
+                    relocate_word(&mut image[offset..next_offset], size)?;
+                }
+                // The first three GOT slots are reserved and can remain null.
+                for word in image[got_start..].as_chunks_mut::<{ size_of::<u32>() }>().0 {
+                    if u32::from_le(pod_read_unaligned(word)) != 0 {
+                        relocate_word(word, size)?;
+                    }
+                }
+                core.load(&image, IMAGE_BASE, size)?;
+                Ok(size)
+            }
+        }
+    }
+}
+
+fn relocate_word(word: &mut [u8], image_size: usize) -> Result<()> {
+    let value = u32::from_le(pod_read_unaligned(word));
+    let address = IMAGE_BASE
+        .checked_add(value)
+        .filter(|_| (value as usize) <= image_size)
+        .ok_or_else(|| WieError::FatalError(format!("Invalid KTF relocation target {value:#x}")))?;
+    word.copy_from_slice(&address.to_le_bytes());
     Ok(())
 }
 

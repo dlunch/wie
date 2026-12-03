@@ -7,7 +7,7 @@ use alloc::{
 };
 use core::mem::{offset_of, size_of};
 
-use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
+use jvm::{ClassDefinition, ClassInstance, Jvm, runtime::JavaLangString};
 use wipi_types::ktf::java::{JavaClass as RawJavaClass, WIPIJBInterface};
 
 use wie_core_arm::{Allocator, ArmCore, ArmCoreContext, EmulatedFunction, ResultWriter, SvcId};
@@ -20,7 +20,7 @@ use crate::runtime::java::jvm_support::{
 };
 use crate::runtime::{SVC_CATEGORY_JAVA_INTERFACE, svc_ids::JavaSvcId};
 
-const CLASS_INITIALIZED: u16 = 8;
+pub const CLASS_INITIALIZED: u16 = 8;
 
 pub fn register_java_interface_svc_handler(core: &mut ArmCore, jvm: &Jvm) -> Result<()> {
     core.register_svc_handler(SVC_CATEGORY_JAVA_INTERFACE, handle_java_interface_svc, jvm)
@@ -163,7 +163,7 @@ async fn get_java_method(core: &mut ArmCore, _: &mut (), ptr_class: u32, ptr_ful
 
 #[allow(clippy::double_must_use)] // temporary until https://github.com/rust-lang/rust-clippy/issues/17529 fix lands
 #[async_recursion::async_recursion]
-async fn find_java_method(class: &JavaClassDefinition, name: &str, descriptor: &str) -> Result<Option<JavaMethod>> {
+pub async fn find_java_method(class: &JavaClassDefinition, name: &str, descriptor: &str) -> Result<Option<JavaMethod>> {
     // A class cannot declare a static and an instance method with the same name and descriptor.
     let method = match class.method(name, descriptor, false)? {
         Some(x) => Some(x),
@@ -197,17 +197,7 @@ async fn register_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Re
     let class: JavaClassDefinition = KtfJvmSupport::class_from_raw(core, ptr_class);
     let class_name = class.name()?;
     let _frame = jvm.push_native_frame(&[]);
-    if !jvm.has_class(&class_name) {
-        let ktf_class_loader = jvm
-            .get_static_field("net/wie/KtfClassLoader", "instance", "Lnet/wie/KtfClassLoader;")
-            .await
-            .unwrap();
-
-        let result = jvm.register_class(Box::new(class), Some(ktf_class_loader)).await;
-        if let Err(x) = result {
-            return Err(JvmSupport::to_wie_err(jvm, x).await);
-        }
-    }
+    register_native_class(jvm, Box::new(class)).await?;
 
     // KTF AOT also calls this entry point to initialize classes before static field access.
     let class = jvm.resolve_class(&class_name).await.unwrap();
@@ -219,6 +209,24 @@ async fn register_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Re
     write_generic(core, flag_address, flag | CLASS_INITIALIZED)?;
 
     Ok(())
+}
+
+pub async fn register_native_class(jvm: &Jvm, class: Box<dyn ClassDefinition>) -> Result<()> {
+    if jvm.has_class(&class.name()) {
+        return Ok(());
+    }
+
+    let loader = match jvm
+        .get_static_field("net/wie/KtfClassLoader", "instance", "Lnet/wie/KtfClassLoader;")
+        .await
+    {
+        Ok(loader) => loader,
+        Err(error) => return Err(JvmSupport::to_wie_err(jvm, error).await),
+    };
+    match jvm.register_class(class, Some(loader)).await {
+        Ok(_) => Ok(()),
+        Err(error) => Err(JvmSupport::to_wie_err(jvm, error).await),
+    }
 }
 
 async fn register_java_string(core: &mut ArmCore, jvm: &mut Jvm, offset: u32, length: u32) -> Result<u32> {
@@ -278,7 +286,7 @@ async fn stack_overflow(_: &mut ArmCore, _: &mut (), a0: u32, a1: u32) -> Result
     Ok(0)
 }
 
-async fn monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Result<u32> {
+pub async fn monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Result<u32> {
     tracing::debug!("monitor_enter({ptr_raw:#x})");
 
     let object = monitor_object(core, jvm, ptr_raw).await?;
@@ -287,7 +295,7 @@ async fn monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Resul
     Ok(0)
 }
 
-async fn monitor_exit(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Result<u32> {
+pub async fn monitor_exit(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Result<u32> {
     tracing::debug!("monitor_exit({ptr_raw:#x})");
 
     let object = monitor_object(core, jvm, ptr_raw).await?;

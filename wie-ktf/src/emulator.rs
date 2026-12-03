@@ -5,6 +5,7 @@ use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::
 use bytemuck::Zeroable;
 use futures::future::poll_fn;
 use jvm::{ClassInstance, Result as JvmResult, runtime::JavaLangString};
+use wipi_types::ktf::mn::context::MnThreadContext;
 
 use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, TaskRunner, extract_zip};
 use wie_core_arm::{Allocator, ArmCore};
@@ -12,9 +13,9 @@ use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, write_generic};
 
 use crate::{
-    adf::{KtfAdf, archive_entries, archive_file, find_client_bin, validate_client_bin},
+    adf::{ClientBin, KtfAdf, archive_entries, archive_file, find_client_bin},
     database::PackagedDatabases,
-    runtime::{KtfJvmSupport, KtfJvmThreadContext},
+    runtime::{KtfJvmSupport, KtfJvmThreadContext, MN_NATIVE_STACK_SIZE},
 };
 
 pub const IMAGE_BASE: u32 = 0x100000;
@@ -25,31 +26,61 @@ fn is_clet_mode(main_class_name: &str) -> bool {
 
 struct KtfTaskRunner {
     core: ArmCore,
+    mn: bool,
 }
 
 #[async_trait::async_trait]
 impl TaskRunner for KtfTaskRunner {
     async fn run(&self, mut future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
         let mut core = self.core.clone();
-        let ptr_thread_context = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
-        write_generic(&mut core, ptr_thread_context, KtfJvmThreadContext::zeroed())?;
+        let mn = self.mn;
+        let context_size = if mn {
+            MN_NATIVE_STACK_SIZE + size_of::<MnThreadContext>().next_multiple_of(8) as u32
+        } else {
+            size_of::<KtfJvmThreadContext>() as u32
+        };
+        let ptr_thread_context = Allocator::alloc(&mut core, context_size)?;
+        if mn {
+            write_generic(
+                &mut core,
+                ptr_thread_context,
+                MnThreadContext {
+                    native_sp: (ptr_thread_context + context_size) & !7,
+                    class_base: IMAGE_BASE,
+                    ..MnThreadContext::zeroed()
+                },
+            )?;
+        } else {
+            write_generic(&mut core, ptr_thread_context, KtfJvmThreadContext::zeroed())?;
+        }
 
         let mut poll_core = self.core.clone();
         let result = self
             .core
-            .run_in_thread(move || {
-                poll_fn(move |context| {
-                    // KTF's first native init argument points at this cell and dereferences it for each stack check and try block.
-                    if let Err(error) = KtfJvmSupport::set_current_thread_context(&mut poll_core, ptr_thread_context) {
-                        return Poll::Ready(Err(error));
+            .run_in_thread_with_context(
+                |context| {
+                    if mn {
+                        context.fp = ptr_thread_context;
                     }
+                },
+                move || {
+                    poll_fn(move |context| {
+                        let result = if mn {
+                            KtfJvmSupport::set_current_mn_thread_context(&mut poll_core, ptr_thread_context)
+                        } else {
+                            KtfJvmSupport::set_current_thread_context(&mut poll_core, ptr_thread_context)
+                        };
+                        if let Err(error) = result {
+                            return Poll::Ready(Err(error));
+                        }
 
-                    future.as_mut().poll(context)
-                })
-            })?
+                        future.as_mut().poll(context)
+                    })
+                },
+            )?
             .await;
 
-        Allocator::free(&mut core, ptr_thread_context, size_of::<KtfJvmThreadContext>() as u32)?;
+        Allocator::free(&mut core, ptr_thread_context, context_size)?;
 
         result
     }
@@ -145,8 +176,9 @@ impl KtfEmulator {
     }
 
     pub fn validate_jar(jar: &[u8]) -> Result<()> {
-        let (_, client_bin) = find_client_bin(jar)?;
-        validate_client_bin(&client_bin)
+        let (filename, client_bin) = find_client_bin(jar)?;
+        ClientBin::parse(&filename, &client_bin)?;
+        Ok(())
     }
 
     // Later files replace earlier ones that map to the same guest path.
@@ -159,13 +191,16 @@ impl KtfEmulator {
     ) -> Result<Self> {
         let phone_number = options.phone_number.clone().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let mut core = ArmCore::new(options)?;
-        let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone() });
+        let files = files.into_iter().collect::<Vec<_>>();
+        let mut mn = false;
+        for (_, jar) in files.iter().filter(|(path, _)| *path == jar_filename) {
+            let (filename, data) = find_client_bin(jar)?;
+            mn = matches!(ClientBin::parse(&filename, &data)?, ClientBin::Mn { .. });
+        }
+        let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone(), mn });
 
         let mut databases = PackagedDatabases::default();
         for (path, data) in files {
-            if path == jar_filename {
-                Self::validate_jar(data)?;
-            }
             databases.collect(path, data);
             system.filesystem().add_virtual(path, data.clone());
         }
@@ -252,9 +287,9 @@ mod tests {
     use test_utils::{TestPlatform, TestPlatformEvent};
     use wie_backend::{Emulator, System, YieldFuture, extract_zip};
     use wie_core_arm::{Allocator, ArmCore};
-    use wie_util::{Result, WieError};
+    use wie_util::{Result, WieError, read_generic};
 
-    use super::{KtfEmulator, KtfJvmSupport, KtfTaskRunner};
+    use super::{IMAGE_BASE, KtfEmulator, KtfJvmSupport, KtfTaskRunner};
 
     #[test]
     fn packaged_database_records_at_startup() -> Result<()> {
@@ -300,41 +335,56 @@ mod tests {
 
     #[test]
     fn switches_jvm_thread_context_between_tasks() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options::default())?;
-        Allocator::init(&mut core)?;
+        for mn in [false, true] {
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
+            Allocator::init(&mut core)?;
 
-        let system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone() });
-        let contexts = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
-        let completed = Arc::new(AtomicUsize::new(0));
+            if mn {
+                core.map(IMAGE_BASE, size_of::<u32>() as u32)?;
+                KtfJvmSupport::set_mn_thread_context_slot(&mut core, IMAGE_BASE)?;
+            }
+            let current_context = if mn {
+                KtfJvmSupport::current_mn_thread_context
+            } else {
+                KtfJvmSupport::current_thread_context
+            };
+            let system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone(), mn });
+            let contexts = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+            let completed = Arc::new(AtomicUsize::new(0));
 
-        for index in 0..2 {
-            let core = core.clone();
-            let contexts = contexts.clone();
-            let completed = completed.clone();
-            system.spawn(async move || {
-                let before = KtfJvmSupport::current_thread_context(&core)?;
-                YieldFuture::new().await;
-                let after = KtfJvmSupport::current_thread_context(&core)?;
-                if before != after {
-                    return Err(WieError::FatalError("KTF JVM thread context changed while the task was suspended".into()));
-                }
+            for index in 0..2 {
+                let core = core.clone();
+                let contexts = contexts.clone();
+                let completed = completed.clone();
+                system.spawn(async move || {
+                    let before = current_context(&core)?;
+                    YieldFuture::new().await;
+                    let after = current_context(&core)?;
+                    if before != after {
+                        return Err(WieError::FatalError("KTF JVM thread context changed while the task was suspended".into()));
+                    }
 
-                contexts[index].store(before, Ordering::Relaxed);
-                completed.fetch_add(1, Ordering::Relaxed);
+                    if mn {
+                        assert_eq!(core.save_context().fp, after);
+                        assert_eq!(read_generic::<u32, _>(&core, IMAGE_BASE)?, after);
+                    }
+                    contexts[index].store(before, Ordering::Relaxed);
+                    completed.fetch_add(1, Ordering::Relaxed);
 
-                Ok(())
-            });
+                    Ok(())
+                });
+            }
+
+            while completed.load(Ordering::Relaxed) != 2 {
+                system.tick()?;
+            }
+
+            let first = contexts[0].load(Ordering::Relaxed);
+            let second = contexts[1].load(Ordering::Relaxed);
+            assert_ne!(first, 0);
+            assert_ne!(second, 0);
+            assert_ne!(first, second);
         }
-
-        while completed.load(Ordering::Relaxed) != 2 {
-            system.tick()?;
-        }
-
-        let first = contexts[0].load(Ordering::Relaxed);
-        let second = contexts[1].load(Ordering::Relaxed);
-        assert_ne!(first, 0);
-        assert_ne!(second, 0);
-        assert_ne!(first, second);
 
         Ok(())
     }

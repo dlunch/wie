@@ -1,13 +1,11 @@
-use alloc::{format, string::ToString, sync::Arc, vec, vec::Vec};
-
-use spin::Mutex;
+use alloc::{format, string::ToString, vec, vec::Vec};
 
 use wie_backend::extract_zip;
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, Result, WieError};
 
 use crate::{
-    adf::{KtfAdf, archive_file, find_client_bin, parse_bss_size, validate_client_bin},
+    adf::{ClientBin, KtfAdf, archive_file, find_client_bin},
     emulator::IMAGE_BASE,
 };
 
@@ -24,32 +22,23 @@ pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
     let jar = archive_file(&files, &jar_filename).ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
 
     let (client_bin_name, data) = find_client_bin(jar)?;
-    validate_client_bin(&data)?;
-    let bss_size = parse_bss_size(&client_bin_name)?;
+    let binary = ClientBin::parse(&client_bin_name, &data)?;
 
     let mut core = ArmCore::new(wie_backend::Options::default())?;
     Allocator::init(&mut core)?;
+    let total = binary.map(&mut core)?;
 
-    let buf_slot: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+    if let ClientBin::SelfRelocating { bss_size, .. } = binary {
+        let mut thread_core = core.clone();
+        core.run_in_thread(async move || thread_core.run_function(IMAGE_BASE + 1, &[bss_size]).await)?
+            .await?;
+    }
 
-    let mut core_inner = core.clone();
-    let buf_slot_clone = buf_slot.clone();
-    core.run_in_thread(async move || {
-        core_inner.load(&data, IMAGE_BASE, data.len() + bss_size as usize)?;
+    let mut buf = vec![0u8; total];
+    let read = core.read_bytes(IMAGE_BASE, &mut buf)?;
+    if read != total {
+        return Err(WieError::FatalError(format!("Short read from IMAGE_BASE: expected {total}, got {read}")));
+    }
 
-        let _ = core_inner.run_function::<u32>(IMAGE_BASE + 1, &[bss_size]).await?;
-
-        let total = data.len() + bss_size as usize;
-        let mut buf = vec![0u8; total];
-        let read = core_inner.read_bytes(IMAGE_BASE, &mut buf)?;
-        if read != total {
-            return Err(WieError::FatalError(format!("Short read from IMAGE_BASE: expected {total}, got {read}")));
-        }
-
-        buf_slot_clone.lock().replace(buf);
-        Ok(())
-    })?
-    .await?;
-
-    Ok(buf_slot.lock().take().expect("buf populated by closure"))
+    Ok(buf)
 }

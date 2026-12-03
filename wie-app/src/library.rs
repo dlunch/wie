@@ -182,7 +182,7 @@ mod tests {
             .write_all(b"MIDlet-Name: Unsupported app\nMIDlet-1: Unsupported app, , example.Main\n")
             .unwrap();
         writer.start_file("client.bin40", SimpleFileOptions::default()).unwrap();
-        writer.write_all(&[0x28, 0, 0, 0, 0x1c, 0x1b, 0, 0, 0, 0, 0, 0]).unwrap();
+        writer.write_all(b"not a binary").unwrap();
         let jar = writer.finish().unwrap().into_inner();
 
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));

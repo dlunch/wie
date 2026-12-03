@@ -7,16 +7,17 @@ use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
-use wipi_types::ktf::{ExeInterface, ExeInterfaceFunctions, InitParam0, InitParam3, InitParam4, WipiExe};
+use wipi_types::ktf::{ExeInterface, ExeInterfaceFunctions, InitParam0, InitParam3, InitParam4, WipiExe, mn::MnImageDescriptor};
 
 use crate::{
-    adf::parse_bss_size,
+    adf::ClientBin,
     emulator::IMAGE_BASE,
     runtime::{
         SVC_CATEGORY_INIT,
         java::{
             interface::{get_wipi_jb_interface, java_array_new, java_class_load, java_is_instance, java_new, java_throw, java_throw_instance},
             jvm_support::{KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE},
+            mn::{linker::link_classes, literals::link_string_literals, make_mn_interface_request, register_mn_svc_handler},
         },
         svc_ids::InitSvcId,
         wipi_c::{
@@ -56,10 +57,30 @@ pub async fn load_native(
     ptr_class_base: u32,
     ptr_current_jvm_thread_context: u32,
 ) -> Result<u32> {
-    let bss_size = parse_bss_size(filename)?;
-
-    core.load(data, IMAGE_BASE, data.len() + bss_size as usize)?;
+    let binary = ClientBin::parse(filename, data)?;
+    binary.map(core)?;
     core.prepare_execution().await?;
+
+    let (data, bss_size) = match binary {
+        ClientBin::SelfRelocating { data, bss_size } => (data, bss_size),
+        ClientBin::Mn { relocations, .. } => {
+            let image: MnImageDescriptor = read_generic(core, IMAGE_BASE)?;
+            KtfJvmSupport::set_mn_thread_context_slot(core, IMAGE_BASE + offset_of!(MnImageDescriptor, marker1) as u32)?;
+            tracing::debug!("Loaded MN image at {IMAGE_BASE:#x}, entry {:#x}", image.fn_entry);
+            register_mn_svc_handler(core, jvm)?;
+            let ptr_platform = make_mn_interface_request(core, image.ptr_dispatch)?;
+            let result = core
+                .run_function::<u32>(image.fn_entry, &[ptr_platform])
+                .await
+                .map_err(|error| with_arm_context(core, error))?;
+            if result != 0 {
+                return Err(WieError::FatalError(format!("MN entry failed with code {result:#x}")));
+            }
+            link_classes(core, jvm, image).await?;
+            link_string_literals(core, jvm, image, relocations).await?;
+            return Ok(0);
+        }
+    };
 
     register_wipic_svc_handler(core, system, jvm)?;
     register_init_svc_handler(core, jvm)?;

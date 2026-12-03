@@ -154,7 +154,16 @@ impl ArmCore {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        let state = ThreadState::new(self.clone())?;
+        self.run_in_thread_with_context(|_| {}, entry)
+    }
+
+    pub fn run_in_thread_with_context<F, Fut>(&self, initialize: impl FnOnce(&mut ArmCoreContext), entry: F) -> Result<ArmCoreThreadWrapper>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        let mut state = ThreadState::new(self.clone())?;
+        initialize(&mut state.context);
 
         let thread_id = {
             let mut inner = self.inner.lock();

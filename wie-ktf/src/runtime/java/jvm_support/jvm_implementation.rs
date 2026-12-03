@@ -87,27 +87,29 @@ impl ExternalRoots for KtfJvmImplementation {
         let mut core = self.core.clone();
         let context: KtfJvmSupportContext = read_generic(&core, SUPPORT_CONTEXT_BASE)?;
         let mut roots = Vec::new();
-        if context.ptr_visit_gc_root == 0 {
+        if context.ptr_visit_gc_root == 0 && context.ptr_mn_thread_context_slot == 0 {
             return Ok(roots);
         }
 
-        tracing::debug!("ktf.visit_gc_roots()");
-        core.run_function_sync::<()>(context.ptr_visit_gc_root, &[], |core, category| {
-            let id = SvcId::get(core, 0);
-            if category != SVC_CATEGORY_INIT || id.0 != InitSvcId::VisitGcRoot as u32 {
-                return Err(WieError::FatalError(format!(
-                    "Unexpected SVC during root visitation: {category}:{:#x}",
-                    id.0
-                )));
-            }
-            let root = core.read_param(0)?;
-            tracing::debug!("ktf.visit_gc_root({root:#x})");
-            if root != 0 {
-                roots.push(root as usize);
-            }
-            let (_, lr) = core.read_pc_lr()?;
-            ().write(core, lr)
-        })?;
+        if context.ptr_visit_gc_root != 0 {
+            tracing::debug!("ktf.visit_gc_roots()");
+            core.run_function_sync::<()>(context.ptr_visit_gc_root, &[], |core, category| {
+                let id = SvcId::get(core, 0);
+                if category != SVC_CATEGORY_INIT || id.0 != InitSvcId::VisitGcRoot as u32 {
+                    return Err(WieError::FatalError(format!(
+                        "Unexpected SVC during root visitation: {category}:{:#x}",
+                        id.0
+                    )));
+                }
+                let root = core.read_param(0)?;
+                tracing::debug!("ktf.visit_gc_root({root:#x})");
+                if root != 0 {
+                    roots.push(root as usize);
+                }
+                let (_, lr) = core.read_pc_lr()?;
+                ().write(core, lr)
+            })?;
+        }
         let words = core.stack_words()?.into_iter().collect::<BTreeSet<_>>();
         for object in objects {
             let identity = object.identity() as u32;

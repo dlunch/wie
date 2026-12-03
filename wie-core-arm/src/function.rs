@@ -195,6 +195,15 @@ impl ResultWriter<f64> for f64 {
     }
 }
 
+/// A delegated handler has already written its result and continuation.
+pub struct AlreadyWritten;
+
+impl ResultWriter<AlreadyWritten> for AlreadyWritten {
+    fn write(self, _: &mut ArmCore, _: u32) -> Result<()> {
+        Ok(())
+    }
+}
+
 /// `ResultWriter` that ignores the caller-provided LR and jumps to its own
 /// destination. Used by handlers that replace inline code (no real return
 /// address) and need to resume execution at a custom PC.
