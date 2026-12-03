@@ -73,7 +73,8 @@ impl KtfClassLoader {
             &mut context.core,
             &context.system,
             jvm,
-            (&name_rust, cast_slice(&data).to_vec()),
+            &name_rust,
+            cast_slice(&data).to_vec(),
             ptr_class_base as _,
             ptr_current_jvm_thread_context as _,
         )

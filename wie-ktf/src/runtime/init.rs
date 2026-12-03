@@ -53,7 +53,8 @@ pub async fn load_native(
     core: &mut ArmCore,
     system: &System,
     jvm: &Jvm,
-    (filename, data): (&str, Vec<u8>),
+    filename: &str,
+    data: Vec<u8>,
     ptr_class_base: u32,
     ptr_current_jvm_thread_context: u32,
 ) -> Result<u32> {

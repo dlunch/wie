@@ -557,7 +557,7 @@ mod test {
             let thread_context = KtfJvmSupport::current_thread_context(&core)?;
             {
                 let _frame = jvm.push_native_frame(&[]);
-                load_native(&mut core, &task_system, &jvm, ("client.bin0", image), 0, thread_context).await?;
+                load_native(&mut core, &task_system, &jvm, "client.bin0", image, 0, thread_context).await?;
             }
 
             let callback: u32 = read_generic(&core, 0x100110)?;

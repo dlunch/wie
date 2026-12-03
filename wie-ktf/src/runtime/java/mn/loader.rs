@@ -8,9 +8,11 @@ use wipi_types::ktf::mn::{MN_IMAGE_MARKER, MnImageDescriptor, MnImageHeader};
 use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError, read_generic};
 
-use crate::{emulator::IMAGE_BASE, runtime::with_arm_context};
+use crate::{
+    emulator::IMAGE_BASE,
+    runtime::{java::jvm_support::KtfJvmSupport, with_arm_context},
+};
 
-use super::super::jvm_support::KtfJvmSupport;
 use super::{install_mn_platform, linker::link_classes, literals::link_string_literals};
 
 pub struct MnImageLayout {
