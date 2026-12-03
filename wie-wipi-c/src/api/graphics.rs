@@ -16,7 +16,10 @@ use wie_backend::{
 };
 use wie_util::{Result, read_generic, write_generic};
 
-use wipi_types::wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICGraphicsContext, WIPICImage, WIPICIndirectPtr, WIPICWord};
+use wipi_types::{
+    ktf::wipic::{WIPICGraphicsContext, WIPICImage},
+    wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
+};
 
 use crate::{context::WIPICContext, globals::SCREEN_FRAMEBUFFER_PTR};
 
