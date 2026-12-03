@@ -9,6 +9,8 @@ use crate::RecordId;
 pub enum StorageRequest<S = String, B = Vec<u8>> {
     FileCreateDirectory { pid: S, path: S },
     FileIsDirectory { pid: S, path: S },
+    FileList { pid: S, path: S },
+    FileRemoveDirectory { pid: S, path: S },
     FileExists { pid: S, path: S },
     FileSize { pid: S, path: S },
     FileRead { pid: S, path: S, offset: usize, count: usize },

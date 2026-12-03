@@ -77,6 +77,27 @@ impl Filesystem for CliFilesystem {
         self.path_for(pid, path).is_some_and(|path| path.is_dir())
     }
 
+    async fn list(&self, pid: &str, path: &str) -> Vec<String> {
+        let directory = if path.is_empty() { self.root(pid) } else { self.path_for(pid, path) };
+        let Some(entries) = directory.and_then(|directory| fs::read_dir(directory).ok()) else {
+            return Vec::new();
+        };
+        entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect()
+    }
+
+    async fn remove_directory(&self, pid: &str, path: &str) -> bool {
+        let Some(path) = self.path_for(pid, path) else {
+            return false;
+        };
+        match fs::remove_dir(&path) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(?path, %error, "Failed to remove directory");
+                false
+            }
+        }
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         let Some(path) = self.path_for(pid, path) else {
             return false;

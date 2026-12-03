@@ -43,6 +43,23 @@ impl Filesystem for MemoryFilesystem {
                 .any(|(owner, key)| owner == pid && key.starts_with(&prefix))
     }
 
+    async fn list(&self, pid: &str, path: &str) -> Vec<String> {
+        let prefix = if path.is_empty() { String::new() } else { format!("{path}/") };
+        let files = self.files.lock();
+        let directories = self.directories.lock();
+        let names: HashSet<&str> = files
+            .keys()
+            .chain(directories.iter())
+            .filter(|(owner, _)| owner == pid)
+            .filter_map(|(_, key)| key.strip_prefix(&prefix)?.split('/').next())
+            .collect();
+        names.into_iter().map(ToString::to_string).collect()
+    }
+
+    async fn remove_directory(&self, pid: &str, path: &str) -> bool {
+        self.directories.lock().remove(&(pid.to_string(), path.to_string()))
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         self.files.lock().remove(&(pid.to_string(), path.to_string())).is_some()
     }

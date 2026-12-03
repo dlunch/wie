@@ -93,6 +93,37 @@ impl FilesystemOverlay {
         self.platform.filesystem().create_directory(&self.pid, &normalized).await
     }
 
+    /// Names directly under a directory, from the archive and the persistent backend alike, in order.
+    /// `None` when the path does not name a directory; `/` is the root.
+    pub async fn list(&self, path: &str) -> Option<Vec<String>> {
+        let normalized = if path.trim_start_matches('/').is_empty() {
+            String::new()
+        } else {
+            let normalized = normalize_guest_path(path)?;
+            if !self.is_directory(&normalized).await {
+                return None;
+            }
+            normalized + "/"
+        };
+        let mut names = self.platform.filesystem().list(&self.pid, normalized.trim_end_matches('/')).await;
+        names.extend(
+            self.virtual_files
+                .lock()
+                .keys()
+                .filter_map(|key| key.strip_prefix(&normalized)?.split('/').next().map(ToOwned::to_owned)),
+        );
+        names.sort();
+        names.dedup();
+        Some(names)
+    }
+
+    pub async fn remove_directory(&self, path: &str) -> bool {
+        let Some(normalized) = normalize_guest_path(path) else {
+            return false;
+        };
+        self.platform.filesystem().remove_directory(&self.pid, &normalized).await
+    }
+
     async fn materialize_virtual(&self, normalized: &str) -> bool {
         let filesystem = self.platform.filesystem();
         if !self.virtual_files.lock().contains_key(normalized) || filesystem.exists(&self.pid, normalized).await {
@@ -236,6 +267,14 @@ mod tests {
         }
 
         async fn is_directory(&self, _pid: &str, _path: &str) -> bool {
+            false
+        }
+
+        async fn list(&self, _pid: &str, _path: &str) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn remove_directory(&self, _pid: &str, _path: &str) -> bool {
             false
         }
 

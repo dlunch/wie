@@ -385,6 +385,17 @@ mod tests {
         assert!(repository.exists("save", "other").await);
         assert!(filesystem.exists("other", "save").await);
         assert!(filesystem.is_directory("other", "empty").await);
+
+        assert!(filesystem.list("app", "").await.is_empty());
+        let mut names = filesystem.list("other", "").await;
+        names.sort();
+        assert_eq!(names, ["empty", "save"]);
+        assert_eq!(filesystem.write("other", "empty/slot", 0, b"data").await, 4);
+        assert_eq!(filesystem.list("other", "empty").await, ["slot"]);
+        assert!(!filesystem.remove_directory("other", "empty").await);
+        assert!(filesystem.remove("other", "empty/slot").await);
+        assert!(filesystem.remove_directory("other", "empty").await);
+        assert!(!filesystem.is_directory("other", "empty").await);
     }
 
     #[test]

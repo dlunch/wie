@@ -1,4 +1,4 @@
-use alloc::{borrow::ToOwned, string::String, vec};
+use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
 use core::{mem::size_of, str};
 
 use bytemuck::{Pod, Zeroable};
@@ -169,10 +169,25 @@ pub async fn tell(context: &mut dyn WIPICContext, fd: i32) -> Result<i32> {
     Ok(handle.position)
 }
 
-pub async fn list(_context: &mut dyn WIPICContext, name: u32, buffer: u32, buffer_size: i32, access_mode: i32) -> Result<i32> {
-    tracing::warn!("stub MC_fsList({name:#x}, {buffer:#x}, {buffer_size}, {access_mode})");
-
-    Ok(-1) // M_E_ERROR
+pub async fn list(context: &mut dyn WIPICContext, name: u32, buffer: u32, buffer_size: i32, access_mode: i32) -> Result<i32> {
+    tracing::debug!("MC_fsList({name:#x}, {buffer:#x}, {buffer_size}, {access_mode})");
+    let Ok(name) = String::from_utf8(read_null_terminated_string_bytes(context, name)?) else {
+        return Ok(-3); // M_E_BADFILENAME
+    };
+    if name.len() > MAX_FILENAME_LENGTH {
+        return Ok(-11); // M_E_LONGNAME
+    }
+    let Some(names) = context.system().filesystem().list(&name).await else {
+        return Ok(-1); // M_E_ERROR
+    };
+    // Each name ends in a null, and one more null ends the list.
+    let mut bytes: Vec<u8> = names.iter().flat_map(|name| name.bytes().chain([0])).collect();
+    bytes.resize(bytes.len().max(1) + 1, 0);
+    if bytes.len() > buffer_size.max(0) as usize {
+        return Ok(-18); // M_E_SHORTBUF
+    }
+    context.write_bytes(buffer, &bytes)?;
+    Ok(0)
 }
 
 pub async fn file_attribute(context: &mut dyn WIPICContext, name: u32, output: u32, access_mode: i32) -> Result<i32> {
@@ -294,9 +309,24 @@ pub async fn make_directory(context: &mut dyn WIPICContext, name: u32, access_mo
     if filesystem.create_directory(&path).await { Ok(0) } else { Ok(-1) } // M_E_ERROR on failure
 }
 
-pub async fn remove_directory(_context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
-    tracing::warn!("stub MC_fsRmDir({name:#x}, {access_mode})");
-    Ok(-1)
+pub async fn remove_directory(context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
+    tracing::debug!("MC_fsRmDir({name:#x}, {access_mode})");
+    let Ok(name) = String::from_utf8(read_null_terminated_string_bytes(context, name)?) else {
+        return Ok(-3); // M_E_BADFILENAME
+    };
+    if name.len() > MAX_FILENAME_LENGTH {
+        return Ok(-11); // M_E_LONGNAME
+    }
+    let filesystem = context.system().filesystem();
+    if !filesystem.is_valid_path(&name) {
+        return Ok(-3); // M_E_BADFILENAME
+    }
+    match filesystem.list(&name).await {
+        None => Ok(-12),                             // M_E_NOENT
+        Some(names) if !names.is_empty() => Ok(-15), // M_E_NOTEMPTY
+        Some(_) if filesystem.remove_directory(&name).await => Ok(0),
+        Some(_) => Ok(-1), // M_E_ERROR
+    }
 }
 
 pub async fn set_mode(_context: &mut dyn WIPICContext, name: u32, mode: i32, access_mode: i32) -> Result<i32> {
@@ -333,7 +363,8 @@ mod tests {
     use crate::{WIPICContext, context::test::TestContext};
 
     use super::{
-        OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, make_directory, open, read, remove, rename, seek, tell, write,
+        OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, list, make_directory, open, read, remove, remove_directory, rename,
+        seek, tell, write,
     };
 
     #[futures_test::test]
@@ -457,5 +488,50 @@ mod tests {
         let fd = open(&mut context, 0x1100, 4, 1).await.unwrap();
         assert!(fd > 0);
         assert_eq!(close(&mut context, fd).await.unwrap(), 0);
+    }
+
+    #[futures_test::test]
+    async fn list_names_packaged_and_stored_entries_and_only_empty_directories_are_removed() {
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        context.system().filesystem().add_virtual("data/seed", b"seed".to_vec());
+        context.write_bytes(0x1000, b"/\0").unwrap();
+        context.write_bytes(0x1100, b"/data\0").unwrap();
+        context.write_bytes(0x1200, b"/data/saves\0").unwrap();
+        context.write_bytes(0x1300, b"/data/saves/slot\0").unwrap();
+        context.write_bytes(0x1400, b"/data/seed\0").unwrap();
+        context.write_bytes(0x1500, b"/absent\0").unwrap();
+
+        let mut listing = [0xff; 16];
+        assert_eq!(list(&mut context, 0x1000, 0x2000, 16, 1).await.unwrap(), 0);
+        context.read_bytes(0x2000, &mut listing).unwrap();
+        assert_eq!(&listing[..6], b"data\0\0");
+
+        assert_eq!(make_directory(&mut context, 0x1200, 1).await.unwrap(), 0);
+        assert_eq!(list(&mut context, 0x1200, 0x2000, 2, 1).await.unwrap(), 0);
+        context.read_bytes(0x2000, &mut listing).unwrap();
+        assert_eq!(&listing[..2], b"\0\0");
+        assert_eq!(list(&mut context, 0x1200, 0x2000, 1, 1).await.unwrap(), -18);
+
+        let fd = open(&mut context, 0x1300, 4, 1).await.unwrap();
+        assert_eq!(close(&mut context, fd).await.unwrap(), 0);
+        assert_eq!(list(&mut context, 0x1100, 0x2000, 11, 1).await.unwrap(), -18);
+        assert_eq!(list(&mut context, 0x1100, 0x2000, 12, 1).await.unwrap(), 0);
+        context.read_bytes(0x2000, &mut listing).unwrap();
+        assert_eq!(&listing[..12], b"saves\0seed\0\0");
+        assert_eq!(list(&mut context, 0x1400, 0x2000, 16, 1).await.unwrap(), -1);
+        assert_eq!(list(&mut context, 0x1500, 0x2000, 16, 1).await.unwrap(), -1);
+
+        assert_eq!(remove_directory(&mut context, 0x1200, 1).await.unwrap(), -15);
+        assert_eq!(remove_directory(&mut context, 0x1100, 1).await.unwrap(), -15);
+        assert_eq!(remove_directory(&mut context, 0x1400, 1).await.unwrap(), -12);
+        assert_eq!(remove_directory(&mut context, 0x1500, 1).await.unwrap(), -12);
+        assert_eq!(remove_directory(&mut context, 0x1000, 1).await.unwrap(), -3);
+        assert_eq!(remove(&mut context, 0x1300, 1).await.unwrap(), 0);
+        assert_eq!(remove_directory(&mut context, 0x1200, 1).await.unwrap(), 0);
+        assert_eq!(exists(&mut context, 0x1200, 1).await.unwrap(), -12);
+        assert_eq!(list(&mut context, 0x1100, 0x2000, 16, 1).await.unwrap(), 0);
+        context.read_bytes(0x2000, &mut listing).unwrap();
+        assert_eq!(&listing[..6], b"seed\0\0");
     }
 }

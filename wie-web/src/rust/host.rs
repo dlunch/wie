@@ -161,6 +161,14 @@ impl Filesystem for WasmHost {
         self.request(StorageRequest::FileIsDirectory { pid, path }).await
     }
 
+    async fn list(&self, pid: &str, path: &str) -> Vec<String> {
+        self.request(StorageRequest::FileList { pid, path }).await
+    }
+
+    async fn remove_directory(&self, pid: &str, path: &str) -> bool {
+        self.request(StorageRequest::FileRemoveDirectory { pid, path }).await
+    }
+
     async fn remove(&self, pid: &str, path: &str) -> bool {
         self.request(StorageRequest::FileRemove { pid, path }).await
     }

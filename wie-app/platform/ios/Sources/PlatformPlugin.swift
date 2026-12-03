@@ -12,12 +12,51 @@ class PlatformPlugin: Plugin {
         webview.navigationDelegate = navigation
         webview.uiDelegate = navigation
         MobileAds.shared.register(webview)
+        recommendUpdate(from: webview)
+    }
+
+    // The App Store has no in-app update API; its lookup service reports the version that is live in the store.
+    private func recommendUpdate(from webview: WKWebView) {
+        guard let bundleId = Bundle.main.bundleIdentifier,
+              let installed = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+              let url = URL(string: "https://itunes.apple.com/lookup?bundleId=\(bundleId)&country=\(Locale.current.regionCode ?? "US")")
+        else { return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data,
+                  let app = (try? JSONDecoder().decode(AppStoreLookup.self, from: data))?.results.first,
+                  app.version.compare(installed, options: .numeric) == .orderedDescending
+            else { return }
+            DispatchQueue.main.async {
+                let korean = Locale.preferredLanguages.first?.hasPrefix("ko") == true
+                let alert = UIAlertController(
+                    title: korean ? "새 버전이 있습니다" : "A new version is available",
+                    message: korean
+                        ? "현재 버전에서는 일부 기능이 올바르게 작동하지 않을 수 있으니 업데이트를 권장합니다."
+                        : "Some features may not work correctly in this version, so updating is recommended.",
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: korean ? "나중에" : "Later", style: .cancel))
+                alert.addAction(UIAlertAction(title: korean ? "업데이트" : "Update", style: .default) { _ in
+                    UIApplication.shared.open(app.trackViewUrl)
+                })
+                webview.window?.rootViewController?.present(alert, animated: true)
+            }
+        }.resume()
     }
 
     @objc func initializeAdvertising(_ invoke: Invoke) {
         // Tauri loads the plugin on the main thread before dispatching commands.
         invoke.resolve()
     }
+}
+
+private struct AppStoreLookup: Decodable {
+    struct App: Decodable {
+        let version: String
+        let trackViewUrl: URL
+    }
+
+    let results: [App]
 }
 
 private class AdvertisingNavigation: NSObject, WKNavigationDelegate, WKUIDelegate {

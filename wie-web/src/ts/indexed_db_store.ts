@@ -99,6 +99,35 @@ export class IndexedDBStore {
     });
   }
 
+  // Names directly under `path`, taken from the first segment of every key below it; an empty path is the root.
+  public list([pid, path]: [string, string]): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      const prefix = path === "" ? "" : `${path}/`;
+      const transaction = this.db.transaction(this.store_name, "readonly");
+      // An array sorts after every string, so the root range holds all of this pid's keys.
+      const range = IDBKeyRange.bound([pid, prefix], [pid, path === "" ? [] : `${path}0`], false, true);
+      const keys = transaction.objectStore(this.store_name).getAllKeys(range);
+      transaction.oncomplete = () => {
+        const names = (keys.result as [string, string][]).map(([, key]) => key.slice(prefix.length).split("/")[0]);
+        resolve([...new Set(names)]);
+      };
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  public remove_directory(key: IDBValidKey): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(this.store_name, "readwrite");
+      const store = transaction.objectStore(this.store_name);
+      const request = store.get(key);
+      request.onsuccess = () => {
+        if (request.result === null) store.delete(key);
+      };
+      transaction.oncomplete = () => resolve(request.result === null);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
   public update_file(key: IDBValidKey, offset: number, data?: Uint8Array): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const transaction = this.db.transaction(this.store_name, "readwrite");
