@@ -14,6 +14,7 @@ pub struct Audio {
     files: BTreeMap<AudioHandle, Arc<AudioSequence>>,
     playing: BTreeSet<AudioHandle>,
     last_audio_handle: AudioHandle,
+    volume: u8,
 }
 
 impl Audio {
@@ -23,6 +24,7 @@ impl Audio {
             files: BTreeMap::new(),
             playing: BTreeSet::new(),
             last_audio_handle: 0,
+            volume: 100,
         }
     }
 
@@ -54,6 +56,20 @@ impl Audio {
     pub fn stop(&mut self, audio_handle: AudioHandle) {
         if self.playing.remove(&audio_handle) {
             self.sink.send(AudioCommand::Stop { handle: audio_handle });
+        }
+    }
+
+    /// The device volume, 0 (silent) to 100. Every clip plays through it.
+    pub fn volume(&self) -> u8 {
+        self.volume
+    }
+
+    /// Sets the device volume, which applies to the playbacks already playing as well.
+    pub fn set_volume(&mut self, volume: u8) {
+        let volume = volume.min(100);
+        if volume != self.volume {
+            self.volume = volume;
+            self.sink.send(AudioCommand::Volume { volume });
         }
     }
 
@@ -188,5 +204,20 @@ mod tests {
 
         assert_eq!(commands.lock().unwrap()[1], AudioCommand::Stop { handle });
         assert!(audio.play(handle, false).is_err());
+    }
+
+    #[test]
+    fn volume_changes_are_sent_once_and_clamped() {
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let mut audio = Audio::new(Box::new(RecordingSink(commands.clone())));
+
+        audio.set_volume(30);
+        audio.set_volume(30);
+        audio.set_volume(200);
+        assert_eq!(audio.volume(), 100);
+        assert_eq!(
+            *commands.lock().unwrap(),
+            [AudioCommand::Volume { volume: 30 }, AudioCommand::Volume { volume: 100 }]
+        );
     }
 }

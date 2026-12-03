@@ -6,6 +6,9 @@ use wie_jvm_support::WieJvmContext;
 
 use crate::classes::com::skt::m::audio_clip::AudioClip;
 
+// The handset defines the range. Apps scale by it, some in steps of a tenth, so it must be at least 10.
+const MAX_VOLUME: i32 = 10;
+
 // class com.skt.m.AudioSystem
 #[java_class(name = "com/skt/m/AudioSystem", public, final)]
 pub struct AudioSystem;
@@ -40,33 +43,35 @@ impl AudioSystem {
 
     #[method(public, static)]
     async fn get_max_volume(jvm: &Jvm, _context: &mut WieJvmContext, format: ClassInstanceRef<String>) -> JvmResult<i32> {
-        tracing::warn!("stub com.skt.m.AudioSystem::getMaxVolume({format:?})");
+        tracing::debug!("com.skt.m.AudioSystem::getMaxVolume({format:?})");
 
         if format.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "format is null").await);
         }
 
-        Ok(0)
+        Ok(MAX_VOLUME)
     }
 
     #[method(public, static)]
-    async fn get_volume(jvm: &Jvm, _context: &mut WieJvmContext, format: ClassInstanceRef<String>) -> JvmResult<i32> {
-        tracing::warn!("stub com.skt.m.AudioSystem::getVolume({format:?})");
+    async fn get_volume(jvm: &Jvm, context: &mut WieJvmContext, format: ClassInstanceRef<String>) -> JvmResult<i32> {
+        tracing::debug!("com.skt.m.AudioSystem::getVolume({format:?})");
 
         if format.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "format is null").await);
         }
 
-        Ok(0)
+        Ok(context.system().audio().volume() as i32 * MAX_VOLUME / 100)
     }
 
     #[method(public, static)]
-    async fn set_volume(jvm: &Jvm, _context: &mut WieJvmContext, format: ClassInstanceRef<String>, level: i32) -> JvmResult<()> {
-        tracing::warn!("stub com.skt.m.AudioSystem::setVolume({format:?}, {level})");
+    async fn set_volume(jvm: &Jvm, context: &mut WieJvmContext, format: ClassInstanceRef<String>, level: i32) -> JvmResult<()> {
+        tracing::debug!("com.skt.m.AudioSystem::setVolume({format:?}, {level})");
 
         if format.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "format is null").await);
         }
+
+        context.system().audio().set_volume((level.clamp(0, MAX_VOLUME) * 100 / MAX_VOLUME) as _);
 
         Ok(())
     }
@@ -83,7 +88,7 @@ mod test {
     use crate::{classes::com::skt::m::AudioClip, get_protos};
 
     #[test]
-    fn audio_system_rejects_null_format_arguments() {
+    fn audio_system_keeps_the_volume_and_rejects_null_format_arguments() {
         let result = run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
             let null_format = ClassInstanceRef::<String>::new(None);
 
@@ -113,6 +118,19 @@ mod test {
                 panic!("AudioSystem.getAudioClip accepted an unsupported format");
             };
             assert!(jvm.is_instance(&*exception, "com/skt/m/UnsupportedFormatException"));
+
+            let format: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "mmf").await?.into();
+            let max: i32 = jvm
+                .invoke_static("com/skt/m/AudioSystem", "getMaxVolume", "(Ljava/lang/String;)I", (format.clone(),))
+                .await?;
+            assert_eq!(max, 10);
+            let _: () = jvm
+                .invoke_static("com/skt/m/AudioSystem", "setVolume", "(Ljava/lang/String;I)V", (format.clone(), 6))
+                .await?;
+            let volume: i32 = jvm
+                .invoke_static("com/skt/m/AudioSystem", "getVolume", "(Ljava/lang/String;)I", (format,))
+                .await?;
+            assert_eq!(volume, 6);
 
             Ok(())
         });

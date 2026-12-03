@@ -30,6 +30,7 @@ export interface EmulatorHost {
   audio: {
     play(handle: number, duration: number, events: AudioEvent[], repeat: boolean): void;
     stop(handle: number): void;
+    setVolume(volume: number): void;
     dispose(): void;
   };
 }
@@ -76,6 +77,9 @@ export class TauriHost implements EmulatorHost {
     },
     stop: (handle: number): void => {
       void this.send("guest_audio", { command: { type: "stop", handle } }).catch(() => {});
+    },
+    setVolume: (volume: number): void => {
+      void this.send("guest_audio", { command: { type: "volume", volume } }).catch(() => {});
     },
     dispose: (): void => { this.closing = true; },
   };
