@@ -1,20 +1,22 @@
-use alloc::vec;
+use alloc::{string::String, vec, vec::Vec};
 
 mod framebuffer;
 mod grp_context;
 mod image;
-pub mod primitives;
 
-pub use framebuffer::FrameBuffer;
+pub use framebuffer::{FrameBuffer, PixelOperation, PixelOrder};
 pub use image::{decode_image_planes, image_buffer};
 
 use core::mem::size_of;
 
 use wie_backend::{
     Event,
-    canvas::{ArgbPixel, Clip, Color, FONT_SIZE, ImageBuffer, PixelType, Rgb565Pixel, TextAlignment, VecImageBuffer, encode_bmp, string_width},
+    canvas::{
+        ArgbPixel, Clip, Color, FONT_SIZE, Image, ImageBuffer, PixelType, Rgb8Pixel, Rgb565Pixel, TextAlignment, VecImageBuffer, encode_bmp,
+        string_width,
+    },
 };
-use wie_util::{Result, read_generic, write_generic};
+use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use wipi_types::{
     ktf::wipic::{WIPICGraphicsContext, WIPICImage},
@@ -620,7 +622,7 @@ pub async fn get_string_width(context: &mut dyn WIPICContext, font: i32, ptr_str
         length = end as i32;
     }
 
-    let Some(string) = primitives::read_text(context, ptr_string, length)? else {
+    let Some(string) = read_text(context, ptr_string, length)? else {
         return Ok(0);
     };
     Ok(string_width(context.system().platform().font(), &string, FONT_SIZE) as i32)
@@ -637,7 +639,7 @@ pub async fn draw_string(
 ) -> Result<()> {
     tracing::debug!("MC_grpDrawString({:#x}, {x}, {y}, {ptr_string:#x}, {length}, {pgc:#x})", dst.0);
 
-    let Some(string) = primitives::read_text(context, ptr_string, length)? else {
+    let Some(string) = read_text(context, ptr_string, length)? else {
         return Ok(());
     };
 
@@ -683,7 +685,7 @@ pub async fn get_rgb_pixels(
     }
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(src)?)?);
     let image = framebuffer.image(context)?;
-    primitives::get_rgb_pixels(context, &*image, x, y, w, h, pd, ipl)
+    copy_rgb_pixels(context, &*image, x, y, w, h, pd, ipl)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -707,14 +709,95 @@ pub async fn set_rgb_pixels(
     let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
     let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
-    let Some(rows) = primitives::RgbRows::read(context, w, h, psrc, ibpl)? else {
+    let Some(pixels) = read_rgb_pixels(context, w, h, psrc, ibpl)? else {
         return Ok(());
     };
     framebuffer
-        .draw(context, &gctx, move |canvas| {
-            rows.draw(x, y, |px, py, color| canvas.put_pixel(px, py, color, clip))
-        })
+        .draw(context, &gctx, move |canvas| canvas.draw(x, y, w as u32, h as u32, &pixels, 0, 0, clip))
         .await
+}
+
+/// Reads a guest string of `length` bytes, or up to its NUL when `length` is -1; `None` for other negative lengths.
+pub fn read_text(context: &dyn WIPICContext, address: u32, length: i32) -> Result<Option<String>> {
+    let bytes = if length == -1 {
+        read_null_terminated_string_bytes(context, address)?
+    } else if length >= 0 {
+        let mut bytes = vec![0; length as usize];
+        context.read_bytes(address, &mut bytes)?;
+        bytes
+    } else {
+        return Ok(None);
+    };
+
+    Ok(Some(encoding_rs::EUC_KR.decode(&bytes).0.into_owned()))
+}
+
+// RGB pixel rows hold one little-endian 0x00RRGGBB word per pixel, `stride` bytes apart.
+fn rgb_row_bytes(width: i32, stride: i32) -> Option<usize> {
+    if width <= 0 || stride <= 0 {
+        return None;
+    }
+    let row_bytes = (width as usize).checked_mul(4)?;
+    (stride as usize >= row_bytes).then_some(row_bytes)
+}
+
+fn rgb_row_address(base: u32, row: i32, stride: i32) -> Result<u32> {
+    (row as u32)
+        .checked_mul(stride as u32)
+        .and_then(|offset| base.checked_add(offset))
+        .ok_or(WieError::AllocationFailure)
+}
+
+/// Copies a region of `image` into guest RGB pixel rows; pixels outside the image are written as zero.
+#[allow(clippy::too_many_arguments)]
+pub fn copy_rgb_pixels(
+    context: &mut dyn WIPICContext,
+    image: &dyn Image,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    destination: u32,
+    destination_bpl: i32,
+) -> Result<()> {
+    let Some(row_bytes) = rgb_row_bytes(width, destination_bpl) else {
+        return Ok(());
+    };
+    let mut row = vec![0; row_bytes];
+    for row_index in 0..height {
+        for column in 0..width {
+            let (source_x, source_y) = (x.wrapping_add(column), y.wrapping_add(row_index));
+            let color = if source_x < 0 || source_y < 0 || source_x >= image.width() as i32 || source_y >= image.height() as i32 {
+                Color { a: 0, r: 0, g: 0, b: 0 }
+            } else {
+                image.get_pixel(source_x, source_y)
+            };
+            let offset = column as usize * 4;
+            row[offset..offset + 4].copy_from_slice(&Rgb8Pixel::from_color(color).to_le_bytes());
+        }
+        context.write_bytes(rgb_row_address(destination, row_index, destination_bpl)?, &row)?;
+    }
+    Ok(())
+}
+
+/// Reads guest RGB pixel rows into an image; `None` when the size or stride cannot describe the rows.
+pub fn read_rgb_pixels(
+    context: &dyn WIPICContext,
+    width: i32,
+    height: i32,
+    source: u32,
+    source_bpl: i32,
+) -> Result<Option<VecImageBuffer<Rgb8Pixel>>> {
+    let Some(row_bytes) = rgb_row_bytes(width, source_bpl) else {
+        return Ok(None);
+    };
+    let mut row = vec![0; row_bytes];
+    let mut pixels = Vec::with_capacity(width as usize * height.max(0) as usize);
+    for row_index in 0..height {
+        context.read_bytes(rgb_row_address(source, row_index, source_bpl)?, &mut row)?;
+        pixels.extend(row.as_chunks::<4>().0.iter().map(|bytes| u32::from_le_bytes(*bytes)));
+    }
+    Ok(Some(VecImageBuffer::from_raw(width as u32, height as u32, pixels)))
 }
 
 pub async fn get_image_framebuffer(context: &mut dyn WIPICContext, image: WIPICIndirectPtr) -> Result<WIPICIndirectPtr> {
@@ -1063,6 +1146,27 @@ mod tests {
         assert_eq!(
             read_generic::<[u16; 3], _>(&context, context.data_ptr(framebuffer.0.buf)?)?,
             [0xf800, 0x07e0, 0xf800]
+        );
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn rgb_pixels_round_trip_through_strided_guest_rows() -> Result<()> {
+        let mut context = TestContext::new();
+        let framebuffer = create_offscreen_framebuffer(&mut context, 2, 2).await?;
+        let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        init_context(&mut context, gc).await?;
+        // Two rows of two pixels, 12 bytes apart.
+        let source = context.alloc_raw(24)?;
+        write_generic(&mut context, source, [0x00ff_0000u32, 0x0000_ff00, 0, 0x0000_00ff, 0x00ff_ffff, 0])?;
+        set_rgb_pixels(&mut context, framebuffer, 0, 0, 2, 2, source, 12, gc).await?;
+
+        let destination = context.alloc_raw(24)?;
+        write_generic(&mut context, destination, [0xdead_beefu32; 6])?;
+        get_rgb_pixels(&mut context, framebuffer, 0, 0, 2, 2, destination, 12).await?;
+        assert_eq!(
+            read_generic::<[u32; 6], _>(&context, destination)?,
+            [0x00ff_0000, 0x0000_ff00, 0xdead_beef, 0x0000_00ff, 0x00ff_ffff, 0xdead_beef]
         );
         Ok(())
     }
