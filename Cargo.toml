@@ -73,6 +73,7 @@ jvm-bytecode = { version = "^0.7.0" }
 jvm-class-proto = { version = "^0.7.0" }
 jvm-types = { version = "^0.7.0" }
 lazy_static = { version = "^1.5", default-features = false }
+midly = { version = "^0.5", default-features = false }
 rustjava-runtime = { version = "^0.7.1" }
 serde = { version = "^1", default-features = false, features = ["derive", "alloc"] }
 # Use Rustls with ureq to support Android without OpenSSL or JVM certificate-verifier setup.

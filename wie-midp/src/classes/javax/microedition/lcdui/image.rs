@@ -863,7 +863,7 @@ mod tests {
         assert_eq!((actual.a, actual.r, actual.g, actual.b), (expected.a, expected.r, expected.g, expected.b));
         let colors = [T::to_color(pixels[1]), T::to_color(pixels[0])];
         buffer.put_pixels(0, 0, 2, &colors);
-        assert_eq!(&*buffer.raw(), bytemuck::cast_slice(&[pixels[1], pixels[0]]));
+        assert_eq!(&*buffer.raw(), bytemuck::cast_slice::<_, u8>(&[pixels[1], pixels[0]]));
         let output = jvm.instantiate_array("I", 2).await?;
         let _: () = jvm
             .invoke_virtual(
@@ -887,7 +887,7 @@ mod tests {
         };
         buffer.xor_pixel(1, 0, color);
         let expected = [pixels[1], T::xor_color(pixels[0], color)];
-        assert_eq!(&*buffer.raw(), bytemuck::cast_slice(&expected));
+        assert_eq!(&*buffer.raw(), bytemuck::cast_slice::<_, u8>(&expected));
         Ok(())
     }
 

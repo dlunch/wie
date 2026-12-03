@@ -5,7 +5,7 @@ mod item_state_event;
 mod launcher;
 mod record_enumeration;
 mod resource_connection;
-mod smaf_player;
+mod sequence_player;
 mod wie_error;
 
 pub use self::{
@@ -16,6 +16,6 @@ pub use self::{
     launcher::Launcher,
     record_enumeration::RecordEnumeration,
     resource_connection::ResourceConnection,
-    smaf_player::SmafPlayer,
+    sequence_player::SequencePlayer,
     wie_error::WieError,
 };

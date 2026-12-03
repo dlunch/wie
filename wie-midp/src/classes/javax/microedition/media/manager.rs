@@ -21,12 +21,10 @@ impl Manager {
     ) -> Result<ClassInstanceRef<Player>> {
         tracing::debug!("javax.microedition.media.Manager::createPlayer({stream:?}, {type:?})");
 
-        let type_string = JavaLangString::to_rust_string(jvm, &r#type).await?;
-        if type_string == "application/vnd.smaf" {
-            Ok(jvm.new_class("net/wie/SmafPlayer", "(Ljava/io/InputStream;)V", (stream,)).await?.into())
-        } else {
-            Err(jvm.exception("javax/microedition/media/MediaException", "Unsupported media type").await)
-        }
+        Ok(jvm
+            .new_class("net/wie/SequencePlayer", "(Ljava/io/InputStream;Ljava/lang/String;)V", (stream, r#type))
+            .await?
+            .into())
     }
 
     // Players are created from streams only, so no locator protocol is supported.
@@ -67,10 +65,15 @@ impl Manager {
     ) -> Result<ClassInstanceRef<Array<String>>> {
         tracing::debug!("javax.microedition.media.Manager::getSupportedContentTypes({protocol:?})");
 
-        let mut types = jvm.instantiate_array("Ljava/lang/String;", usize::from(protocol.is_null())).await?;
-        if protocol.is_null() {
-            let content_type = JavaLangString::from_rust_string(jvm, "application/vnd.smaf").await?;
-            jvm.store_array(&mut types, 0, [content_type]).await?;
+        if !protocol.is_null() {
+            return Ok(jvm.instantiate_array("Ljava/lang/String;", 0).await?.into());
+        }
+
+        let content_types = ["application/vnd.smaf", "audio/midi", "audio/mid", "audio/x-midi", "audio/x-mid"];
+        let mut types = jvm.instantiate_array("Ljava/lang/String;", content_types.len()).await?;
+        for (index, content_type) in content_types.into_iter().enumerate() {
+            let content_type = JavaLangString::from_rust_string(jvm, content_type).await?;
+            jvm.store_array(&mut types, index, [content_type]).await?;
         }
         Ok(types.into())
     }
@@ -78,7 +81,7 @@ impl Manager {
 
 #[cfg(test)]
 mod test {
-    use alloc::boxed::Box;
+    use alloc::{boxed::Box, vec::Vec};
 
     use jvm::{Array, ClassInstanceRef, runtime::JavaLangString};
     use rustjava_runtime::classes::java::lang::String;
@@ -98,9 +101,16 @@ mod test {
                     (None,),
                 )
                 .await?;
-            assert_eq!(jvm.array_length(&content_types).await?, 1);
-            let content_type: ClassInstanceRef<String> = jvm.load_array(&content_types, 0, 1).await?.remove(0);
-            assert_eq!(JavaLangString::to_rust_string(&jvm, &content_type).await?, "application/vnd.smaf");
+            let length = jvm.array_length(&content_types).await?;
+            let content_types: Vec<ClassInstanceRef<String>> = jvm.load_array(&content_types, 0, length).await?;
+            let mut content_type_strings = Vec::new();
+            for content_type in &content_types {
+                content_type_strings.push(JavaLangString::to_rust_string(&jvm, content_type).await?);
+            }
+            assert_eq!(
+                content_type_strings,
+                ["application/vnd.smaf", "audio/midi", "audio/mid", "audio/x-midi", "audio/x-mid"]
+            );
             for protocol in ["http", "file", "", "unknown"] {
                 let protocol = JavaLangString::from_rust_string(&jvm, protocol).await?;
                 let types: ClassInstanceRef<Array<String>> = jvm
@@ -113,17 +123,29 @@ mod test {
                     .await?;
                 assert_eq!(jvm.array_length(&types).await?, 0);
             }
-            let data = jvm.instantiate_array("B", 0).await?;
-            let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (data,)).await?;
-            let player: ClassInstanceRef<Player> = jvm
-                .invoke_static(
-                    "javax/microedition/media/Manager",
-                    "createPlayer",
-                    "(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;",
-                    (stream, content_type),
-                )
-                .await?;
-            assert!(jvm.is_instance(&**player, "javax/microedition/media/Player"));
+            for (content_type, content_type_string) in content_types.into_iter().zip(content_type_strings) {
+                // An empty SMAF stream loads as an empty sequence, while MIDI needs at least a header and an empty track.
+                let bytes: &[u8] = if content_type_string == "application/vnd.smaf" {
+                    &[]
+                } else {
+                    b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x04\0\xff\x2f\0"
+                };
+                let mut data = jvm.instantiate_array("B", bytes.len()).await?;
+                jvm.store_array(&mut data, 0, bytes.iter().map(|&byte| byte as i8)).await?;
+                let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (data,)).await?;
+                let player: ClassInstanceRef<Player> = jvm
+                    .invoke_static(
+                        "javax/microedition/media/Manager",
+                        "createPlayer",
+                        "(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;",
+                        (stream, content_type),
+                    )
+                    .await?;
+                let player_content_type: ClassInstanceRef<String> = jvm
+                    .invoke_virtual(&player, "javax/microedition/media/Player", "getContentType", "()Ljava/lang/String;", ())
+                    .await?;
+                assert_eq!(JavaLangString::to_rust_string(&jvm, &player_content_type).await?, content_type_string);
+            }
             Ok(())
         })
     }
