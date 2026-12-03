@@ -15,6 +15,7 @@ tracing = { workspace = true }
 zip = { workspace = true }
 
 ab_glyph = { version = "^0.2", features = ["libm"], default-features = false }
+async-task = { version = "^4.7", default-features = false }
 event-listener = { version = "^5.4", default-features = false }
 hashbrown = { version = "^0.17", features = ["default-hasher"], default-features = false }
 image = { version = "^0.25", features = ["bmp", "gif", "jpeg", "png"], default-features = false }
