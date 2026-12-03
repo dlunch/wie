@@ -631,6 +631,7 @@ impl Item {
             .invoke_virtual(&this, "javax/microedition/lcdui/Item", "getMinimumHeight", "()I", ())
             .await?;
         let preferred_height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Item", "preferredHeight", "I").await?;
+        let minimum_height = minimum_height.max(1);
         if preferred_height >= 0 {
             return Ok(preferred_height.max(minimum_height));
         }

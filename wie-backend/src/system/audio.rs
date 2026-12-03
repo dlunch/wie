@@ -3,7 +3,7 @@ use alloc::{boxed::Box, collections::BTreeMap, collections::BTreeSet, sync::Arc,
 use midly::{Fps, MetaMessage, Smf, Timing, TrackEventKind};
 use smaf_player::{SmafEvent, parse_smaf};
 
-use crate::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink, TimedAudioEvent};
+use crate::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink, TimedAudioEvent, midi};
 
 #[derive(Debug)]
 pub enum AudioError {
@@ -40,7 +40,7 @@ impl Audio {
         Ok(self.load_sequence(convert_smf(&smf)?))
     }
 
-    fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
+    pub fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
         let audio_handle = self.last_audio_handle;
 
         self.last_audio_handle += 1;
@@ -110,13 +110,11 @@ fn convert_smaf_events(events: Vec<(usize, SmafEvent)>) -> AudioSequence {
                     sampling_rate,
                     samples: data,
                 },
-                SmafEvent::MidiNoteOn { channel, note, velocity } => AudioEventData::Midi(vec![0x90 | channel, note, velocity]),
-                SmafEvent::MidiNoteOff { channel, note, velocity } => AudioEventData::Midi(vec![0x80 | channel, note, velocity]),
-                SmafEvent::MidiProgramChange { channel, program } => AudioEventData::Midi(vec![0xc0 | channel, program]),
+                SmafEvent::MidiNoteOn { channel, note, velocity } => midi::note_on(channel, note, velocity),
+                SmafEvent::MidiNoteOff { channel, note, velocity } => midi::note_off(channel, note, velocity),
+                SmafEvent::MidiProgramChange { channel, program } => midi::program_change(channel, program),
                 SmafEvent::MidiControlChange { channel, control, value } => AudioEventData::Midi(vec![0xb0 | channel, control, value]),
-                SmafEvent::MidiPitchBend { channel, value } => {
-                    AudioEventData::Midi(vec![0xe0 | channel, (value & 0x7f) as u8, ((value >> 7) & 0x7f) as u8])
-                }
+                SmafEvent::MidiPitchBend { channel, value } => midi::pitch_bend(channel, value),
                 SmafEvent::MidiSysEx(data) => AudioEventData::Midi(data),
                 SmafEvent::End => return None,
             };

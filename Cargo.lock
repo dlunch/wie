@@ -7847,6 +7847,7 @@ dependencies = [
  "futures-test",
  "hashbrown 0.17.1",
  "image",
+ "libm",
  "midly",
  "num-traits",
  "serde",
@@ -8048,10 +8049,13 @@ version = "0.3.0"
 dependencies = [
  "jvm",
  "jvm-class-proto",
+ "rustjava-runtime",
  "test-utils",
  "tracing",
+ "wie-backend",
  "wie-jvm-support",
  "wie-midp",
+ "wie-util",
 ]
 
 [[package]]

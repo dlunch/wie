@@ -5,6 +5,7 @@ mod audio_sink;
 pub mod canvas;
 mod database;
 mod executor;
+pub mod midi;
 mod platform;
 mod screen;
 mod storage_request;

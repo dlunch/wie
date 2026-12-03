@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 58] {
+pub fn get_protos() -> [WieJavaClassProto; 59] {
     [
         classes::javax::microedition::io::Connection::as_proto(),
         classes::javax::microedition::io::ConnectionNotFoundException::as_proto(),
@@ -31,6 +31,7 @@ pub fn get_protos() -> [WieJavaClassProto; 58] {
         classes::javax::microedition::lcdui::ItemStateListener::as_proto(),
         classes::javax::microedition::lcdui::List::as_proto(),
         classes::javax::microedition::lcdui::Screen::as_proto(),
+        classes::javax::microedition::lcdui::Spacer::as_proto(),
         classes::javax::microedition::lcdui::StringItem::as_proto(),
         classes::javax::microedition::lcdui::TextBox::as_proto(),
         classes::javax::microedition::lcdui::TextField::as_proto(),
