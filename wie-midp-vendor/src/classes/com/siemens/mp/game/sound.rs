@@ -4,8 +4,7 @@ use jvm_class_proto::{java_class, java_methods};
 use wie_backend::midi;
 use wie_jvm_support::WieJvmContext;
 
-use crate::siemens_playback::{NOTE_VELOCITY, replace_playback};
-
+const NOTE_VELOCITY: u8 = 100;
 const SOUND_MIDI_CHANNEL: u8 = 1;
 
 // class com.siemens.mp.game.Sound
@@ -32,7 +31,22 @@ impl Sound {
             return Ok(());
         }
         let sequence = midi::tone(SOUND_MIDI_CHANNEL, midi::SQUARE_LEAD, NOTE_VELOCITY, frequency as u32, duration as u64);
-        replace_playback(jvm, context, "com/siemens/mp/game/Sound", Some((sequence, false))).await
+        // Store handle + 1 so the guest field's zero default represents silence.
+        let previous: i64 = jvm.get_static_field("com/siemens/mp/game/Sound", "audioHandle", "J").await?;
+        let handle = {
+            let mut audio = context.system().audio();
+            let closed = if previous == 0 { Ok(()) } else { audio.close((previous - 1) as u32) };
+            closed.and_then(|()| {
+                let handle = audio.load_sequence(sequence);
+                audio.play(handle, false)?;
+                Ok(i64::from(handle) + 1)
+            })
+        };
+
+        match handle {
+            Ok(handle) => jvm.put_static_field("com/siemens/mp/game/Sound", "audioHandle", "J", handle).await,
+            Err(_) => Err(jvm.exception("java/lang/IllegalStateException", "Could not replace playback").await),
+        }
     }
 }
 
@@ -50,7 +64,7 @@ mod tests {
     use crate::get_protos;
 
     #[test]
-    fn play_tone_schedules_the_requested_pitch_and_duration() -> Result<()> {
+    fn play_tone_replaces_the_previous_tone_with_the_requested_pitch_and_duration() -> Result<()> {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let platform = TestPlatform::new().with_audio_handler({
             let commands = commands.clone();
@@ -58,12 +72,19 @@ mod tests {
         });
 
         run_jvm_test_with_system(Box::new([get_protos().into()]), Box::new(platform), move |jvm, _| async move {
+            let _: () = jvm.invoke_static("com/siemens/mp/game/Sound", "playTone", "(II)V", (440, 250)).await?;
             let _: () = jvm.invoke_static("com/siemens/mp/game/Sound", "playTone", "(II)V", (400, 250)).await?;
 
             let commands = commands.lock().unwrap();
-            let [AudioCommand::Play { sequence, repeat: false, .. }] = &commands[..] else {
-                panic!("expected one playback");
+            let [
+                AudioCommand::Play { handle: previous, .. },
+                AudioCommand::Stop { handle: stopped },
+                AudioCommand::Play { sequence, repeat: false, .. },
+            ] = &commands[..]
+            else {
+                panic!("expected the second tone to replace the first");
             };
+            assert_eq!(stopped, previous);
             let events: Vec<_> = sequence
                 .events
                 .iter()

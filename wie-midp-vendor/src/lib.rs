@@ -2,7 +2,6 @@
 extern crate alloc;
 
 pub mod classes;
-mod siemens_playback;
 
 use wie_jvm_support::WieJavaClassProto;
 

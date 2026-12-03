@@ -10,11 +10,11 @@ use super::melody_composer::{
     NO_TONE, TONE_A4, TONE_C0, TONE_MARK, TONE_REPEAT, TONE_REPEAT_MARK, TONE_REPEV, TONE_REPEV_MARK, TONE_REPON, TONE_REPON_MARK, TONE_STOP,
     TONELENGTH_DOTTED_1_1,
 };
-use crate::siemens_playback::{NOTE_VELOCITY, replace_playback};
 
 const C0_MIDI_NOTE: u8 = 12;
 const MELODY_MIDI_CHANNEL: u8 = 0;
 const MILLIS_PER_MINUTE: u64 = 60_000;
+const NOTE_VELOCITY: u8 = 100;
 const TICKS_PER_WHOLE_NOTE: u64 = 128;
 
 // class com.siemens.mp.game.Melody
@@ -54,18 +54,41 @@ impl Melody {
         let notes = jvm.load_array::<i32>(&notes, 0, jvm.array_length(&notes).await?).await?;
         let (sequence, repeat) = Self::render(&notes, bpm as u64);
         let playback = (sequence.duration != 0).then_some((sequence, repeat));
-        replace_playback(jvm, context, "com/siemens/mp/game/Melody", playback).await
+        Self::replace_playback(jvm, context, playback).await
     }
 
     #[method(public, static)]
     async fn stop(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.Melody::stop()");
 
-        replace_playback(jvm, context, "com/siemens/mp/game/Melody", None).await
+        Self::replace_playback(jvm, context, None).await
     }
 }
 
 impl Melody {
+    async fn replace_playback(jvm: &Jvm, context: &mut WieJvmContext, playback: Option<(AudioSequence, bool)>) -> JvmResult<()> {
+        // Store handle + 1 so the guest field's zero default represents silence.
+        let previous: i64 = jvm.get_static_field("com/siemens/mp/game/Melody", "audioHandle", "J").await?;
+        let handle = {
+            let mut audio = context.system().audio();
+            let closed = if previous == 0 { Ok(()) } else { audio.close((previous - 1) as u32) };
+
+            closed.and_then(|()| match playback {
+                Some((sequence, repeat)) => {
+                    let handle = audio.load_sequence(sequence);
+                    audio.play(handle, repeat)?;
+                    Ok(i64::from(handle) + 1)
+                }
+                None => Ok(0),
+            })
+        };
+
+        match handle {
+            Ok(handle) => jvm.put_static_field("com/siemens/mp/game/Melody", "audioHandle", "J", handle).await,
+            Err(_) => Err(jvm.exception("java/lang/IllegalStateException", "Could not replace playback").await),
+        }
+    }
+
     fn render(notes: &[i32], bpm: u64) -> (AudioSequence, bool) {
         let mut events = Vec::new();
         let mut ticks = 0u64;
