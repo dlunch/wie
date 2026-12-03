@@ -3,13 +3,14 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use core::pin::pin;
 
-use futures::TryFutureExt;
+use futures::{TryFutureExt, future::select};
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{lang::Runnable, util::Vector};
 
-use wie_backend::{Event, KeyCode, YieldFuture};
+use wie_backend::{Event, Instant, KeyCode, YieldFuture};
 use wie_jvm_support::WieJvmContext;
 
 use crate::classes::javax::microedition::{lcdui::Display, midlet::MIDlet};
@@ -189,16 +190,18 @@ impl EventQueue {
     ) -> JvmResult<()> {
         tracing::debug!("net.wie.EventQueue::getNextEvent({this:?}, {event:?})");
 
-        while !Self::poll_event(jvm, context, &this, &mut event).await? {}
+        while !Self::poll_event(jvm, context, &this, &mut event, None).await? {}
         Ok(())
     }
 
-    /// Returns false after an idle wait so a nested loop can check its exit condition.
+    /// Returns false after an idle wait so a nested loop can check its exit condition. The wait ends no later
+    /// than `deadline`, for an exit condition that depends on time.
     pub async fn poll_event(
         jvm: &Jvm,
         context: &mut WieJvmContext,
         this: &ClassInstanceRef<Self>,
         event: &mut ClassInstanceRef<Array<i32>>,
+        deadline: Option<Instant>,
     ) -> JvmResult<bool> {
         let mut pending_timer_events = Vec::new();
         let received = loop {
@@ -281,7 +284,33 @@ impl EventQueue {
                     }
                 }
                 Self::dispatch_callbacks(jvm, context, this.clone()).await?;
-                context.system().sleep(16).await; // TODO we need to wait for events
+
+                // Events pushed while dispatching are already queued; the queue holds no timers until they are put back below.
+                let work = {
+                    let queue = context.system().event_queue();
+                    if !queue.is_empty() {
+                        break false;
+                    }
+                    queue.listen()
+                };
+                let now = context.system().platform().now();
+                let timer_due = pending_timer_events
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::Timer { due, .. } => Some(*due),
+                        _ => None,
+                    })
+                    .min();
+                // Callbacks that re-register themselves keep the previous turn pacing instead of spinning.
+                let callbacks_pending = jvm.invoke_virtual::<_, i32>(&events, "java/util/Vector", "size", "()I", ()).await? > 0;
+                let next_due = [timer_due, callbacks_pending.then_some(now + 16), deadline].into_iter().flatten().min();
+                match next_due {
+                    Some(due) => {
+                        let timeout = due.raw().saturating_sub(now.raw());
+                        select(pin!(work), pin!(context.system().sleep(timeout))).await;
+                    }
+                    None => work.await,
+                }
 
                 break false;
             }
@@ -395,19 +424,18 @@ impl EventQueue {
     }
 
     #[method(public)]
-    async fn call_serially(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        this: ClassInstanceRef<Self>,
-        event: ClassInstanceRef<Runnable>,
-    ) -> JvmResult<()> {
+    async fn call_serially(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, event: ClassInstanceRef<Runnable>) -> JvmResult<()> {
         tracing::debug!("net.wie.EventQueue::callSerially({this:?}, {event:?})");
 
         let call_serially_events: ClassInstanceRef<Vector> = jvm
             .get_field(&this, "net/wie/EventQueue", "callSeriallyEvents", "Ljava/util/Vector;")
             .await?;
-        jvm.invoke_virtual(&call_serially_events, "java/util/Vector", "addElement", "(Ljava/lang/Object;)V", (event,))
-            .await
+        let _: () = jvm
+            .invoke_virtual(&call_serially_events, "java/util/Vector", "addElement", "(Ljava/lang/Object;)V", (event,))
+            .await?;
+        context.system().event_queue().wake();
+
+        Ok(())
     }
 
     #[method]

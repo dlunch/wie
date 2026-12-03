@@ -1,6 +1,8 @@
 use alloc::{boxed::Box, collections::VecDeque, string::String};
 use core::pin::Pin;
 
+use event_listener::EventListener;
+
 use wie_util::Result;
 
 use crate::Instant;
@@ -112,6 +114,8 @@ impl Event {
 #[derive(Default)]
 pub struct EventQueue {
     events: VecDeque<Event>,
+    // Wakes event loops waiting for work.
+    work: event_listener::Event,
 }
 
 impl EventQueue {
@@ -129,6 +133,21 @@ impl EventQueue {
         let priority = event.priority();
         let index = self.events.partition_point(|queued| queued.priority() <= priority);
         self.events.insert(index, event);
+        self.work.notify(usize::MAX);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// Resolves after the next push or `wake`.
+    pub fn listen(&self) -> EventListener {
+        self.work.listen()
+    }
+
+    /// Wakes listeners for work kept outside this queue, such as runnables queued with `callSerially`.
+    pub fn wake(&self) {
+        self.work.notify(usize::MAX);
     }
 
     pub fn pop(&mut self) -> Option<Event> {
@@ -138,9 +157,30 @@ impl EventQueue {
 
 #[cfg(test)]
 mod tests {
+    use core::{
+        pin::pin,
+        task::{Context, Waker},
+    };
+
     use crate::Instant;
 
     use super::{Event, EventQueue, KeyCode};
+
+    #[test]
+    fn listeners_resume_on_push_and_wake() {
+        let mut queue = EventQueue::new();
+        let mut context = Context::from_waker(Waker::noop());
+
+        let mut pushed = pin!(queue.listen());
+        assert!(pushed.as_mut().poll(&mut context).is_pending());
+        queue.push(Event::Keydown(KeyCode::OK));
+        assert!(pushed.as_mut().poll(&mut context).is_ready());
+
+        let mut woken = pin!(queue.listen());
+        assert!(woken.as_mut().poll(&mut context).is_pending());
+        queue.wake();
+        assert!(woken.as_mut().poll(&mut context).is_ready());
+    }
 
     #[test]
     fn prioritizes_input_and_coalesces_pending_redraws() {
