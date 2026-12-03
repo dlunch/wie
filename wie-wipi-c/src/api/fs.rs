@@ -334,9 +334,19 @@ pub async fn set_mode(_context: &mut dyn WIPICContext, name: u32, mode: i32, acc
     Ok(-1)
 }
 
-pub async fn get_counts(_context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
-    tracing::warn!("stub MC_fsGetCounts({name:#x}, {access_mode})");
-    Ok(-1)
+pub async fn get_counts(context: &mut dyn WIPICContext, name: u32, access_mode: i32) -> Result<i32> {
+    tracing::debug!("MC_fsGetCounts({name:#x}, {access_mode})");
+    let Ok(name) = String::from_utf8(read_null_terminated_string_bytes(context, name)?) else {
+        return Ok(-3); // M_E_BADFILENAME
+    };
+    if name.len() > MAX_FILENAME_LENGTH {
+        return Ok(-11); // M_E_LONGNAME
+    }
+    // Directories count beside files.
+    match context.system().filesystem().list(&name).await {
+        Some(names) => Ok(names.len() as i32),
+        None => Ok(-1), // M_E_ERROR
+    }
 }
 
 fn load_handle(context: &mut dyn WIPICContext, fd: i32) -> Option<(FileHandle, String)> {
@@ -363,8 +373,8 @@ mod tests {
     use crate::{WIPICContext, context::test::TestContext};
 
     use super::{
-        OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, list, make_directory, open, read, remove, remove_directory, rename,
-        seek, tell, write,
+        OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, get_counts, list, make_directory, open, read, remove,
+        remove_directory, rename, seek, tell, write,
     };
 
     #[futures_test::test]
@@ -512,6 +522,7 @@ mod tests {
         context.read_bytes(0x2000, &mut listing).unwrap();
         assert_eq!(&listing[..2], b"\0\0");
         assert_eq!(list(&mut context, 0x1200, 0x2000, 1, 1).await.unwrap(), -18);
+        assert_eq!(get_counts(&mut context, 0x1200, 1).await.unwrap(), 0);
 
         let fd = open(&mut context, 0x1300, 4, 1).await.unwrap();
         assert_eq!(close(&mut context, fd).await.unwrap(), 0);
@@ -521,6 +532,10 @@ mod tests {
         assert_eq!(&listing[..12], b"saves\0seed\0\0");
         assert_eq!(list(&mut context, 0x1400, 0x2000, 16, 1).await.unwrap(), -1);
         assert_eq!(list(&mut context, 0x1500, 0x2000, 16, 1).await.unwrap(), -1);
+        assert_eq!(get_counts(&mut context, 0x1000, 1).await.unwrap(), 1);
+        assert_eq!(get_counts(&mut context, 0x1100, 1).await.unwrap(), 2);
+        assert_eq!(get_counts(&mut context, 0x1400, 1).await.unwrap(), -1);
+        assert_eq!(get_counts(&mut context, 0x1500, 1).await.unwrap(), -1);
 
         assert_eq!(remove_directory(&mut context, 0x1200, 1).await.unwrap(), -15);
         assert_eq!(remove_directory(&mut context, 0x1100, 1).await.unwrap(), -15);
