@@ -126,7 +126,10 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
                     }
                 }
                 AudioCommand::Volume { volume: new_volume } => {
-                    volume = set_volume(player.as_ref(), new_volume);
+                    volume = new_volume;
+                    if let Some(player) = &player {
+                        player.set_volume(f32::from(volume) / 100.0);
+                    }
                 }
             }
             continue;
@@ -170,14 +173,6 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
     for playback in playbacks.values_mut() {
         cleanup(&mut midi_out, playback);
     }
-}
-
-fn set_volume(player: Option<&Player>, volume: u8) -> u8 {
-    if let Some(player) = player {
-        player.set_volume(f32::from(volume) / 100.0);
-    }
-
-    volume
 }
 
 fn play_event(
