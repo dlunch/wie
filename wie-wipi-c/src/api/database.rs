@@ -8,7 +8,8 @@ use wie_util::{Result, read_generic, read_null_terminated_string_bytes, write_ge
 
 use crate::WIPICContext;
 
-const M_E_ERROR: i32 = -1;
+use super::M_E_ERROR;
+
 const M_E_BADFD: i32 = -2;
 const M_E_INVALID: i32 = -9;
 const M_E_NOENT: i32 = -12;
