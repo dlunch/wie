@@ -1,5 +1,5 @@
 use alloc::boxed::Box;
-use core::{pin::Pin, task::Poll};
+use core::{mem::size_of, pin::Pin, task::Poll};
 
 use bytemuck::Zeroable;
 use futures::future::poll_fn;
@@ -9,9 +9,10 @@ use wie_backend::TaskRunner;
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, write_generic};
 
-use crate::{emulator::IMAGE_BASE, runtime::image::ClientBinLayout};
-
-use super::{KtfJvmSupport, KtfJvmThreadContext, MN_NATIVE_STACK_SIZE};
+use crate::{
+    emulator::IMAGE_BASE,
+    runtime::{KtfJvmSupport, KtfJvmThreadContext, image::ClientBinLayout, java::jvm_support::MN_NATIVE_STACK_SIZE},
+};
 
 pub struct KtfTaskRunner {
     pub core: ArmCore,

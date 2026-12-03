@@ -7,7 +7,6 @@ mod field;
 mod jvm_implementation;
 mod method;
 mod name;
-mod task_runner;
 mod value;
 mod vtable;
 
@@ -44,7 +43,6 @@ pub use self::{
     class_definition::JavaClassDefinition,
     class_instance::JavaClassInstance,
     method::{JavaMethod, JavaMethodResult, JavaMethodRunResult},
-    task_runner::KtfTaskRunner,
 };
 
 pub type KtfJvmWord = u32;
@@ -74,7 +72,7 @@ pub struct KtfJvmSupportContext {
 }
 
 pub const SUPPORT_CONTEXT_BASE: u32 = 0x7fff0000;
-const MN_NATIVE_STACK_SIZE: u32 = 0x10000;
+pub const MN_NATIVE_STACK_SIZE: u32 = 0x10000;
 
 // Instance headers hold a signed 27-bit class offset from the class base,
 // so the base and host-defined classes are placed near the app image.

@@ -104,7 +104,7 @@ mod tests {
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, read_generic, write_generic};
 
-    use crate::runtime::{KtfJvmSupport, java::jvm_support::KtfJvmThreadContext};
+    use crate::runtime::{KtfJvmSupport, KtfJvmThreadContext};
 
     use super::{SVC_CATEGORY_WIPIC, WIPICKernelMethodId, WIPICTableId, register_wipic_svc_handler};
 
