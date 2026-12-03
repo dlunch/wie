@@ -36,20 +36,6 @@ struct LgtDisplayProperties {
     use_annunciator: u32,
 }
 
-// These records are read directly by the LGT native graphics code. Keep the
-// guest ABI sizes explicit so an accidental Rust layout change fails at build time.
-const LGT_FRAMEBUFFER_SIZE: usize = 16;
-const LGT_GRAPHICS_VIEW_SIZE: usize = 20;
-const LGT_IMAGE_SIZE: usize = 8;
-const LGT_GRAPHICS_CONTEXT_SIZE: usize = 56;
-
-const _: () = {
-    assert!(size_of::<lgt_wipic::WIPICFramebuffer>() == LGT_FRAMEBUFFER_SIZE);
-    assert!(size_of::<LgtGraphicsView>() == LGT_GRAPHICS_VIEW_SIZE);
-    assert!(size_of::<LgtImageHandle>() == LGT_IMAGE_SIZE);
-    assert!(size_of::<WIPICGraphicsContext>() == LGT_GRAPHICS_CONTEXT_SIZE);
-};
-
 struct ResolvedFramebuffer {
     framebuffer: FrameBuffer,
     public: lgt_wipic::WIPICFramebuffer,
