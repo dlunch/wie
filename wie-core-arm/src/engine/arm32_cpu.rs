@@ -188,7 +188,7 @@ impl ArmEngine for Arm32CpuEngine {
                         start..start + 32
                     }
                 };
-                aot.invalidate(range);
+                aot.invalidate(range, &self.mem);
                 lookup_entry = true;
             }
             lookup_entry |= recheck_after_step;
@@ -654,7 +654,7 @@ mod tests {
         }
         engine.mem_write(0x1000, &[2, 0x30]).unwrap();
         engine.mem.as_arm32cpu_memory().w16(0x1000, 0x3003);
-        engine.aot.as_mut().unwrap().invalidate(0x1020..0x1040);
+        engine.aot.as_mut().unwrap().invalidate(0x1020..0x1040, &engine.mem);
         assert!(engine.aot.as_ref().unwrap().entries.contains_key(&key));
 
         // MVA addresses any byte in the cache line, not only the region's entry PC.
@@ -684,7 +684,7 @@ mod tests {
 
         // A second explicit flush supersedes a pending snapshot; no page versions are needed.
         engine.mem.as_arm32cpu_memory().w16(0x1000, 0x3004);
-        engine.aot.as_mut().unwrap().invalidate(0x1000..0x1020);
+        engine.aot.as_mut().unwrap().invalidate(0x1000..0x1020, &engine.mem);
         let stale = artifact(&responses.lock().requests[1], 1);
         assert!(responses.lock().ready.take().unwrap().send(Ok(stale)).is_ok());
         engine.reg_write(ArmRegister::PC, 0x1001);
@@ -702,8 +702,11 @@ mod tests {
         assert_eq!(engine.aot.as_ref().unwrap().entries.get(&key).unwrap().module, 2);
         assert_eq!(responses.lock().executed.as_slice(), &[0, 0, 2, 2]);
 
-        engine.aot.as_mut().unwrap().invalidate(0..TOTAL_MEMORY);
-        assert!(engine.aot.as_ref().unwrap().entries.is_empty());
+        // A full flush discards only regions whose code changed since they were compiled.
+        engine.mem.as_arm32cpu_memory().w16(0x1000, 0x3005);
+        engine.aot.as_mut().unwrap().invalidate(0..TOTAL_MEMORY, &engine.mem);
+        assert!(!engine.aot.as_ref().unwrap().entries.contains_key(&key));
+        assert!(engine.aot.as_ref().unwrap().entries.contains_key(&RegionKey { pc: 0x1040, ..key }));
         engine.reg_write(ArmRegister::PC, 0x1001);
         engine.run(0x2000, 10).unwrap();
         assert!(
@@ -958,6 +961,8 @@ mod tests {
             let compiled = artifact(&responses.lock().requests[0], 0);
             assert!(responses.lock().ready.take().unwrap().send(Ok(compiled)).is_ok());
             engine.finish_preparation(futures::executor::block_on(preparation));
+            // Change the compiled code so that a flush reaching the region discards it.
+            engine.mem_write(0x20022, &[0x00, 0xbf]).unwrap();
             engine.reg_write(ArmRegister::Cpsr, cpsr);
             engine.reg_write(ArmRegister::PC, 0x1000);
             engine.cpu.reg_set(Mode::User, register, 0x30000);
@@ -1318,7 +1323,7 @@ mod tests {
 
             // Install the original bytes again before testing the next CP15 operation.
             engines.native.mem_write(0x1000, &[1, 0x20]).unwrap();
-            engines.native.aot.as_mut().unwrap().invalidate(0x1000..0x1020);
+            engines.native.aot.as_mut().unwrap().invalidate(0x1000..0x1020, &engines.native.mem);
             engines.reset(0x1001, 0x3f, &[]);
             engines.native.run(0x8000, 2).unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);
