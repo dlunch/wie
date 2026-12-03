@@ -80,7 +80,8 @@ impl InputMethodHandler {
     async fn notify_key_input(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32, kind: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::notifyKeyInput({this:?}, {key_code}, {kind})");
 
-        if kind != KeyboardEventType::KeyPressed as i32 {
+        // Only character keys type text; the title moves, deletes and confirms with the others itself.
+        if kind != KeyboardEventType::KeyPressed as i32 || !matches!(u8::try_from(key_code), Ok(b'#' | b'*' | b'0'..=b'9')) {
             return Ok(false);
         }
         let listener: ClassInstanceRef<InputMethodListener> = jvm
@@ -155,11 +156,72 @@ impl InputMethodHandler {
 mod tests {
     use alloc::boxed::Box;
 
-    use jvm::{JavaError, Result as JvmResult};
-    use test_utils::run_jvm_test;
+    use jvm::{Array, ClassInstanceRef, JavaChar, JavaError, Jvm, Result as JvmResult};
+    use jvm_class_proto::{java_class, java_methods};
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
+    use wie_jvm_support::WieJvmContext;
     use wie_util::Result;
 
     use crate::get_protos;
+
+    #[java_class(
+        name = "org/kwis/msp/lcdui/TestRecordingInputMethodListener",
+        implements("org/kwis/msp/lcdui/InputMethodListener"),
+        public
+    )]
+    struct RecordingListener {
+        #[field(public)]
+        count: i32,
+    }
+
+    #[java_methods]
+    impl RecordingListener {
+        #[method(constructor, public)]
+        async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await
+        }
+
+        #[method(public)]
+        async fn notify_text_changed(
+            jvm: &Jvm,
+            _: &mut WieJvmContext,
+            mut this: ClassInstanceRef<Self>,
+            _text: ClassInstanceRef<Array<JavaChar>>,
+            _length: i32,
+            _mode: i32,
+        ) -> JvmResult<()> {
+            const CLASS: &str = "org/kwis/msp/lcdui/TestRecordingInputMethodListener";
+            let count: i32 = jvm.get_field(&this, CLASS, "count", "I").await?;
+            jvm.put_field(&mut this, CLASS, "count", "I", count + 1).await
+        }
+    }
+
+    #[test]
+    fn only_character_keys_ask_for_text() -> Result<()> {
+        let protos = Box::new([get_protos().into(), [RecordingListener::as_proto()].into()]);
+        run_jvm_test_with_system(protos, Box::new(TestPlatform::new().with_text_input("가")), |jvm, _| async move {
+            const CLASS: &str = "org/kwis/msp/lcdui/InputMethodHandler";
+            const LISTENER: &str = "org/kwis/msp/lcdui/TestRecordingInputMethodListener";
+            let handler = jvm.new_class(CLASS, "(I)V", (0,)).await?;
+            let listener = jvm.new_class(LISTENER, "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &handler,
+                    CLASS,
+                    "setInputMethodListener",
+                    "(Lorg/kwis/msp/lcdui/InputMethodListener;)V",
+                    (listener.clone(),),
+                )
+                .await?;
+            // Navigation, clear and released keys stay with the title; a pressed character key brings the text.
+            for (key, kind, consumed) in [(-2, 1, false), (-16, 1, false), (b'2' as i32, 2, false), (b'2' as i32, 1, true)] {
+                let result: bool = jvm.invoke_virtual(&handler, CLASS, "notifyKeyInput", "(II)Z", (key, kind)).await?;
+                assert_eq!(result, consumed);
+            }
+            assert_eq!(jvm.get_field::<i32>(&listener, LISTENER, "count", "I").await?, 1);
+            Ok(())
+        })
+    }
 
     #[test]
     fn input_modes_respect_constructor_constraints() -> Result<()> {
