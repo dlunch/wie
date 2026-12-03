@@ -31,7 +31,7 @@ fn format(format: &str, args: impl Iterator<Item = Result<u32>>, read_string: &m
         let mut spec = String::from("%");
         let mut flag = None;
         let mut width = None;
-        let mut precision = None;
+        let mut precision: Option<usize> = None;
         let mut longs = 0u32;
         loop {
             let Some(c) = chars.next() else {
@@ -46,7 +46,7 @@ fn format(format: &str, args: impl Iterator<Item = Result<u32>>, read_string: &m
                     result.push('%');
                     break;
                 }
-                'd' | 'u' => {
+                'd' | 'i' | 'u' => {
                     // ILP32 ABI: long is one word; only long long occupies two
                     let long = longs >= 2;
                     let raw = if long {
@@ -56,17 +56,23 @@ fn format(format: &str, args: impl Iterator<Item = Result<u32>>, read_string: &m
                     };
                     // core::fmt panics on width >= 65536; guest-controlled width must be clamped
                     let width = width.unwrap_or(0).min(MAX_WIDTH);
-                    if c == 'd' {
-                        let arg = if long { raw as i64 } else { raw as u32 as i32 as i64 };
-                        if let Some('0') = flag {
-                            result += &format!("{arg:0width$}");
-                        } else {
-                            result += &format!("{arg:width$}");
-                        }
-                    } else if let Some('0') = flag {
-                        result += &format!("{raw:0width$}");
+                    let (sign, magnitude) = if c == 'u' {
+                        ("", raw)
                     } else {
-                        result += &format!("{raw:width$}");
+                        let arg = if long { raw as i64 } else { raw as u32 as i32 as i64 };
+                        (if arg < 0 { "-" } else { "" }, arg.unsigned_abs())
+                    };
+                    if let Some(precision) = precision {
+                        // A precision is the least number of digits, and the zero flag is ignored beside it.
+                        let digits = precision.min(MAX_WIDTH);
+                        let number = format!("{sign}{magnitude:0digits$}");
+                        result += &format!("{number:>width$}");
+                    } else if let Some('0') = flag {
+                        let digits = width.saturating_sub(sign.len());
+                        result += &format!("{sign}{magnitude:0digits$}");
+                    } else {
+                        let number = format!("{sign}{magnitude}");
+                        result += &format!("{number:>width$}");
                     }
                     break;
                 }
@@ -84,17 +90,18 @@ fn format(format: &str, args: impl Iterator<Item = Result<u32>>, read_string: &m
                     result.push(next_arg(&mut arg_iter)? as u8 as char);
                     break;
                 }
-                'x' => {
+                'x' | 'X' => {
                     let arg = if longs >= 2 {
                         next_arg64(&mut arg_iter)?
                     } else {
                         next_arg(&mut arg_iter)? as u64
                     };
                     let width = width.unwrap_or(0).min(MAX_WIDTH);
+                    let hex = if c == 'x' { format!("{arg:x}") } else { format!("{arg:X}") };
                     if let Some('0') = flag {
-                        result += &format!("{arg:0width$x}");
+                        result += &format!("{hex:0>width$}");
                     } else {
-                        result += &format!("{arg:width$x}");
+                        result += &format!("{hex:>width$}");
                     }
                     break;
                 }
@@ -171,6 +178,20 @@ mod test {
         assert_eq!(format("%d", &[0xffff_ffff])?, "-1");
         assert_eq!(format("%08x", &[0xbeef])?, "0000beef");
         assert_eq!(format("%8x", &[0xbeef])?, "    beef");
+        assert_eq!(format("%06d", &[(-42i32) as u32])?, "-00042");
+        assert_eq!(format("%6d", &[(-42i32) as u32])?, "   -42");
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_i_upper_hex_and_integer_precision() -> Result<()> {
+        assert_eq!(format("ch0%i.dat", &[3])?, "ch03.dat");
+        assert_eq!(format("%i", &[0xffff_ffff])?, "-1");
+        assert_eq!(format("%X %08X", &[0xbeef, 0xbeef])?, "BEEF 0000BEEF");
+        assert_eq!(format("%.3d %.3u %.3i", &[7, 7, (-7i32) as u32])?, "007 007 -007");
+        assert_eq!(format("%6.3d|%06.3d", &[7, 7])?, "   007|   007");
+        assert_eq!(format("%.2d", &[1234])?, "1234");
 
         Ok(())
     }
