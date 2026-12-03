@@ -69,7 +69,7 @@ dyn-clone = { version = "^1.0", default-features = false }
 encoding_rs = { version = "^0.8", default-features = false, features = ["alloc"] }
 futures = { version = "^0.3", default-features = false, features = ["alloc"] }
 jvm = { version = "^0.7.0" }
-jvm-bytecode = { version = "^0.7.0" }
+jvm-bytecode = { version = "^0.7.2" }
 jvm-class-proto = { version = "^0.7.0" }
 jvm-types = { version = "^0.7.0" }
 lazy_static = { version = "^1.5", default-features = false }
