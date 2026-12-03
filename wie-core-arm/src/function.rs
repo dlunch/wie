@@ -196,9 +196,9 @@ impl ResultWriter<f64> for f64 {
 }
 
 /// A delegated handler has already written its result and continuation.
-pub struct AlreadyWritten;
+pub struct DoNothing;
 
-impl ResultWriter<AlreadyWritten> for AlreadyWritten {
+impl ResultWriter<DoNothing> for DoNothing {
     fn write(self, _: &mut ArmCore, _: u32) -> Result<()> {
         Ok(())
     }

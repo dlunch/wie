@@ -2,7 +2,7 @@ use alloc::{boxed::Box, collections::BTreeMap, sync::Arc};
 
 use spin::Mutex;
 
-use wie_core_arm::{AlreadyWritten, ArmCore, RegisteredFunction, SvcId};
+use wie_core_arm::{ArmCore, DoNothing, RegisteredFunction, SvcId};
 use wie_util::{Result, WieError};
 
 use crate::runtime::SVC_CATEGORY_JAVA;
@@ -13,7 +13,7 @@ pub mod mn;
 
 pub type JavaSvcFunctions = Arc<Mutex<BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>>>;
 
-async fn handle_java_svc(core: &mut ArmCore, svc_functions: &mut JavaSvcFunctions, id: SvcId) -> Result<AlreadyWritten> {
+async fn handle_java_svc(core: &mut ArmCore, svc_functions: &mut JavaSvcFunctions, id: SvcId) -> Result<DoNothing> {
     let function = {
         let svc_functions = svc_functions.lock();
         svc_functions
@@ -23,7 +23,7 @@ async fn handle_java_svc(core: &mut ArmCore, svc_functions: &mut JavaSvcFunction
     };
 
     function.call(core).await?;
-    Ok(AlreadyWritten)
+    Ok(DoNothing)
 }
 
 pub fn register_java_svc_handler(core: &mut ArmCore, svc_functions: &JavaSvcFunctions) -> Result<()> {

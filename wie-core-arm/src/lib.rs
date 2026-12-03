@@ -17,5 +17,5 @@ pub use self::{
     allocator::Allocator,
     context::ArmCoreContext,
     core::{AlternateStack, ArmCore, RUN_FUNCTION_LR, RunFunctionResult},
-    function::{AlreadyWritten, EmulatedFunction, EmulatedFunctionParam, JumpTo, RegisteredFunction, RegisteredFunctionHolder, ResultWriter, SvcId},
+    function::{DoNothing, EmulatedFunction, EmulatedFunctionParam, JumpTo, RegisteredFunction, RegisteredFunctionHolder, ResultWriter, SvcId},
 };
