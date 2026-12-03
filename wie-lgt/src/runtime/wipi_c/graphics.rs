@@ -12,7 +12,7 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
     WIPICContext,
-    api::graphics::{FrameBuffer, PixelOperation, PixelOrder, decode_image_planes, image_buffer, primitives},
+    api::graphics::{FrameBuffer, PixelOperation, PixelOrder, copy_rgb_pixels, decode_image_planes, image_buffer, read_rgb_pixels, read_text},
 };
 
 use crate::runtime::globals::{DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT};
@@ -837,7 +837,7 @@ pub async fn draw_string(
     length: i32,
     ptr_graphics: WIPICWord,
 ) -> Result<()> {
-    let Some(string) = primitives::read_text(context, ptr_string, length)? else {
+    let Some(string) = read_text(context, ptr_string, length)? else {
         return Ok(());
     };
     let resolved = resolve_framebuffer(context, dst)?;
@@ -876,7 +876,7 @@ pub async fn get_rgb_pixels(
         return Ok(());
     }
     let image = resolve_framebuffer(context, source)?.framebuffer.image(context)?;
-    primitives::get_rgb_pixels(context, &*image, x, y, width, height, destination, destination_bpl)
+    copy_rgb_pixels(context, &*image, x, y, width, height, destination, destination_bpl)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -896,16 +896,21 @@ pub async fn set_rgb_pixels(
     }
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    let Some(rows) = primitives::RgbRows::read(context, width, height, source, source_bpl)? else {
+    let Some(pixels) = read_rgb_pixels(context, width, height, source, source_bpl)? else {
         return Ok(());
     };
     resolved
         .framebuffer
         .draw(context, graphics.operation, move |canvas| {
-            rows.draw(
+            canvas.draw(
                 x.wrapping_add(graphics.translation_x),
                 y.wrapping_add(graphics.translation_y),
-                |px, py, color| canvas.put_pixel(px, py, color, graphics.clip),
+                width as u32,
+                height as u32,
+                &pixels,
+                0,
+                0,
+                graphics.clip,
             )
         })
         .await
