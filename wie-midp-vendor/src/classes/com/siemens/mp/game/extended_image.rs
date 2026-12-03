@@ -1,4 +1,5 @@
 use alloc::{boxed::Box, vec, vec::Vec};
+use core::ops::Range;
 
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
@@ -103,15 +104,13 @@ impl ExtendedImage {
         tracing::debug!("com.siemens.mp.game.ExtendedImage::setPixels({this:?}, {pixels:?}, {x}, {y}, {width}, {height})");
 
         let (mut canvas, bits) = image_buffer(jvm, &this).await?;
-        let count = packed_size(jvm, (canvas.width(), canvas.height()), x, y, width, height, bits).await?;
-        let per_byte = 8 / bits;
-        let packed: Vec<i8> = jvm.load_array(&pixels, 0, count).await?;
-        for row in 0..height {
-            for col in 0..width {
-                let index = row as usize * (width / per_byte) as usize + (col / per_byte) as usize;
-                let shift = 8 - bits * (1 + col % per_byte);
-                let value = (packed[index] as u8 >> shift) & ((1 << bits) - 1);
-                canvas.write_sample(x + col, y + row, pixel(value, bits), false);
+        let per_byte = 8 / bits as usize;
+        for (row, columns, offset) in packed_rows(jvm, (canvas.width(), canvas.height()), x, y, width, height, per_byte).await? {
+            let packed: Vec<i8> = jvm.load_array(&pixels, offset, columns.len() / per_byte).await?;
+            for (i, col) in columns.enumerate() {
+                let shift = 8 - bits as usize * (1 + i % per_byte);
+                let value = (packed[i / per_byte] as u8 >> shift) & ((1 << bits) - 1);
+                canvas.write_sample(col, row, pixel(value, bits), false);
             }
         }
         Ok(())
@@ -132,17 +131,16 @@ impl ExtendedImage {
         tracing::debug!("com.siemens.mp.game.ExtendedImage::getPixelBytes({this:?}, {pixels:?}, {x}, {y}, {width}, {height})");
 
         let (canvas, bits) = image_buffer(jvm, &this).await?;
-        let count = packed_size(jvm, (canvas.width(), canvas.height()), x, y, width, height, bits).await?;
-        let per_byte = 8 / bits;
-        let mut packed = vec![0i8; count];
-        for row in 0..height {
-            for col in 0..width {
-                let index = row as usize * (width / per_byte) as usize + (col / per_byte) as usize;
-                let shift = 8 - bits * (1 + col % per_byte);
-                packed[index] |= (sample(canvas.image().get_pixel(x + col, y + row), bits) << shift) as i8;
+        let per_byte = 8 / bits as usize;
+        for (row, columns, offset) in packed_rows(jvm, (canvas.width(), canvas.height()), x, y, width, height, per_byte).await? {
+            let mut packed = vec![0i8; columns.len() / per_byte];
+            for (i, col) in columns.enumerate() {
+                let shift = 8 - bits as usize * (1 + i % per_byte);
+                packed[i / per_byte] |= (sample(canvas.image().get_pixel(col, row), bits) << shift) as i8;
             }
+            jvm.store_array(&mut pixels, offset, packed).await?;
         }
-        jvm.store_array(&mut pixels, 0, packed).await
+        Ok(())
     }
 
     #[method(public)]
@@ -177,21 +175,41 @@ async fn image_buffer(jvm: &Jvm, this: &ClassInstanceRef<ExtendedImage>) -> JvmR
     Ok((MidpImage::canvas(jvm, &image).await?, bits))
 }
 
-async fn packed_size(jvm: &Jvm, size: (u32, u32), x: i32, y: i32, width: i32, height: i32, bits: i32) -> JvmResult<usize> {
-    if x < 0
-        || y < 0
-        || x % 8 != 0
-        || width % 8 != 0
-        || width < 0
-        || height < 0
-        || x as i64 + width as i64 > i64::from(size.0)
-        || y as i64 + height as i64 > i64::from(size.1)
-    {
+async fn packed_rows(
+    jvm: &Jvm,
+    size: (u32, u32),
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    per_byte: usize,
+) -> JvmResult<impl Iterator<Item = (i32, Range<i32>, usize)>> {
+    if x % 8 != 0 || width % 8 != 0 || width < 0 || height < 0 {
         return Err(jvm
             .exception("java/lang/IllegalArgumentException", "Invalid packed pixel rectangle")
             .await);
     }
-    Ok(width as usize / 8 * bits as usize * height as usize)
+    let bounds = Clip {
+        x: 0,
+        y: 0,
+        width: size.0,
+        height: size.1,
+    };
+    let clip = bounds.intersect(&Clip {
+        x,
+        y,
+        width: width as u32,
+        height: height as u32,
+    });
+    let columns = clip.x..clip.x + clip.width as i32;
+    let rows = if columns.is_empty() { 0..0 } else { clip.y..clip.y + clip.height as i32 };
+    // Clipping changes which bytes are touched, but the requested width still determines the array stride.
+    let stride = width as u64 / per_byte as u64;
+    let first_byte = u64::from(clip.x.abs_diff(x)) / per_byte as u64;
+    Ok(rows.map(move |row| {
+        let offset = u64::from(row.abs_diff(y)) * stride + first_byte;
+        (row, columns.clone(), usize::try_from(offset).unwrap_or(usize::MAX))
+    }))
 }
 
 fn pixel(value: u8, bits: i32) -> Color {
@@ -219,8 +237,40 @@ mod tests {
     use alloc::{boxed::Box, sync::Arc};
     use core::sync::atomic::{AtomicBool, Ordering};
     use jvm::ClassInstanceRef;
-    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_midp::classes::javax::microedition::lcdui::Image;
+
+    #[test]
+    fn packed_transfers_clip_to_the_image() {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
+            const EXTENDED: &str = "com/siemens/mp/game/ExtendedImage";
+            let image: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Image",
+                    "createImage",
+                    "(II)Ljavax/microedition/lcdui/Image;",
+                    (104, 64),
+                )
+                .await?;
+            let extended = jvm.new_class(EXTENDED, "(Ljavax/microedition/lcdui/Image;)V", (image,)).await?;
+            let mut bitmap = jvm.instantiate_array("B", 13 * 64).await?;
+            jvm.store_array(&mut bitmap, 13 * 64 - 1, [1i8]).await?;
+            jvm.invoke_virtual::<_, ()>(&extended, EXTENDED, "setPixels", "([BIIII)V", (bitmap, 0, 0, 104, 80))
+                .await?;
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&extended, EXTENDED, "getPixel", "(II)I", (103, 63)).await?,
+                1
+            );
+
+            let mut output = jvm.instantiate_array("B", 6).await?;
+            jvm.store_array(&mut output, 0, [0x55i8; 6]).await?;
+            jvm.invoke_virtual::<_, ()>(&extended, EXTENDED, "getPixelBytes", "([BIIII)V", (output.clone(), 96, 62, 16, 3))
+                .await?;
+            assert_eq!(jvm.load_array::<i8>(&output, 0, 6).await?, [0, 0x55, 1, 0x55, 0x55, 0x55]);
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn packed_opaque_pixels_blit_directly_to_the_screen() {
