@@ -170,7 +170,6 @@ impl Form {
             let height: i32 = jvm
                 .invoke_virtual(item, "javax/microedition/lcdui/Item", "measureHeight", "(I)I", (item_width,))
                 .await?;
-            let height = height.max(1);
             rows.push(ItemRect {
                 item: item.clone(),
                 x,
@@ -1036,7 +1035,7 @@ mod test {
             javax::microedition::{
                 lcdui::{
                     ChoiceGroup, Command, CommandListener, Display, Displayable, Form, Gauge, Graphics, Image, Item, ItemCommandListener,
-                    ItemStateListener, StringItem, TextField,
+                    ItemStateListener, Spacer, StringItem, TextField,
                 },
                 midlet::MIDlet,
             },
@@ -1796,6 +1795,90 @@ mod test {
                     assert_eq!((color.r, color.g, color.b), expected, "layout={layout}, x={column}");
                 }
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn form_reserves_blank_space_for_spacer() -> Result<()> {
+        run_jvm_test(test_protos(), |jvm| async move {
+            let invalid = jvm.new_class("javax/microedition/lcdui/Spacer", "(II)V", (-1, 7)).await;
+            let Err(JavaError::JavaException(exception)) = invalid else {
+                panic!("Spacer accepted a negative minimum width");
+            };
+            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+
+            let spacer: ClassInstanceRef<Spacer> = jvm.new_class("javax/microedition/lcdui/Spacer", "(II)V", (12, 7)).await?.into();
+            for (method, descriptor) in [
+                ("setLabel", "(Ljava/lang/String;)V"),
+                ("addCommand", "(Ljavax/microedition/lcdui/Command;)V"),
+                ("setDefaultCommand", "(Ljavax/microedition/lcdui/Command;)V"),
+            ] {
+                let result = jvm
+                    .invoke_virtual::<_, ()>(&spacer, "javax/microedition/lcdui/Item", method, descriptor, (None,))
+                    .await;
+                let Err(JavaError::JavaException(exception)) = result else {
+                    panic!("Spacer accepted {method}");
+                };
+                assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
+            }
+            let label: ClassInstanceRef<String> = jvm
+                .invoke_virtual(&spacer, "javax/microedition/lcdui/Item", "getLabel", "()Ljava/lang/String;", ())
+                .await?;
+            assert!(label.is_null());
+            let invalid = jvm
+                .invoke_virtual::<_, ()>(&spacer, "javax/microedition/lcdui/Spacer", "setMinimumSize", "(II)V", (18, -1))
+                .await;
+            let Err(JavaError::JavaException(exception)) = invalid else {
+                panic!("Spacer accepted a negative minimum height");
+            };
+            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+
+            let following = recording_item(&jvm, 4, 0x225522, false).await?;
+            let form = form_with_items(&jvm, vec![JavaValue::from(spacer.clone()).into(), JavaValue::from(following).into()]).await?;
+            let display = show_form(&jvm, &form, 40, 24).await?;
+            for (min_width, min_height) in [(12, 7), (18, 0)] {
+                if min_height == 0 {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &spacer,
+                            "javax/microedition/lcdui/Spacer",
+                            "setMinimumSize",
+                            "(II)V",
+                            (min_width, min_height),
+                        )
+                        .await?;
+                }
+                for (method, expected) in [
+                    ("getMinimumWidth", min_width),
+                    ("getPreferredWidth", min_width),
+                    ("getMinimumHeight", min_height),
+                    ("getPreferredHeight", min_height),
+                ] {
+                    let size: i32 = jvm.invoke_virtual(&spacer, "javax/microedition/lcdui/Item", method, "()I", ()).await?;
+                    assert_eq!(size, expected, "{method}");
+                }
+                let _: () = jvm
+                    .invoke_virtual(&display, "javax/microedition/lcdui/Display", "handlePaintEvent", "()V", ())
+                    .await?;
+                let mut graphics: ClassInstanceRef<Graphics> = jvm
+                    .invoke_static(
+                        "javax/microedition/lcdui/Display",
+                        "getScreenGraphics",
+                        "()Ljavax/microedition/lcdui/Graphics;",
+                        (),
+                    )
+                    .await?;
+                let image = Graphics::image(&jvm, &mut graphics).await?;
+                let pixels = Image::image(&jvm, &image).await?;
+                for y in 0..min_height {
+                    let color = pixels.get_pixel(1, y);
+                    assert_eq!((color.r, color.g, color.b), (0xff, 0xff, 0xff));
+                }
+                let color = pixels.get_pixel(1, min_height);
+                assert_eq!((color.r, color.g, color.b), (0x22, 0x55, 0x22));
+            }
+
             Ok(())
         })
     }

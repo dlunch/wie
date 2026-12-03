@@ -8048,10 +8048,14 @@ version = "0.3.0"
 dependencies = [
  "jvm",
  "jvm-class-proto",
+ "libm",
+ "rustjava-runtime",
  "test-utils",
  "tracing",
+ "wie-backend",
  "wie-jvm-support",
  "wie-midp",
+ "wie-util",
 ]
 
 [[package]]

@@ -40,7 +40,7 @@ impl Audio {
         Ok(self.load_sequence(convert_smf(&smf)?))
     }
 
-    fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
+    pub fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
         let audio_handle = self.last_audio_handle;
 
         self.last_audio_handle += 1;
