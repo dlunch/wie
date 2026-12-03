@@ -373,11 +373,15 @@ mod test {
     use wie_jvm_support::native::encode_method_arguments;
     use wie_midp::classes::javax::microedition::{lcdui::Display as MidpDisplay, midlet::MIDlet};
     use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic, write_null_terminated_string_bytes, write_null_terminated_table};
-    use wipi_types::ktf::mn::context::{MnExceptionFrame, MnExceptionFrameHeader, MnThreadContext};
+    use wipi_types::ktf::mn::{
+        context::{MnExceptionFrame, MnExceptionFrameHeader, MnThreadContext},
+        interface::{MnInterface, MnPlatform},
+    };
 
     use crate::runtime::java::{
         JavaSvcFunctions, handle_java_svc,
         interface::{get_wipi_jb_interface, java_throw_instance},
+        mn::install_mn_platform,
     };
 
     use super::{
@@ -1294,8 +1298,8 @@ mod test {
 
             core.register_svc_handler(6, throw_instance, &jvm)?;
             let throw_instance = core.make_svc_stub(6, 0u32)?;
-            core.register_svc_handler(5, throw_from_nested_call, &(jvm.clone(), ptr_exception))?;
-            let throwing = core.make_svc_stub(5, 0u32)?;
+            core.register_svc_handler(7, throw_from_nested_call, &(jvm.clone(), ptr_exception))?;
+            let throwing = core.make_svc_stub(7, 0u32)?;
             let ptr_interface = get_wipi_jb_interface(&mut core)?;
             let interface: WIPIJBInterface = read_generic(&core, ptr_interface)?;
             let mut caller = core.save_context();
@@ -1323,6 +1327,7 @@ mod test {
                 ptr_context,
                 MnThreadContext {
                     ptr_exception_handler: ptr_frame,
+                    native_sp: super::IMAGE_BASE + super::MN_NATIVE_STACK_SIZE,
                     ..MnThreadContext::zeroed()
                 },
             )?;
@@ -1351,6 +1356,29 @@ mod test {
             assert_eq!((resumed.pc & !1, resumed.r0, resumed.r4, resumed.sp), (0x10400, 3, 0x87, handler_sp));
             let frame: MnExceptionFrame = read_generic(&core, ptr_frame)?;
             assert_eq!(frame.ptr_exception, ptr_exception);
+
+            core.restore_context(&caller);
+            let ptr_dispatch = super::IMAGE_BASE;
+            let platform: MnPlatform = {
+                let ptr_platform = install_mn_platform(&mut core, &jvm, ptr_dispatch)?;
+                read_generic(&core, ptr_platform)?
+            };
+            let ptr_name = 0x10500;
+            write_null_terminated_string_bytes(&mut core, ptr_name, b"MNInterface")?;
+            let ptr_interface = core.run_function(platform.fn_get_interface, &[ptr_name, u32::MAX, u32::MAX]).await?;
+            let interface: MnInterface = read_generic(&core, ptr_interface)?;
+            let array_class = jvm.resolve_class("[Ljava/lang/Object;").await.unwrap();
+            let ptr_array_class = KtfJvmSupport::class_definition_raw(&*array_class.definition)?;
+            for (entry, args) in [
+                (interface.fn_new_array, [ptr_array_class, u32::MAX]),
+                (interface.fn_new_primitive_array, [0x28, i32::MIN as u32]),
+            ] {
+                let result: u32 = core.run_function(entry, &args).await?;
+                assert_eq!(result, 0x87);
+                let frame: MnExceptionFrame = read_generic(&core, ptr_frame)?;
+                let caught = JavaClassInstance::from_raw(frame.ptr_exception, &core);
+                assert!(jvm.is_instance(&caught, "java/lang/NegativeArraySizeException"));
+            }
 
             done_clone.store(true, Ordering::Relaxed);
 

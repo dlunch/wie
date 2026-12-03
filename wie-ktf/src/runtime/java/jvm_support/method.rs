@@ -123,60 +123,6 @@ impl JavaMethod {
 
         let access_flags = MethodAccessFlags::from_bits_truncate(raw.access_flags);
 
-        // Re-enters `run_function` if a Java catch handler matches the current ARM frame —
-        // mirrors the trampoline path in `interface.rs::map_jump_result`, but for the
-        // outermost frame whose caller is the Rust JVM rather than another ARM trampoline.
-        async fn run_with_unwind(core: &mut ArmCore, mut pc: u32, mut args: Vec<u32>) -> Result<JavaMethodRunResult> {
-            let caller_context = core.save_context();
-            if KtfJvmSupport::is_mn(core)? {
-                let ptr_mn_context = KtfJvmSupport::current_mn_thread_context(core)?;
-                let saved: MnThreadContext = read_generic(core, ptr_mn_context)?;
-                let mut context = saved;
-                // The JVM propagates exceptions across this call boundary. Guest catches
-                // in the enclosing invocation become active again when the call returns.
-                context.ptr_exception_handler = 0;
-                // Resolver helpers may save Java SP on the native stack instead of in the
-                // thread record. Keep the active stack and give reentrant helpers their own.
-                let _native_stack = if (saved.native_sp - MN_NATIVE_STACK_SIZE..=saved.native_sp).contains(&caller_context.sp) {
-                    let stack = core.allocate_alternate_stack(MN_NATIVE_STACK_SIZE)?;
-                    context.native_sp = stack.top();
-                    Some(stack)
-                } else {
-                    None
-                };
-                write_generic(core, ptr_mn_context, context)?;
-                let result = core.run_function(pc, &args).await.map_err(|error| with_arm_context(core, error));
-                core.restore_context(&caller_context);
-                write_generic(core, ptr_mn_context, saved)?;
-                return result;
-            }
-            loop {
-                match core.run_function::<JavaMethodRunResult>(pc, &args).await {
-                    Ok(r) => return Ok(r),
-                    Err(WieError::JavaExceptionUnwind {
-                        context_base,
-                        target,
-                        next_pc,
-                    }) => {
-                        tracing::debug!("Resuming via exception restore: pc={next_pc:#x}, context_base={context_base:#x}, target={target:#x}");
-                        core.restore_context(&caller_context);
-                        pc = next_pc;
-                        args = vec![context_base, target];
-                    }
-                    Err(e) => {
-                        let error = match e {
-                            error @ WieError::JavaException(_) => {
-                                core.restore_context(&caller_context);
-                                error
-                            }
-                            error => with_arm_context(core, error),
-                        };
-                        return Err(error);
-                    }
-                }
-            }
-        }
-
         let result: JavaMethodRunResult = if access_flags.contains(MethodAccessFlags::NATIVE) {
             let arg_container = Allocator::alloc(&mut core, (raw_args.len() as u32) * 4)?;
             for (i, arg) in raw_args.iter().enumerate() {
@@ -184,7 +130,7 @@ impl JavaMethod {
             }
 
             tracing::trace!("Calling native method: {:#x}", raw.fn_body_native_or_exception_table);
-            let result = run_with_unwind(&mut core, raw.fn_body_native_or_exception_table, vec![arg_container]).await;
+            let result = Self::run_with_unwind(&mut core, raw.fn_body_native_or_exception_table, vec![arg_container]).await;
 
             Allocator::free(&mut core, arg_container, (raw_args.len() as u32) * 4)?;
 
@@ -194,13 +140,77 @@ impl JavaMethod {
             params.extend(raw_args);
 
             tracing::trace!("Calling method: {:#x}", raw.fn_body);
-            run_with_unwind(&mut core, raw.fn_body, params).await?
+            Self::run_with_unwind(&mut core, raw.fn_body, params).await?
         };
 
         if matches!(return_type, JavaType::Double | JavaType::Long) {
             Ok(codec.decode_wide(result.result, result.result_high, &return_type))
         } else {
             Ok(codec.decode_word(result.result, &return_type))
+        }
+    }
+
+    async fn run_with_unwind(core: &mut ArmCore, pc: u32, args: Vec<u32>) -> Result<JavaMethodRunResult> {
+        if KtfJvmSupport::is_mn(core)? {
+            Self::run_mn_with_unwind(core, pc, &args).await
+        } else {
+            Self::run_self_relocating_with_unwind(core, pc, args).await
+        }
+    }
+
+    async fn run_mn_with_unwind(core: &mut ArmCore, pc: u32, args: &[u32]) -> Result<JavaMethodRunResult> {
+        let caller_context = core.save_context();
+        let ptr_mn_context = KtfJvmSupport::current_mn_thread_context(core)?;
+        let saved: MnThreadContext = read_generic(core, ptr_mn_context)?;
+        let mut context = saved;
+        // The JVM propagates exceptions across this call boundary. Guest catches
+        // in the enclosing invocation become active again when the call returns.
+        context.ptr_exception_handler = 0;
+        // Resolver helpers may save Java SP on the native stack instead of in the
+        // thread record. Keep the active stack and give reentrant helpers their own.
+        let _native_stack = if (saved.native_sp - MN_NATIVE_STACK_SIZE..=saved.native_sp).contains(&caller_context.sp) {
+            let stack = core.allocate_alternate_stack(MN_NATIVE_STACK_SIZE)?;
+            context.native_sp = stack.top();
+            Some(stack)
+        } else {
+            None
+        };
+        write_generic(core, ptr_mn_context, context)?;
+        let result = core.run_function(pc, args).await.map_err(|error| with_arm_context(core, error));
+        core.restore_context(&caller_context);
+        write_generic(core, ptr_mn_context, saved)?;
+        result
+    }
+
+    // Re-enters `run_function` if a Java catch handler matches the current ARM frame —
+    // mirrors the trampoline path in `interface.rs::map_jump_result`, but for the
+    // outermost frame whose caller is the Rust JVM rather than another ARM trampoline.
+    async fn run_self_relocating_with_unwind(core: &mut ArmCore, mut pc: u32, mut args: Vec<u32>) -> Result<JavaMethodRunResult> {
+        let caller_context = core.save_context();
+        loop {
+            match core.run_function::<JavaMethodRunResult>(pc, &args).await {
+                Ok(r) => return Ok(r),
+                Err(WieError::JavaExceptionUnwind {
+                    context_base,
+                    target,
+                    next_pc,
+                }) => {
+                    tracing::debug!("Resuming via exception restore: pc={next_pc:#x}, context_base={context_base:#x}, target={target:#x}");
+                    core.restore_context(&caller_context);
+                    pc = next_pc;
+                    args = vec![context_base, target];
+                }
+                Err(e) => {
+                    let error = match e {
+                        error @ WieError::JavaException(_) => {
+                            core.restore_context(&caller_context);
+                            error
+                        }
+                        error => with_arm_context(core, error),
+                    };
+                    return Err(error);
+                }
+            }
         }
     }
 
@@ -247,11 +257,13 @@ impl JavaMethod {
         tracing::warn!("Java exception thrown: {exception:?}");
 
         if KtfJvmSupport::is_mn(core)? {
-            let ptr_mn_context = KtfJvmSupport::current_mn_thread_context(core)?;
-            let ptr_exception = KtfJvmSupport::class_instance_raw(&exception);
-            return Self::handle_mn_exception(core, jvm, &*exception, ptr_exception, ptr_mn_context);
+            Self::handle_mn_exception(core, jvm, exception)
+        } else {
+            Self::handle_self_relocating_exception(core, jvm, exception)
         }
+    }
 
+    fn handle_self_relocating_exception(core: &mut ArmCore, jvm: &Jvm, exception: Box<dyn ClassInstance>) -> Result<JavaMethodResult> {
         let current_java_exception_handler = KtfJvmSupport::current_java_exception_handler(core)?;
 
         if current_java_exception_handler == 0 {
@@ -297,13 +309,9 @@ impl JavaMethod {
         Err(WieError::JavaException(KtfJvmSupport::class_instance_raw(&exception)))
     }
 
-    fn handle_mn_exception(
-        core: &mut ArmCore,
-        jvm: &Jvm,
-        exception: &dyn ClassInstance,
-        ptr_exception: u32,
-        ptr_context: u32,
-    ) -> Result<JavaMethodResult> {
+    fn handle_mn_exception(core: &mut ArmCore, jvm: &Jvm, exception: Box<dyn ClassInstance>) -> Result<JavaMethodResult> {
+        let ptr_context = KtfJvmSupport::current_mn_thread_context(core)?;
+        let ptr_exception = KtfJvmSupport::class_instance_raw(&exception);
         let mut context: MnThreadContext = read_generic(core, ptr_context)?;
         let ptr_symbols: u32 = read_generic(core, IMAGE_BASE + offset_of!(MnImageDescriptor, ptr_symbols) as u32)?;
         let mut ptr_frame = context.ptr_exception_handler;
@@ -317,9 +325,9 @@ impl JavaMethod {
                         continue;
                     }
                     let matches = if entry.ptr_class & 1 == 0 {
-                        Self::exception_class_matches(core, jvm, exception, entry.ptr_class)?
+                        Self::exception_class_matches(core, jvm, &*exception, entry.ptr_class)?
                     } else {
-                        jvm.is_instance(exception, &read_symbol(core, ptr_symbols, entry.ptr_class)?)
+                        jvm.is_instance(&*exception, &read_symbol(core, ptr_symbols, entry.ptr_class)?)
                     };
                     if !matches {
                         continue;

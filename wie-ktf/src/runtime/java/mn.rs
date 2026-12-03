@@ -111,11 +111,7 @@ async fn handle_mn_svc(core: &mut ArmCore, context: &mut MnSvcContext, id: SvcId
         MnSvcId::Call => return EmulatedFunction::call(&call_method, core, &mut ()).await,
         MnSvcId::MonitorEnter => EmulatedFunction::call(&monitor_enter, core, jvm).await?.write(core, lr),
         MnSvcId::MonitorExit => EmulatedFunction::call(&monitor_exit, core, jvm).await?.write(core, lr),
-        MnSvcId::Safepoint => {
-            tracing::debug!("MN safepoint()");
-            // ARM execution yields at its instruction budget even across SVC calls.
-            Ok(())
-        }
+        MnSvcId::Safepoint => EmulatedFunction::call(&safepoint, core, &mut ()).await,
     }?;
 
     Ok(JavaMethodResult::new(vec![], None))
@@ -130,6 +126,12 @@ async fn call_method(core: &mut ArmCore, _: &mut (), ptr_method: u32) -> Result<
     caller.sp += size_of_val(&registers) as u32;
     core.restore_context(&caller);
     Ok(JavaMethodResult::new(vec![], Some(method.fn_body)))
+}
+
+async fn safepoint(_: &mut ArmCore, _: &mut ()) -> Result<()> {
+    tracing::debug!("MN safepoint()");
+    // ARM execution yields at its instruction budget even across SVC calls.
+    Ok(())
 }
 
 async fn get_interface(core: &mut ArmCore, context: &mut MnSvcContext, ptr_name: u32, major: u32, minor: u32) -> Result<u32> {
@@ -182,8 +184,13 @@ async fn new_object(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Result
     finish_allocation(core, jvm, jvm.instantiate_class(&name).await).await
 }
 
-async fn new_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, length: u32) -> Result<JavaMethodResult> {
+async fn new_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, length_word: u32) -> Result<JavaMethodResult> {
+    let length = length_word as i32;
     tracing::debug!("MN new_array({ptr_class:#x}, {length})");
+
+    if length < 0 {
+        return throw_negative_array_size(core, jvm).await;
+    }
     let name = KtfJvmSupport::class_from_raw(core, ptr_class).name()?;
     let _frame = jvm.push_native_frame(&[]);
     finish_allocation(core, jvm, jvm.instantiate_array(&name[1..], length as usize).await).await
@@ -289,8 +296,13 @@ async fn get_array_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_element_class: u
     }
 }
 
-async fn new_primitive_array(core: &mut ArmCore, jvm: &mut Jvm, element_type: u32, length: u32) -> Result<JavaMethodResult> {
+async fn new_primitive_array(core: &mut ArmCore, jvm: &mut Jvm, element_type: u32, length_word: u32) -> Result<JavaMethodResult> {
+    let length = length_word as i32;
     tracing::debug!("MN new_primitive_array({element_type:#x}, {length})");
+
+    if length < 0 {
+        return throw_negative_array_size(core, jvm).await;
+    }
 
     // MN passes the JVM newarray atype code shifted left by two.
     let descriptor = match element_type {
@@ -322,12 +334,16 @@ async fn new_multi_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, dime
         .map(|dimension| read_generic(core, ptr_lengths + dimension * size_of::<u32>() as u32))
         .collect::<Result<Vec<i32>>>()?;
     if lengths.iter().any(|length| *length < 0) {
-        let jvm::JavaError::JavaException(exception) = jvm.exception("java/lang/NegativeArraySizeException", "").await;
-        return JavaMethod::handle_exception(core, jvm, exception).await;
+        return throw_negative_array_size(core, jvm).await;
     }
 
     let _frame = jvm.push_native_frame(&[]);
     finish_allocation(core, jvm, allocate_multi_array(jvm, &class_name[1..], &lengths).await).await
+}
+
+async fn throw_negative_array_size(core: &mut ArmCore, jvm: &Jvm) -> Result<JavaMethodResult> {
+    let JavaError::JavaException(exception) = jvm.exception("java/lang/NegativeArraySizeException", "").await;
+    JavaMethod::handle_exception(core, jvm, exception).await
 }
 
 async fn finish_allocation(core: &mut ArmCore, jvm: &Jvm, result: jvm::Result<Box<dyn ClassInstance>>) -> Result<JavaMethodResult> {

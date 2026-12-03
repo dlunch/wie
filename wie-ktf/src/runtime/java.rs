@@ -10,6 +10,7 @@ use crate::runtime::SVC_CATEGORY_JAVA;
 pub mod interface;
 pub mod jvm_support;
 pub mod mn;
+pub mod self_relocating;
 
 pub type JavaSvcFunctions = Arc<Mutex<BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>>>;
 
