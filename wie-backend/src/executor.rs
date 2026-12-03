@@ -1,53 +1,12 @@
-use alloc::{
-    boxed::Box,
-    collections::{BTreeMap, VecDeque},
-    sync::{Arc, Weak},
-    task::Wake,
-    vec::Vec,
-};
-use core::{
-    future::Future,
-    pin::Pin,
-    sync::atomic::{AtomicBool, Ordering},
-    task::{Context, Poll, Waker},
-};
+use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
+use core::{future::Future, task::Waker};
 
+use async_task::{Builder, Runnable};
 use spin::Mutex;
 
 use wie_util::{Result, WieError};
 
 use crate::time::Instant;
-
-type Task = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
-
-// Each task owns its waker and is polled only after that waker runs or its sleep deadline passes.
-struct TaskWaker {
-    id: usize,
-    scheduled: AtomicBool,
-    executor: Weak<Mutex<ExecutorInner>>,
-}
-
-impl Wake for TaskWaker {
-    fn wake(self: Arc<Self>) {
-        self.wake_by_ref();
-    }
-
-    fn wake_by_ref(self: &Arc<Self>) {
-        if self.scheduled.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let Some(executor) = self.executor.upgrade() else { return };
-        executor.lock().ready.push_back(self.id);
-    }
-}
-
-struct TaskEntry {
-    // Taken while the task is being polled.
-    future: Option<Task>,
-    waker: Arc<TaskWaker>,
-    // Matches the entry in `ExecutorInner::sleeping` that may still resume this task.
-    sleep_until: Option<Instant>,
-}
 
 struct RunningTask {
     id: usize,
@@ -57,10 +16,10 @@ struct RunningTask {
 struct ExecutorInner {
     current_task: Option<RunningTask>,
     now: Instant,
-    tasks: BTreeMap<usize, TaskEntry>,
-    ready: VecDeque<usize>,
-    // Sorted with the next deadline last; entries for tasks woken early are skipped when they come due.
-    sleeping: Vec<(Instant, usize)>,
+    first_error: Option<WieError>,
+    ready: VecDeque<Runnable<usize>>,
+    // Sorted by (deadline, task id), with the next deadline last.
+    sleeping: Vec<(Instant, usize, Waker)>,
     last_task_id: usize,
 }
 
@@ -113,7 +72,7 @@ impl Executor {
             inner: Arc::new(Mutex::new(ExecutorInner {
                 current_task: None,
                 now: Instant::from_epoch_millis(0),
-                tasks: BTreeMap::new(),
+                first_error: None,
                 ready: VecDeque::new(),
                 sleeping: Vec::new(),
                 last_task_id: 0,
@@ -126,32 +85,32 @@ impl Executor {
         C: AsyncCallable<R> + 'static,
         R: AsyncCallableResult,
     {
-        let fut = async move {
-            let result = callable.call().await;
-            if let Some(err) = result.err() {
-                return Err(err);
-            }
-
-            Ok(())
+        let task_id = {
+            let mut inner = self.inner.lock();
+            inner.last_task_id += 1;
+            inner.last_task_id
         };
 
-        let mut inner = self.inner.lock();
-        inner.last_task_id += 1;
-        let task_id = inner.last_task_id;
-        inner.tasks.insert(
-            task_id,
-            TaskEntry {
-                future: Some(Box::pin(fut)),
-                waker: Arc::new(TaskWaker {
-                    id: task_id,
-                    scheduled: AtomicBool::new(true),
-                    executor: Arc::downgrade(&self.inner),
-                }),
-                sleep_until: None,
+        let executor = Arc::downgrade(&self.inner);
+        let scheduler = executor.clone();
+        let (runnable, task) = Builder::new().metadata(task_id).spawn(
+            move |_| async move {
+                let error = callable.call().await.err();
+                let executor = executor.upgrade().unwrap();
+                let mut inner = executor.lock();
+                inner.current_task = None;
+                if inner.first_error.is_none() {
+                    inner.first_error = error;
+                }
+            },
+            move |runnable| {
+                if let Some(inner) = scheduler.upgrade() {
+                    inner.lock().ready.push_back(runnable);
+                }
             },
         );
-        inner.ready.push_back(task_id);
-
+        task.detach();
+        runnable.schedule();
         task_id
     }
 
@@ -187,66 +146,41 @@ impl Executor {
     fn step(&self, now: Instant) -> Result<bool> {
         let mut inner = self.inner.lock();
         inner.now = now;
-        while let Some(&(until, task_id)) = inner.sleeping.last()
-            && until <= now
-        {
-            inner.sleeping.pop();
-            if let Some(entry) = inner.tasks.get_mut(&task_id)
-                && entry.sleep_until == Some(until)
-                && !entry.waker.scheduled.swap(true, Ordering::AcqRel)
-            {
-                inner.ready.push_back(task_id);
-            }
-        }
-        if inner.ready.is_empty() {
-            return Ok(false);
-        }
-
-        let mut first_error = None;
-        // A task woken in this round goes to the back and cannot run again until the next one.
-        for _ in 0..inner.ready.len() {
-            let task_id = inner.ready.pop_front().unwrap();
-            let Some(entry) = inner.tasks.get_mut(&task_id) else { continue };
-            let Some(mut task) = entry.future.take() else { continue };
-            entry.waker.scheduled.store(false, Ordering::Release);
-            entry.sleep_until = None;
-            let waker = Waker::from(entry.waker.clone());
-            inner.current_task = Some(RunningTask {
-                id: task_id,
-                sleep_until: None,
-            });
+        while inner.sleeping.last().is_some_and(|(until, _, _)| *until <= now) {
+            let (_, _, waker) = inner.sleeping.pop().unwrap();
             drop(inner);
-            let result = task.as_mut().poll(&mut Context::from_waker(&waker));
+            waker.wake();
             inner = self.inner.lock();
-            let sleep_until = inner.current_task.take().unwrap().sleep_until;
+        }
 
-            match result {
-                Poll::Ready(result) => {
-                    let entry = inner.tasks.remove(&task_id);
-                    // Dropping a future can call back into the executor.
-                    drop(inner);
-                    drop((task, entry));
-                    inner = self.inner.lock();
-                    if let Err(err) = result
-                        && first_error.is_none()
-                    {
-                        first_error = Some(err);
-                    }
-                }
-                Poll::Pending => {
-                    let entry = inner.tasks.get_mut(&task_id).unwrap();
-                    entry.future = Some(task);
-                    if let Some(until) = sleep_until {
-                        entry.sleep_until = Some(until);
-                        // Keep the next deadline at the end so resuming it is a pop.
-                        let index = inner.sleeping.partition_point(|&(deadline, id)| (deadline, id) > (until, task_id));
-                        inner.sleeping.insert(index, (until, task_id));
-                    }
-                }
+        let count = inner.ready.len();
+        for _ in 0..count {
+            let runnable = inner.ready.pop_front().unwrap();
+            let id = *runnable.metadata();
+            // An early wake cancels the old deadline. The task may register it again.
+            inner.sleeping.retain(|(_, sleeper, _)| *sleeper != id);
+            inner.current_task = Some(RunningTask { id, sleep_until: None });
+            let waker = runnable.waker();
+            drop(inner);
+            runnable.run();
+            inner = self.inner.lock();
+            if let Some(until) = inner.current_task.take().and_then(|task| task.sleep_until) {
+                let index = inner
+                    .sleeping
+                    .partition_point(|&(deadline, sleeper, _)| (deadline, sleeper) > (until, id));
+                inner.sleeping.insert(index, (until, id, waker));
+            } else {
+                // Dropping the last waker of a pending task can schedule its cleanup.
+                drop(inner);
+                drop(waker);
+                inner = self.inner.lock();
             }
         }
 
-        if let Some(err) = first_error { Err(err) } else { Ok(true) }
+        match inner.first_error.take() {
+            Some(error) => Err(error),
+            None => Ok(count != 0),
+        }
     }
 
     /// Parks the current task until `until` unless its waker runs first.
@@ -345,6 +279,10 @@ mod tests {
             observed_completed.store(true, Ordering::Relaxed);
         });
         executor.tick(advancing_clock(0)).unwrap();
+
+        interrupt.lock().1.take().unwrap().wake();
+        executor.tick(advancing_clock(50)).unwrap();
+        assert!(!completed.load(Ordering::Relaxed));
 
         let waker = {
             let mut interrupt = interrupt.lock();
