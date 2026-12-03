@@ -57,7 +57,6 @@ impl KtfClassLoader {
         jvm.put_static_field("net/wie/KtfClassLoader", "instance", "Lnet/wie/KtfClassLoader;", this.clone())
             .await?;
 
-        // load client.bin
         let name_rust = JavaLangString::to_rust_string(jvm, &binary_name).await?;
         let data_stream: ClassInstanceRef<InputStream> = jvm
             .invoke_virtual(
@@ -70,13 +69,12 @@ impl KtfClassLoader {
             .await?;
         let data = JavaIoInputStream::read_until_end(jvm, &data_stream).await?;
 
-        // load binary
         let native_functions = match load_native(
             &mut context.core,
             &context.system,
             jvm,
             &name_rust,
-            cast_slice(&data),
+            cast_slice(&data).to_vec(),
             ptr_class_base as _,
             ptr_current_jvm_thread_context as _,
         )

@@ -1,3 +1,6 @@
+use alloc::vec::Vec;
+use core::{iter::once, ops::Range};
+
 use wie_util::Result;
 
 use crate::{Allocator, ArmCore, context::ArmCoreContext};
@@ -7,8 +10,8 @@ const STACK_SIZE: u32 = 0x10000; // 64 KB
 pub struct ThreadState {
     core: ArmCore,
     pub context: ArmCoreContext,
-    pub stack_base: usize,
-    pub stack_size: usize,
+    stack: Range<u32>,
+    pub alternate_stacks: Vec<Range<u32>>,
 }
 
 impl ThreadState {
@@ -37,15 +40,19 @@ impl ThreadState {
         Ok(Self {
             core,
             context,
-            stack_base: stack_base as _,
-            stack_size: STACK_SIZE as _,
+            stack: stack_base..stack_base + STACK_SIZE,
+            alternate_stacks: Vec::new(),
         })
+    }
+
+    pub fn stacks(&self) -> impl Clone + Iterator<Item = &Range<u32>> {
+        once(&self.stack).chain(self.alternate_stacks.iter())
     }
 }
 
 impl Drop for ThreadState {
     fn drop(&mut self) {
-        if let Err(err) = Allocator::free(&mut self.core, self.stack_base as _, self.stack_size as u32) {
+        if let Err(err) = Allocator::free(&mut self.core, self.stack.start, STACK_SIZE) {
             tracing::error!("Failed to free thread stack: {err}");
         }
     }

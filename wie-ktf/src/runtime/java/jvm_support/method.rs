@@ -7,10 +7,7 @@ use core::{
 use jvm::{ClassInstance, JavaError, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaMethodProto;
 use jvm_types::{JavaType, MethodAccessFlags};
-use wipi_types::ktf::java::{
-    JavaExceptionHandler as RawJavaExceptionHandler, JavaMethodDefinition as RawJavaMethod,
-    JavaMethodExceptionTableEntry as RawJavaMethodExceptionTableEntry,
-};
+use wipi_types::ktf::java::{JavaMethodDefinition as RawJavaMethod, JavaMethodExceptionTableEntry as RawJavaMethodExceptionTableEntry};
 
 use alloc::sync::Arc;
 use wie_core_arm::{
@@ -19,10 +16,18 @@ use wie_core_arm::{
 use wie_jvm_support::native::{NativeJavaValueCodec, decode_method_arguments, encode_method_arguments, method_argument_word_count};
 use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 
-use crate::runtime::{SVC_CATEGORY_JAVA, java::JavaSvcFunctions, java::jvm_support::JavaClassDefinition, with_arm_context};
+use crate::runtime::{
+    SVC_CATEGORY_JAVA,
+    java::{
+        JavaSvcFunctions,
+        mn::execution::{handle_mn_exception, run_mn_with_unwind},
+        self_relocating::execution::{handle_self_relocating_exception, run_self_relocating_with_unwind},
+    },
+};
 
 use super::{
-    KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE, class_instance::JavaClassInstance, name::JavaFullName, value::JavaValueCodec,
+    JavaClassDefinition, KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE, class_instance::JavaClassInstance, name::JavaFullName,
+    value::JavaValueCodec,
 };
 
 pub struct JavaMethod {
@@ -113,38 +118,6 @@ impl JavaMethod {
 
         let access_flags = MethodAccessFlags::from_bits_truncate(raw.access_flags);
 
-        // Re-enters `run_function` if a Java catch handler matches the current ARM frame —
-        // mirrors the trampoline path in `interface.rs::map_jump_result`, but for the
-        // outermost frame whose caller is the Rust JVM rather than another ARM trampoline.
-        async fn run_with_unwind(core: &mut ArmCore, mut pc: u32, mut args: Vec<u32>) -> Result<JavaMethodRunResult> {
-            let caller_context = core.save_context();
-            loop {
-                match core.run_function::<JavaMethodRunResult>(pc, &args).await {
-                    Ok(r) => return Ok(r),
-                    Err(WieError::JavaExceptionUnwind {
-                        context_base,
-                        target,
-                        next_pc,
-                    }) => {
-                        tracing::debug!("Resuming via exception restore: pc={next_pc:#x}, context_base={context_base:#x}, target={target:#x}");
-                        core.restore_context(&caller_context);
-                        pc = next_pc;
-                        args = vec![context_base, target];
-                    }
-                    Err(e) => {
-                        let error = match e {
-                            error @ WieError::JavaException(_) => {
-                                core.restore_context(&caller_context);
-                                error
-                            }
-                            error => with_arm_context(core, error),
-                        };
-                        return Err(error);
-                    }
-                }
-            }
-        }
-
         let result: JavaMethodRunResult = if access_flags.contains(MethodAccessFlags::NATIVE) {
             let arg_container = Allocator::alloc(&mut core, (raw_args.len() as u32) * 4)?;
             for (i, arg) in raw_args.iter().enumerate() {
@@ -152,7 +125,7 @@ impl JavaMethod {
             }
 
             tracing::trace!("Calling native method: {:#x}", raw.fn_body_native_or_exception_table);
-            let result = run_with_unwind(&mut core, raw.fn_body_native_or_exception_table, vec![arg_container]).await;
+            let result = Self::run_with_unwind(&mut core, raw.fn_body_native_or_exception_table, vec![arg_container]).await;
 
             Allocator::free(&mut core, arg_container, (raw_args.len() as u32) * 4)?;
 
@@ -162,7 +135,7 @@ impl JavaMethod {
             params.extend(raw_args);
 
             tracing::trace!("Calling method: {:#x}", raw.fn_body);
-            run_with_unwind(&mut core, raw.fn_body, params).await?
+            Self::run_with_unwind(&mut core, raw.fn_body, params).await?
         };
 
         if matches!(return_type, JavaType::Double | JavaType::Long) {
@@ -172,7 +145,15 @@ impl JavaMethod {
         }
     }
 
-    fn exception_table(&self) -> Result<Vec<RawJavaMethodExceptionTableEntry>> {
+    async fn run_with_unwind(core: &mut ArmCore, pc: u32, args: Vec<u32>) -> Result<JavaMethodRunResult> {
+        if KtfJvmSupport::is_mn(core)? {
+            run_mn_with_unwind(core, pc, &args).await
+        } else {
+            run_self_relocating_with_unwind(core, pc, args).await
+        }
+    }
+
+    pub fn exception_table(&self) -> Result<Vec<RawJavaMethodExceptionTableEntry>> {
         let raw: RawJavaMethod = read_generic(&self.core, self.ptr_raw)?;
 
         let mut result = Vec::with_capacity(raw.exception_table_count as _);
@@ -192,7 +173,7 @@ impl JavaMethod {
         Ok(result)
     }
 
-    pub(super) fn exception_class_matches(core: &ArmCore, jvm: &Jvm, exception: &dyn ClassInstance, ptr_class: u32) -> Result<bool> {
+    pub fn exception_class_matches(core: &ArmCore, jvm: &Jvm, exception: &dyn ClassInstance, ptr_class: u32) -> Result<bool> {
         if ptr_class == 0 {
             return Ok(true);
         }
@@ -214,49 +195,11 @@ impl JavaMethod {
     pub async fn handle_exception(core: &mut ArmCore, jvm: &Jvm, exception: Box<dyn ClassInstance>) -> Result<JavaMethodResult> {
         tracing::warn!("Java exception thrown: {exception:?}");
 
-        let current_java_exception_handler = KtfJvmSupport::current_java_exception_handler(core)?;
-
-        if current_java_exception_handler == 0 {
-            return Err(WieError::JavaException(KtfJvmSupport::class_instance_raw(&exception)));
+        if KtfJvmSupport::is_mn(core)? {
+            handle_mn_exception(core, jvm, exception)
+        } else {
+            handle_self_relocating_exception(core, jvm, exception)
         }
-
-        let ptr_method = read_generic(core, current_java_exception_handler)?;
-        let method = JavaMethod::from_raw(ptr_method, core);
-        let exception_table = method.exception_table()?;
-        if exception_table.is_empty() {
-            return Err(WieError::JavaException(KtfJvmSupport::class_instance_raw(&exception)));
-        }
-        let exception_handler: RawJavaExceptionHandler = read_generic(core, current_java_exception_handler)?;
-
-        for entry in exception_table {
-            if entry.from_pc <= exception_handler.current_pc
-                && exception_handler.current_pc < entry.to_pc
-                && Self::exception_class_matches(core, jvm, &*exception, entry.ptr_class)?
-            {
-                // The guest catch block reads the thrown object from this frame slot.
-                write_generic(
-                    core,
-                    current_java_exception_handler + offset_of!(RawJavaExceptionHandler, ptr_exception_class_instance) as u32,
-                    KtfJvmSupport::class_instance_raw(&exception),
-                )?;
-                let restore_context: u32 = read_generic(core, exception_handler.ptr_functions + 4)?;
-                let contexts_base = current_java_exception_handler + 24;
-
-                tracing::debug!(
-                    "Java exception handler found: {:#x}, method: {:#x}",
-                    entry.target,
-                    exception_handler.ptr_method
-                );
-
-                return Err(WieError::JavaExceptionUnwind {
-                    context_base: contexts_base,
-                    target: entry.target,
-                    next_pc: restore_context,
-                });
-            }
-        }
-
-        Err(WieError::JavaException(KtfJvmSupport::class_instance_raw(&exception)))
     }
 
     fn register_java_method<C, Context>(
@@ -374,7 +317,7 @@ where
         let codec = JavaValueCodec::new(core);
         let args = decode_method_arguments(&codec, &self.parameter_types, &raw_args);
         let support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
-        let _frame = (support.ptr_visit_gc_root != 0).then(|| self.jvm.push_native_frame(&args));
+        let _frame = (support.ptr_visit_gc_root != 0 || support.is_mn != 0).then(|| self.jvm.push_native_frame(&args));
 
         let mut context = self.context.clone();
         let (_, lr) = core.read_pc_lr()?;

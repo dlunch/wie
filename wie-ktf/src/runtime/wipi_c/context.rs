@@ -226,8 +226,6 @@ mod tests {
     use alloc::{boxed::Box, format, string::ToString, sync::Arc};
     use core::sync::atomic::{AtomicBool, Ordering};
 
-    use bytemuck::Zeroable;
-
     use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wie_backend::{DefaultTaskRunner, Options, System};
     use wie_core_arm::{Allocator, ArmCore};
@@ -238,7 +236,10 @@ mod tests {
     use wipi_types::wipic::WIPICIndirectPtr;
 
     use super::KtfWIPICContext;
-    use crate::runtime::{KtfJvmSupport, KtfJvmThreadContext};
+    use crate::runtime::{
+        KtfJvmSupport,
+        java::self_relocating::thread_context::{allocate_thread_context, set_current_thread_context},
+    };
 
     #[test]
     fn indirect_allocations_clear_reused_payloads() -> Result<()> {
@@ -299,9 +300,8 @@ mod tests {
             caller.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
             caller.cpsr = 0x10;
             core.restore_context(&caller);
-            let thread = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
-            write_generic(&mut core, thread, KtfJvmThreadContext::zeroed())?;
-            KtfJvmSupport::set_current_thread_context(&mut core, thread)?;
+            let (thread, _) = allocate_thread_context(&mut core)?;
+            set_current_thread_context(&mut core, thread)?;
             let (jvm, _) = KtfJvmSupport::init(&mut core, &system_task, None, &[]).await?;
             let queue = jvm.new_class("net/wie/EventQueue", "()V", ()).await.unwrap();
             let timer = Allocator::alloc(&mut core, size_of::<kernel::WIPICTimer>() as u32)?;

@@ -1,58 +1,23 @@
-use core::{mem::size_of, pin::Pin, task::Poll};
-
 use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, vec, vec::Vec};
 
-use bytemuck::Zeroable;
-use futures::future::poll_fn;
 use jvm::{ClassInstance, Result as JvmResult, runtime::JavaLangString};
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, TaskRunner, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
-use wie_util::{Result, WieError, write_generic};
+use wie_util::{Result, WieError};
 
 use crate::{
-    adf::{KtfAdf, archive_entries, archive_file, find_client_bin, validate_client_bin},
+    adf::{KtfAdf, archive_entries, archive_file, find_client_bin},
     database::PackagedDatabases,
-    runtime::{KtfJvmSupport, KtfJvmThreadContext},
+    runtime::{
+        KtfJvmSupport, KtfTaskRunner,
+        image::{ClientBin, ClientBinLayout},
+    },
 };
-
-pub const IMAGE_BASE: u32 = 0x100000;
 
 fn is_clet_mode(main_class_name: &str) -> bool {
     main_class_name == "Clet"
-}
-
-struct KtfTaskRunner {
-    core: ArmCore,
-}
-
-#[async_trait::async_trait]
-impl TaskRunner for KtfTaskRunner {
-    async fn run(&self, mut future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
-        let mut core = self.core.clone();
-        let ptr_thread_context = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
-        write_generic(&mut core, ptr_thread_context, KtfJvmThreadContext::zeroed())?;
-
-        let mut poll_core = self.core.clone();
-        let result = self
-            .core
-            .run_in_thread(move || {
-                poll_fn(move |context| {
-                    // KTF's first native init argument points at this cell and dereferences it for each stack check and try block.
-                    if let Err(error) = KtfJvmSupport::set_current_thread_context(&mut poll_core, ptr_thread_context) {
-                        return Poll::Ready(Err(error));
-                    }
-
-                    future.as_mut().poll(context)
-                })
-            })?
-            .await;
-
-        Allocator::free(&mut core, ptr_thread_context, size_of::<KtfJvmThreadContext>() as u32)?;
-
-        result
-    }
 }
 
 pub struct KtfEmulator {
@@ -145,8 +110,9 @@ impl KtfEmulator {
     }
 
     pub fn validate_jar(jar: &[u8]) -> Result<()> {
-        let (_, client_bin) = find_client_bin(jar)?;
-        validate_client_bin(&client_bin)
+        let (filename, client_bin) = find_client_bin(jar)?;
+        ClientBin::probe(&filename, &client_bin)?;
+        Ok(())
     }
 
     // Later files replace earlier ones that map to the same guest path.
@@ -159,13 +125,17 @@ impl KtfEmulator {
     ) -> Result<Self> {
         let phone_number = options.phone_number.clone().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let mut core = ArmCore::new(options)?;
-        let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone() });
+        let files = files.into_iter().collect::<Vec<_>>();
+        let (_, jar) = files
+            .iter()
+            .rfind(|(path, _)| *path == jar_filename)
+            .ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
+        let (filename, data) = find_client_bin(jar)?;
+        let layout = ClientBin::probe(&filename, &data)?;
+        let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone(), layout });
 
         let mut databases = PackagedDatabases::default();
         for (path, data) in files {
-            if path == jar_filename {
-                Self::validate_jar(data)?;
-            }
             databases.collect(path, data);
             system.filesystem().add_virtual(path, data.clone());
         }
@@ -177,19 +147,26 @@ impl KtfEmulator {
         let jar_filename_clone = jar_filename.to_owned();
         system.spawn(async move || {
             databases.populate(&system_clone).await?;
-            Self::start(&mut core_clone, &system_clone, jar_filename_clone, adf, &phone_number).await
+            Self::start(&mut core_clone, &system_clone, jar_filename_clone, layout, adf, &phone_number).await
         });
 
         Ok(Self { core, system })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
-    async fn start(core: &mut ArmCore, system: &System, jar_filename: String, adf: KtfAdf, phone_number: &str) -> Result<()> {
+    async fn start(
+        core: &mut ArmCore,
+        system: &System,
+        jar_filename: String,
+        layout: ClientBinLayout,
+        adf: KtfAdf,
+        phone_number: &str,
+    ) -> Result<()> {
         let mut properties = vec![("wie.phoneNumber", phone_number)];
         if let Some(slvl) = &adf.slvl {
             properties.push(("wie.slvl", slvl));
         }
-        let (jvm, class_loader) = KtfJvmSupport::init(core, system, Some(&jar_filename), &properties).await?;
+        let (jvm, class_loader) = KtfJvmSupport::init(core, system, Some((&jar_filename, layout)), &properties).await?;
         let clet_mode = is_clet_mode(&adf.mclass);
 
         if adf.mclass.is_empty() {
@@ -246,15 +223,14 @@ impl Emulator for KtfEmulator {
 #[cfg(test)]
 mod tests {
     use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
-    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+    use core::sync::atomic::{AtomicBool, Ordering};
 
     use futures::FutureExt;
     use test_utils::{TestPlatform, TestPlatformEvent};
-    use wie_backend::{Emulator, System, YieldFuture, extract_zip};
-    use wie_core_arm::{Allocator, ArmCore};
-    use wie_util::{Result, WieError};
+    use wie_backend::{Emulator, extract_zip};
+    use wie_util::Result;
 
-    use super::{KtfEmulator, KtfJvmSupport, KtfTaskRunner};
+    use super::KtfEmulator;
 
     #[test]
     fn packaged_database_records_at_startup() -> Result<()> {
@@ -296,46 +272,5 @@ mod tests {
         }
         .now_or_never()
         .unwrap()
-    }
-
-    #[test]
-    fn switches_jvm_thread_context_between_tasks() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options::default())?;
-        Allocator::init(&mut core)?;
-
-        let system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone() });
-        let contexts = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
-        let completed = Arc::new(AtomicUsize::new(0));
-
-        for index in 0..2 {
-            let core = core.clone();
-            let contexts = contexts.clone();
-            let completed = completed.clone();
-            system.spawn(async move || {
-                let before = KtfJvmSupport::current_thread_context(&core)?;
-                YieldFuture::new().await;
-                let after = KtfJvmSupport::current_thread_context(&core)?;
-                if before != after {
-                    return Err(WieError::FatalError("KTF JVM thread context changed while the task was suspended".into()));
-                }
-
-                contexts[index].store(before, Ordering::Relaxed);
-                completed.fetch_add(1, Ordering::Relaxed);
-
-                Ok(())
-            });
-        }
-
-        while completed.load(Ordering::Relaxed) != 2 {
-            system.tick()?;
-        }
-
-        let first = contexts[0].load(Ordering::Relaxed);
-        let second = contexts[1].load(Ordering::Relaxed);
-        assert_ne!(first, 0);
-        assert_ne!(second, 0);
-        assert_ne!(first, second);
-
-        Ok(())
     }
 }

@@ -16,6 +16,7 @@ use jvm_implementation::KtfJvmImplementation;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::runtime::image::{ClientBinLayout, IMAGE_BASE};
 use jvm::{ClassDefinition, ClassInstance, ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
 use rustjava_runtime::classes::java::{
     lang::String,
@@ -35,7 +36,7 @@ use self::{
     classes::net::wie::{ClassLoaderContext, KtfClassLoader},
     name::JavaFullName,
 };
-use super::interface::register_java_interface_svc_handler;
+use super::{interface::register_java_interface_svc_handler, self_relocating};
 
 pub use self::{
     array_class_definition::JavaArrayClassDefinition,
@@ -48,30 +49,22 @@ pub type KtfJvmWord = u32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub struct KtfJvmThreadContext {
-    unk: [u32; 7],
-    stack_limit: u32,
-    current_java_exception_handler: u32,
-    /// Set nonzero by a native method body that stores its result in `native_result` instead of r0; 2 for an `int`.
-    native_result_type: u32,
-    native_result: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
 pub struct KtfJvmSupportContext {
     pub ptr_class_base: u32,
     ptr_next_class: u32,
-    ptr_current_jvm_thread_context: u32,
+    pub ptr_current_jvm_thread_context: u32,
     /// Nonzero once native root tables are ready and callback-local references can be released.
     pub ptr_visit_gc_root: u32,
+    pub ptr_mn_thread_context: u32,
+    pub ptr_mn_thread_context_slot: u32,
+    pub is_mn: u32,
 }
 
 pub const SUPPORT_CONTEXT_BASE: u32 = 0x7fff0000;
 
 // Instance headers hold a signed 27-bit class offset from the class base,
 // so the base and host-defined classes are placed near the app image.
-const CLASS_AREA_BASE: u32 = 0x2000000;
+pub const CLASS_AREA_BASE: u32 = 0x2000000;
 const CLASS_AREA_SIZE: u32 = 0x100000;
 
 pub struct KtfJvmSupport;
@@ -80,14 +73,21 @@ impl KtfJvmSupport {
     pub async fn init(
         core: &mut ArmCore,
         system: &System,
-        jar_name: Option<&str>,
+        native_archive: Option<(&str, ClientBinLayout)>,
         properties: &[(&str, &str)],
     ) -> Result<(Jvm, Box<dyn ClassInstance>)> {
         core.map(CLASS_AREA_BASE, CLASS_AREA_SIZE)?;
+        let is_mn = matches!(native_archive, Some((_, ClientBinLayout::Mn)));
+        let class_base = if is_mn { IMAGE_BASE } else { CLASS_AREA_BASE };
+        write_generic(
+            core,
+            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, is_mn) as u32,
+            u32::from(is_mn),
+        )?;
         write_generic(
             core,
             SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_class_base) as u32,
-            CLASS_AREA_BASE,
+            class_base,
         )?;
         write_generic(
             core,
@@ -97,7 +97,14 @@ impl KtfJvmSupport {
 
         let protos = [wie_wipi_java::get_protos().into(), wie_midp::get_protos().into()];
         let jvm_implementation = KtfJvmImplementation::new(core);
-        let jvm = JvmSupport::new_jvm(system, jar_name, Box::new(protos), properties, jvm_implementation.clone()).await?;
+        let jvm = JvmSupport::new_jvm(
+            system,
+            native_archive.map(|(jar_name, _)| jar_name),
+            Box::new(protos),
+            properties,
+            jvm_implementation.clone(),
+        )
+        .await?;
         register_java_interface_svc_handler(core, &jvm)?;
 
         let system_class_loader: Box<dyn ClassInstance> = match jvm
@@ -108,12 +115,11 @@ impl KtfJvmSupport {
             Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
         };
 
-        // used in tests
-        if jar_name.is_none() {
+        let Some((jar_name, _)) = native_archive else {
             return Ok((jvm, system_class_loader));
-        }
+        };
 
-        let binary_name = match Self::find_binary_name(&jvm, jar_name.unwrap()).await {
+        let binary_name = match Self::find_binary_name(&jvm, jar_name).await {
             Ok(Some(name)) => name,
             Ok(None) => return Err(WieError::FatalError("client.bin not found".into())),
             Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
@@ -142,7 +148,7 @@ impl KtfJvmSupport {
                 (
                     system_class_loader,
                     binary_name,
-                    CLASS_AREA_BASE as i32,
+                    class_base as i32,
                     (SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_current_jvm_thread_context) as u32) as i32,
                 ),
             )
@@ -247,46 +253,16 @@ impl KtfJvmSupport {
         Ok(context_data.ptr_next_class)
     }
 
-    pub fn current_java_exception_handler(core: &mut ArmCore) -> Result<u32> {
-        let ptr_thread_context = Self::current_thread_context(core)?;
-        let thread_context: KtfJvmThreadContext = read_generic(core, ptr_thread_context)?;
-
-        Ok(thread_context.current_java_exception_handler)
-    }
-
-    /// Replaces the r0 result of a native method body with the result it stored in the thread context, if any.
     pub fn take_native_result(core: &mut ArmCore, result: JavaMethodRunResult) -> Result<JavaMethodRunResult> {
-        let ptr_thread_context = Self::current_thread_context(core)?;
-        let thread_context: KtfJvmThreadContext = read_generic(core, ptr_thread_context)?;
-        if thread_context.native_result_type == 0 {
+        if Self::is_mn(core)? {
             return Ok(result);
         }
 
-        // Cleared so that an enclosing body returning in r0 does not report the result of a native call it made.
-        write_generic(
-            core,
-            ptr_thread_context + offset_of!(KtfJvmThreadContext, native_result_type) as u32,
-            0u32,
-        )?;
-
-        Ok(JavaMethodRunResult {
-            result: thread_context.native_result,
-            ..result
-        })
+        self_relocating::thread_context::take_native_result(core, result)
     }
 
-    pub fn set_current_thread_context(core: &mut ArmCore, ptr_thread_context: u32) -> Result<()> {
-        write_generic(
-            core,
-            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_current_jvm_thread_context) as u32,
-            ptr_thread_context,
-        )
-    }
-
-    pub fn current_thread_context(core: &ArmCore) -> Result<u32> {
-        let context_data: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
-
-        Ok(context_data.ptr_current_jvm_thread_context)
+    pub fn is_mn(core: &ArmCore) -> Result<bool> {
+        Ok(read_generic::<u32, _>(core, SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, is_mn) as u32)? != 0)
     }
 }
 
@@ -312,22 +288,39 @@ mod test {
     };
 
     use wie_backend::{DefaultTaskRunner, System};
-    use wie_core_arm::{Allocator, ArmCore, ArmCoreContext, EmulatedFunction};
+    use wie_core_arm::{Allocator, ArmCore, ArmCoreContext, EmulatedFunction, ResultWriter};
     use wie_jvm_support::native::encode_method_arguments;
     use wie_midp::classes::javax::microedition::{lcdui::Display as MidpDisplay, midlet::MIDlet};
     use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic, write_null_terminated_string_bytes, write_null_terminated_table};
+    use wipi_types::ktf::mn::{
+        context::{MnExceptionFrame, MnExceptionFrameHeader, MnThreadContext},
+        interface::{MnInterface, MnPlatform},
+    };
 
     use crate::runtime::java::{
         JavaSvcFunctions, handle_java_svc,
         interface::{get_wipi_jb_interface, java_throw_instance},
+        mn::{
+            install_mn_platform,
+            thread_context::{MN_NATIVE_STACK_SIZE, set_current_mn_thread_context},
+        },
+        self_relocating::thread_context::{allocate_thread_context, current_thread_context, set_current_thread_context},
     };
 
     use super::{
         ClassLoaderContext, JavaArrayClassInstance, JavaClassDefinition, JavaClassInstance, JavaMethod, JavaMethodResult, KtfClassLoader,
-        KtfJvmSupport, KtfJvmSupportContext, KtfJvmThreadContext, SUPPORT_CONTEXT_BASE, name::JavaFullName, value::JavaValueCodec,
+        KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE, name::JavaFullName, value::JavaValueCodec,
     };
 
     use test_utils::{TestClock, TestPlatform};
+
+    #[repr(C)]
+    struct SelfRelocatingThreadContext {
+        reserved: [u32; 8],
+        current_java_exception_handler: u32,
+        native_result_type: u32,
+        native_result: u32,
+    }
 
     async fn init_jvm(system: &System) -> Result<(Jvm, ArmCore)> {
         let mut core = ArmCore::new(wie_backend::Options::default())?;
@@ -338,13 +331,72 @@ mod test {
         context.sp = stack + 0x100;
         core.restore_context(&context);
 
-        let ptr_thread_context = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
-        write_generic(&mut core, ptr_thread_context, KtfJvmThreadContext::zeroed())?;
-        KtfJvmSupport::set_current_thread_context(&mut core, ptr_thread_context)?;
+        let (ptr_thread_context, _) = allocate_thread_context(&mut core)?;
+        set_current_thread_context(&mut core, ptr_thread_context)?;
 
         let (jvm, _) = KtfJvmSupport::init(&mut core, system, None, &[]).await?;
 
         Ok((jvm, core))
+    }
+
+    #[test]
+    fn test_gc_keeps_references_across_native_stack_switches() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let done = Arc::new(AtomicBool::new(false));
+        let completed = done.clone();
+        let task_system = system.clone();
+        system.spawn(async move || {
+            let (jvm, mut core) = init_jvm(&task_system).await?;
+            write_generic(&mut core, SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, is_mn) as u32, 1u32)?;
+            let mut thread_core = core.clone();
+            core.run_in_thread(move || async move {
+                let core = &mut thread_core;
+                let mut roots = [0; 4];
+                {
+                    let _frame = jvm.push_native_frame(&[]);
+                    for root in &mut roots {
+                        let array = jvm.instantiate_array("B", 1).await.unwrap();
+                        *root = KtfJvmSupport::class_instance_raw(&array);
+                    }
+                }
+                let primary = core.save_context();
+                let stack = core.allocate_alternate_stack(0x100)?;
+                write_generic(core, primary.sp - size_of::<u32>() as u32, roots[0])?;
+                let alternate = ArmCoreContext {
+                    sp: stack.top() - size_of::<u32>() as u32,
+                    ..primary
+                };
+                write_generic(core, alternate.sp, roots[1])?;
+                core.restore_context(&alternate);
+                let nested_stack = core.allocate_alternate_stack(0x100)?;
+                let nested = ArmCoreContext {
+                    sp: nested_stack.top() - size_of::<u32>() as u32,
+                    ..alternate
+                };
+                write_generic(core, nested.sp, roots[2])?;
+                core.restore_context(&nested);
+
+                jvm.collect_garbage().unwrap();
+                for ptr in &roots[..3] {
+                    assert!(Allocator::is_allocated(core, *ptr, size_of::<RawJavaClassInstance>() as u32)?);
+                }
+                assert!(!Allocator::is_allocated(core, roots[3], size_of::<RawJavaClassInstance>() as u32)?);
+
+                core.restore_context(&primary);
+                jvm.collect_garbage().unwrap();
+                for ptr in &roots[..3] {
+                    assert!(!Allocator::is_allocated(core, *ptr, size_of::<RawJavaClassInstance>() as u32)?);
+                }
+                Ok(())
+            })?
+            .await?;
+            completed.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+        while !done.load(Ordering::Relaxed) {
+            system.tick()?;
+        }
+        Ok(())
     }
 
     #[test]
@@ -383,8 +435,9 @@ mod test {
             let register_string = core.make_svc_stub(SVC_CATEGORY_JAVA_INTERFACE, JavaSvcId::RegisterJavaString)?;
             let mut image = vec![0; 0x1c0];
             // Thumb entry returns WipiExe; init stores the fifth argument's root callback.
-            image[..8].copy_from_slice(&[0x00, 0x48, 0x70, 0x47, 0x80, 0x00, 0x10, 0x00]);
-            image[0x10..0x24].copy_from_slice(&[
+            image[..0xc].copy_from_slice(&[0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00]);
+            image[0xc..0x14].copy_from_slice(&[0x00, 0x48, 0x70, 0x47, 0x80, 0x00, 0x10, 0x00]);
+            image[0x24..0x38].copy_from_slice(&[
                 0x00, 0x98, 0xc0, 0x69, 0x02, 0x49, 0x08, 0x60, 0x48, 0x60, 0x88, 0x60, 0x00, 0x20, 0x70, 0x47, 0x10, 0x01, 0x10, 0x00,
             ]);
             // ARM visitor reads three guest slots and calls the supplied callback with each value.
@@ -412,7 +465,7 @@ mod test {
             interface.ptr_functions = 0x1000e0;
             image[0xb0..0xb0 + size_of::<ExeInterface>()].copy_from_slice(bytes_of(&interface));
             let mut functions = ExeInterfaceFunctions::zeroed();
-            functions.fn_init = 0x100011;
+            functions.fn_init = 0x100025;
             image[0xe0..0xe0 + size_of::<ExeInterfaceFunctions>()].copy_from_slice(bytes_of(&functions));
             // Register a native literal, store it in the guest pool, then collect during initialization.
             let init = [
@@ -435,10 +488,10 @@ mod test {
             image[0x120..0x15c].copy_from_slice(cast_slice(&init));
             let literal = "native literal".encode_utf16().collect::<Vec<_>>();
             image[0x180..0x19c].copy_from_slice(cast_slice(&literal));
-            let thread_context = KtfJvmSupport::current_thread_context(&core)?;
+            let thread_context = current_thread_context(&core)?;
             {
                 let _frame = jvm.push_native_frame(&[]);
-                load_native(&mut core, &task_system, &jvm, "client.bin0", &image, 0, thread_context).await?;
+                load_native(&mut core, &task_system, &jvm, "client.bin0", image, 0, thread_context).await?;
             }
 
             let callback: u32 = read_generic(&core, 0x100110)?;
@@ -905,9 +958,17 @@ mod test {
         }
 
         async fn store_native_result(core: &mut ArmCore, _: &mut ()) -> Result<u32> {
-            let thread_context = KtfJvmSupport::current_thread_context(core)?;
-            write_generic(core, thread_context + offset_of!(KtfJvmThreadContext, native_result_type) as u32, 2u32)?;
-            write_generic(core, thread_context + offset_of!(KtfJvmThreadContext, native_result) as u32, 75u32)?;
+            let thread_context = current_thread_context(core)?;
+            write_generic(
+                core,
+                thread_context + offset_of!(SelfRelocatingThreadContext, native_result_type) as u32,
+                2u32,
+            )?;
+            write_generic(
+                core,
+                thread_context + offset_of!(SelfRelocatingThreadContext, native_result) as u32,
+                75u32,
+            )?;
             Ok(0x2b1c)
         }
 
@@ -1009,8 +1070,9 @@ mod test {
             let result: u32 = core.run_function(interface.fn_call_native, &[body, ptr_data]).await?;
             let value: u32 = read_generic(&core, result)?;
             assert_eq!(value, 75);
-            let thread_context: KtfJvmThreadContext = read_generic(&core, KtfJvmSupport::current_thread_context(&core)?)?;
-            assert_eq!(thread_context.native_result_type, 0);
+            let thread_context = current_thread_context(&core)?;
+            let result_type: u32 = read_generic(&core, thread_context + offset_of!(SelfRelocatingThreadContext, native_result_type) as u32)?;
+            assert_eq!(result_type, 0);
 
             done_clone.store(true, Ordering::Relaxed);
             clock.advance(16);
@@ -1133,10 +1195,10 @@ mod test {
                 },
             )?;
             write_generic(&mut core, 0x10304, 0x10401u32)?;
-            let thread_context = KtfJvmSupport::current_thread_context(&core)?;
+            let thread_context = current_thread_context(&core)?;
             write_generic(
                 &mut core,
-                thread_context + offset_of!(KtfJvmThreadContext, current_java_exception_handler) as u32,
+                thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
                 0x10200u32,
             )?;
             let exception = Box::new(JavaClassInstance::from_raw(ptr_exception, &core));
@@ -1156,7 +1218,7 @@ mod test {
             write_generic(&mut core, 0x1fff4, [0x10600u32, 0, 0x10200])?;
             write_generic(
                 &mut core,
-                thread_context + offset_of!(KtfJvmThreadContext, current_java_exception_handler) as u32,
+                thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
                 0x1fff4u32,
             )?;
             let exception = Box::new(JavaClassInstance::from_raw(ptr_exception, &core));
@@ -1164,7 +1226,7 @@ mod test {
             assert!(matches!(result, Err(WieError::JavaException(ptr)) if ptr == ptr_exception));
             write_generic(
                 &mut core,
-                thread_context + offset_of!(KtfJvmThreadContext, current_java_exception_handler) as u32,
+                thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
                 0x10200u32,
             )?;
             let caught = Box::new(JavaClassInstance::from_raw(caught, &core)) as Box<dyn ClassInstance>;
@@ -1175,8 +1237,8 @@ mod test {
 
             core.register_svc_handler(6, throw_instance, &jvm)?;
             let throw_instance = core.make_svc_stub(6, 0u32)?;
-            core.register_svc_handler(5, throw_from_nested_call, &(jvm, ptr_exception))?;
-            let throwing = core.make_svc_stub(5, 0u32)?;
+            core.register_svc_handler(7, throw_from_nested_call, &(jvm.clone(), ptr_exception))?;
+            let throwing = core.make_svc_stub(7, 0u32)?;
             let ptr_interface = get_wipi_jb_interface(&mut core)?;
             let interface: WIPIJBInterface = read_generic(&core, ptr_interface)?;
             let mut caller = core.save_context();
@@ -1194,6 +1256,67 @@ mod test {
             ] {
                 let result: u32 = core.run_function(entry, &args).await?;
                 assert_eq!(result, caller.r4);
+            }
+
+            core.map(super::IMAGE_BASE, 0x1000)?;
+            let ptr_context = 0x10280;
+            let ptr_frame = 0x10200;
+            write_generic(
+                &mut core,
+                ptr_context,
+                MnThreadContext {
+                    ptr_exception_handler: ptr_frame,
+                    native_sp: super::IMAGE_BASE + MN_NATIVE_STACK_SIZE,
+                    ..MnThreadContext::zeroed()
+                },
+            )?;
+            set_current_mn_thread_context(&mut core, ptr_context)?;
+            write_generic(&mut core, SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, is_mn) as u32, 1u32)?;
+            write_generic(
+                &mut core,
+                ptr_frame,
+                MnExceptionFrame {
+                    header: MnExceptionFrameHeader {
+                        ptr_method: 0x10000,
+                        ..MnExceptionFrameHeader::zeroed()
+                    },
+                    current_pc: 1,
+                    sp: handler_sp,
+                    return_pc: 0x10401,
+                    r4: 0x87,
+                    ..MnExceptionFrame::zeroed()
+                },
+            )?;
+            let exception = Box::new(JavaClassInstance::from_raw(ptr_exception, &core));
+            JavaMethod::handle_exception(&mut core, &jvm, exception)
+                .await?
+                .write(&mut core, 0x10700)?;
+            let resumed = core.save_context();
+            assert_eq!((resumed.pc & !1, resumed.r0, resumed.r4, resumed.sp), (0x10400, 3, 0x87, handler_sp));
+            let frame: MnExceptionFrame = read_generic(&core, ptr_frame)?;
+            assert_eq!(frame.ptr_exception, ptr_exception);
+
+            core.restore_context(&caller);
+            let ptr_dispatch = super::IMAGE_BASE;
+            let platform: MnPlatform = {
+                let ptr_platform = install_mn_platform(&mut core, &jvm, ptr_dispatch)?;
+                read_generic(&core, ptr_platform)?
+            };
+            let ptr_name = 0x10500;
+            write_null_terminated_string_bytes(&mut core, ptr_name, b"MNInterface")?;
+            let ptr_interface = core.run_function(platform.fn_get_interface, &[ptr_name, u32::MAX, u32::MAX]).await?;
+            let interface: MnInterface = read_generic(&core, ptr_interface)?;
+            let array_class = jvm.resolve_class("[Ljava/lang/Object;").await.unwrap();
+            let ptr_array_class = KtfJvmSupport::class_definition_raw(&*array_class.definition)?;
+            for (entry, args) in [
+                (interface.fn_new_array, [ptr_array_class, u32::MAX]),
+                (interface.fn_new_primitive_array, [0x28, i32::MIN as u32]),
+            ] {
+                let result: u32 = core.run_function(entry, &args).await?;
+                assert_eq!(result, 0x87);
+                let frame: MnExceptionFrame = read_generic(&core, ptr_frame)?;
+                let caught = JavaClassInstance::from_raw(frame.ptr_exception, &core);
+                assert!(jvm.is_instance(&caught, "java/lang/NegativeArraySizeException"));
             }
 
             done_clone.store(true, Ordering::Relaxed);

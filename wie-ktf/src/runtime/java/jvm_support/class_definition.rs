@@ -1,7 +1,7 @@
 use alloc::{borrow::Cow, boxed::Box, format, string::String, vec, vec::Vec};
 use core::{
     fmt::{self, Debug, Formatter},
-    mem::size_of,
+    mem::{offset_of, size_of},
     ops::{Deref, DerefMut},
 };
 
@@ -143,16 +143,17 @@ impl JavaClassDefinition {
         )?;
 
         let result = Self::from_raw(ptr_raw, core);
-        let vtable = JavaVtable::new(core, &result)?; // this will also fill each method's vtable index
-
-        // fill vtable info
-        // TODO we can calculate it before allocating the class
-        write_generic(core, ptr_raw + 12, vtable.ptr_raw)?;
-        write_generic(core, ptr_raw + 16, vtable.len()? as u16)?;
+        result.build_vtable(core)?;
 
         tracing::trace!("Wrote definition {} at {ptr_raw:#x}", proto.name);
 
         Ok(result)
+    }
+
+    pub fn build_vtable(&self, core: &mut ArmCore) -> Result<()> {
+        let vtable = JavaVtable::new(core, self)?;
+        write_generic(core, self.ptr_raw + offset_of!(RawJavaClass, ptr_vtable) as u32, vtable.ptr_raw)?;
+        write_generic(core, self.ptr_raw + offset_of!(RawJavaClass, vtable_count) as u32, vtable.len()? as u16)
     }
 
     pub fn read_class_hierarchy(&self) -> Result<Vec<JavaClassDefinition>> {
