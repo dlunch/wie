@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod tests;
-
 use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};

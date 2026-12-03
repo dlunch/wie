@@ -20,6 +20,12 @@ const SVC_CATEGORY_MN: u32 = 5;
 
 pub use self::{java::jvm_support::KtfJvmSupport, task_runner::KtfTaskRunner};
 
+#[cfg(test)]
+pub use self::java::{
+    mn::thread_context::{current_mn_thread_context, set_mn_thread_context_slot},
+    self_relocating::thread_context::current_thread_context,
+};
+
 pub fn with_arm_context(core: &ArmCore, error: WieError) -> WieError {
     match error {
         WieError::JavaException(_) | WieError::JavaExceptionUnwind { .. } => error,
