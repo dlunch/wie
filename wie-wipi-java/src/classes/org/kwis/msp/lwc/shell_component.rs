@@ -458,7 +458,10 @@ mod test {
     use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_backend::{Event, KeyCode};
     use wie_jvm_support::WieJvmContext;
-    use wie_midp::classes::net::wie::{KeyboardEventType, MIDPKeyCode};
+    use wie_midp::classes::{
+        javax::microedition::midlet::MIDlet,
+        net::wie::{KeyboardEventType, MIDPKeyCode},
+    };
     use wie_util::Result;
 
     use crate::{
@@ -551,7 +554,15 @@ mod test {
             ]),
             Box::new(TestPlatform::new().with_text_input("가나다")),
             |jvm, system| async move {
-                let _midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
+                let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (wipi_midlet_class,),
+                    )
+                    .await?;
                 let jlet = jvm.instantiate_class("test/ShellJlet").await?;
                 let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
                 let display: ClassInstanceRef<Display> = jvm
@@ -972,7 +983,15 @@ mod test {
                 Box::new([ShellJlet::as_proto(), TestAction::as_proto()]),
             ]),
             |jvm| async move {
-                let _midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
+                let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (wipi_midlet_class,),
+                    )
+                    .await?;
                 let jlet = jvm.instantiate_class("test/ShellJlet").await?;
                 let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
                 let display: ClassInstanceRef<Display> = jvm

@@ -1028,7 +1028,13 @@ mod test {
 
     async fn test_midlet_display(jvm: &Jvm) -> JvmResult<ClassInstanceRef<Display>> {
         let midlet: ClassInstanceRef<MIDlet> = jvm.new_class("javax/microedition/midlet/TestAlertMidlet", "()V", ()).await?.into();
-        MIDlet::display(jvm, &midlet).await
+        jvm.invoke_static(
+            "javax/microedition/lcdui/Display",
+            "getDisplay",
+            "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+            (midlet,),
+        )
+        .await
     }
 
     async fn pump_backend_queue(jvm: &Jvm, system: &System) -> JvmResult<()> {

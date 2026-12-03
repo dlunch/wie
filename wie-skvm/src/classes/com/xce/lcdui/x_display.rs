@@ -204,7 +204,7 @@ mod tests {
 
     use jvm_class_proto::{java_class, java_methods};
     use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
-    use wie_midp::classes::javax::microedition::midlet::MIDlet;
+    use wie_midp::classes::javax::microedition::{lcdui::Display, midlet::MIDlet};
 
     use crate::classes::com::xce::lcdui::Toolkit;
 
@@ -449,7 +449,14 @@ mod tests {
                 let _: () = jvm
                     .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
                     .await?;
-                let display = MIDlet::display(&jvm, &midlet).await?;
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_static(
+                        "javax/microedition/lcdui/Display",
+                        "getDisplay",
+                        "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                        (midlet,),
+                    )
+                    .await?;
                 let screen_graphics: ClassInstanceRef<Graphics> = jvm
                     .invoke_static(
                         "javax/microedition/lcdui/Display",

@@ -6,15 +6,11 @@ use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::lcdui::Display;
-
 // abstract class javax.microedition.midlet.MIDlet
 #[java_class(name = "javax/microedition/midlet/MIDlet", public, abstract)]
 pub struct MIDlet {
     #[field(private, static)]
     currentMIDlet: ClassInstanceRef<Self>,
-    #[field(private)]
-    display: ClassInstanceRef<Display>,
 }
 
 #[java_methods]
@@ -29,31 +25,10 @@ impl MIDlet {
     async fn destroy_app(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, unconditional: bool) -> JvmResult<()>;
 
     #[method(constructor, protected)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.midlet.MIDlet::<init>({this:?})");
 
-        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-
-        jvm.put_static_field(
-            "javax/microedition/midlet/MIDlet",
-            "currentMIDlet",
-            "Ljavax/microedition/midlet/MIDlet;",
-            this.clone(),
-        )
-        .await?;
-
-        let display = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?;
-
-        jvm.put_field(
-            &mut this,
-            "javax/microedition/midlet/MIDlet",
-            "display",
-            "Ljavax/microedition/lcdui/Display;",
-            display,
-        )
-        .await?;
-
-        Ok(())
+        jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await
     }
 
     #[method(public, final)]
@@ -114,11 +89,6 @@ impl MIDlet {
         tracing::warn!("stub javax.microedition.midlet.MIDlet::resumeRequest({this:?})");
 
         Ok(())
-    }
-
-    pub async fn display(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Display>> {
-        jvm.get_field(this, "javax/microedition/midlet/MIDlet", "display", "Ljavax/microedition/lcdui/Display;")
-            .await
     }
 }
 

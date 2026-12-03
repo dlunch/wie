@@ -460,13 +460,13 @@ impl Display {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult};
+    use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
 
     use test_utils::{TestClock, TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_backend::{Event, KeyCode};
     use wie_jvm_support::WieJvmContext;
-    use wie_midp::classes::net::wie::EventQueue;
+    use wie_midp::classes::{javax::microedition::midlet::MIDlet, net::wie::EventQueue};
     use wie_util::Result;
 
     use crate::{
@@ -509,7 +509,15 @@ mod test {
             ]),
             Box::new(TestPlatform::with_clock(clock.clone())),
             move |jvm, system| async move {
-                let _midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
+                let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (wipi_midlet_class,),
+                    )
+                    .await?;
                 let jlet = jvm.instantiate_class("test/DelayedJlet").await?;
                 let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
                 let current: ClassInstanceRef<Jlet> = jvm

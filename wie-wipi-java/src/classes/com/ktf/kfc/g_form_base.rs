@@ -255,6 +255,7 @@ mod test {
     use jvm::{ClassInstanceRef, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
     use test_utils::run_jvm_test;
+    use wie_midp::classes::javax::microedition::midlet::MIDlet;
     use wie_util::Result;
 
     use crate::classes::org::kwis::msp::{lcdui::Image, lwc::LabelComponent};
@@ -271,7 +272,15 @@ mod test {
         run_jvm_test(
             Box::new([wie_midp::get_protos().into(), get_protos().into(), Box::new([TitleJlet::as_proto()])]),
             |jvm| async move {
-                let _midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
+                let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (wipi_midlet_class,),
+                    )
+                    .await?;
                 let jlet = jvm.instantiate_class("test/TitleJlet").await?;
                 let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
 

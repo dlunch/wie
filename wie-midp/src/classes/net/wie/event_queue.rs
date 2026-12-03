@@ -13,7 +13,7 @@ use rustjava_runtime::classes::java::{lang::Runnable, util::Vector};
 use wie_backend::{Event, Instant, KeyCode, YieldFuture};
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::{lcdui::Display, midlet::MIDlet};
+use crate::classes::javax::microedition::lcdui::Display;
 
 #[repr(i32)]
 #[allow(clippy::enum_variant_names)]
@@ -272,16 +272,13 @@ impl EventQueue {
                     .await?;
                 let count: i32 = jvm.invoke_virtual(&events, "java/util/Vector", "size", "()I", ()).await?;
                 if count > 0 {
-                    let midlet: ClassInstanceRef<MIDlet> = jvm
-                        .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
+                    let display: ClassInstanceRef<Display> = jvm
+                        .get_static_field("javax/microedition/lcdui/Display", "display", "Ljavax/microedition/lcdui/Display;")
                         .await?;
-                    if !midlet.is_null() {
-                        let display = MIDlet::display(jvm, &midlet).await?;
-                        // A frontend Redraw may not have reached the backend queue yet.
-                        let _: () = jvm
-                            .invoke_virtual(&display, "javax/microedition/lcdui/Display", "serviceRepaints", "()V", ())
-                            .await?;
-                    }
+                    // A frontend Redraw may not have reached the backend queue yet.
+                    let _: () = jvm
+                        .invoke_virtual(&display, "javax/microedition/lcdui/Display", "serviceRepaints", "()V", ())
+                        .await?;
                 }
                 Self::dispatch_callbacks(jvm, context, this.clone()).await?;
 
@@ -332,17 +329,8 @@ impl EventQueue {
     ) -> JvmResult<()> {
         tracing::debug!("net.wie.EventQueue::dispatchEvent({this:?}, {event:?})");
 
-        let current_midlet: ClassInstanceRef<MIDlet> = jvm
-            .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
-            .await?;
-
         let display: ClassInstanceRef<Display> = jvm
-            .invoke_static(
-                "javax/microedition/lcdui/Display",
-                "getDisplay",
-                "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                (current_midlet,),
-            )
+            .get_static_field("javax/microedition/lcdui/Display", "display", "Ljavax/microedition/lcdui/Display;")
             .await?;
 
         let event = jvm.load_array(&event, 0, 4).await?;
@@ -471,7 +459,7 @@ mod test {
 
     use crate::{
         classes::javax::microedition::{
-            lcdui::{Graphics, Image},
+            lcdui::{Display, Graphics, Image},
             midlet::MIDlet,
         },
         get_protos,
@@ -653,7 +641,14 @@ mod test {
                 let _: () = jvm
                     .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
                     .await?;
-                let display = MIDlet::display(&jvm, &midlet).await?;
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_static(
+                        "javax/microedition/lcdui/Display",
+                        "getDisplay",
+                        "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                        (midlet,),
+                    )
+                    .await?;
                 let mut callback: ClassInstanceRef<RecurringCallback> = jvm.instantiate_class("net/wie/RecurringCallback").await?.into();
                 jvm.put_field(&mut callback, "net/wie/RecurringCallback", "repeat", "Z", true).await?;
                 let _: () = jvm

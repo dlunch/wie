@@ -182,11 +182,12 @@ mod test {
     use alloc::{boxed::Box, sync::Arc};
     use core::sync::atomic::{AtomicU32, Ordering};
 
-    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
 
     use test_utils::{TestPlatform, TestPlatformEvent, run_jvm_test_with_system};
     use wie_jvm_support::WieJvmContext;
+    use wie_midp::classes::javax::microedition::midlet::MIDlet;
     use wie_util::Result;
 
     use crate::get_protos;
@@ -230,7 +231,15 @@ mod test {
             move |jvm, _system| async move {
                 for platform_requested in [false, true] {
                     jvm.put_static_field("test/NotifyingJlet", "calls", "I", 0).await?;
-                    let midlet = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await?;
+                    let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                    let midlet: ClassInstanceRef<MIDlet> = jvm
+                        .invoke_static(
+                            "net/wie/Launcher",
+                            "createMIDlet",
+                            "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                            (wipi_midlet_class,),
+                        )
+                        .await?;
                     let jlet = jvm.instantiate_class("test/NotifyingJlet").await?;
                     let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
 
