@@ -5,11 +5,12 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 56] {
+pub fn get_protos() -> [WieJavaClassProto; 58] {
     [
         classes::javax::microedition::io::Connection::as_proto(),
         classes::javax::microedition::io::ConnectionNotFoundException::as_proto(),
         classes::javax::microedition::io::Connector::as_proto(),
+        classes::javax::microedition::io::InputConnection::as_proto(),
         classes::javax::microedition::lcdui::Alert::as_proto(),
         classes::javax::microedition::lcdui::AlertType::as_proto(),
         classes::javax::microedition::lcdui::Canvas::as_proto(),
@@ -61,6 +62,7 @@ pub fn get_protos() -> [WieJavaClassProto; 56] {
         classes::net::wie::ItemStateEvent::as_proto(),
         classes::net::wie::Launcher::as_proto(),
         classes::net::wie::RecordEnumeration::as_proto(),
+        classes::net::wie::ResourceConnection::as_proto(),
         classes::net::wie::SmafPlayer::as_proto(),
         classes::net::wie::WieError::as_proto(),
     ]
