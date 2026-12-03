@@ -21,10 +21,10 @@ use midir::MidiOutput;
 use sentry::{Hub, protocol::Context};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
-use wie::{determine_file_type, extract_app_metadata, load_emulator};
+use wie::{determine_file_type, extract_app_metadata, load_emulator, load_j2me};
 use wie_backend::{AudioCommand, Emulator, Event, Filesystem, Font, Instant, KeyCode, Options, Platform, ProfileSample, Screen};
 use wie_core_arm_native::NativeExecutor;
-use wie_j2me::J2MEEmulator;
+use wie_j2me::J2MESuite;
 
 use self::{
     aot_cache::AotCache,
@@ -199,6 +199,7 @@ pub fn run() -> anyhow::Result<()> {
         enable_gdbserver: args.debug,
         aot: Some(Box::new(NativeExecutor::new(Some(cache)))),
         profile,
+        ..Default::default()
     };
 
     start(filename, additional_archives, options, args.midi_device, directories.data_dir())
@@ -248,9 +249,9 @@ fn start(filename: &str, additional_archives: Vec<Vec<u8>>, options: Options, mi
         let jar = fs::read(&jar_filename)?;
         set_app_context(&jar_filename, &jar);
 
-        let jar_filename = jar_filename[jar_filename.rfind('/').unwrap_or(0) + 1..].to_owned();
+        let jar_filename = jar_filename.rsplit(['/', '\\']).next().unwrap().to_owned();
 
-        Box::new(J2MEEmulator::from_jad_jar(platform, buf, jar_filename, jar, options)?)
+        load_j2me(platform, J2MESuite::from_jad_jar(&buf, jar_filename, jar), options)?
     } else {
         set_app_context(filename, &buf);
         load_emulator(filename, buf, additional_archives, platform, options)?

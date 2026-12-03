@@ -1,4 +1,4 @@
-# Settings for apps that only run on a handset in a particular state, keyed by PID.
+# Handset compatibility settings keyed by PID or MIDlet suite identity.
 
 [[app]]
 # Downloads its game data again unless the handset has no phone number.
@@ -9,3 +9,27 @@ phone_number = ""
 # Keys its save data on the phone number; existing saves were written on a handset without one.
 pid = "PD005489"
 phone_number = ""
+
+[[j2me]]
+# The color SpeedChaser build checks that its Canvas matches a 101x80 image.
+name = "SpeedChaser"
+vendor = "www.elkware.com"
+screen_size = [101, 80]
+
+[[j2me]]
+# Marble Miracle checks that its Canvas matches a 101x80 image.
+name = "Marble Miracle"
+vendor = "www.elkware.com"
+screen_size = [101, 80]
+
+[[j2me]]
+# Wild Wheels creates its playfield only at 101x80.
+name = "WildWheels"
+vendor = "FUNFLOWER AB"
+screen_size = [101, 80]
+
+[[j2me]]
+# GP Pinball draws a single playfield at its intended 101x80 size.
+name = "GP Pinball"
+vendor = "Mr. Goodliving Ltd."
+screen_size = [101, 80]

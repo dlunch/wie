@@ -1,5 +1,4 @@
 use alloc::{
-    borrow::ToOwned,
     boxed::Box,
     collections::btree_map::BTreeMap,
     format, str,
@@ -13,11 +12,13 @@ use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, Next
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
 use wie_util::{Result, WieError};
 
-pub struct J2MEEmulator {
-    system: System,
+pub struct J2MESuite {
+    jar_filename: String,
+    jar: Vec<u8>,
+    descriptor: J2MEDescriptor,
 }
 
-impl J2MEEmulator {
+impl J2MESuite {
     pub fn jar_metadata(jar: &[u8]) -> Result<Option<(String, Option<Vec<u8>>)>> {
         let files = extract_zip(jar)?;
         let Some((_, manifest)) = files.iter().find(|(path, _)| path.eq_ignore_ascii_case("META-INF/MANIFEST.MF")) else {
@@ -75,56 +76,71 @@ impl J2MEEmulator {
         J2MEDescriptor::from_properties(properties)
     }
 
-    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+    pub fn from_archive(files: BTreeMap<String, Vec<u8>>) -> Result<Self> {
         let (Some((_, jad)), Some((jar_filename, jar))) = (Self::archive_entry(&files, ".jad"), Self::archive_entry(&files, ".jar")) else {
             return Err(WieError::FatalError("JAD or JAR not found in archive".into()));
         };
 
-        Self::from_jad_jar(platform, jad.clone(), jar_filename.clone(), jar.clone(), options)
+        Ok(Self::from_jad_jar(jad, jar_filename.clone(), jar.clone()))
     }
 
     fn archive_entry<'a>(files: &'a BTreeMap<String, Vec<u8>>, extension: &str) -> Option<(&'a String, &'a Vec<u8>)> {
         files.iter().find(|(path, _)| path.to_ascii_lowercase().ends_with(extension))
     }
 
-    pub fn from_jad_jar(platform: Box<dyn Platform>, jad: Vec<u8>, jar_filename: String, jar: Vec<u8>, options: Options) -> Result<Self> {
-        let descriptor = Self::suite_descriptor(&jad, &jar);
-
-        let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
-        Self::load(platform, &jar_filename, descriptor, &files, options.phone_number)
+    pub fn from_jad_jar(jad: &[u8], jar_filename: String, jar: Vec<u8>) -> Self {
+        let descriptor = Self::suite_descriptor(jad, &jar);
+        Self {
+            jar_filename,
+            jar,
+            descriptor,
+        }
     }
 
-    pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, options: Options) -> Result<Self> {
+    pub fn from_jar(jar_filename: String, jar: Vec<u8>) -> Result<Self> {
         let contents = extract_zip(&jar)?;
         let (_, manifest) = contents
             .iter()
             .find(|(path, _)| path.eq_ignore_ascii_case("META-INF/MANIFEST.MF"))
             .ok_or_else(|| WieError::FatalError("JAR manifest not found".into()))?;
         let descriptor = J2MEDescriptor::parse(manifest);
-        let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
-
-        Self::load(platform, jar_filename, descriptor, &files, options.phone_number)
+        Ok(Self {
+            jar_filename,
+            jar,
+            descriptor,
+        })
     }
 
-    fn load(
-        platform: Box<dyn Platform>,
-        jar_filename: &str,
-        descriptor: J2MEDescriptor,
-        files: &BTreeMap<String, Vec<u8>>,
-        phone_number: Option<String>,
-    ) -> Result<Self> {
+    pub fn identity(&self) -> Option<(&str, &str)> {
+        let properties = &self.descriptor.properties;
+        let name = properties.get("MIDlet-Name")?;
+        let vendor = properties.get("MIDlet-Vendor")?;
+        Some((name, vendor))
+    }
+}
+
+pub struct J2MEEmulator {
+    system: System,
+}
+
+impl J2MEEmulator {
+    pub fn new(platform: Box<dyn Platform>, suite: J2MESuite, options: Options) -> Result<Self> {
+        let J2MESuite {
+            jar_filename,
+            jar,
+            descriptor,
+        } = suite;
         if descriptor.name.is_empty() || descriptor.main_class_name.is_empty() {
             return Err(WieError::FatalError("MIDlet-1 name or main class not found".into()));
         }
-        let system = System::new(platform, &descriptor.name, &descriptor.name, DefaultTaskRunner);
-
-        for (path, data) in files {
-            system.filesystem().add_virtual(path, data.clone());
+        if let Some((width, height)) = options.screen_size {
+            platform.screen().resize(width, height)?;
         }
+        let system = System::new(platform, &descriptor.name, &descriptor.name, DefaultTaskRunner);
+        system.filesystem().add_virtual(&jar_filename, jar);
 
         let system_clone = system.clone();
-        let jar_filename = jar_filename.to_owned();
-        let phone_number = phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
+        let phone_number = options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
 
         system.spawn(async move || {
             Self::do_start(
@@ -289,7 +305,7 @@ mod tests {
     use test_utils::TestPlatform;
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    use super::{J2MEDescriptor, J2MEEmulator};
+    use super::{J2MEDescriptor, J2MEEmulator, J2MESuite};
 
     #[test]
     fn jar_and_jad_use_midlet_name_for_storage() {
@@ -299,21 +315,16 @@ mod tests {
             writer.start_file(path, SimpleFileOptions::default()).unwrap();
             writer.write_all(manifest).unwrap();
             let jar = writer.finish().unwrap().into_inner();
-            let (title, _) = J2MEEmulator::jar_metadata(&jar).unwrap().unwrap();
+            let (title, _) = J2MESuite::jar_metadata(&jar).unwrap().unwrap();
             assert_eq!(title, "App title");
 
             for filename in ["original.jar", "renamed.jar"] {
-                let emulator = J2MEEmulator::from_jar(Box::new(TestPlatform::new()), filename, jar.clone(), Default::default()).unwrap();
+                let suite = J2MESuite::from_jar(filename.to_string(), jar.clone()).unwrap();
+                let emulator = J2MEEmulator::new(Box::new(TestPlatform::new()), suite, Default::default()).unwrap();
                 assert_eq!(emulator.system.pid(), "App title");
                 assert_eq!(emulator.system.aid(), "App title");
-                let emulator = J2MEEmulator::from_jad_jar(
-                    Box::new(TestPlatform::new()),
-                    manifest.to_vec(),
-                    filename.to_string(),
-                    jar.clone(),
-                    Default::default(),
-                )
-                .unwrap();
+                let suite = J2MESuite::from_jad_jar(manifest, filename.to_string(), jar.clone());
+                let emulator = J2MEEmulator::new(Box::new(TestPlatform::new()), suite, Default::default()).unwrap();
                 assert_eq!(emulator.system.pid(), "App title");
                 assert_eq!(emulator.system.aid(), "App title");
             }
@@ -331,22 +342,24 @@ mod tests {
         let jad = b"MIDlet-Name: Suite\nMIDlet-1: Suite, /icon.png, example.Main\nMIDlet-Jar-URL: 7.jar\n".to_vec();
 
         let files = BTreeMap::from([("DESC.jad".to_string(), jad), ("7.jar".to_string(), jar.clone())]);
-        assert!(J2MEEmulator::loadable_archive(&files));
-        assert_eq!(J2MEEmulator::archive_title(&files).as_deref(), Some("Suite"));
-        assert_eq!(J2MEEmulator::archive_icon(&files), Some(vec![1, 2, 3]));
-        let emulator = J2MEEmulator::from_archive(Box::new(TestPlatform::new()), files, Default::default()).unwrap();
+        assert!(J2MESuite::loadable_archive(&files));
+        assert_eq!(J2MESuite::archive_title(&files).as_deref(), Some("Suite"));
+        assert_eq!(J2MESuite::archive_icon(&files), Some(vec![1, 2, 3]));
+        let suite = J2MESuite::from_archive(files).unwrap();
+        let emulator = J2MEEmulator::new(Box::new(TestPlatform::new()), suite, Default::default()).unwrap();
         assert_eq!(emulator.system.pid(), "Suite");
 
         // A descriptor without MIDlet-1 takes it from the manifest; its own attributes still win.
         let jad = b"MIDlet-Name: Renamed\nMIDlet-Icon: /missing.png\n".to_vec();
         let files = BTreeMap::from([("DESC.jad".to_string(), jad), ("7.jar".to_string(), jar.clone())]);
-        assert_eq!(J2MEEmulator::archive_title(&files).as_deref(), Some("Suite"));
-        assert_eq!(J2MEEmulator::archive_icon(&files), None);
-        let emulator = J2MEEmulator::from_archive(Box::new(TestPlatform::new()), files, Default::default()).unwrap();
+        assert_eq!(J2MESuite::archive_title(&files).as_deref(), Some("Suite"));
+        assert_eq!(J2MESuite::archive_icon(&files), None);
+        let suite = J2MESuite::from_archive(files).unwrap();
+        let emulator = J2MEEmulator::new(Box::new(TestPlatform::new()), suite, Default::default()).unwrap();
         assert_eq!(emulator.system.pid(), "Suite");
 
         let jar_only = BTreeMap::from([("7.jar".to_string(), jar)]);
-        assert!(!J2MEEmulator::loadable_archive(&jar_only));
+        assert!(!J2MESuite::loadable_archive(&jar_only));
     }
 
     #[test]

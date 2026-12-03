@@ -56,6 +56,7 @@ pub const DEFAULT_PHONE_NUMBER: &str = "01000000000";
 pub struct Options {
     /// `None` reports `DEFAULT_PHONE_NUMBER`.
     pub phone_number: Option<String>,
+    pub screen_size: Option<(u32, u32)>,
     pub enable_gdbserver: bool,
     pub aot: Option<Box<dyn CompiledExecutor>>,
     pub profile: Option<ProfileCallback>,
