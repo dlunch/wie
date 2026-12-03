@@ -1,5 +1,7 @@
 use alloc::{boxed::Box, string::String, vec::Vec};
 
+use wie_util::Result;
+
 use crate::{audio_sink::AudioSink, canvas::Font, database::DatabaseRepository, screen::Screen, time::Instant};
 
 #[async_trait::async_trait]
@@ -26,29 +28,29 @@ pub trait Platform: Send + Sync {
 #[async_trait::async_trait]
 pub trait Filesystem: Send + Sync {
     /// Create a directory entry; callers check name collisions and the parent in the merged namespace first.
-    async fn create_directory(&self, pid: &str, path: &str) -> bool;
+    async fn create_directory(&self, pid: &str, path: &str) -> Result<bool>;
 
     /// Check whether the path is a directory in this backend, either created explicitly or holding stored entries.
-    async fn is_directory(&self, pid: &str, path: &str) -> bool;
+    async fn is_directory(&self, pid: &str, path: &str) -> Result<bool>;
 
     /// Names of the files and directories directly under a directory in this backend; an empty `path` is the root.
-    async fn list(&self, pid: &str, path: &str) -> Vec<String>;
+    async fn list(&self, pid: &str, path: &str) -> Result<Vec<String>>;
 
     /// Remove a directory entry; callers check that the merged namespace holds nothing under it first.
-    async fn remove_directory(&self, pid: &str, path: &str) -> bool;
+    async fn remove_directory(&self, pid: &str, path: &str) -> Result<bool>;
 
-    /// Remove a persistent file; returns false if missing or removal fails.
-    async fn remove(&self, pid: &str, path: &str) -> bool;
+    /// Remove a persistent file; returns false if missing.
+    async fn remove(&self, pid: &str, path: &str) -> Result<bool>;
 
     /// Move a persistent file to an unused path in the same PID namespace.
-    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool;
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> Result<bool>;
 
     /// Total persistent file bytes owned by `pid`.
-    async fn usage(&self, pid: &str) -> u64;
+    async fn usage(&self, pid: &str) -> Result<u64>;
 
-    async fn exists(&self, pid: &str, path: &str) -> bool;
+    async fn exists(&self, pid: &str, path: &str) -> Result<bool>;
 
-    async fn size(&self, pid: &str, path: &str) -> Option<usize>;
+    async fn size(&self, pid: &str, path: &str) -> Result<Option<usize>>;
 
     /// Read up to `count` bytes starting at `offset` into `buf[..count]`.
     ///
@@ -58,7 +60,7 @@ pub trait Filesystem: Send + Sync {
     ///   at end of file.
     /// - Caller guarantees `buf.len() >= count`. Implementations only write
     ///   to `buf[..n]`.
-    async fn read(&self, pid: &str, path: &str, offset: usize, count: usize, buf: &mut [u8]) -> Option<usize>;
+    async fn read(&self, pid: &str, path: &str, offset: usize, count: usize, buf: &mut [u8]) -> Result<Option<usize>>;
 
     /// Write `data` starting at `offset`.
     ///
@@ -70,13 +72,12 @@ pub trait Filesystem: Send + Sync {
     /// - Returns the number of bytes actually written. On success this
     ///   equals `data.len()`.
     /// - On failure (path rejected, disk full, permission denied, etc.)
-    ///   MUST return `0` and log via `tracing::warn!` or `tracing::error!`.
-    ///   Silent `0` returns are forbidden.
-    async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> usize;
+    ///   returns a storage error.
+    async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> Result<usize>;
 
     /// Truncate the file to exactly `len` bytes. Creates the file if
     /// missing. Returns whether truncation succeeded.
     /// - `len > current_size` → zero-fill extend.
     /// - `len < current_size` → tail bytes dropped.
-    async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool;
+    async fn truncate(&self, pid: &str, path: &str, len: usize) -> Result<bool>;
 }

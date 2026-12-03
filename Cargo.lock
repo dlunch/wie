@@ -7855,7 +7855,6 @@ dependencies = [
  "smaf-player",
  "spin",
  "test-utils",
- "tracing",
  "wie-core-arm-aot",
  "wie-util",
  "zip",
@@ -8102,6 +8101,7 @@ name = "wie-util"
 version = "0.3.0"
 dependencies = [
  "bytemuck",
+ "serde",
 ]
 
 [[package]]

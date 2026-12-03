@@ -20,6 +20,7 @@ use tauri::{AppHandle, Manager, Resource, State};
 use tauri_plugin_haptics::HapticsExt;
 
 use wie_backend::{AudioCommand, AudioEventData, AudioSequence, AudioSink, DatabaseRepository as _, Filesystem, StorageRequest, TimedAudioEvent};
+use wie_util::{Result as WieResult, StorageError, WieError};
 
 use crate::{audio::Audio, database::DatabaseRepository, filesystem::SqliteFilesystem, store::Store};
 
@@ -30,7 +31,7 @@ pub(super) type StartedApp = WebApp;
 pub(super) enum Command {
     Volumes(f32, f32),
     Suspend(bool),
-    Storage(StorageRequest, oneshot::Sender<Value>),
+    Storage(StorageRequest, oneshot::Sender<WieResult<Value>>),
     Audio(AudioCommand),
     Vibrate(u64, u8),
     Stop,
@@ -93,24 +94,24 @@ pub(crate) fn register(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-async fn dispatch_storage(request: StorageRequest, store: &Store) -> Value {
+async fn dispatch_storage(request: StorageRequest, store: &Store) -> WieResult<Value> {
     let filesystem = SqliteFilesystem { store: store.clone() };
     let repository = DatabaseRepository { store: store.clone() };
-    match request {
-        StorageRequest::FileCreateDirectory { pid, path } => json!(filesystem.create_directory(&pid, &path).await),
-        StorageRequest::FileIsDirectory { pid, path } => json!(filesystem.is_directory(&pid, &path).await),
-        StorageRequest::FileList { pid, path } => json!(filesystem.list(&pid, &path).await),
-        StorageRequest::FileRemoveDirectory { pid, path } => json!(filesystem.remove_directory(&pid, &path).await),
-        StorageRequest::FileExists { pid, path } => json!(filesystem.exists(&pid, &path).await),
-        StorageRequest::FileSize { pid, path } => json!(filesystem.size(&pid, &path).await),
+    Ok(match request {
+        StorageRequest::FileCreateDirectory { pid, path } => json!(filesystem.create_directory(&pid, &path).await?),
+        StorageRequest::FileIsDirectory { pid, path } => json!(filesystem.is_directory(&pid, &path).await?),
+        StorageRequest::FileList { pid, path } => json!(filesystem.list(&pid, &path).await?),
+        StorageRequest::FileRemoveDirectory { pid, path } => json!(filesystem.remove_directory(&pid, &path).await?),
+        StorageRequest::FileExists { pid, path } => json!(filesystem.exists(&pid, &path).await?),
+        StorageRequest::FileSize { pid, path } => json!(filesystem.size(&pid, &path).await?),
         StorageRequest::FileRead { pid, path, offset, count } => {
-            let Some(length) = filesystem.size(&pid, &path).await else {
-                return Value::Null;
+            let Some(length) = filesystem.size(&pid, &path).await? else {
+                return Ok(Value::Null);
             };
             // Bound allocation by stored bytes, not an untrusted IPC read count.
             let count = count.min(length.saturating_sub(offset));
             let mut bytes = vec![0; count];
-            match filesystem.read(&pid, &path, offset, count, &mut bytes).await {
+            match filesystem.read(&pid, &path, offset, count, &mut bytes).await? {
                 Some(read) => {
                     bytes.truncate(read);
                     json!(bytes)
@@ -119,25 +120,25 @@ async fn dispatch_storage(request: StorageRequest, store: &Store) -> Value {
             }
         }
         StorageRequest::FileWrite { pid, path, offset, data } => {
-            json!(filesystem.write(&pid, &path, offset, &data).await)
+            json!(filesystem.write(&pid, &path, offset, &data).await?)
         }
-        StorageRequest::FileTruncate { pid, path, length } => json!(filesystem.truncate(&pid, &path, length).await),
+        StorageRequest::FileTruncate { pid, path, length } => json!(filesystem.truncate(&pid, &path, length).await?),
         StorageRequest::DbCreate { pid, name } => {
             repository.create(&name, &pid).await;
             Value::Null
         }
         StorageRequest::DbExists { pid, name } => json!(repository.exists(&name, &pid).await),
         StorageRequest::DbDelete { pid, name } => json!(repository.delete(&name, &pid).await),
-        StorageRequest::FileRemove { pid, path } => json!(filesystem.remove(&pid, &path).await),
-        StorageRequest::FileRename { pid, from, to } => json!(filesystem.rename(&pid, &from, &to).await),
-        StorageRequest::FileUsage { pid } => json!(filesystem.usage(&pid).await),
+        StorageRequest::FileRemove { pid, path } => json!(filesystem.remove(&pid, &path).await?),
+        StorageRequest::FileRename { pid, from, to } => json!(filesystem.rename(&pid, &from, &to).await?),
+        StorageRequest::FileUsage { pid } => json!(filesystem.usage(&pid).await?),
         StorageRequest::RecordNextId { pid, name } => json!(repository.open(&name, &pid).await.next_id().await),
         StorageRequest::RecordIds { pid, name } => json!(repository.open(&name, &pid).await.get_record_ids().await),
         StorageRequest::RecordGet { pid, name, id } => json!(repository.open(&name, &pid).await.get(id).await),
         StorageRequest::RecordDelete { pid, name, id } => json!(repository.open(&name, &pid).await.delete(id).await),
         StorageRequest::RecordAdd { pid, name, data } => json!(repository.open(&name, &pid).await.add(&data).await),
         StorageRequest::RecordSet { pid, name, id, data } => json!(repository.open(&name, &pid).await.set(id, &data).await),
-    }
+    })
 }
 
 #[derive(Serialize)]
@@ -150,10 +151,18 @@ pub(crate) struct WebApp {
 }
 
 #[tauri::command]
-pub(crate) async fn guest_storage(state: State<'_, AppState>, session_id: u64, request: StorageRequest) -> Result<Value, String> {
+pub(crate) async fn guest_storage(
+    state: State<'_, AppState>,
+    session_id: u64,
+    request: StorageRequest,
+) -> Result<Result<Value, StorageError>, String> {
     let (reply, result) = oneshot::channel();
     state.runtime.lock().unwrap().send(session_id, Command::Storage(request, reply))?;
-    result.await.map_err(|_| "App worker stopped before completing storage".into())
+    match result.await.map_err(|_| "App worker stopped before completing storage")? {
+        Ok(value) => Ok(Ok(value)),
+        Err(WieError::Storage(error)) => Ok(Err(error)),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[tauri::command]

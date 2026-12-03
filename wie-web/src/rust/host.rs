@@ -10,8 +10,9 @@ use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
 
 use wie_backend::{Database, DatabaseRepository, Filesystem, RecordId, StorageRequest as BackendStorageRequest};
+use wie_util::{Result as WieResult, StorageError};
 
-use crate::util::run_js_future;
+use crate::{indexed_db_store::storage_error, util::run_js_future};
 
 #[wasm_bindgen]
 extern "C" {
@@ -36,12 +37,12 @@ unsafe impl Sync for WasmHost {}
 type StorageRequest<'a> = BackendStorageRequest<&'a str, &'a [u8]>;
 
 impl WasmHost {
-    fn request<T: DeserializeOwned + Default + 'static>(&self, request: StorageRequest<'_>) -> impl Future<Output = T> + Send + use<T> {
+    fn request<T: DeserializeOwned + 'static>(&self, request: StorageRequest<'_>) -> impl Future<Output = WieResult<T>> + Send + use<T> {
         let host = self.clone();
         // Own the payload before yielding; guest buffers may change while IPC is pending.
         let request = serde_json::to_string(&request);
         run_js_future(async move {
-            let result: Result<T, JsValue> = async {
+            let result: Result<Result<T, StorageError>, JsValue> = async {
                 let json = request.map_err(|error| JsValue::from_str(&error.to_string()))?;
                 let request = JSON::parse(&json)?;
                 let response = host.storage(&request).await?;
@@ -50,12 +51,7 @@ impl WasmHost {
             }
             .await;
 
-            result.unwrap_or_else(|error| {
-                // Active host rejection has already initiated terminal cleanup in JS.
-                // Infallible guest traits settle without reporting a successful write.
-                tracing::warn!(?error, "Host storage request failed");
-                T::default()
-            })
+            result.map_err(|error| storage_error("host storage request", error))?.map_err(Into::into)
         })
     }
 }
@@ -63,7 +59,9 @@ impl WasmHost {
 #[async_trait::async_trait]
 impl DatabaseRepository for WasmHost {
     async fn create(&self, name: &str, app_id: &str) {
-        self.request::<()>(StorageRequest::DbCreate { pid: app_id, name }).await;
+        self.request::<()>(StorageRequest::DbCreate { pid: app_id, name })
+            .await
+            .unwrap_or_default();
     }
 
     async fn open(&self, name: &str, app_id: &str) -> Box<dyn Database> {
@@ -75,11 +73,11 @@ impl DatabaseRepository for WasmHost {
     }
 
     async fn exists(&self, name: &str, app_id: &str) -> bool {
-        self.request(StorageRequest::DbExists { pid: app_id, name }).await
+        self.request(StorageRequest::DbExists { pid: app_id, name }).await.unwrap_or_default()
     }
 
     async fn delete(&self, name: &str, app_id: &str) -> bool {
-        self.request(StorageRequest::DbDelete { pid: app_id, name }).await
+        self.request(StorageRequest::DbDelete { pid: app_id, name }).await.unwrap_or_default()
     }
 }
 
@@ -98,6 +96,7 @@ impl Database for HostDatabase {
                 name: &self.name,
             })
             .await
+            .unwrap_or_default()
     }
 
     async fn add(&mut self, data: &[u8]) -> RecordId {
@@ -108,6 +107,7 @@ impl Database for HostDatabase {
                 data,
             })
             .await
+            .unwrap_or_default()
     }
 
     async fn get(&self, id: RecordId) -> Option<Vec<u8>> {
@@ -118,6 +118,7 @@ impl Database for HostDatabase {
                 id,
             })
             .await
+            .unwrap_or_default()
     }
 
     async fn set(&mut self, id: RecordId, data: &[u8]) -> bool {
@@ -129,6 +130,7 @@ impl Database for HostDatabase {
                 data,
             })
             .await
+            .unwrap_or_default()
     }
 
     async fn delete(&mut self, id: RecordId) -> bool {
@@ -139,6 +141,7 @@ impl Database for HostDatabase {
                 id,
             })
             .await
+            .unwrap_or_default()
     }
 
     async fn get_record_ids(&self) -> Vec<RecordId> {
@@ -148,60 +151,62 @@ impl Database for HostDatabase {
                 name: &self.name,
             })
             .await
+            .unwrap_or_default()
     }
 }
 
 #[async_trait::async_trait]
 impl Filesystem for WasmHost {
-    async fn create_directory(&self, pid: &str, path: &str) -> bool {
+    async fn create_directory(&self, pid: &str, path: &str) -> WieResult<bool> {
         self.request(StorageRequest::FileCreateDirectory { pid, path }).await
     }
 
-    async fn is_directory(&self, pid: &str, path: &str) -> bool {
+    async fn is_directory(&self, pid: &str, path: &str) -> WieResult<bool> {
         self.request(StorageRequest::FileIsDirectory { pid, path }).await
     }
 
-    async fn list(&self, pid: &str, path: &str) -> Vec<String> {
+    async fn list(&self, pid: &str, path: &str) -> WieResult<Vec<String>> {
         self.request(StorageRequest::FileList { pid, path }).await
     }
 
-    async fn remove_directory(&self, pid: &str, path: &str) -> bool {
+    async fn remove_directory(&self, pid: &str, path: &str) -> WieResult<bool> {
         self.request(StorageRequest::FileRemoveDirectory { pid, path }).await
     }
 
-    async fn remove(&self, pid: &str, path: &str) -> bool {
+    async fn remove(&self, pid: &str, path: &str) -> WieResult<bool> {
         self.request(StorageRequest::FileRemove { pid, path }).await
     }
 
-    async fn rename(&self, pid: &str, from: &str, to: &str) -> bool {
+    async fn rename(&self, pid: &str, from: &str, to: &str) -> WieResult<bool> {
         self.request(StorageRequest::FileRename { pid, from, to }).await
     }
 
-    async fn usage(&self, pid: &str) -> u64 {
+    async fn usage(&self, pid: &str) -> WieResult<u64> {
         self.request(StorageRequest::FileUsage { pid }).await
     }
 
-    async fn exists(&self, pid: &str, path: &str) -> bool {
+    async fn exists(&self, pid: &str, path: &str) -> WieResult<bool> {
         self.request(StorageRequest::FileExists { pid, path }).await
     }
 
-    async fn size(&self, pid: &str, path: &str) -> Option<usize> {
+    async fn size(&self, pid: &str, path: &str) -> WieResult<Option<usize>> {
         self.request(StorageRequest::FileSize { pid, path }).await
     }
 
-    async fn read(&self, pid: &str, path: &str, offset: usize, count: usize, buf: &mut [u8]) -> Option<usize> {
-        let data: Option<Vec<u8>> = self.request(StorageRequest::FileRead { pid, path, offset, count }).await;
-        let data = data?;
+    async fn read(&self, pid: &str, path: &str, offset: usize, count: usize, buf: &mut [u8]) -> WieResult<Option<usize>> {
+        let Some(data): Option<Vec<u8>> = self.request(StorageRequest::FileRead { pid, path, offset, count }).await? else {
+            return Ok(None);
+        };
         let len = data.len().min(count);
         buf[..len].copy_from_slice(&data[..len]);
-        Some(len)
+        Ok(Some(len))
     }
 
-    async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> usize {
+    async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> WieResult<usize> {
         self.request(StorageRequest::FileWrite { pid, path, offset, data }).await
     }
 
-    async fn truncate(&self, pid: &str, path: &str, length: usize) -> bool {
+    async fn truncate(&self, pid: &str, path: &str, length: usize) -> WieResult<bool> {
         self.request(StorageRequest::FileTruncate { pid, path, length }).await
     }
 }

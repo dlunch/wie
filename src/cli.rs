@@ -360,6 +360,7 @@ fn convert_key(key: PhysicalKey) -> Option<KeyCode> {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Result;
     use clap::Parser;
 
     use wie_backend::{DatabaseRepository as _, Filesystem};
@@ -367,36 +368,37 @@ mod tests {
     use super::{Args, CliFilesystem, DatabaseRepository, delete_storage, select_midi_output_index};
 
     #[futures_test::test]
-    async fn deletes_only_the_storage_of_the_given_app() {
-        let root = tempfile::tempdir().unwrap();
+    async fn deletes_only_the_storage_of_the_given_app() -> Result<()> {
+        let root = tempfile::tempdir()?;
         let repository = DatabaseRepository::new(root.path());
         let filesystem = CliFilesystem::new(root.path());
         for pid in ["app", "other"] {
             repository.create("save", pid).await;
-            assert!(filesystem.create_directory(pid, "empty").await);
-            assert_eq!(filesystem.write(pid, "save", 0, b"data").await, 4);
+            assert!(filesystem.create_directory(pid, "empty").await?);
+            assert_eq!(filesystem.write(pid, "save", 0, b"data").await?, 4);
         }
 
-        delete_storage("app", root.path()).unwrap();
-        delete_storage("app", root.path()).unwrap();
+        delete_storage("app", root.path())?;
+        delete_storage("app", root.path())?;
 
         assert!(!repository.exists("save", "app").await);
-        assert!(!filesystem.exists("app", "save").await);
-        assert!(!filesystem.is_directory("app", "empty").await);
+        assert!(!filesystem.exists("app", "save").await?);
+        assert!(!filesystem.is_directory("app", "empty").await?);
         assert!(repository.exists("save", "other").await);
-        assert!(filesystem.exists("other", "save").await);
-        assert!(filesystem.is_directory("other", "empty").await);
+        assert!(filesystem.exists("other", "save").await?);
+        assert!(filesystem.is_directory("other", "empty").await?);
 
-        assert!(filesystem.list("app", "").await.is_empty());
-        let mut names = filesystem.list("other", "").await;
+        assert!(filesystem.list("app", "").await?.is_empty());
+        let mut names = filesystem.list("other", "").await?;
         names.sort();
         assert_eq!(names, ["empty", "save"]);
-        assert_eq!(filesystem.write("other", "empty/slot", 0, b"data").await, 4);
-        assert_eq!(filesystem.list("other", "empty").await, ["slot"]);
-        assert!(!filesystem.remove_directory("other", "empty").await);
-        assert!(filesystem.remove("other", "empty/slot").await);
-        assert!(filesystem.remove_directory("other", "empty").await);
-        assert!(!filesystem.is_directory("other", "empty").await);
+        assert_eq!(filesystem.write("other", "empty/slot", 0, b"data").await?, 4);
+        assert_eq!(filesystem.list("other", "empty").await?, ["slot"]);
+        assert!(!filesystem.remove_directory("other", "empty").await?);
+        assert!(filesystem.remove("other", "empty/slot").await?);
+        assert!(filesystem.remove_directory("other", "empty").await?);
+        assert!(!filesystem.is_directory("other", "empty").await?);
+        Ok(())
     }
 
     #[test]

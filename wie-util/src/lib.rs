@@ -12,6 +12,20 @@ use core::{
 };
 
 use bytemuck::{AnyBitPattern, NoUninit, bytes_of};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct StorageError {
+    pub operation: String,
+    pub name: String,
+    pub message: String,
+}
+
+impl From<StorageError> for WieError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
 
 #[derive(Debug)]
 pub enum WieError {
@@ -21,6 +35,7 @@ pub enum WieError {
     JavaExceptionUnwind { context_base: u32, target: u32, next_pc: u32 },
     Unimplemented(String),
     FatalError(String),
+    Storage(StorageError),
 }
 
 impl Display for WieError {
@@ -39,6 +54,7 @@ impl Display for WieError {
             ),
             WieError::Unimplemented(message) => write!(f, "Unimplemented: {message}"),
             WieError::FatalError(message) => write!(f, "Fatal error: {message}"),
+            WieError::Storage(error) => write!(f, "{}: {}: {}", error.operation, error.name, error.message),
         }
     }
 }

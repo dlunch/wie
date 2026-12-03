@@ -167,16 +167,9 @@ export class IndexedDBStore {
   public delete(key: IDBValidKey | IDBKeyRange): Promise<void> {
     return new Promise((resolve, reject) => {
       const transaction = this.db.transaction(this.store_name, "readwrite");
-      const store = transaction.objectStore(this.store_name);
-      const request = store.delete(key);
-
-      request.onsuccess = () => {
-        resolve();
-      };
-
-      request.onerror = () => {
-        reject(request.error);
-      };
+      transaction.objectStore(this.store_name).delete(key);
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
     });
   }
 }
