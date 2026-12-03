@@ -1,4 +1,3 @@
-import { getVersion } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import * as Sentry from "@sentry/browser";
 import { wasmIntegration } from "@sentry/wasm";
@@ -120,13 +119,6 @@ const main = async () => {
   };
 
   await initializeLibrary(backend, routeToApp, settings);
-
-  // Installed apps load the hosted frontend, which each release deploys with the same version as its apps.
-  if (native && process.env.SENTRY_RELEASE !== "local") {
-    void getVersion().then(version => {
-      if (version !== process.env.SENTRY_RELEASE) window.alert(t("updateRecommended"));
-    });
-  }
 
   const advertisingScripts = document.getElementById("advertising-scripts") as HTMLTemplateElement;
   try {
