@@ -175,7 +175,7 @@ impl Platform for TestPlatform {
     fn vibrate(&self, _duration_ms: u64, _intensity: u8) {}
 
     // Tests tick in their own loops.
-    fn pend(&self) {}
+    fn wake(&self) {}
 
     async fn text_input(&self, initial: &str) -> Option<String> {
         // The simulated user types after the prefilled text.

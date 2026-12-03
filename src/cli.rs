@@ -107,7 +107,7 @@ impl Platform for WieCliPlatform {
     }
 
     // The window loop ticks every millisecond.
-    fn pend(&self) {}
+    fn wake(&self) {}
 
     async fn text_input(&self, initial: &str) -> Option<String> {
         print!("text input [{initial}]> ");

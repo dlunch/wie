@@ -20,8 +20,7 @@ use crate::time::Instant;
 
 type Task = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
-// Each task owns its waker and is polled only after that waker runs or its sleep deadline passes, like the
-// scheduled flag and run queue of async-task and embassy-executor.
+// Each task owns its waker and is polled only after that waker runs or its sleep deadline passes.
 struct TaskWaker {
     id: usize,
     scheduled: AtomicBool,
@@ -58,8 +57,8 @@ struct RunningTask {
 struct ExecutorInner {
     current_task: Option<RunningTask>,
     ticking: bool,
-    // embassy-executor's pender: tells the host to tick when a task becomes ready outside a tick.
-    pender: Box<dyn Fn() + Send + Sync>,
+    // Tells the host to tick when a task becomes ready outside a tick.
+    external_waker: Box<dyn Fn() + Send + Sync>,
     now: Instant,
     tasks: BTreeMap<usize, TaskEntry>,
     ready: VecDeque<usize>,
@@ -74,7 +73,7 @@ impl ExecutorInner {
         self.ready.push_back(task_id);
         // A running tick reports pending work itself.
         if was_empty && !self.ticking {
-            (self.pender)();
+            (self.external_waker)();
         }
     }
 }
@@ -132,7 +131,7 @@ pub struct Executor {
 }
 
 impl Executor {
-    pub fn new<P>(pender: P) -> Self
+    pub fn new<P>(external_waker: P) -> Self
     where
         P: Fn() + Send + Sync + 'static,
     {
@@ -140,7 +139,7 @@ impl Executor {
             inner: Arc::new(Mutex::new(ExecutorInner {
                 current_task: None,
                 ticking: false,
-                pender: Box::new(pender),
+                external_waker: Box::new(external_waker),
                 now: Instant::from_epoch_millis(0),
                 tasks: BTreeMap::new(),
                 ready: VecDeque::new(),
@@ -428,9 +427,9 @@ mod tests {
     }
 
     #[test]
-    fn pender_runs_when_a_task_becomes_ready_outside_a_tick() {
-        let pends = Arc::new(AtomicUsize::new(0));
-        let observed = pends.clone();
+    fn external_waker_runs_when_a_task_becomes_ready_outside_a_tick() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let observed = wakes.clone();
         let executor = Executor::new(move || {
             observed.fetch_add(1, Ordering::Relaxed);
         });
@@ -445,13 +444,13 @@ mod tests {
             .await;
         });
         executor.spawn(|| async {});
-        assert_eq!(pends.load(Ordering::Relaxed), 1);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
 
         executor.tick(advancing_clock(0)).unwrap();
-        assert_eq!(pends.load(Ordering::Relaxed), 1);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
 
         waker.lock().take().unwrap().wake();
-        assert_eq!(pends.load(Ordering::Relaxed), 2);
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
     }
 
     #[test]

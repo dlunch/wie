@@ -61,7 +61,7 @@ struct WieWebPlatform {
     exited: Arc<AtomicBool>,
     font: Font,
     window: WindowImpl,
-    pender: js_sys::Function,
+    external_waker: js_sys::Function,
 }
 
 // XXX we're on single thread
@@ -75,7 +75,7 @@ impl WieWebPlatform {
         audio_player: AudioPlayer,
         host: Option<WasmHost>,
         exited: Arc<AtomicBool>,
-        pender: js_sys::Function,
+        external_waker: js_sys::Function,
     ) -> Self {
         let (database_repository, filesystem): (Box<dyn BackendDatabaseRepository>, Box<dyn Filesystem>) = match &host {
             Some(host) => (Box::new(host.clone()), Box::new(host.clone())),
@@ -89,7 +89,7 @@ impl WieWebPlatform {
             exited,
             font,
             window,
-            pender,
+            external_waker,
         }
     }
 }
@@ -136,8 +136,8 @@ impl Platform for WieWebPlatform {
         self.exited.store(true, Ordering::SeqCst);
     }
 
-    fn pend(&self) {
-        let _ = self.pender.call0(&JsValue::NULL);
+    fn wake(&self) {
+        let _ = self.external_waker.call0(&JsValue::NULL);
     }
 
     fn vibrate(&self, duration_ms: u64, intensity: u8) {
@@ -240,7 +240,7 @@ impl WieWeb {
         canvas: HtmlCanvasElement,
         font_data: Vec<u8>,
         audio_player: AudioPlayer,
-        pender: js_sys::Function,
+        external_waker: js_sys::Function,
         host: Option<WasmHost>,
     ) -> Result<WieWeb, JsError> {
         (|| {
@@ -254,7 +254,7 @@ impl WieWeb {
                 audio_player.clone(),
                 host.clone(),
                 exited.clone(),
-                pender,
+                external_waker,
             ));
             let options = Options {
                 aot: Some(Box::new(aot::WasmExecutor::default())),

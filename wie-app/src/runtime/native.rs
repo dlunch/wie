@@ -178,7 +178,7 @@ impl Platform for NativePlatform {
     }
 
     // The session loop ticks every millisecond.
-    fn pend(&self) {}
+    fn wake(&self) {}
 
     async fn text_input(&self, initial: &str) -> Option<String> {
         let (reply, text) = oneshot::channel();
