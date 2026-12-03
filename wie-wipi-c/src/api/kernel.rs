@@ -317,6 +317,11 @@ pub async fn execute(_context: &mut dyn WIPICContext, name: WIPICWord, parameter
     Ok(-9) // M_E_INVALID: the execution name does not identify an installed program.
 }
 
+pub async fn load(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_count: i32) -> Result<i32> {
+    tracing::warn!("stub MC_knlLoad({name:#x}, {parameter_count})");
+    Ok(-9) // M_E_INVALID: the library name does not identify an installed DLL.
+}
+
 pub async fn get_exec_names(
     _context: &mut dyn WIPICContext,
     program_name: WIPICWord,
