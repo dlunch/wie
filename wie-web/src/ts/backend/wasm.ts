@@ -30,8 +30,8 @@ export const startWasmSession = (
   canvas.height = 320;
   const audio = host?.audio ?? new AudioPlayer();
   // The emulator reports when it next needs to run: a ready task continues on the next animation frame,
-  // and a sleeping task at its deadline. Its pender reports a task that became ready between ticks.
-  const pend = () => {
+  // and a sleeping task at its deadline. Its external waker reports a task that became ready between ticks.
+  const wake = () => {
     // Runs after the current JS task unwinds, so it never enters a running tick.
     queueMicrotask(() => {
       if (started) tick();
@@ -39,7 +39,7 @@ export const startWasmSession = (
   };
   let emulator: WieWeb;
   try {
-    emulator = new WieWeb(filename, archive, additionalArchives, canvas, font, audio, pend, host);
+    emulator = new WieWeb(filename, archive, additionalArchives, canvas, font, audio, wake, host);
   } catch (error) {
     audio.dispose();
     throw rustPanic ?? error;

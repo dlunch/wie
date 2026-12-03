@@ -58,7 +58,7 @@ impl System {
                 aid: aid.to_owned(), // TODO create metadata dictionary or something
                 executor: Executor::new({
                     let platform = platform.clone();
-                    move || platform.pend()
+                    move || platform.wake()
                 }),
                 filesystem: FilesystemOverlay::new(platform.clone(), pid),
                 platform,

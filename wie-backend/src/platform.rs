@@ -16,7 +16,7 @@ pub trait Platform: Send + Sync {
     fn vibrate(&self, duration_ms: u64, intensity: u8);
     /// Called when a task becomes ready outside `Emulator::tick`, so the host ticks again soon.
     /// It must not call `tick` itself.
-    fn pend(&self);
+    fn wake(&self);
     /// Asks the user to edit `initial` as a line of text. `None` means the user cancelled.
     async fn text_input(&self, initial: &str) -> Option<String>;
 }
