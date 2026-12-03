@@ -179,12 +179,12 @@ impl DataBase {
             .invoke_virtual(&record_store, "javax/microedition/rms/RecordStore", "getRecord", "(I)[B", (record_id,))
             .await;
 
-        // TODO check exception type
-        if result.is_err() {
-            return Err(jvm.exception("org/kwis/msp/db/DataBaseRecordException", "Record not found").await);
+        match result {
+            Err(JavaError::JavaException(exception)) if jvm.is_instance(&*exception, "javax/microedition/rms/InvalidRecordIDException") => {
+                Err(jvm.exception("org/kwis/msp/db/DataBaseRecordException", "Record not found").await)
+            }
+            result => result,
         }
-
-        Ok(result.unwrap())
     }
 
     #[method(public)]
@@ -276,11 +276,12 @@ impl DataBase {
         let result: JvmResult<()> = jvm
             .invoke_virtual(&record_store, "javax/microedition/rms/RecordStore", "deleteRecord", "(I)V", (record_id,))
             .await;
-        if result.is_err() {
-            return Err(jvm.exception("org/kwis/msp/db/DataBaseRecordException", "Record not found").await);
+        match result {
+            Err(JavaError::JavaException(exception)) if jvm.is_instance(&*exception, "javax/microedition/rms/InvalidRecordIDException") => {
+                Err(jvm.exception("org/kwis/msp/db/DataBaseRecordException", "Record not found").await)
+            }
+            result => result,
         }
-
-        Ok(())
     }
 
     #[method(name = "selectRecord", public)]
@@ -302,9 +303,11 @@ impl DataBase {
             .invoke_virtual(&record_store, "javax/microedition/rms/RecordStore", "getRecordSize", "(I)I", (record_id,))
             .await;
         let record_size = match record_size {
-            Ok(record_size) => record_size,
-            Err(_) => return Err(jvm.exception("org/kwis/msp/db/DataBaseRecordException", "Record not found").await),
-        };
+            Err(JavaError::JavaException(exception)) if jvm.is_instance(&*exception, "javax/microedition/rms/InvalidRecordIDException") => {
+                Err(jvm.exception("org/kwis/msp/db/DataBaseRecordException", "Record not found").await)
+            }
+            result => result,
+        }?;
 
         let buffer_length = jvm.array_length(&buffer).await? as i64;
         if offset < 0 || i64::from(offset) + i64::from(record_size) > buffer_length {

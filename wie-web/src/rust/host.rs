@@ -58,26 +58,24 @@ impl WasmHost {
 
 #[async_trait::async_trait]
 impl DatabaseRepository for WasmHost {
-    async fn create(&self, name: &str, app_id: &str) {
-        self.request::<()>(StorageRequest::DbCreate { pid: app_id, name })
-            .await
-            .unwrap_or_default();
+    async fn create(&self, name: &str, app_id: &str) -> WieResult<()> {
+        self.request(StorageRequest::DbCreate { pid: app_id, name }).await
     }
 
-    async fn open(&self, name: &str, app_id: &str) -> Box<dyn Database> {
-        Box::new(HostDatabase {
+    async fn open(&self, name: &str, app_id: &str) -> WieResult<Box<dyn Database>> {
+        Ok(Box::new(HostDatabase {
             host: self.clone(),
             pid: app_id.to_string(),
             name: name.to_string(),
-        })
+        }))
     }
 
-    async fn exists(&self, name: &str, app_id: &str) -> bool {
-        self.request(StorageRequest::DbExists { pid: app_id, name }).await.unwrap_or_default()
+    async fn exists(&self, name: &str, app_id: &str) -> WieResult<bool> {
+        self.request(StorageRequest::DbExists { pid: app_id, name }).await
     }
 
-    async fn delete(&self, name: &str, app_id: &str) -> bool {
-        self.request(StorageRequest::DbDelete { pid: app_id, name }).await.unwrap_or_default()
+    async fn delete(&self, name: &str, app_id: &str) -> WieResult<bool> {
+        self.request(StorageRequest::DbDelete { pid: app_id, name }).await
     }
 }
 
@@ -89,17 +87,16 @@ struct HostDatabase {
 
 #[async_trait::async_trait]
 impl Database for HostDatabase {
-    async fn next_id(&self) -> RecordId {
+    async fn next_id(&self) -> WieResult<RecordId> {
         self.host
             .request(StorageRequest::RecordNextId {
                 pid: &self.pid,
                 name: &self.name,
             })
             .await
-            .unwrap_or_default()
     }
 
-    async fn add(&mut self, data: &[u8]) -> RecordId {
+    async fn add(&mut self, data: &[u8]) -> WieResult<RecordId> {
         self.host
             .request(StorageRequest::RecordAdd {
                 pid: &self.pid,
@@ -107,10 +104,9 @@ impl Database for HostDatabase {
                 data,
             })
             .await
-            .unwrap_or_default()
     }
 
-    async fn get(&self, id: RecordId) -> Option<Vec<u8>> {
+    async fn get(&self, id: RecordId) -> WieResult<Option<Vec<u8>>> {
         self.host
             .request(StorageRequest::RecordGet {
                 pid: &self.pid,
@@ -118,10 +114,9 @@ impl Database for HostDatabase {
                 id,
             })
             .await
-            .unwrap_or_default()
     }
 
-    async fn set(&mut self, id: RecordId, data: &[u8]) -> bool {
+    async fn set(&mut self, id: RecordId, data: &[u8]) -> WieResult<()> {
         self.host
             .request(StorageRequest::RecordSet {
                 pid: &self.pid,
@@ -130,10 +125,9 @@ impl Database for HostDatabase {
                 data,
             })
             .await
-            .unwrap_or_default()
     }
 
-    async fn delete(&mut self, id: RecordId) -> bool {
+    async fn delete(&mut self, id: RecordId) -> WieResult<bool> {
         self.host
             .request(StorageRequest::RecordDelete {
                 pid: &self.pid,
@@ -141,17 +135,15 @@ impl Database for HostDatabase {
                 id,
             })
             .await
-            .unwrap_or_default()
     }
 
-    async fn get_record_ids(&self) -> Vec<RecordId> {
+    async fn get_record_ids(&self) -> WieResult<Vec<RecordId>> {
         self.host
             .request(StorageRequest::RecordIds {
                 pid: &self.pid,
                 name: &self.name,
             })
             .await
-            .unwrap_or_default()
     }
 }
 

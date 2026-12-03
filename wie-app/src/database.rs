@@ -1,8 +1,9 @@
 use rusqlite::{OptionalExtension, Result as SqliteResult, params};
 
 use wie_backend::{Database, DatabaseRepository as BackendDatabaseRepository, RecordId};
+use wie_util::Result;
 
-use crate::store::Store;
+use crate::store::{Store, storage_error};
 
 pub(crate) struct DatabaseRepository {
     pub(crate) store: Store,
@@ -10,24 +11,27 @@ pub(crate) struct DatabaseRepository {
 
 #[async_trait::async_trait]
 impl BackendDatabaseRepository for DatabaseRepository {
-    async fn create(&self, name: &str, app_id: &str) {
-        if let Err(error) = self.store.lock().unwrap().execute(
-            "INSERT INTO record_stores (pid, name) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-            params![app_id, name],
-        ) {
-            tracing::warn!(app_id, name, %error, "Failed to create database");
-        }
+    async fn create(&self, name: &str, app_id: &str) -> Result<()> {
+        self.store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO record_stores (pid, name) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+                params![app_id, name],
+            )
+            .map(|_| ())
+            .map_err(|error| storage_error("create record store", error))
     }
 
-    async fn open(&self, name: &str, app_id: &str) -> Box<dyn Database> {
-        Box::new(SqliteDatabase {
+    async fn open(&self, name: &str, app_id: &str) -> Result<Box<dyn Database>> {
+        Ok(Box::new(SqliteDatabase {
             store: self.store.clone(),
             pid: app_id.to_owned(),
             name: name.to_owned(),
-        })
+        }))
     }
 
-    async fn exists(&self, name: &str, app_id: &str) -> bool {
+    async fn exists(&self, name: &str, app_id: &str) -> Result<bool> {
         self.store
             .lock()
             .unwrap()
@@ -36,22 +40,16 @@ impl BackendDatabaseRepository for DatabaseRepository {
                 params![app_id, name],
                 |row| row.get(0),
             )
-            .unwrap_or_else(|error| {
-                tracing::warn!(app_id, name, %error, "Failed to check database existence");
-                false
-            })
+            .map_err(|error| storage_error("check database existence", error))
     }
 
-    async fn delete(&self, name: &str, app_id: &str) -> bool {
+    async fn delete(&self, name: &str, app_id: &str) -> Result<bool> {
         self.store
             .lock()
             .unwrap()
             .execute("DELETE FROM record_stores WHERE pid = ?1 AND name = ?2", params![app_id, name])
             .map(|count| count != 0)
-            .unwrap_or_else(|error| {
-                tracing::warn!(app_id, name, %error, "Failed to delete database");
-                false
-            })
+            .map_err(|error| storage_error("delete database", error))
     }
 }
 
@@ -63,7 +61,7 @@ struct SqliteDatabase {
 
 #[async_trait::async_trait]
 impl Database for SqliteDatabase {
-    async fn next_id(&self) -> RecordId {
+    async fn next_id(&self) -> Result<RecordId> {
         self.store
             .lock()
             .unwrap()
@@ -72,13 +70,10 @@ impl Database for SqliteDatabase {
                 params![self.pid, self.name, i32::MAX],
                 |row| row.get(0),
             )
-            .unwrap_or_else(|error| {
-                tracing::warn!(pid = self.pid, name = self.name, %error, "Failed to read next record ID");
-                0
-            })
+            .map_err(|error| storage_error("read next record ID", error))
     }
 
-    async fn add(&mut self, data: &[u8]) -> RecordId {
+    async fn add(&mut self, data: &[u8]) -> Result<RecordId> {
         let result = (|| -> SqliteResult<RecordId> {
             let mut connection = self.store.lock().unwrap();
             let transaction = connection.transaction()?;
@@ -95,13 +90,10 @@ impl Database for SqliteDatabase {
             transaction.commit()?;
             Ok(id)
         })();
-        result.unwrap_or_else(|error| {
-            tracing::warn!(pid = self.pid, name = self.name, %error, "Failed to add record");
-            0
-        })
+        result.map_err(|error| storage_error("add record", error))
     }
 
-    async fn get(&self, id: RecordId) -> Option<Vec<u8>> {
+    async fn get(&self, id: RecordId) -> Result<Option<Vec<u8>>> {
         self.store
             .lock()
             .unwrap()
@@ -111,13 +103,10 @@ impl Database for SqliteDatabase {
                 |row| row.get(0),
             )
             .optional()
-            .unwrap_or_else(|error| {
-                tracing::warn!(pid = self.pid, name = self.name, id, %error, "Failed to read record");
-                None
-            })
+            .map_err(|error| storage_error("read record", error))
     }
 
-    async fn set(&mut self, id: RecordId, data: &[u8]) -> bool {
+    async fn set(&mut self, id: RecordId, data: &[u8]) -> Result<()> {
         let result = (|| -> SqliteResult<()> {
             let mut connection = self.store.lock().unwrap();
             let transaction = connection.transaction()?;
@@ -132,12 +121,10 @@ impl Database for SqliteDatabase {
             )?;
             transaction.commit()
         })();
-        result
-            .inspect_err(|error| tracing::warn!(pid = self.pid, name = self.name, id, %error, "Failed to write record"))
-            .is_ok()
+        result.map_err(|error| storage_error("write record", error))
     }
 
-    async fn delete(&mut self, id: RecordId) -> bool {
+    async fn delete(&mut self, id: RecordId) -> Result<bool> {
         self.store
             .lock()
             .unwrap()
@@ -146,27 +133,22 @@ impl Database for SqliteDatabase {
                 params![self.pid, self.name, id],
             )
             .map(|count| count != 0)
-            .unwrap_or_else(|error| {
-                tracing::warn!(pid = self.pid, name = self.name, id, %error, "Failed to delete record");
-                false
-            })
+            .map_err(|error| storage_error("delete record", error))
     }
 
-    async fn get_record_ids(&self) -> Vec<RecordId> {
+    async fn get_record_ids(&self) -> Result<Vec<RecordId>> {
         let result = (|| -> SqliteResult<Vec<RecordId>> {
             let connection = self.store.lock().unwrap();
             let mut statement = connection.prepare("SELECT id FROM records WHERE pid = ?1 AND name = ?2 ORDER BY id")?;
             statement.query_map(params![self.pid, self.name], |row| row.get(0))?.collect()
         })();
-        result.unwrap_or_else(|error| {
-            tracing::warn!(pid = self.pid, name = self.name, %error, "Failed to list records");
-            Vec::new()
-        })
+        result.map_err(|error| storage_error("list records", error))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Result;
     use tempfile::tempdir;
 
     use wie_backend::DatabaseRepository as _;
@@ -175,60 +157,61 @@ mod tests {
     use crate::store;
 
     #[test]
-    fn record_ids_persist_until_the_store_is_deleted() {
-        let root = tempdir().unwrap();
+    fn record_ids_persist_until_the_store_is_deleted() -> Result<()> {
+        let root = tempdir()?;
         tauri::async_runtime::block_on(async {
             {
                 let repository = DatabaseRepository {
-                    store: store::open(root.path()).unwrap(),
+                    store: store::open(root.path())?,
                 };
-                assert!(!repository.exists("save", "app").await);
-                let mut db = repository.open("save", "app").await;
-                assert_eq!(db.get(1).await, None);
-                assert!(!repository.exists("save", "app").await);
-                repository.create("save", "app").await;
-                assert!(repository.exists("save", "app").await);
-                assert!(db.set(1, b"first").await);
-                repository.create("save", "app").await;
-                assert_eq!(db.get(1).await.unwrap(), b"first");
-                assert_eq!(db.next_id().await, 2);
-                assert_eq!(db.add(b"second").await, 2);
-                assert!(db.set(1, b"updated").await);
-                assert_eq!(db.next_id().await, 3);
-                assert!(db.delete(1).await);
-                let mut reopened = repository.open("save", "app").await;
-                assert_eq!(reopened.next_id().await, 3);
-                assert_eq!(reopened.add(b"third").await, 3);
-                assert_eq!(db.next_id().await, 4);
-                assert!(db.delete(3).await);
-                assert!(db.delete(2).await);
+                assert!(!repository.exists("save", "app").await?);
+                let mut db = repository.open("save", "app").await?;
+                assert_eq!(db.get(1).await?, None);
+                assert!(!repository.exists("save", "app").await?);
+                repository.create("save", "app").await?;
+                assert!(repository.exists("save", "app").await?);
+                db.set(1, b"first").await?;
+                repository.create("save", "app").await?;
+                assert_eq!(db.get(1).await?.as_deref(), Some(b"first".as_slice()));
+                assert_eq!(db.next_id().await?, 2);
+                assert_eq!(db.add(b"second").await?, 2);
+                db.set(1, b"updated").await?;
+                assert_eq!(db.next_id().await?, 3);
+                assert!(db.delete(1).await?);
+                let mut reopened = repository.open("save", "app").await?;
+                assert_eq!(reopened.next_id().await?, 3);
+                assert_eq!(reopened.add(b"third").await?, 3);
+                assert_eq!(db.next_id().await?, 4);
+                assert!(db.delete(3).await?);
+                assert!(db.delete(2).await?);
             }
 
             let repository = DatabaseRepository {
-                store: store::open(root.path()).unwrap(),
+                store: store::open(root.path())?,
             };
-            assert!(repository.exists("save", "app").await);
-            let mut db = repository.open("save", "app").await;
-            assert!(db.get_record_ids().await.is_empty());
-            assert_eq!(db.next_id().await, 4);
-            assert_eq!(db.add(b"fourth").await, 4);
-            assert_eq!(db.get_record_ids().await, [4]);
-            assert!(repository.delete("save", "app").await);
-            assert!(!repository.exists("save", "app").await);
-            repository.create("save", "app").await;
-            let mut reset = repository.open("save", "app").await;
-            assert!(reset.get_record_ids().await.is_empty());
-            assert_eq!(reset.add(b"reset").await, 1);
-            assert_eq!(reset.get_record_ids().await, [1]);
-        });
+            assert!(repository.exists("save", "app").await?);
+            let mut db = repository.open("save", "app").await?;
+            assert!(db.get_record_ids().await?.is_empty());
+            assert_eq!(db.next_id().await?, 4);
+            assert_eq!(db.add(b"fourth").await?, 4);
+            assert_eq!(db.get_record_ids().await?, [4]);
+            assert!(repository.delete("save", "app").await?);
+            assert!(!repository.exists("save", "app").await?);
+            repository.create("save", "app").await?;
+            let mut reset = repository.open("save", "app").await?;
+            assert!(reset.get_record_ids().await?.is_empty());
+            assert_eq!(reset.add(b"reset").await?, 1);
+            assert_eq!(reset.get_record_ids().await?, [1]);
+            Ok(())
+        })
     }
 
     #[test]
-    fn record_stores_are_isolated_by_pid_and_name() {
-        let root = tempdir().unwrap();
+    fn record_stores_are_isolated_by_pid_and_name() -> Result<()> {
+        let root = tempdir()?;
         tauri::async_runtime::block_on(async {
             let repository = DatabaseRepository {
-                store: store::open(root.path()).unwrap(),
+                store: store::open(root.path())?,
             };
             let stores = [
                 ("pid/./app", "save:1"),
@@ -237,13 +220,17 @@ mod tests {
                 ("pid/app", "save_1"),
             ];
             for (pid, name) in stores {
-                repository.create(name, pid).await;
-                assert_eq!(repository.open(name, pid).await.add(format!("{pid}:{name}").as_bytes()).await, 1);
+                repository.create(name, pid).await?;
+                assert_eq!(repository.open(name, pid).await?.add(format!("{pid}:{name}").as_bytes()).await?, 1);
             }
-            assert!(repository.delete("save:1", "pid/./app").await);
+            assert!(repository.delete("save:1", "pid/./app").await?);
             for &(pid, name) in &stores[1..] {
-                assert_eq!(repository.open(name, pid).await.get(1).await.unwrap(), format!("{pid}:{name}").as_bytes());
+                assert_eq!(
+                    repository.open(name, pid).await?.get(1).await?.as_deref(),
+                    Some(format!("{pid}:{name}").as_bytes())
+                );
             }
-        });
+            Ok(())
+        })
     }
 }

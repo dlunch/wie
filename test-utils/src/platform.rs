@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use hashbrown::HashMap;
 use spin::Mutex;
 use wie_backend::{AudioCommand, AudioSink, Database, DatabaseRepository, Filesystem, Font, Instant, Platform, RecordId, Screen, canvas::Image};
-use wie_util::Result;
+use wie_util::{Result, StorageError};
 
 use crate::filesystem::MemoryFilesystem;
 
@@ -193,23 +193,24 @@ struct MemoryDatabaseRepository {
 
 #[async_trait::async_trait]
 impl DatabaseRepository for MemoryDatabaseRepository {
-    async fn create(&self, name: &str, app_id: &str) {
+    async fn create(&self, name: &str, app_id: &str) -> Result<()> {
         self.store.lock().entry((app_id.to_string(), name.to_string())).or_default();
+        Ok(())
     }
 
-    async fn open(&self, name: &str, app_id: &str) -> Box<dyn Database> {
-        Box::new(MemoryDatabase {
+    async fn open(&self, name: &str, app_id: &str) -> Result<Box<dyn Database>> {
+        Ok(Box::new(MemoryDatabase {
             store: self.store.clone(),
             key: (app_id.to_string(), name.to_string()),
-        })
+        }))
     }
 
-    async fn exists(&self, name: &str, app_id: &str) -> bool {
-        self.store.lock().contains_key(&(app_id.to_string(), name.to_string()))
+    async fn exists(&self, name: &str, app_id: &str) -> Result<bool> {
+        Ok(self.store.lock().contains_key(&(app_id.to_string(), name.to_string())))
     }
 
-    async fn delete(&self, name: &str, app_id: &str) -> bool {
-        self.store.lock().remove(&(app_id.to_string(), name.to_string())).is_some()
+    async fn delete(&self, name: &str, app_id: &str) -> Result<bool> {
+        Ok(self.store.lock().remove(&(app_id.to_string(), name.to_string())).is_some())
     }
 }
 
@@ -220,42 +221,48 @@ struct MemoryDatabase {
 
 #[async_trait::async_trait]
 impl Database for MemoryDatabase {
-    async fn next_id(&self) -> RecordId {
+    async fn next_id(&self) -> Result<RecordId> {
         let store = self.store.lock();
         let records = store.get(&self.key);
         let mut id = 1;
         while records.is_some_and(|records| records.contains_key(&id)) {
             id += 1;
         }
-        id
+        Ok(id)
     }
 
-    async fn add(&mut self, data: &[u8]) -> RecordId {
-        let id = self.next_id().await;
-        self.set(id, data).await;
-        id
+    async fn add(&mut self, data: &[u8]) -> Result<RecordId> {
+        let id = self.next_id().await?;
+        self.set(id, data).await?;
+        Ok(id)
     }
 
-    async fn get(&self, id: RecordId) -> Option<Vec<u8>> {
-        self.store.lock().get(&self.key)?.get(&id).cloned()
+    async fn get(&self, id: RecordId) -> Result<Option<Vec<u8>>> {
+        Ok(self.store.lock().get(&self.key).and_then(|records| records.get(&id).cloned()))
     }
 
-    async fn set(&mut self, id: RecordId, data: &[u8]) -> bool {
+    async fn set(&mut self, id: RecordId, data: &[u8]) -> Result<()> {
         let mut store = self.store.lock();
-        store.entry(self.key.clone()).or_default().insert(id, data.to_vec());
-        true
+        let records = store.get_mut(&self.key).ok_or_else(|| StorageError {
+            operation: "write record".to_string(),
+            name: "NotFound".to_string(),
+            message: "Record store is missing".to_string(),
+        })?;
+        records.insert(id, data.to_vec());
+        Ok(())
     }
 
-    async fn delete(&mut self, id: RecordId) -> bool {
-        self.store.lock().get_mut(&self.key).is_some_and(|records| records.remove(&id).is_some())
+    async fn delete(&mut self, id: RecordId) -> Result<bool> {
+        Ok(self.store.lock().get_mut(&self.key).is_some_and(|records| records.remove(&id).is_some()))
     }
 
-    async fn get_record_ids(&self) -> Vec<RecordId> {
-        self.store
+    async fn get_record_ids(&self) -> Result<Vec<RecordId>> {
+        Ok(self
+            .store
             .lock()
             .get(&self.key)
             .map(|records| records.keys().copied().collect())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 }
 

@@ -254,20 +254,20 @@ mod tests {
         let system = emulator.system.clone();
         let repository = system.platform().database_repository();
         async {
-            repository.create("existing", system.pid()).await;
-            let mut existing = repository.open("existing", system.pid()).await;
-            assert!(existing.set(1, &[9]).await);
+            repository.create("existing", system.pid()).await?;
+            let mut existing = repository.open("existing", system.pid()).await?;
+            existing.set(1, &[9]).await?;
 
             while !exited.load(Ordering::Relaxed) {
                 emulator.tick()?;
             }
-            assert!(repository.exists("empty", system.pid()).await);
-            assert!(!repository.exists("short", system.pid()).await);
-            assert_eq!(existing.get(1).await, Some(vec![9]));
-            assert_eq!(existing.get(2).await, None);
-            let save = repository.open("save", system.pid()).await;
-            assert_eq!(save.get(1).await, Some(vec![1, 2]));
-            assert_eq!(save.get(2).await, Some(vec![3, 4]));
+            assert!(repository.exists("empty", system.pid()).await?);
+            assert!(!repository.exists("short", system.pid()).await?);
+            assert_eq!(existing.get(1).await?, Some(vec![9]));
+            assert_eq!(existing.get(2).await?, None);
+            let save = repository.open("save", system.pid()).await?;
+            assert_eq!(save.get(1).await?, Some(vec![1, 2]));
+            assert_eq!(save.get(2).await?, Some(vec![3, 4]));
             Ok(())
         }
         .now_or_never()

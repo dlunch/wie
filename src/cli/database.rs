@@ -1,9 +1,13 @@
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use wie_backend::RecordId;
+use wie_util::Result;
+
+use super::filesystem::storage_error;
 
 pub struct DatabaseRepository {
     base_path: PathBuf,
@@ -47,36 +51,33 @@ impl DatabaseRepository {
 
 #[async_trait::async_trait]
 impl wie_backend::DatabaseRepository for DatabaseRepository {
-    async fn create(&self, name: &str, app_id: &str) {
+    async fn create(&self, name: &str, app_id: &str) -> Result<()> {
         let path = self.get_path_for_database(name, app_id);
         tracing::trace!("Creating database at {path:?}");
-        fs::create_dir_all(path).unwrap();
+        fs::create_dir_all(path).map_err(|error| storage_error("create record store", error))
     }
 
-    async fn open(&self, name: &str, app_id: &str) -> Box<dyn wie_backend::Database> {
-        Box::new(Database {
+    async fn open(&self, name: &str, app_id: &str) -> Result<Box<dyn wie_backend::Database>> {
+        Ok(Box::new(Database {
             base_path: self.get_path_for_database(name, app_id),
-        })
+        }))
     }
 
-    async fn exists(&self, name: &str, app_id: &str) -> bool {
+    async fn exists(&self, name: &str, app_id: &str) -> Result<bool> {
         let path = self.get_path_for_database(name, app_id);
 
-        path.exists()
+        path.try_exists().map_err(|error| storage_error("check record store", error))
     }
 
-    async fn delete(&self, name: &str, app_id: &str) -> bool {
+    async fn delete(&self, name: &str, app_id: &str) -> Result<bool> {
         let path = self.get_path_for_database(name, app_id);
 
         tracing::trace!("Delete database at {path:?}");
 
         match fs::remove_dir_all(path) {
-            Ok(()) => true,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => {
-                tracing::warn!("Failed to delete database: {e}");
-                false
-            }
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(storage_error("delete record store", error)),
         }
     }
 }
@@ -86,14 +87,14 @@ pub struct Database {
 }
 
 impl Database {
-    fn find_empty_record_id(&self) -> RecordId {
+    fn find_empty_record_id(&self) -> Result<RecordId> {
         let mut record_id = 1; // XXX midp requires first record to be 1
 
         loop {
             let path = self.base_path.join(record_id.to_string());
 
-            if !path.exists() {
-                return record_id;
+            if !path.try_exists().map_err(|error| storage_error("find record ID", error))? {
+                return Ok(record_id);
             }
 
             record_id += 1;
@@ -107,56 +108,70 @@ impl Database {
 
 #[async_trait::async_trait]
 impl wie_backend::Database for Database {
-    async fn next_id(&self) -> RecordId {
+    async fn next_id(&self) -> Result<RecordId> {
         self.find_empty_record_id()
     }
 
-    async fn add(&mut self, data: &[u8]) -> RecordId {
-        let id = self.find_empty_record_id();
+    async fn add(&mut self, data: &[u8]) -> Result<RecordId> {
+        let id = self.find_empty_record_id()?;
 
         tracing::trace!("Adding record {id} to database {:?}", &self.base_path);
 
-        let path = self.get_path_for_record(id);
-        fs::write(path, data).unwrap();
-
-        id
+        self.set(id, data).await?;
+        Ok(id)
     }
 
-    async fn get(&self, id: RecordId) -> Option<Vec<u8>> {
+    async fn get(&self, id: RecordId) -> Result<Option<Vec<u8>>> {
         let path = self.get_path_for_record(id);
 
         tracing::trace!("Read record {id} from database {:?}", &self.base_path);
 
-        fs::read(path).ok()
+        match fs::read(path) {
+            Ok(data) => Ok(Some(data)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(storage_error("read record", error)),
+        }
     }
 
-    async fn set(&mut self, id: RecordId, data: &[u8]) -> bool {
+    async fn set(&mut self, id: RecordId, data: &[u8]) -> Result<()> {
         let path = self.get_path_for_record(id);
 
         tracing::trace!("Set record {id} to database {:?}", &self.base_path);
 
-        fs::write(path, data).is_ok()
+        fs::write(path, data).map_err(|error| storage_error("write record", error))
     }
 
-    async fn delete(&mut self, id: RecordId) -> bool {
+    async fn delete(&mut self, id: RecordId) -> Result<bool> {
         let path = self.get_path_for_record(id);
 
         tracing::trace!("Delete record {id} from database {:?}", &self.base_path);
 
-        fs::remove_file(path).is_ok()
+        match fs::remove_file(path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(storage_error("delete record", error)),
+        }
     }
 
-    async fn get_record_ids(&self) -> Vec<RecordId> {
-        fs::read_dir(&self.base_path)
-            .unwrap()
-            .filter(|x| x.as_ref().unwrap().path().is_file())
-            .map(|x| x.unwrap().file_name().to_str().unwrap().parse().unwrap())
-            .collect()
+    async fn get_record_ids(&self) -> Result<Vec<RecordId>> {
+        let entries = fs::read_dir(&self.base_path).map_err(|error| storage_error("list records", error))?;
+        let mut ids = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| storage_error("list records", error))?;
+            let kind = entry.file_type().map_err(|error| storage_error("list records", error))?;
+            if kind.is_file()
+                && let Some(id) = entry.file_name().to_str().and_then(|name| name.parse().ok())
+            {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Result;
     use std::path::{Path, PathBuf};
 
     use wie_backend::DatabaseRepository as _;
@@ -164,23 +179,24 @@ mod tests {
     use super::DatabaseRepository;
 
     #[futures_test::test]
-    async fn database_creation_is_explicit_and_preserves_records() {
-        let root = tempfile::tempdir().unwrap();
+    async fn database_creation_is_explicit_and_preserves_records() -> Result<()> {
+        let root = tempfile::tempdir()?;
         let repo = DatabaseRepository::new(root.path());
         let path = repo.get_path_for_database("records", "app123");
         assert_eq!(path, root.path().join("app123/db/records"));
-        let mut database = repo.open("records", "app123").await;
-        assert_eq!(database.get(1).await, None);
-        assert!(!repo.exists("records", "app123").await);
-        repo.create("records", "app123").await;
-        assert!(repo.exists("records", "app123").await);
-        assert!(database.get_record_ids().await.is_empty());
-        assert!(database.set(1, &[7, 8]).await);
-        repo.create("records", "app123").await;
-        assert_eq!(database.get(1).await, Some(vec![7, 8]));
-        assert!(repo.delete("records", "app123").await);
-        assert_eq!(repo.open("records", "app123").await.get(1).await, None);
-        assert!(!repo.exists("records", "app123").await);
+        let mut database = repo.open("records", "app123").await?;
+        assert_eq!(database.get(1).await?, None);
+        assert!(!repo.exists("records", "app123").await?);
+        repo.create("records", "app123").await?;
+        assert!(repo.exists("records", "app123").await?);
+        assert!(database.get_record_ids().await?.is_empty());
+        database.set(1, &[7, 8]).await?;
+        repo.create("records", "app123").await?;
+        assert_eq!(database.get(1).await?, Some(vec![7, 8]));
+        assert!(repo.delete("records", "app123").await?);
+        assert_eq!(repo.open("records", "app123").await?.get(1).await?, None);
+        assert!(!repo.exists("records", "app123").await?);
+        Ok(())
     }
 
     #[test]

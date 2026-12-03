@@ -447,9 +447,9 @@ mod tests {
         context.write_bytes(0x1000, b"save\0")?;
         context.write_bytes(0x2000, &[1, 2, 3, 4])?;
 
-        context.system().platform().database_repository().create("save", "test-pid").await;
-        let mut database = context.system().platform().database_repository().open("save", "test-pid").await;
-        assert!(database.set(1, &[9, 8]).await);
+        context.system().platform().database_repository().create("save", "test-pid").await?;
+        let mut database = context.system().platform().database_repository().open("save", "test-pid").await?;
+        database.set(1, &[9, 8]).await?;
         assert_eq!(open(&mut context, 0x1000, 1, 1).await?, -12);
         assert_eq!(exists(&mut context, 0x1000, 1).await?, -12);
         assert_eq!(available(&mut context).await?, STORAGE_LIMIT as i32);
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(remove(&mut context, 0x1000, 1).await?, 0);
         assert_eq!(exists(&mut context, 0x1000, 1).await?, -12);
         assert_eq!(available(&mut context).await?, STORAGE_LIMIT as i32);
-        assert_eq!(database.get(1).await.as_deref(), Some([9, 8].as_slice()));
+        assert_eq!(database.get(1).await?.as_deref(), Some([9, 8].as_slice()));
         Ok(())
     }
 
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(exists(&mut context, 0x1100, 1).await?, -12);
         assert_eq!(context.system().filesystem().read("data/seed", 0, 4, &mut contents).await?, Some(4));
         assert_eq!(&contents, b"need");
-        assert!(!context.system().platform().database_repository().exists("data/seed", "test-pid").await);
+        assert!(!context.system().platform().database_repository().exists("data/seed", "test-pid").await?);
 
         for path in [b"../save\0".as_slice(), b"\xff\0"] {
             context.write_bytes(0x1000, path)?;
