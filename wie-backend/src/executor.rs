@@ -20,8 +20,7 @@ use crate::time::Instant;
 
 type Task = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
-// Each task owns its waker and is polled only after that waker runs or its sleep deadline passes, like the
-// scheduled flag and run queue of async-task and embassy-executor.
+// Each task owns its waker and is polled only after that waker runs or its sleep deadline passes.
 struct TaskWaker {
     id: usize,
     scheduled: AtomicBool,
