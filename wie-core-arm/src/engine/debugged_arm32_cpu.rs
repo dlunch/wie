@@ -3,7 +3,7 @@ use alloc::{
     sync::Arc,
     vec::Vec,
 };
-use core::time::Duration;
+use core::{task::Waker, time::Duration};
 
 use crossbeam::channel;
 use spin::Mutex;
@@ -130,6 +130,8 @@ pub(crate) struct DebugInner {
     resume_rx: channel::Receiver<()>,
     run_state: Mutex<RunState>,
     resumed_threads: Mutex<Option<Vec<ThreadId>>>,
+    // Threads held back by scheduler locking, woken on the next resume.
+    parked_threads: Mutex<Vec<Waker>>,
     breakpoints: Mutex<BTreeMap<u32, SoftwareBreakpoint>>,
     current_thread: Mutex<Option<ThreadId>>,
 }
@@ -147,6 +149,7 @@ impl DebugInner {
             resume_rx,
             run_state: Mutex::new(RunState::Initial),
             resumed_threads: Mutex::new(None),
+            parked_threads: Mutex::new(Vec::new()),
             breakpoints: Mutex::new(BTreeMap::new()),
             current_thread: Mutex::new(None),
         })
@@ -255,6 +258,20 @@ impl DebugInner {
             svc_steps: BTreeSet::new(),
         };
         let _ = self.resume_tx.try_send(());
+        for waker in core::mem::take(&mut *self.parked_threads.lock()) {
+            waker.wake();
+        }
+    }
+
+    /// Keeps `waker` until the next resume if `thread_id` is not resumed; returns whether it was kept.
+    pub fn park_unless_resumed(&self, thread_id: ThreadId, waker: &Waker) -> bool {
+        // Holding the parked list orders this check before a concurrent resume drains it.
+        let mut parked = self.parked_threads.lock();
+        if self.is_thread_resumed(thread_id) {
+            return false;
+        }
+        parked.push(waker.clone());
+        true
     }
 
     pub(crate) fn is_thread_resumed(&self, thread_id: ThreadId) -> bool {

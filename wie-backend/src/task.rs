@@ -35,15 +35,19 @@ impl Future for YieldFuture {
 impl Unpin for YieldFuture {}
 
 pub struct SleepFuture {
+    until: Instant,
+    // we need executor from outside before rust `context_ext` stabilization
+    executor: Executor,
     polled: bool,
 }
 
 impl SleepFuture {
     pub fn new(until: Instant, executor: &Executor) -> Self {
-        // we need executor from outside before rust `context_ext` stabilization
-        executor.sleep(until);
-
-        Self { polled: false }
+        Self {
+            until,
+            executor: executor.clone(),
+            polled: false,
+        }
     }
 }
 
@@ -51,13 +55,15 @@ impl Future for SleepFuture {
     type Output = ();
 
     fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if !self.polled {
-            self.polled = true;
-
-            Poll::Pending
-        } else {
-            Poll::Ready(())
+        // The first poll always yields, even for a deadline that has passed. A later poll can come
+        // from an early wake, so it resumes only once the deadline is reached.
+        if self.polled && self.executor.now() >= self.until {
+            return Poll::Ready(());
         }
+        self.polled = true;
+        self.executor.sleep(self.until);
+
+        Poll::Pending
     }
 }
 
