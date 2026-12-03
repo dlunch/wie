@@ -167,18 +167,24 @@ impl Filesystem for SqliteFilesystem {
         }
     }
 
-    async fn truncate(&self, pid: &str, path: &str, len: usize) {
-        let result = self.store.lock().unwrap().execute(
-            "INSERT INTO files (pid, path, data) VALUES (?1, ?2, zeroblob(?3))
-             ON CONFLICT (pid, path) DO UPDATE SET data =
-                 CASE WHEN ?3 < length(data) THEN substr(data, 1, ?3)
-                      ELSE CAST(data || zeroblob(?3 - length(data)) AS BLOB) END
-             WHERE NOT is_directory AND length(data) != ?3",
-            params![pid, path, len],
-        );
-        if let Err(error) = result {
-            tracing::warn!(pid, path, %error, "Failed to truncate file");
-        }
+    async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool {
+        self.store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO files (pid, path, data) VALUES (?1, ?2, zeroblob(?3))
+                 ON CONFLICT (pid, path) DO UPDATE SET data =
+                     CASE WHEN ?3 < length(data) THEN substr(data, 1, ?3)
+                          WHEN ?3 > length(data) THEN CAST(data || zeroblob(?3 - length(data)) AS BLOB)
+                          ELSE data END
+                 WHERE NOT is_directory",
+                params![pid, path, len],
+            )
+            .map(|count| count != 0)
+            .unwrap_or_else(|error| {
+                tracing::warn!(pid, path, %error, "Failed to truncate file");
+                false
+            })
     }
 }
 
@@ -229,7 +235,7 @@ mod tests {
             assert!(!fs.is_directory("app", "leg").await);
             assert!(!fs.create_directory("app", "save").await);
             assert_eq!(fs.write("app", "empty", 0, b"data").await, 0);
-            fs.truncate("app", "empty", 8).await;
+            assert!(!fs.truncate("app", "empty", 8).await);
             assert_eq!(fs.usage("app").await, 10);
             assert!(!fs.rename("app", "save", "empty").await);
         });

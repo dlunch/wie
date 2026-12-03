@@ -101,9 +101,11 @@ impl Filesystem for WebFilesystem {
         }
     }
 
-    async fn truncate(&self, pid: &str, path: &str, len: usize) {
+    async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool {
         if !self.store().await.update_file(make_key(pid, path), len, None).await {
             tracing::warn!(pid, path, "Failed to truncate file");
+            return false;
         }
+        true
     }
 }
