@@ -3,7 +3,7 @@ use core::mem::{offset_of, replace};
 
 use bytemuck::{Pod, Zeroable};
 use encoding_rs::EUC_KR;
-use wipi_types::wipic::{WIPICGraphicsContext, WIPICIndirectPtr};
+use wipi_types::{ktf::wipic::WIPICGraphicsContext, wipic::WIPICIndirectPtr};
 
 use wie_backend::{
     Event,

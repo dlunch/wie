@@ -20,6 +20,8 @@ type AudioState = {
 
 let midiVolume = 0.5;
 let pcmVolume = 0.5;
+// The device volume the app sets, 0 to 1; it scales the user's MIDI and PCM volumes.
+let deviceVolume = 1;
 let audioReady: Promise<AudioState | null> | undefined;
 
 async function initAudio(ctx: AudioContext): Promise<AudioState> {
@@ -54,18 +56,22 @@ async function initAudio(ctx: AudioContext): Promise<AudioState> {
   };
 }
 
+function applyVolumes(): void {
+  audioReady?.then(state => {
+    if (!state) return;
+    state.midiGain.gain.value = midiVolume * deviceVolume;
+    state.pcmGain.gain.value = pcmVolume * deviceVolume;
+  });
+}
+
 export function setMasterVolume(value: number): void {
   midiVolume = value;
-  audioReady?.then(state => {
-    if (state) state.midiGain.gain.value = value;
-  });
+  applyVolumes();
 }
 
 export function setPcmVolume(value: number): void {
   pcmVolume = value;
-  audioReady?.then(state => {
-    if (state) state.pcmGain.gain.value = value;
-  });
+  applyVolumes();
 }
 
 export class AudioPlayer {
@@ -86,6 +92,7 @@ export class AudioPlayer {
 
   constructor() {
     audioReady = this.audioReady;
+    deviceVolume = 1;
     this.worker.onmessage = (message: MessageEvent<WorkerOutput>) => {
       void this.audioReady.then(state => {
         if (!state || this.disposed) return;
@@ -161,6 +168,11 @@ export class AudioPlayer {
         this.worker.postMessage({ type: "play", handle, duration, events, repeat }, buffers);
       })
       .catch(error => console.warn("Failed to start audio playback:", error));
+  }
+
+  public setVolume(volume: number): void {
+    deviceVolume = volume / 100;
+    applyVolumes();
   }
 
   public stop(handle: number): void {

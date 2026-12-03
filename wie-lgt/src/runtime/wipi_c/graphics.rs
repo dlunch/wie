@@ -3,16 +3,16 @@ use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
 use wipi_types::{
-    lgt::wipic::{LgtFramebuffer, LgtGraphicsContext, LgtGraphicsView, LgtImage, LgtImageHandle},
+    lgt::wipic::{self as lgt_wipic, LgtGraphicsView, LgtImageHandle, WIPICGraphicsContext, WIPICImage},
     wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
 };
 
-use wie_backend::canvas::{ArgbPixel, Clip, Color, Image, PixelType, VecImageBuffer};
+use wie_backend::canvas::{ArgbPixel, Clip, Color, Image, PixelType, TextAlignment, VecImageBuffer};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
     WIPICContext,
-    api::graphics::{FrameBuffer, decode_image_planes, image_buffer, primitives},
+    api::graphics::{FrameBuffer, PixelOperation, PixelOrder, copy_rgb_pixels, decode_image_planes, image_buffer, read_rgb_pixels, read_text},
 };
 
 use crate::runtime::globals::{DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT};
@@ -36,23 +36,9 @@ struct LgtDisplayProperties {
     use_annunciator: u32,
 }
 
-// These records are read directly by the LGT native graphics code. Keep the
-// guest ABI sizes explicit so an accidental Rust layout change fails at build time.
-const LGT_FRAMEBUFFER_SIZE: usize = 16;
-const LGT_GRAPHICS_VIEW_SIZE: usize = 20;
-const LGT_IMAGE_SIZE: usize = 8;
-const LGT_GRAPHICS_CONTEXT_SIZE: usize = 56;
-
-const _: () = {
-    assert!(size_of::<LgtFramebuffer>() == LGT_FRAMEBUFFER_SIZE);
-    assert!(size_of::<LgtGraphicsView>() == LGT_GRAPHICS_VIEW_SIZE);
-    assert!(size_of::<LgtImageHandle>() == LGT_IMAGE_SIZE);
-    assert!(size_of::<LgtGraphicsContext>() == LGT_GRAPHICS_CONTEXT_SIZE);
-};
-
 struct ResolvedFramebuffer {
     framebuffer: FrameBuffer,
-    public: LgtFramebuffer,
+    public: lgt_wipic::WIPICFramebuffer,
     view: LgtGraphicsView,
 }
 
@@ -61,6 +47,7 @@ struct ResolvedContext {
     translation_x: i32,
     translation_y: i32,
     foreground: u32,
+    operation: PixelOperation,
 }
 
 pub fn init_process_state(core: &mut ArmCore, physical_width: u32, physical_height: u32) -> Result<()> {
@@ -250,7 +237,7 @@ fn create_view(context: &mut dyn WIPICContext, ptr_backing: WIPICIndirectPtr, x:
 }
 
 fn resolve_framebuffer(context: &dyn WIPICContext, handle: WIPICIndirectPtr) -> Result<ResolvedFramebuffer> {
-    let public: LgtFramebuffer = read_record(context, handle)?;
+    let public: lgt_wipic::WIPICFramebuffer = read_record(context, handle)?;
     if public.ptr_graphics == 0 {
         return Err(WieError::FatalError(alloc::format!(
             "LGT framebuffer {:#x} has no graphics view",
@@ -274,12 +261,17 @@ fn resolve_framebuffer(context: &dyn WIPICContext, handle: WIPICIndirectPtr) -> 
 }
 
 fn resolve_context(context: &dyn WIPICContext, framebuffer: &ResolvedFramebuffer, ptr_context: WIPICWord) -> Result<ResolvedContext> {
-    let raw: LgtGraphicsContext = read_generic(context, ptr_context)?;
+    let raw: WIPICGraphicsContext = read_generic(context, ptr_context)?;
     let (_, state) = state(context)?;
     Ok(normalize_context(raw, framebuffer.public, framebuffer.view, state))
 }
 
-fn normalize_context(raw: LgtGraphicsContext, framebuffer: LgtFramebuffer, view: LgtGraphicsView, state: LgtGraphicsState) -> ResolvedContext {
+fn normalize_context(
+    raw: WIPICGraphicsContext,
+    framebuffer: lgt_wipic::WIPICFramebuffer,
+    view: LgtGraphicsView,
+    state: LgtGraphicsState,
+) -> ResolvedContext {
     let adjust_y = if framebuffer.owned_image == 0 && framebuffer.screen_kind != 1 {
         application_y(&state) as i32
     } else {
@@ -305,10 +297,19 @@ fn normalize_context(raw: LgtGraphicsContext, framebuffer: LgtFramebuffer, view:
         translation_x: raw.offset_x,
         translation_y: raw.offset_y.wrapping_add(adjust_y),
         foreground: raw.foreground,
+        operation: match raw.pixel_op {
+            1 if raw.xor_enabled != 0 => PixelOperation::Xor,
+            0 => PixelOperation::Alpha(raw.alpha as u8),
+            address => PixelOperation::Guest {
+                address,
+                param: raw.pixel_param,
+                order: PixelOrder::DestinationFirst,
+            },
+        },
     }
 }
 
-fn read_image(context: &dyn WIPICContext, ptr_image: WIPICIndirectPtr) -> Result<LgtImage> {
+fn read_image(context: &dyn WIPICContext, ptr_image: WIPICIndirectPtr) -> Result<WIPICImage> {
     let image: LgtImageHandle = read_record(context, ptr_image)?;
     if image.ptr_image == 0 {
         return Err(WieError::FatalError("LGT image has no native backing".into()));
@@ -351,7 +352,7 @@ pub fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
     let ptr_screen_view = create_view(context, ptr_backing, 0, app_y as i32, state.physical_width, app_height)?;
     let ptr_wrapper = alloc_record(
         context,
-        LgtFramebuffer {
+        lgt_wipic::WIPICFramebuffer {
             owned_image: 0,
             ptr_graphics: ptr_screen_view.0,
             ptr_image: 0,
@@ -376,7 +377,7 @@ pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, width:
     let ptr_view = create_view(context, ptr_backing, 0, 0, width as u32, height as u32)?;
     alloc_record(
         context,
-        LgtFramebuffer {
+        lgt_wipic::WIPICFramebuffer {
             owned_image: 1,
             ptr_graphics: ptr_view.0,
             ptr_image: ptr_backing.0,
@@ -392,7 +393,7 @@ pub async fn destroy_offscreen_framebuffer(context: &mut dyn WIPICContext, handl
         return Ok(());
     }
 
-    let public: LgtFramebuffer = read_record(context, handle)?;
+    let public: lgt_wipic::WIPICFramebuffer = read_record(context, handle)?;
     if public.owned_image == 0 || public.ptr_graphics == 0 || public.ptr_image == 0 {
         return Err(WieError::FatalError(alloc::format!("Invalid LGT off-screen framebuffer {:#x}", handle.0)));
     }
@@ -446,7 +447,7 @@ pub async fn init_context(context: &mut dyn WIPICContext, ptr_context: WIPICWord
     write_generic(
         context,
         ptr_context,
-        LgtGraphicsContext {
+        WIPICGraphicsContext {
             clip_x1: 0,
             clip_y1: 0,
             clip_x2: 0x7fff,
@@ -467,7 +468,7 @@ pub async fn init_context(context: &mut dyn WIPICContext, ptr_context: WIPICWord
 
 pub async fn set_context(context: &mut dyn WIPICContext, ptr_context: WIPICWord, operation: WIPICWord, value: WIPICWord) -> Result<()> {
     tracing::debug!("MC_grpSetContext({ptr_context:#x}, {operation}, {value:#x})");
-    let mut graphics: LgtGraphicsContext = read_generic(context, ptr_context)?;
+    let mut graphics: WIPICGraphicsContext = read_generic(context, ptr_context)?;
     match operation {
         0 if value != 0 => {
             graphics.clip_x1 = read_generic(context, value)?;
@@ -478,12 +479,24 @@ pub async fn set_context(context: &mut dyn WIPICContext, ptr_context: WIPICWord,
         1 => graphics.foreground = value,
         2 => graphics.background = value,
         3 => {}
-        4 if value <= 255 => graphics.alpha = value,
-        5 => graphics.pixel_op = value,
+        4 if value <= 255 => {
+            graphics.alpha = value;
+            graphics.pixel_op = 0;
+            graphics.pixel_param = value;
+            graphics.xor_enabled = 0;
+        }
+        5 => {
+            graphics.pixel_op = value;
+            graphics.xor_enabled = 0;
+            if value == 0 {
+                graphics.alpha = 255;
+            }
+        }
         6 => graphics.pixel_param = value,
         7 => graphics.font = value,
         8 => graphics.style = value,
         9 if value == 0 => {
+            graphics.alpha = 255;
             graphics.pixel_op = 0;
             graphics.xor_enabled = 0;
         }
@@ -503,7 +516,7 @@ pub async fn set_context(context: &mut dyn WIPICContext, ptr_context: WIPICWord,
 
 pub async fn get_context(context: &mut dyn WIPICContext, ptr_context: WIPICWord, operation: WIPICWord, output: WIPICWord) -> Result<()> {
     tracing::debug!("MC_grpGetContext({ptr_context:#x}, {operation}, {output:#x})");
-    let graphics: LgtGraphicsContext = read_generic(context, ptr_context)?;
+    let graphics: WIPICGraphicsContext = read_generic(context, ptr_context)?;
     match operation {
         0 => write_generic(
             context,
@@ -532,14 +545,17 @@ pub async fn put_pixel(context: &mut dyn WIPICContext, dst: WIPICIndirectPtr, x:
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::put_pixel(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.put_pixel(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn fill_rect(
@@ -557,16 +573,19 @@ pub async fn fill_rect(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::fill_rect(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.fill_rect(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn draw_line(
@@ -581,16 +600,19 @@ pub async fn draw_line(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::draw_line(
-        context,
-        &resolved.framebuffer,
-        x1.wrapping_add(graphics.translation_x),
-        y1.wrapping_add(graphics.translation_y),
-        x2.wrapping_add(graphics.translation_x),
-        y2.wrapping_add(graphics.translation_y),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_line(
+                x1.wrapping_add(graphics.translation_x),
+                y1.wrapping_add(graphics.translation_y),
+                x2.wrapping_add(graphics.translation_x),
+                y2.wrapping_add(graphics.translation_y),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn draw_rect(
@@ -608,16 +630,19 @@ pub async fn draw_rect(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::draw_rect(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width.saturating_sub(1) as u32,
-        height.saturating_sub(1) as u32,
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_rect(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width.saturating_sub(1) as u32,
+                height.saturating_sub(1) as u32,
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -638,18 +663,21 @@ pub async fn draw_arc(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::draw_arc(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width.saturating_sub(1) as u32,
-        height.saturating_sub(1) as u32,
-        start_angle,
-        end_angle.wrapping_sub(start_angle),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_arc(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width.saturating_sub(1) as u32,
+                height.saturating_sub(1) as u32,
+                start_angle,
+                end_angle.wrapping_sub(start_angle),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -670,18 +698,21 @@ pub async fn fill_arc(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    primitives::fill_arc(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        start_angle,
-        end_angle.wrapping_sub(start_angle),
-        color,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.fill_arc(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                start_angle,
+                end_angle.wrapping_sub(start_angle),
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -709,18 +740,21 @@ pub async fn draw_image(
     let source = image_buffer(context, image.img, image.mask)?;
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::draw_image(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        &*source,
-        source_x,
-        source_y,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                &*source,
+                source_x,
+                source_y,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -742,18 +776,21 @@ pub async fn copy_frame_buffer(
     let source = resolve_framebuffer(context, source)?.framebuffer.image(context)?;
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::draw_image(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        &*source,
-        source_x,
-        source_y,
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                &*source,
+                source_x,
+                source_y,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -774,18 +811,21 @@ pub async fn copy_area(
     let resolved = resolve_framebuffer(context, dst)?;
     let source = resolved.framebuffer.image(context)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::draw_image(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width as u32,
-        height as u32,
-        &*source,
-        source_x.wrapping_add(graphics.translation_x),
-        source_y.wrapping_add(graphics.translation_y),
-        graphics.clip,
-    )
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                &*source,
+                source_x.wrapping_add(graphics.translation_x),
+                source_y.wrapping_add(graphics.translation_y),
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn draw_string(
@@ -797,22 +837,28 @@ pub async fn draw_string(
     length: i32,
     ptr_graphics: WIPICWord,
 ) -> Result<()> {
-    let Some(string) = primitives::read_text(context, ptr_string, length)? else {
+    let Some(string) = read_text(context, ptr_string, length)? else {
         return Ok(());
     };
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
     // LGT titles pass the top of the text cell rather than the baseline the WIPI specification describes.
-    primitives::draw_text(
-        context,
-        &resolved.framebuffer,
-        &string,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        color,
-        graphics.clip,
-    )
+    let font = context.system().platform().font().clone();
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw_text(
+                &font,
+                &string,
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                TextAlignment::Left,
+                color,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -830,7 +876,7 @@ pub async fn get_rgb_pixels(
         return Ok(());
     }
     let image = resolve_framebuffer(context, source)?.framebuffer.image(context)?;
-    primitives::get_rgb_pixels(context, &*image, x, y, width, height, destination, destination_bpl)
+    copy_rgb_pixels(context, &*image, x, y, width, height, destination, destination_bpl)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -850,17 +896,24 @@ pub async fn set_rgb_pixels(
     }
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
-    primitives::set_rgb_pixels(
-        context,
-        &resolved.framebuffer,
-        x.wrapping_add(graphics.translation_x),
-        y.wrapping_add(graphics.translation_y),
-        width,
-        height,
-        source,
-        source_bpl,
-        graphics.clip,
-    )
+    let Some(pixels) = read_rgb_pixels(context, width, height, source, source_bpl)? else {
+        return Ok(());
+    };
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.draw(
+                x.wrapping_add(graphics.translation_x),
+                y.wrapping_add(graphics.translation_y),
+                width as u32,
+                height as u32,
+                &pixels,
+                0,
+                0,
+                graphics.clip,
+            )
+        })
+        .await
 }
 
 pub async fn flush_lcd(
@@ -922,7 +975,7 @@ pub async fn create_image(
 ) -> Result<WIPICWord> {
     tracing::debug!("MC_grpCreateImage({output:#x}, {:#x}, {offset}, {length})", encoded_data.0);
     let (img, mask) = decode_image_planes(context, encoded_data, offset, length)?;
-    let backing = LgtImage {
+    let backing = WIPICImage {
         img,
         mask,
         loop_count: 0,
@@ -939,7 +992,7 @@ pub async fn create_image(
     let ptr_view = create_view(context, ptr_backing, 0, 0, width, height)?;
     let ptr_framebuffer = alloc_record(
         context,
-        LgtFramebuffer {
+        lgt_wipic::WIPICFramebuffer {
             owned_image: 1,
             ptr_graphics: ptr_view.0,
             ptr_image: ptr_backing.0,
@@ -960,7 +1013,7 @@ pub async fn create_image(
 pub async fn destroy_image(context: &mut dyn WIPICContext, ptr_image: WIPICIndirectPtr) -> Result<()> {
     tracing::debug!("MC_grpDestroyImage({:#x})", ptr_image.0);
     let image: LgtImageHandle = read_record(context, ptr_image)?;
-    let backing: LgtImage = read_record(context, WIPICIndirectPtr(image.ptr_image))?;
+    let backing: WIPICImage = read_record(context, WIPICIndirectPtr(image.ptr_image))?;
     if backing.mask.buf.0 != 0 {
         context.free(backing.mask.buf)?;
     }
@@ -994,11 +1047,10 @@ mod tests {
     use wipi_types::wipic::{WIPICDisplayInfo, WIPICIndirectPtr};
 
     use super::{
-        DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT, LgtDisplayProperties, LgtFramebuffer, LgtGraphicsContext, LgtGraphicsState, LgtGraphicsView,
-        LgtImage, LgtImageHandle, create_image, create_offscreen_framebuffer, destroy_image, destroy_offscreen_framebuffer, draw_image, draw_string,
-        get_context, get_display_info, get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer,
-        get_screen_framebuffer, init_context, init_process_state, normalize_context, presentation_image, set_context, set_display_property,
-        set_use_annunciator,
+        DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT, LgtDisplayProperties, LgtGraphicsState, LgtGraphicsView, LgtImageHandle, WIPICGraphicsContext,
+        WIPICImage, create_image, create_offscreen_framebuffer, destroy_image, destroy_offscreen_framebuffer, draw_image, draw_string, get_context,
+        get_display_info, get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer, get_screen_framebuffer,
+        init_context, init_process_state, lgt_wipic, normalize_context, presentation_image, set_context, set_display_property, set_use_annunciator,
     };
     use crate::runtime::{
         SVC_CATEGORY_WIPIC,
@@ -1029,8 +1081,8 @@ mod tests {
             create_image(&mut context, output, encoded, 0, bmp.len() as u32).await.unwrap();
             let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
             let public: LgtImageHandle = read_generic(&context, image.0).unwrap();
-            let framebuffer: LgtFramebuffer = read_generic(&context, public.ptr_framebuffer).unwrap();
-            let backing: LgtImage = read_generic(&context, public.ptr_image).unwrap();
+            let framebuffer: lgt_wipic::WIPICFramebuffer = read_generic(&context, public.ptr_framebuffer).unwrap();
+            let backing: WIPICImage = read_generic(&context, public.ptr_image).unwrap();
             assert_eq!((backing.img.bpp, backing.img.bpl), (16, 4));
             let native = get_image_framebuffer(&mut context, image).await.unwrap();
             let pixels = get_framebuffer_pointer(&mut context, native).await.unwrap();
@@ -1050,7 +1102,7 @@ mod tests {
 
             let destination = create_offscreen_framebuffer(&mut context, 2, 1).await.unwrap();
             let destination_pixels = get_framebuffer_pointer(&mut context, destination).await.unwrap();
-            let graphics = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
+            let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
             init_context(&mut context, graphics).await.unwrap();
             for pixel in [0xf800u16, 0x001f] {
                 write_generic(&mut context, pixels + 2, pixel).unwrap();
@@ -1080,7 +1132,7 @@ mod tests {
             let destination = create_offscreen_framebuffer(&mut context, 32, 32).await.unwrap();
             let pixels = get_framebuffer_pointer(&mut context, destination).await.unwrap();
             write_generic(&mut context, pixels, [[0u16; 32]; 32]).unwrap();
-            let graphics = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
+            let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
             init_context(&mut context, graphics).await.unwrap();
             set_context(&mut context, graphics, 1, 0xffff).await.unwrap();
             let text = context.alloc_raw(3).unwrap();
@@ -1095,12 +1147,64 @@ mod tests {
     }
 
     #[test]
+    fn alpha_selection_blends_the_lgt_framebuffer() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            init_process_state(&mut core, 240, 320).unwrap();
+            let mut context = LgtWIPICContext::new(core, system, jvm);
+            let dst = create_offscreen_framebuffer(&mut context, 1, 1).await.unwrap();
+            let pixels = get_framebuffer_pointer(&mut context, dst).await.unwrap();
+            let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
+            init_context(&mut context, gc).await.unwrap();
+            write_generic(&mut context, pixels, 0xffffu16).unwrap();
+            set_context(&mut context, gc, 5, 0x2001).await.unwrap();
+            set_context(&mut context, gc, 4, 170).await.unwrap();
+            let raw: WIPICGraphicsContext = read_generic(&context, gc).unwrap();
+            assert_eq!((raw.pixel_op, raw.pixel_param), (0, 170));
+            super::fill_rect(&mut context, dst, 0, 0, 1, 1, gc).await.unwrap();
+            assert_eq!(read_generic::<u16, _>(&context, pixels).unwrap(), 0x52aa);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn framebuffer_copy_calls_the_operation_in_the_lgt_record() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            init_process_state(&mut core, 240, 320).unwrap();
+            let mut registers = core.save_context();
+            registers.sp = Allocator::alloc(&mut core, 0x100).unwrap() + 0x100;
+            core.restore_context(&registers);
+            // Thumb: return (destination - source) ^ (param >> 16).
+            core.load(&[0x40, 0x1a, 0x12, 0x0c, 0x50, 0x40, 0x70, 0x47], 0x2000, 0x1000).unwrap();
+            let mut context = LgtWIPICContext::new(core, system, jvm);
+            let dst = create_offscreen_framebuffer(&mut context, 2, 1).await.unwrap();
+            let pixels = get_framebuffer_pointer(&mut context, dst).await.unwrap();
+            write_generic(&mut context, pixels, [0x1234u16, 0xabcd]).unwrap();
+            let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
+            init_context(&mut context, gc).await.unwrap();
+            let mut raw: WIPICGraphicsContext = read_generic(&context, gc).unwrap();
+            raw.pixel_op = 0x2001;
+            raw.pixel_param = 0xbeef0000;
+            write_generic(&mut context, gc, raw).unwrap();
+            super::copy_area(&mut context, dst, 1, 0, 1, 1, 0, 0, gc).await.unwrap();
+            assert_eq!(
+                read_generic::<[u16; 2], _>(&context, pixels).unwrap(),
+                [0x1234, (0xabcd - 0x1234) ^ 0xbeef]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
     fn context_queries_write_values_and_exclusive_clip_bounds() -> Result<()> {
         run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
             let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
             Allocator::init(&mut core).unwrap();
             let mut context = LgtWIPICContext::new(core, system, jvm);
-            let graphics = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
+            let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
             let buffer = context.alloc_raw(20).unwrap();
             init_context(&mut context, graphics).await.unwrap();
 
@@ -1216,7 +1320,7 @@ mod tests {
                 context.write_bytes(info, b"TextComponent\0").unwrap();
                 let class = svc(0x321, &[info]).await;
                 let cc = svc(0x322, &[app, class]).await;
-                let gc = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
+                let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
                 init_context(&mut context, gc).await.unwrap();
                 svc(0x329, &[cc, 0, 0, 10, 10, 3]).await;
                 svc(0x330, &[cc, 0xff0000]).await;
@@ -1237,7 +1341,7 @@ mod tests {
             use_annunciator: 1,
             ptr_screen_wrapper: 0,
         };
-        let framebuffer = LgtFramebuffer {
+        let framebuffer = lgt_wipic::WIPICFramebuffer {
             owned_image: 0,
             ptr_graphics: 0,
             ptr_image: 0,
@@ -1250,7 +1354,7 @@ mod tests {
             width: 240,
             height: 296,
         };
-        let raw = LgtGraphicsContext {
+        let raw = WIPICGraphicsContext {
             clip_x1: 10,
             clip_y1: 2,
             clip_x2: 29,

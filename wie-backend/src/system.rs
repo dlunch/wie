@@ -10,7 +10,7 @@ use wie_util::Result;
 
 use crate::{
     AsyncCallable,
-    executor::Executor,
+    executor::{Executor, NextTick},
     platform::Platform,
     task::{SleepFuture, YieldFuture},
     task_runner::TaskRunner,
@@ -56,7 +56,10 @@ impl System {
             inner: Arc::new(SystemInner {
                 pid: pid.to_owned(),
                 aid: aid.to_owned(), // TODO create metadata dictionary or something
-                executor: Executor::new(),
+                executor: Executor::new({
+                    let platform = platform.clone();
+                    move || platform.wake()
+                }),
                 filesystem: FilesystemOverlay::new(platform.clone(), pid),
                 platform,
                 event_queue: RwLock::new(EventQueue::new()),
@@ -69,7 +72,7 @@ impl System {
     }
 
     // Polled tasks take the locks behind the accessors below, so the single caller driving ticks must hold none of their guards.
-    pub fn tick(&self) -> Result<()> {
+    pub fn tick(&self) -> Result<NextTick> {
         self.inner.executor.tick(|| self.inner.platform.now())
     }
 

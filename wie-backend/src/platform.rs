@@ -14,6 +14,9 @@ pub trait Platform: Send + Sync {
     fn write_stderr(&self, buf: &[u8]);
     fn exit(&self);
     fn vibrate(&self, duration_ms: u64, intensity: u8);
+    /// Called when a task becomes ready outside `Emulator::tick`, so the host ticks again soon.
+    /// It must not call `tick` itself.
+    fn wake(&self);
     /// Asks the user to edit `initial` as a line of text. `None` means the user cancelled.
     async fn text_input(&self, initial: &str) -> Option<String>;
 }
@@ -66,8 +69,8 @@ pub trait Filesystem: Send + Sync {
     async fn write(&self, pid: &str, path: &str, offset: usize, data: &[u8]) -> usize;
 
     /// Truncate the file to exactly `len` bytes. Creates the file if
-    /// missing.
+    /// missing. Returns whether truncation succeeded.
     /// - `len > current_size` → zero-fill extend.
     /// - `len < current_size` → tail bytes dropped.
-    async fn truncate(&self, pid: &str, path: &str, len: usize);
+    async fn truncate(&self, pid: &str, path: &str, len: usize) -> bool;
 }

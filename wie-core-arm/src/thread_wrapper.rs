@@ -35,7 +35,7 @@ impl Future for ArmCoreThreadWrapper {
         let _guard = self.core.enter_thread_context(self.thread_id);
 
         if let Some(debug) = self.core.debug_inner()
-            && !debug.is_thread_resumed(self.thread_id)
+            && debug.park_unless_resumed(self.thread_id, cx.waker())
         {
             return Poll::Pending;
         }

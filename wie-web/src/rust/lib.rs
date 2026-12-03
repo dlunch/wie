@@ -28,7 +28,9 @@ use tracing_web::MakeConsoleWriter;
 use wasm_bindgen::{JsError, prelude::*};
 use web_sys::HtmlCanvasElement;
 
-use wie_backend::{DatabaseRepository as BackendDatabaseRepository, Emulator, Event, Filesystem, Font, Instant, KeyCode, Options, Platform, Screen};
+use wie_backend::{
+    DatabaseRepository as BackendDatabaseRepository, Emulator, Event, Filesystem, Font, Instant, KeyCode, NextTick, Options, Platform, Screen,
+};
 
 use self::{
     audio_sink::{AudioPlayer, AudioSink},
@@ -59,6 +61,7 @@ struct WieWebPlatform {
     exited: Arc<AtomicBool>,
     font: Font,
     window: WindowImpl,
+    external_waker: js_sys::Function,
 }
 
 // XXX we're on single thread
@@ -66,7 +69,14 @@ unsafe impl Sync for WieWebPlatform {}
 unsafe impl Send for WieWebPlatform {}
 
 impl WieWebPlatform {
-    fn new(window: WindowImpl, font: Font, audio_player: AudioPlayer, host: Option<WasmHost>, exited: Arc<AtomicBool>) -> Self {
+    fn new(
+        window: WindowImpl,
+        font: Font,
+        audio_player: AudioPlayer,
+        host: Option<WasmHost>,
+        exited: Arc<AtomicBool>,
+        external_waker: js_sys::Function,
+    ) -> Self {
         let (database_repository, filesystem): (Box<dyn BackendDatabaseRepository>, Box<dyn Filesystem>) = match &host {
             Some(host) => (Box::new(host.clone()), Box::new(host.clone())),
             None => (Box::new(DatabaseRepository::new()), Box::new(WebFilesystem::new())),
@@ -79,6 +89,7 @@ impl WieWebPlatform {
             exited,
             font,
             window,
+            external_waker,
         }
     }
 }
@@ -123,6 +134,10 @@ impl Platform for WieWebPlatform {
 
     fn exit(&self) {
         self.exited.store(true, Ordering::SeqCst);
+    }
+
+    fn wake(&self) {
+        let _ = self.external_waker.call0(&JsValue::NULL);
     }
 
     fn vibrate(&self, duration_ms: u64, intensity: u8) {
@@ -217,6 +232,7 @@ pub fn validate_additional_archive(app_filename: &str, buf: &[u8]) -> Result<(),
 #[wasm_bindgen]
 impl WieWeb {
     #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         filename: &str,
         buf: &[u8],
@@ -224,6 +240,7 @@ impl WieWeb {
         canvas: HtmlCanvasElement,
         font_data: Vec<u8>,
         audio_player: AudioPlayer,
+        external_waker: js_sys::Function,
         host: Option<WasmHost>,
     ) -> Result<WieWeb, JsError> {
         (|| {
@@ -231,7 +248,14 @@ impl WieWeb {
             let exited = Arc::new(AtomicBool::new(false));
             let window = WindowImpl::new(canvas, should_redraw.clone());
             let font = Font::try_from_vec(font_data)?;
-            let platform = Box::new(WieWebPlatform::new(window, font, audio_player.clone(), host.clone(), exited.clone()));
+            let platform = Box::new(WieWebPlatform::new(
+                window,
+                font,
+                audio_player.clone(),
+                host.clone(),
+                exited.clone(),
+                external_waker,
+            ));
             let options = Options {
                 aot: Some(Box::new(aot::WasmExecutor::default())),
                 ..Default::default()
@@ -260,10 +284,12 @@ impl WieWeb {
         self.exited.load(Ordering::SeqCst)
     }
 
-    pub fn update(&mut self) -> Result<(), JsError> {
-        if self.should_redraw.load(Ordering::SeqCst) {
+    /// Queues the per-frame redraw request and key repeats; returns whether any event was queued.
+    pub fn frame(&mut self) -> bool {
+        let mut queued = false;
+        if self.should_redraw.swap(false, Ordering::SeqCst) {
             self.emulator.handle_event(Event::Redraw);
-            self.should_redraw.store(false, Ordering::SeqCst)
+            queued = true;
         }
 
         let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
@@ -272,10 +298,24 @@ impl WieWeb {
             if millis - *key_millis > 100.0 {
                 self.emulator.handle_event(Event::Keyrepeat(*key));
                 *key_millis = millis;
+                queued = true;
             }
         }
 
-        self.emulator.tick().map_err(|e| JsError::new(&e.to_string()))
+        queued
+    }
+
+    /// Runs one tick and returns the milliseconds until the emulator next needs one: 0 while a task is ready,
+    /// or `None` until a task is woken.
+    pub fn tick(&mut self) -> Result<Option<f64>, JsError> {
+        let next = self.emulator.tick().map_err(|e| JsError::new(&e.to_string()))?;
+        let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
+
+        Ok(match next {
+            NextTick::Ready => Some(0.0),
+            NextTick::At(until) => Some((until.raw() as f64 - millis).max(0.0)),
+            NextTick::Idle => None,
+        })
     }
 
     pub fn key_down(&mut self, key: String) -> Result<(), JsError> {

@@ -3,7 +3,10 @@ use core::ops::{Deref, DerefMut};
 
 use bytemuck::{Pod, cast_slice_mut};
 
-use wipi_types::wipic::{WIPICFramebuffer, WIPICGraphicsContext, WIPICIndirectPtr, WIPICWord};
+use wipi_types::{
+    ktf::wipic::WIPICGraphicsContext,
+    wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
+};
 
 use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, PixelType, Rasterizer, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
 use wie_util::{Result, WieError, read_generic, write_generic};
@@ -21,6 +24,35 @@ fn buffer_size(width: u32, height: u32, bytes_per_pixel: u32) -> Result<(u32, u3
     }
 
     Ok((size, bpl))
+}
+
+pub enum PixelOrder {
+    SourceFirst,
+    DestinationFirst,
+}
+
+pub enum PixelOperation {
+    Alpha(u8),
+    Xor,
+    Guest { address: u32, param: u32, order: PixelOrder },
+}
+
+impl From<&WIPICGraphicsContext> for PixelOperation {
+    fn from(gc: &WIPICGraphicsContext) -> Self {
+        if gc.pixel_op_func_ptr != 0 {
+            Self::Guest {
+                address: gc.pixel_op_func_ptr,
+                param: gc.param1,
+                order: PixelOrder::SourceFirst,
+            }
+        } else if gc.mask & super::CONTEXT_XOR_MASK != 0 {
+            Self::Xor
+        } else if gc.mask & super::CONTEXT_ALPHA_MASK != 0 {
+            Self::Alpha(gc.alpha as u8)
+        } else {
+            Self::Alpha(255)
+        }
+    }
 }
 
 pub struct FrameBuffer(pub WIPICFramebuffer);
@@ -122,15 +154,18 @@ impl FrameBuffer {
         })
     }
 
-    pub async fn draw(&self, context: &mut dyn WIPICContext, gc: &WIPICGraphicsContext, draw: impl FnOnce(&mut dyn Rasterizer)) -> Result<()> {
-        let xor = gc.mask & super::CONTEXT_XOR_MASK != 0;
-        let alpha = if gc.mask & super::CONTEXT_ALPHA_MASK != 0 { gc.alpha as u8 } else { 255 };
-        if gc.pixel_op_func_ptr == 0 && !xor && alpha == 255 {
+    pub async fn draw(
+        &self,
+        context: &mut dyn WIPICContext,
+        operation: impl Into<PixelOperation>,
+        draw: impl FnOnce(&mut dyn Rasterizer),
+    ) -> Result<()> {
+        let operation = operation.into();
+        if matches!(operation, PixelOperation::Alpha(255)) {
             let mut canvas = self.canvas(context)?;
             draw(&mut *canvas.canvas);
             return canvas.flush();
         }
-        // KTF display pixels and both KTF framebuffer constructors use RGB565.
         if self.0.bpp != 16 {
             return Err(WieError::FatalError(alloc::format!(
                 "Pixel operation on unsupported {} bpp framebuffer",
@@ -150,14 +185,16 @@ impl FrameBuffer {
             let address = u32::try_from(u64::from(base) + offset).map_err(|_| WieError::InvalidMemoryAccess(base))?;
             let dst: u16 = read_generic(context, address)?;
             let src = Rgb565Pixel::from_color(color);
-            let result = if gc.pixel_op_func_ptr != 0 {
-                context
-                    .call_function(gc.pixel_op_func_ptr, &[u32::from(src), u32::from(dst), gc.param1])
-                    .await? as u16
-            } else if xor {
-                src ^ dst
-            } else {
-                blend_rgb565(src, dst, alpha)
+            let result = match operation {
+                PixelOperation::Guest { address, param, ref order } => {
+                    let (first, second) = match order {
+                        PixelOrder::SourceFirst => (src, dst),
+                        PixelOrder::DestinationFirst => (dst, src),
+                    };
+                    context.call_function(address, &[u32::from(first), u32::from(second), param]).await? as u16
+                }
+                PixelOperation::Xor => src ^ dst,
+                PixelOperation::Alpha(alpha) => blend_rgb565(src, dst, alpha),
             };
             let result = if color.a == 255 { result } else { blend_rgb565(result, dst, color.a) };
             write_generic(context, address, result)?;

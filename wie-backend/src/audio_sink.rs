@@ -12,6 +12,10 @@ pub enum AudioCommand {
     Stop {
         handle: AudioHandle,
     },
+    /// Changes the device volume, 0 (silent) to 100, of every playback including those already playing.
+    Volume {
+        volume: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

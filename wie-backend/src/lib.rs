@@ -18,7 +18,7 @@ pub use self::{
     audio_sink::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink, TimedAudioEvent},
     canvas::Font,
     database::{Database, DatabaseRepository, RecordId},
-    executor::{AsyncCallable, AsyncCallableResult},
+    executor::{AsyncCallable, AsyncCallableResult, NextTick},
     platform::{Filesystem, Platform},
     screen::Screen,
     storage_request::StorageRequest,
@@ -35,7 +35,7 @@ use wie_util::{Result, WieError};
 
 pub trait Emulator {
     fn handle_event(&mut self, event: Event);
-    fn tick(&mut self) -> Result<()>;
+    fn tick(&mut self) -> Result<NextTick>;
     fn is_preparing(&self) -> bool;
 }
 

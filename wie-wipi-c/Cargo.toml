@@ -12,7 +12,7 @@ bytemuck = { workspace = true }
 encoding_rs = { workspace = true }
 tracing = { workspace = true }
 
-wipi-types = { workspace = true }
+wipi-types = { workspace = true, features = ["ktf"] }
 
 wie-util = { workspace = true }
 wie-backend = { workspace = true }

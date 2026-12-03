@@ -193,8 +193,8 @@ impl Filesystem for WasmHost {
         self.request(StorageRequest::FileWrite { pid, path, offset, data }).await
     }
 
-    async fn truncate(&self, pid: &str, path: &str, length: usize) {
-        self.request::<()>(StorageRequest::FileTruncate { pid, path, length }).await;
+    async fn truncate(&self, pid: &str, path: &str, length: usize) -> bool {
+        self.request(StorageRequest::FileTruncate { pid, path, length }).await
     }
 }
 
