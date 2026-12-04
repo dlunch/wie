@@ -154,6 +154,11 @@ pub async fn import_app(state: State<'_, AppState>, filename: String, bytes: Vec
 }
 
 #[tauri::command]
+pub fn pack_j2me_suite(jad_filename: String, jad: Vec<u8>, jar_filename: String, jar: Vec<u8>) -> Result<Vec<u8>, String> {
+    wie::pack_j2me_suite(&jad_filename, &jad, &jar_filename, &jar).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn install_additional_archive(state: State<'_, AppState>, id: String, filename: String, bytes: Vec<u8>) -> Result<(), String> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || library.lock().unwrap().install_additional_archive(&id, &filename, &bytes))

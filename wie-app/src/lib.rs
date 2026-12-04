@@ -89,6 +89,7 @@ pub fn run() {
             runtime::runtime_kind,
             runtime::list_apps,
             runtime::import_app,
+            runtime::pack_j2me_suite,
             runtime::install_additional_archive,
             runtime::delete_app,
             runtime::delete_app_storage,

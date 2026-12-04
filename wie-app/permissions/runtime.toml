@@ -6,6 +6,7 @@ commands.allow = [
     "runtime_kind",
     "list_apps",
     "import_app",
+    "pack_j2me_suite",
     "install_additional_archive",
     "delete_app",
     "delete_app_storage",

@@ -411,15 +411,30 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
     try {
       const failures: string[] = [];
       let addedCount = 0;
+      const stem = (file: File) => file.name.slice(0, file.name.lastIndexOf(".")).toLowerCase();
+      const extension = (file: File) => file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      // A JAD is imported together with the JAR of the same name, as one MIDlet suite.
+      const jads = new Set(files.filter(file => extension(file) === ".jad").map(stem));
+      const jars = new Map(files.filter(file => extension(file) === ".jar").map(file => [stem(file), file]));
 
       for (const file of files) {
+        if (extension(file) === ".jar" && jads.has(stem(file))) {
+          continue;
+        }
+
         try {
-          const filename = file.name.toLowerCase();
-          if (!filename.endsWith(".zip") && !filename.endsWith(".jar")) {
+          let archive = file;
+          if (extension(file) === ".jad") {
+            const jar = jars.get(stem(file));
+            if (!jar) {
+              throw new Error(t("jadWithoutJar"));
+            }
+            archive = new File([await backend.packJ2meSuite(file, jar)], `${jar.name.slice(0, jar.name.lastIndexOf("."))}.zip`);
+          } else if (extension(file) !== ".zip" && extension(file) !== ".jar") {
             throw new Error(t("invalidArchive"));
           }
 
-          await backend.importApp(file);
+          await backend.importApp(archive);
           addedCount += 1;
         } catch (error) {
           failures.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);

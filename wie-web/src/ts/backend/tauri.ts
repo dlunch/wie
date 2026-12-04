@@ -22,6 +22,17 @@ export const initializeWie = async (): Promise<Wie> => {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       await invoke("import_app", { filename: file.name, bytes });
     },
+    async packJ2meSuite(jad, jar) {
+      const [jadBytes, jarBytes] = await Promise.all([jad.arrayBuffer(), jar.arrayBuffer()]);
+      return Uint8Array.from(
+        await invoke<number[]>("pack_j2me_suite", {
+          jadFilename: jad.name,
+          jad: Array.from(new Uint8Array(jadBytes)),
+          jarFilename: jar.name,
+          jar: Array.from(new Uint8Array(jarBytes)),
+        }),
+      );
+    },
     async installAdditionalArchive(id, file) {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       await invoke("install_additional_archive", { id, filename: file.name, bytes });
