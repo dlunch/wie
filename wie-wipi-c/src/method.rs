@@ -3,7 +3,7 @@ use core::{future::Future, marker::PhantomData};
 
 use wipi_types::wipic::{WIPICError, WIPICWord};
 
-use wie_util::{Result, WieError};
+use wie_util::{Result as WieResult, WieError};
 
 use crate::{WIPICContext, WIPICResult};
 
@@ -31,14 +31,14 @@ impl From<WieError> for WIPICMethodError {
     }
 }
 
-pub type WIPICMethodResult<T> = core::result::Result<T, WIPICMethodError>;
+pub type WIPICMethodResult<T> = Result<T, WIPICMethodError>;
 
 macro_rules! __impl_fn_helper {
     ($context: ident, $raw_type: ty, $($arg: ident),*) => {
         impl<'a, E, R, F, Fut, $($arg),*> FnHelper<'a, E, R, ($($arg,)*)> for F
         where
             F: Fn(&'a mut dyn $context, $($arg),*) -> Fut,
-            Fut: Future<Output = core::result::Result<R, E>> + 'a + Send,
+            Fut: Future<Output = Result<R, E>> + 'a + Send,
             $($arg: ParamConverter<$arg> + 'a),*
         {
             type Output = Fut;
@@ -64,7 +64,7 @@ macro_rules! __impl_method_body {
             E: Into<WIPICMethodError> + Sync + Send,
             $($arg: Sync + Send),*
         {
-            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> Result<WIPICResult> {
+            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> WieResult<WIPICResult> {
                 match self.0.do_call(context, args).await.map_err(Into::into) {
                     Ok(result) => Ok(R::convert(context, result)),
                     Err(WIPICMethodError::Code(code)) => Ok(WIPICResult {
@@ -105,11 +105,11 @@ macro_rules! methods {
     ($context: ident, $raw_type: ty) => {
         #[async_trait::async_trait]
         pub trait MethodBody: Sync + Send {
-            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> Result<WIPICResult>;
+            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> WieResult<WIPICResult>;
         }
 
         trait FnHelper<'a, E, R, P> {
-            type Output: Future<Output = core::result::Result<R, E>> + 'a + Send;
+            type Output: Future<Output = Result<R, E>> + 'a + Send;
             fn do_call(&self, context: &'a mut dyn $context, args: Box<[$raw_type]>) -> Self::Output;
         }
 
