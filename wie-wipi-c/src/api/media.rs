@@ -343,7 +343,7 @@ mod tests {
 
     use wie_util::Result;
 
-    use crate::context::test::{TestContext, guest_result};
+    use crate::test_context::{TestContext, guest_result};
 
     use super::{clip_create, clip_free, play};
 

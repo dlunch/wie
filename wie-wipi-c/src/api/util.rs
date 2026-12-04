@@ -50,7 +50,7 @@ pub async fn inet_addr_str(context: &mut dyn WIPICContext, ip: i32, address: WIP
 mod tests {
     use wie_util::{ByteWrite, Result, read_null_terminated_string_bytes};
 
-    use crate::context::test::TestContext;
+    use crate::test_context::TestContext;
 
     use super::{inet_addr, inet_addr_str};
 
