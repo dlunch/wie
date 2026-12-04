@@ -856,6 +856,49 @@ pub async fn draw_line(context: &mut dyn WIPICContext, dst: WIPICIndirectPtr, x1
         .await
 }
 
+pub async fn draw_polygon(
+    context: &mut dyn WIPICContext,
+    dst: WIPICIndirectPtr,
+    x_points: WIPICWord,
+    y_points: WIPICWord,
+    n_points: i32,
+    pgc: WIPICWord,
+) -> Result<()> {
+    tracing::debug!("MC_grpDrawPolygon({:#x}, {x_points:#x}, {y_points:#x}, {n_points}, {pgc:#x})", dst.0);
+
+    if n_points < 2 {
+        return Ok(());
+    }
+
+    let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
+    let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let points = read_polygon_points(context, x_points, y_points, n_points, |x, y| context_position(&gctx, x, y).into())?;
+    let clip = context_clip(&gctx, &framebuffer);
+
+    let color = framebuffer.pixel_to_color(gctx.fgpxl);
+    framebuffer
+        .draw(context, &gctx, move |canvas| canvas.draw_polygon(&points, color, clip))
+        .await
+}
+
+// Polygon vertices are parallel int arrays of x and y coordinates.
+pub fn read_polygon_points(
+    context: &dyn WIPICContext,
+    x_points: WIPICWord,
+    y_points: WIPICWord,
+    n_points: i32,
+    translate: impl Fn(i32, i32) -> (i32, i32),
+) -> Result<Vec<(i32, i32)>> {
+    (0..n_points.max(0) as u32)
+        .map(|index| {
+            let offset = index.wrapping_mul(size_of::<i32>() as u32);
+            let x: i32 = read_generic(context, x_points.wrapping_add(offset))?;
+            let y: i32 = read_generic(context, y_points.wrapping_add(offset))?;
+            Ok(translate(x, y))
+        })
+        .collect()
+}
+
 pub async fn post_event(context: &mut dyn WIPICContext, id: i32, r#type: i32, param1: i32, param2: i32) -> Result<i32> {
     tracing::debug!("MC_grpPostEvent({id}, {type}, {param1}, {param2})");
 

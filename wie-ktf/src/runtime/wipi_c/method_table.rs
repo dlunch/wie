@@ -538,7 +538,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICGraphicsMethodId::GetSupportModeCount => Some(im::get_support_mode_count.into_body()),
             WIPICGraphicsMethodId::GetSupportedModes => Some(im::get_supported_modes.into_body()),
             WIPICGraphicsMethodId::FillPolygon => Some(graphics::fill_polygon.into_body()),
-            WIPICGraphicsMethodId::DrawPolygon => Some(gen_stub(43, "MC_grpDrawPolygon")),
+            WIPICGraphicsMethodId::DrawPolygon => Some(graphics::draw_polygon.into_body()),
             WIPICGraphicsMethodId::ShowAnnunciator => Some(gen_stub(44, "OEMC_grpShowAnnunciator")),
             WIPICGraphicsMethodId::GetAnnunciatorInfo => Some(gen_stub(45, "OEMC_grpGetAnnunciatorInfo")),
             WIPICGraphicsMethodId::SetAnnunciatorIcon => Some(gen_stub(46, "OEMC_grp  SetAnnunciatorIcon")),
