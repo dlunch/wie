@@ -53,6 +53,8 @@ pub struct Display {
     screenImage: ClassInstanceRef<Image>,
     #[field(private, static)]
     screenGraphics: ClassInstanceRef<Graphics>,
+    #[field(private, static)]
+    display: ClassInstanceRef<Self>,
     #[field(private)]
     width: i32,
     #[field(private)]
@@ -144,6 +146,17 @@ impl Display {
             "screenGraphics",
             "Ljavax/microedition/lcdui/Graphics;",
             screen_graphics,
+        )
+        .await?;
+
+        // wie runs one MIDlet at a time, so every MIDlet instance of the suite shares the device's Display,
+        // including instances the application constructs itself.
+        let display = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?;
+        jvm.put_static_field(
+            "javax/microedition/lcdui/Display",
+            "display",
+            "Ljavax/microedition/lcdui/Display;",
+            display,
         )
         .await?;
 
@@ -591,20 +604,8 @@ impl Display {
             let jvm = timer_jvm;
             async move {
                 let result: JvmResult<()> = async {
-                    let midlet: ClassInstanceRef<MIDlet> = jvm
-                        .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
-                        .await?;
-                    if midlet.is_null() {
-                        return Ok(());
-                    }
-
                     let display: ClassInstanceRef<Display> = jvm
-                        .invoke_static(
-                            "javax/microedition/lcdui/Display",
-                            "getDisplay",
-                            "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                            (midlet,),
-                        )
+                        .get_static_field("javax/microedition/lcdui/Display", "display", "Ljavax/microedition/lcdui/Display;")
                         .await?;
                     jvm.invoke_virtual(&display, "javax/microedition/lcdui/Display", "handleAlertTimeout", "(I)V", (generation,))
                         .await
@@ -721,19 +722,8 @@ impl Display {
             let jvm = timer_jvm;
             async move {
                 let result: JvmResult<()> = async {
-                    let midlet: ClassInstanceRef<MIDlet> = jvm
-                        .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
-                        .await?;
-                    if midlet.is_null() {
-                        return Ok(());
-                    }
                     let display: ClassInstanceRef<Display> = jvm
-                        .invoke_static(
-                            "javax/microedition/lcdui/Display",
-                            "getDisplay",
-                            "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                            (midlet,),
-                        )
+                        .get_static_field("javax/microedition/lcdui/Display", "display", "Ljavax/microedition/lcdui/Display;")
                         .await?;
                     jvm.invoke_virtual(&display, "javax/microedition/lcdui/Display", "handleTickerTick", "(I)V", (generation,))
                         .await
@@ -805,9 +795,12 @@ impl Display {
     async fn get_display(jvm: &Jvm, _context: &mut WieJvmContext, midlet: ClassInstanceRef<MIDlet>) -> JvmResult<ClassInstanceRef<Self>> {
         tracing::debug!("javax.microedition.lcdui.Display::getDisplay({midlet:?})");
 
-        let display = MIDlet::display(jvm, &midlet).await?;
+        if midlet.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "midlet is null").await);
+        }
 
-        Ok(display)
+        jvm.get_static_field("javax/microedition/lcdui/Display", "display", "Ljavax/microedition/lcdui/Display;")
+            .await
     }
 
     #[method(public)]

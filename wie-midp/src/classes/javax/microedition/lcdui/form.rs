@@ -2324,7 +2324,14 @@ mod test {
             let midlet: ClassInstanceRef<RecordingFormMidlet> =
                 jvm.new_class("javax/microedition/lcdui/TestRecordingFormMidlet", "()V", ()).await?.into();
             let midlet: ClassInstanceRef<MIDlet> = JavaValue::from(midlet).into();
-            let display = MIDlet::display(&jvm, &midlet).await?;
+            let display: ClassInstanceRef<Display> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Display",
+                    "getDisplay",
+                    "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                    (midlet,),
+                )
+                .await?;
 
             let first: ClassInstanceRef<Gauge> = jvm
                 .new_class("javax/microedition/lcdui/Gauge", "(Ljava/lang/String;ZII)V", (None, true, 1, 0))

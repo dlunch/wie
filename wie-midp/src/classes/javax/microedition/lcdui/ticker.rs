@@ -5,10 +5,7 @@ use rustjava_runtime::classes::java::lang::String;
 use wie_backend::canvas::string_width;
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::{
-    lcdui::{Display, Graphics},
-    midlet::MIDlet,
-};
+use crate::classes::javax::microedition::lcdui::{Display, Graphics};
 
 const TITLE_HORIZONTAL_PADDING: i32 = 4;
 const TICKER_SCROLL_STEP: i32 = 2;
@@ -149,35 +146,25 @@ impl Ticker {
         jvm.put_field(&mut this, "javax/microedition/lcdui/Ticker", "scrollOffset", "I", 0)
             .await?;
 
-        let midlet: ClassInstanceRef<MIDlet> = jvm
-            .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
+        let display: ClassInstanceRef<Display> = jvm
+            .get_static_field("javax/microedition/lcdui/Display", "display", "Ljavax/microedition/lcdui/Display;")
             .await?;
-        if !midlet.is_null() {
-            let display: ClassInstanceRef<Display> = jvm
-                .invoke_static(
-                    "javax/microedition/lcdui/Display",
-                    "getDisplay",
-                    "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                    (midlet,),
-                )
+        let ticker: ClassInstanceRef<Ticker> = jvm
+            .invoke_virtual(
+                &display,
+                "javax/microedition/lcdui/Display",
+                "getVisibleTicker",
+                "()Ljavax/microedition/lcdui/Ticker;",
+                (),
+            )
+            .await?;
+        if !ticker.is_null() && ticker.identity() == this.identity() {
+            let _: () = jvm
+                .invoke_virtual(&display, "javax/microedition/lcdui/Display", "tickerChanged", "()V", ())
                 .await?;
-            let ticker: ClassInstanceRef<Ticker> = jvm
-                .invoke_virtual(
-                    &display,
-                    "javax/microedition/lcdui/Display",
-                    "getVisibleTicker",
-                    "()Ljavax/microedition/lcdui/Ticker;",
-                    (),
-                )
+            let _: () = jvm
+                .invoke_virtual(&display, "javax/microedition/lcdui/Display", "repaint", "(IIII)V", (0, 0, -1, -1))
                 .await?;
-            if !ticker.is_null() && ticker.identity() == this.identity() {
-                let _: () = jvm
-                    .invoke_virtual(&display, "javax/microedition/lcdui/Display", "tickerChanged", "()V", ())
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&display, "javax/microedition/lcdui/Display", "repaint", "(IIII)V", (0, 0, -1, -1))
-                    .await?;
-            }
         }
 
         Ok(())
@@ -256,7 +243,14 @@ mod test {
             move |jvm, system| async move {
                 let frame = jvm.push_native_frame(&[]);
                 let midlet: ClassInstanceRef<MIDlet> = jvm.new_class("test/TickerMidlet", "()V", ()).await?.into();
-                let display = MIDlet::display(&jvm, &midlet).await?;
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_static(
+                        "javax/microedition/lcdui/Display",
+                        "getDisplay",
+                        "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                        (midlet,),
+                    )
+                    .await?;
                 let text = JavaLangString::from_rust_string(&jvm, "News\r\nNext\nEnd\r!").await?;
                 let ticker: ClassInstanceRef<Ticker> = jvm.new_class(TICKER, "(Ljava/lang/String;)V", (text,)).await?.into();
                 let ticker_root = jvm.new_global_ref(&ticker).unwrap();

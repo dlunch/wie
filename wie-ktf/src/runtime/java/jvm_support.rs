@@ -26,7 +26,7 @@ use rustjava_runtime::classes::java::{
 use wie_backend::System;
 use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmSupport;
-use wie_midp::classes::javax::microedition::midlet::MIDlet;
+use wie_midp::classes::javax::microedition::{lcdui::Display as MidpDisplay, midlet::MIDlet};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use wipi_types::ktf::java::JavaClass as RawJavaClass;
@@ -202,7 +202,14 @@ impl KtfJvmSupport {
         let midlet: ClassInstanceRef<MIDlet> = jvm
             .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
             .await?;
-        let display = MIDlet::display(jvm, &midlet).await?;
+        let display: ClassInstanceRef<MidpDisplay> = jvm
+            .invoke_static(
+                "javax/microedition/lcdui/Display",
+                "getDisplay",
+                "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                (midlet,),
+            )
+            .await?;
 
         jvm.invoke_virtual(&display, "javax/microedition/lcdui/Display", "disablePaint", "()V", ())
             .await
@@ -664,8 +671,25 @@ mod test {
         system.spawn(async move || {
             let (jvm, mut core) = init_jvm(&system_clone).await?;
 
-            let midlet: ClassInstanceRef<MIDlet> = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await.unwrap().into();
-            let display: ClassInstanceRef<MidpDisplay> = MIDlet::display(&jvm, &midlet).await.unwrap();
+            let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await.unwrap();
+            let midlet: ClassInstanceRef<MIDlet> = jvm
+                .invoke_static(
+                    "net/wie/Launcher",
+                    "createMIDlet",
+                    "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                    (wipi_midlet_class,),
+                )
+                .await
+                .unwrap();
+            let display: ClassInstanceRef<MidpDisplay> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Display",
+                    "getDisplay",
+                    "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                    (midlet,),
+                )
+                .await
+                .unwrap();
             let paint_disabled: bool = jvm
                 .get_field(&display, "javax/microedition/lcdui/Display", "paintDisabled", "Z")
                 .await

@@ -18,12 +18,35 @@ impl Launcher {
     async fn start(jvm: &Jvm, _context: &mut WieJvmContext, main_class: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("net.wie.Launcher::start({main_class:?})");
 
-        // create main class
-        let main_class = JavaLangString::to_rust_string(jvm, &main_class).await?;
-        let main_class = jvm.new_class(&main_class, "()V", ()).await?;
+        let midlet: ClassInstanceRef<MIDlet> = jvm
+            .invoke_static(
+                "net/wie/Launcher",
+                "createMIDlet",
+                "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                (main_class,),
+            )
+            .await?;
 
-        jvm.invoke_static("net/wie/Launcher", "startMIDlet", "(Ljavax/microedition/midlet/MIDlet;)V", (main_class,))
+        jvm.invoke_static("net/wie/Launcher", "startMIDlet", "(Ljavax/microedition/midlet/MIDlet;)V", (midlet,))
             .await
+    }
+
+    /// Creates the MIDlet the application manager runs. MIDlets the application constructs itself do not replace it.
+    #[method(name = "createMIDlet", public, static)]
+    async fn create_midlet(jvm: &Jvm, _context: &mut WieJvmContext, class_name: ClassInstanceRef<String>) -> JvmResult<ClassInstanceRef<MIDlet>> {
+        tracing::debug!("net.wie.Launcher::createMIDlet({class_name:?})");
+
+        let class_name = JavaLangString::to_rust_string(jvm, &class_name).await?;
+        let midlet: ClassInstanceRef<MIDlet> = jvm.new_class(&class_name, "()V", ()).await?.into();
+        jvm.put_static_field(
+            "javax/microedition/midlet/MIDlet",
+            "currentMIDlet",
+            "Ljavax/microedition/midlet/MIDlet;",
+            midlet.clone(),
+        )
+        .await?;
+
+        Ok(midlet)
     }
 
     #[method(name = "startMIDlet", public, static)]
@@ -64,9 +87,9 @@ impl MethodBody<JavaError, WieJvmContext> for EventLoopRunner {
 
 #[cfg(test)]
 mod test {
-    use alloc::boxed::Box;
+    use alloc::{boxed::Box, vec::Vec};
 
-    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+    use jvm::{ClassInstanceRef, JavaValue, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
 
     use test_utils::{TestPlatform, run_jvm_test_with_system};
@@ -75,7 +98,10 @@ mod test {
     use wie_util::Result;
 
     use crate::{
-        classes::javax::microedition::lcdui::{Canvas, Display, Graphics},
+        classes::javax::microedition::{
+            lcdui::{Canvas, Display, Graphics},
+            midlet::MIDlet,
+        },
         get_protos,
     };
 
@@ -146,6 +172,60 @@ mod test {
             }
             panic!("startApp received no paint or key while it was running")
         }
+    }
+
+    #[java_class(name = "test/SecondInstanceMidlet", extends = "test/StartWaitMidlet", public)]
+    struct SecondInstanceMidlet;
+
+    #[java_methods]
+    impl SecondInstanceMidlet {
+        #[method(constructor, public)]
+        async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            jvm.invoke_special(&this, "javax/microedition/midlet/MIDlet", "<init>", "()V", ()).await
+        }
+
+        #[method(protected)]
+        async fn start_app(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            // Some games construct another instance of their MIDlet class, e.g. as a Runnable or to restart.
+            let second: ClassInstanceRef<MIDlet> = jvm.new_class("test/SecondInstanceMidlet", "()V", ()).await?.into();
+
+            let current: ClassInstanceRef<MIDlet> = jvm
+                .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
+                .await?;
+            assert_eq!(current.identity(), this.identity());
+            let mut displays = Vec::new();
+            for midlet in [JavaValue::from(this.clone()).into(), second] {
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_static(
+                        "javax/microedition/lcdui/Display",
+                        "getDisplay",
+                        "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                        (midlet,),
+                    )
+                    .await?;
+                displays.push(display.identity());
+            }
+            assert_eq!(displays[0], displays[1]);
+
+            jvm.invoke_special(&this, "test/StartWaitMidlet", "startApp", "()V", ()).await
+        }
+    }
+
+    #[test]
+    fn a_second_midlet_instance_shares_the_display_the_event_loop_serves() -> Result<()> {
+        run_jvm_test_with_system(
+            Box::new([
+                get_protos().into(),
+                Box::new([StartWaitCanvas::as_proto(), StartWaitMidlet::as_proto(), SecondInstanceMidlet::as_proto()]),
+            ]),
+            Box::new(TestPlatform::new()),
+            |jvm, _system| async move {
+                let main_class = JavaLangString::from_rust_string(&jvm, "test/SecondInstanceMidlet").await?;
+
+                jvm.invoke_static("net/wie/Launcher", "start", "(Ljava/lang/String;)V", (main_class,))
+                    .await
+            },
+        )
     }
 
     #[test]

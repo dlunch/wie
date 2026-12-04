@@ -176,6 +176,11 @@ mod tests {
 
     #[java_methods]
     impl BrowserMidlet {
+        #[method(constructor, public)]
+        async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            jvm.invoke_special(&this, "javax/microedition/midlet/MIDlet", "<init>", "()V", ()).await
+        }
+
         #[method(protected)]
         async fn destroy_app(_: &Jvm, context: &mut WieJvmContext, _: ClassInstanceRef<MIDlet>, unconditional: bool) -> JvmResult<()> {
             assert!(unconditional);
@@ -199,9 +204,14 @@ mod tests {
             Box::new([wie_midp::get_protos().into(), [Device::as_proto(), BrowserMidlet::as_proto()].into()]),
             Box::new(platform),
             move |jvm, _system| async move {
-                let midlet = jvm.instantiate_class("test/BrowserMidlet").await?;
-                let _: () = jvm
-                    .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
+                let midlet_class = JavaLangString::from_rust_string(&jvm, "test/BrowserMidlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (midlet_class,),
+                    )
                     .await?;
                 let url = JavaLangString::from_rust_string(&jvm, "http://example.invalid/").await?;
                 let _: () = jvm
