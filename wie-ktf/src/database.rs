@@ -1,9 +1,9 @@
-use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 use bytemuck::{Pod, Zeroable, try_from_bytes};
 
 use wie_backend::{System, normalize_guest_path};
-use wie_util::{Result, WieError};
+use wie_util::Result;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -56,19 +56,18 @@ impl PackagedDatabases {
                 tracing::warn!(name, "Invalid packaged database header or body length");
                 continue;
             }
-            if platform.database_repository().exists(&name, pid).await {
+            if platform.database_repository().exists(&name, pid).await? {
                 continue;
             }
-            platform.database_repository().create(&name, pid).await;
-            if !platform.database_repository().exists(&name, pid).await {
-                return Err(WieError::FatalError(format!("Failed to create packaged database {name}")));
-            }
-            let mut store = platform.database_repository().open(&name, pid).await;
+            platform.database_repository().create(&name, pid).await?;
+            let mut store = platform.database_repository().open(&name, pid).await?;
             // WIPI Java translates zero-based slot numbers to one-based RMS record IDs.
             for (id, bytes) in (1u32..).zip(files.body.chunks_exact(width)) {
-                if !store.set(id, bytes).await {
-                    platform.database_repository().delete(&name, pid).await;
-                    return Err(WieError::FatalError(format!("Failed to populate {name} record {id}")));
+                if let Err(error) = store.set(id, bytes).await {
+                    if let Err(cleanup_error) = platform.database_repository().delete(&name, pid).await {
+                        tracing::warn!(%cleanup_error, "Failed to clean up packaged database");
+                    }
+                    return Err(error);
                 }
             }
         }

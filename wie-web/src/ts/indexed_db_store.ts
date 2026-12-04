@@ -63,16 +63,9 @@ export class IndexedDBStore {
   public set(key: IDBValidKey, data: Uint8Array): Promise<void> {
     return new Promise((resolve, reject) => {
       const transaction = this.db.transaction(this.store_name, "readwrite");
-      const store = transaction.objectStore(this.store_name);
-      const request = store.put(data, key);
-
-      request.onsuccess = () => {
-        resolve();
-      };
-
-      request.onerror = () => {
-        reject(request.error);
-      };
+      transaction.objectStore(this.store_name).put(data, key);
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
     });
   }
 
@@ -160,6 +153,25 @@ export class IndexedDBStore {
         }
       };
       transaction.oncomplete = () => resolve(request.result instanceof Uint8Array);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  public delete_matching(matches: (key: IDBValidKey) => boolean): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(this.store_name, "readwrite");
+      const store = transaction.objectStore(this.store_name);
+      const request = store.getAllKeys();
+      let deleted = false;
+      request.onsuccess = () => {
+        for (const key of request.result) {
+          if (matches(key)) {
+            store.delete(key);
+            deleted = true;
+          }
+        }
+      };
+      transaction.oncomplete = () => resolve(deleted);
       transaction.onabort = () => reject(transaction.error);
     });
   }

@@ -11,8 +11,8 @@ use crate::util::run_js_future;
 extern "C" {
     type IndexedDBStore;
 
-    #[wasm_bindgen(static_method_of = IndexedDBStore)]
-    async fn open(db_name: &str, store_name: &str) -> IndexedDBStore;
+    #[wasm_bindgen(static_method_of = IndexedDBStore, catch)]
+    async fn open(db_name: &str, store_name: &str) -> Result<IndexedDBStore, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     async fn get_all_keys(this: &IndexedDBStore) -> Result<js_sys::Array, JsValue>;
@@ -20,8 +20,8 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     async fn get(this: &IndexedDBStore, key: &JsValue) -> Result<JsValue, JsValue>;
 
-    #[wasm_bindgen(method)]
-    async fn set(this: &IndexedDBStore, key: &JsValue, data: Uint8Array);
+    #[wasm_bindgen(method, catch)]
+    async fn set(this: &IndexedDBStore, key: &JsValue, data: Uint8Array) -> Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch)]
     async fn create_directory(this: &IndexedDBStore, key: &JsValue) -> Result<(), JsValue>;
@@ -43,6 +43,9 @@ extern "C" {
 
     #[wasm_bindgen(method, catch)]
     async fn delete(this: &IndexedDBStore, key: &JsValue) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    async fn delete_matching(this: &IndexedDBStore, matches: &JsValue) -> Result<bool, JsValue>;
 }
 
 #[wasm_bindgen(module = "/src/ts/filesystem_store.ts")]
@@ -65,6 +68,20 @@ pub enum StoreKey {
 }
 
 impl StoreKey {
+    fn from_js_value(key: JsValue) -> Option<Self> {
+        if let Some(key) = key.as_string() {
+            return Some(Self::String(key));
+        }
+        if !Array::is_array(&key) {
+            return None;
+        }
+        let pair = Array::from(&key);
+        if pair.length() != 2 {
+            return None;
+        }
+        Some(Self::Pair(pair.get(0).as_string()?, pair.get(1).as_string()?))
+    }
+
     fn into_js_value(self) -> JsValue {
         match self {
             Self::String(value) => JsValue::from_str(&value),
@@ -99,11 +116,16 @@ pub fn storage_error(operation: &str, error: JsValue) -> StorageError {
 }
 
 impl Store {
-    pub async fn open(db_name: &str, store_name: &str) -> Self {
+    pub async fn open(db_name: &str, store_name: &str) -> WieResult<Self> {
         let db_name = db_name.to_owned();
         let store_name = store_name.to_owned();
-        let js = run_js_future(async move { IndexedDBStore::open(&db_name, &store_name).await }).await;
-        Self { js }
+        run_js_future(async move {
+            let js = IndexedDBStore::open(&db_name, &store_name)
+                .await
+                .map_err(|error| storage_error("open record storage", error))?;
+            Ok(Self { js })
+        })
+        .await
     }
 
     pub async fn open_filesystem() -> WieResult<Self> {
@@ -118,19 +140,7 @@ impl Store {
         let js: IndexedDBStore = self.js.clone().into();
         run_js_future(async move {
             let keys = js.get_all_keys().await.map_err(|error| storage_error("list stored keys", error))?;
-            Ok(keys
-                .iter()
-                .filter_map(|key| {
-                    if let Some(key) = key.as_string() {
-                        Some(StoreKey::String(key))
-                    } else if Array::is_array(&key) {
-                        let pair = Array::from(&key);
-                        Some(StoreKey::Pair(pair.get(0).as_string()?, pair.get(1).as_string()?))
-                    } else {
-                        None
-                    }
-                })
-                .collect())
+            Ok(keys.iter().filter_map(StoreKey::from_js_value).collect())
         })
         .await
     }
@@ -151,14 +161,16 @@ impl Store {
         .await
     }
 
-    pub async fn set(&self, key: StoreKey, data: &[u8]) {
+    pub async fn set(&self, key: StoreKey, data: &[u8]) -> WieResult<()> {
         let js: IndexedDBStore = self.js.clone().into();
         let data = data.to_vec();
         run_js_future(async move {
             let array = Uint8Array::from(data.as_slice());
-            js.set(&key.into_js_value(), array).await;
+            js.set(&key.into_js_value(), array)
+                .await
+                .map_err(|error| storage_error("write record", error).into())
         })
-        .await;
+        .await
     }
 
     pub async fn create_directory(&self, key: StoreKey) -> WieResult<bool> {
@@ -230,6 +242,17 @@ impl Store {
             js.delete(&key.into_js_value())
                 .await
                 .map_err(|error| storage_error("delete stored value", error).into())
+        })
+        .await
+    }
+
+    pub async fn delete_matching(&self, matches: impl Fn(&StoreKey) -> bool + 'static) -> WieResult<bool> {
+        let js: IndexedDBStore = self.js.clone().into();
+        run_js_future(async move {
+            let predicate = Closure::<dyn Fn(JsValue) -> bool>::new(move |key| StoreKey::from_js_value(key).is_some_and(|key| matches(&key)));
+            js.delete_matching(predicate.as_js_value())
+                .await
+                .map_err(|error| storage_error("delete matching keys", error).into())
         })
         .await
     }

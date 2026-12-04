@@ -124,20 +124,20 @@ async fn dispatch_storage(request: StorageRequest, store: &Store) -> WieResult<V
         }
         StorageRequest::FileTruncate { pid, path, length } => json!(filesystem.truncate(&pid, &path, length).await?),
         StorageRequest::DbCreate { pid, name } => {
-            repository.create(&name, &pid).await;
+            repository.create(&name, &pid).await?;
             Value::Null
         }
-        StorageRequest::DbExists { pid, name } => json!(repository.exists(&name, &pid).await),
-        StorageRequest::DbDelete { pid, name } => json!(repository.delete(&name, &pid).await),
+        StorageRequest::DbExists { pid, name } => json!(repository.exists(&name, &pid).await?),
+        StorageRequest::DbDelete { pid, name } => json!(repository.delete(&name, &pid).await?),
         StorageRequest::FileRemove { pid, path } => json!(filesystem.remove(&pid, &path).await?),
         StorageRequest::FileRename { pid, from, to } => json!(filesystem.rename(&pid, &from, &to).await?),
         StorageRequest::FileUsage { pid } => json!(filesystem.usage(&pid).await?),
-        StorageRequest::RecordNextId { pid, name } => json!(repository.open(&name, &pid).await.next_id().await),
-        StorageRequest::RecordIds { pid, name } => json!(repository.open(&name, &pid).await.get_record_ids().await),
-        StorageRequest::RecordGet { pid, name, id } => json!(repository.open(&name, &pid).await.get(id).await),
-        StorageRequest::RecordDelete { pid, name, id } => json!(repository.open(&name, &pid).await.delete(id).await),
-        StorageRequest::RecordAdd { pid, name, data } => json!(repository.open(&name, &pid).await.add(&data).await),
-        StorageRequest::RecordSet { pid, name, id, data } => json!(repository.open(&name, &pid).await.set(id, &data).await),
+        StorageRequest::RecordNextId { pid, name } => json!(repository.open(&name, &pid).await?.next_id().await?),
+        StorageRequest::RecordIds { pid, name } => json!(repository.open(&name, &pid).await?.get_record_ids().await?),
+        StorageRequest::RecordGet { pid, name, id } => json!(repository.open(&name, &pid).await?.get(id).await?),
+        StorageRequest::RecordDelete { pid, name, id } => json!(repository.open(&name, &pid).await?.delete(id).await?),
+        StorageRequest::RecordAdd { pid, name, data } => json!(repository.open(&name, &pid).await?.add(&data).await?),
+        StorageRequest::RecordSet { pid, name, id, data } => json!(repository.open(&name, &pid).await?.set(id, &data).await?),
     })
 }
 

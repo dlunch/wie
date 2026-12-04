@@ -373,7 +373,7 @@ mod tests {
         let repository = DatabaseRepository::new(root.path());
         let filesystem = CliFilesystem::new(root.path());
         for pid in ["app", "other"] {
-            repository.create("save", pid).await;
+            repository.create("save", pid).await?;
             assert!(filesystem.create_directory(pid, "empty").await?);
             assert_eq!(filesystem.write(pid, "save", 0, b"data").await?, 4);
         }
@@ -381,10 +381,10 @@ mod tests {
         delete_storage("app", root.path())?;
         delete_storage("app", root.path())?;
 
-        assert!(!repository.exists("save", "app").await);
+        assert!(!repository.exists("save", "app").await?);
         assert!(!filesystem.exists("app", "save").await?);
         assert!(!filesystem.is_directory("app", "empty").await?);
-        assert!(repository.exists("save", "other").await);
+        assert!(repository.exists("save", "other").await?);
         assert!(filesystem.exists("other", "save").await?);
         assert!(filesystem.is_directory("other", "empty").await?);
 

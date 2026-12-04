@@ -36,19 +36,30 @@ pub async fn open(context: &mut dyn WIPICContext, name: u32, record_size: i32, c
         return Ok(M_E_INVALID);
     };
     let system = context.system().clone();
-    let exists = system.platform().database_repository().exists(&name, system.pid()).await;
+    let Ok(exists) = system.platform().database_repository().exists(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
     if !exists {
         if create == 0 {
             return Ok(M_E_NOENT);
         }
-        system.platform().database_repository().create(&name, system.pid()).await;
+        if system.platform().database_repository().create(&name, system.pid()).await.is_err() {
+            return Ok(M_E_ERROR);
+        }
     }
-    let mut database = system.platform().database_repository().open(&name, system.pid()).await;
-    if !exists && !database.set(0, &[record_size.to_le_bytes(), mode.to_le_bytes()].concat()).await {
+    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
         return Ok(M_E_ERROR);
-    }
-    let Some(header) = database.get(0).await else {
-        return Ok(M_E_ERROR);
+    };
+    let header = match database.get(0).await {
+        Ok(Some(header)) => header,
+        Ok(None) if create != 0 => {
+            let header = [record_size.to_le_bytes(), mode.to_le_bytes()].concat();
+            if database.set(0, &header).await.is_err() {
+                return Ok(M_E_ERROR);
+            }
+            header
+        }
+        _ => return Ok(M_E_ERROR),
     };
     let Ok(header) = <[u8; 8]>::try_from(header.as_slice()) else {
         return Ok(M_E_ERROR);
@@ -87,14 +98,18 @@ pub async fn delete(context: &mut dyn WIPICContext, name: u32, mode: i32) -> Res
         return Ok(M_E_INVALID);
     };
     let system = context.system();
-    if !system.platform().database_repository().exists(&name, system.pid()).await {
-        return Ok(M_E_NOENT);
+    match system.platform().database_repository().exists(&name, system.pid()).await {
+        Ok(true) => {}
+        Ok(false) => return Ok(M_E_NOENT),
+        Err(_) => return Ok(M_E_ERROR),
     }
-    Ok(if system.platform().database_repository().delete(&name, system.pid()).await {
-        0
-    } else {
-        M_E_ERROR
-    })
+    Ok(
+        if matches!(system.platform().database_repository().delete(&name, system.pid()).await, Ok(true)) {
+            0
+        } else {
+            M_E_ERROR
+        },
+    )
 }
 
 pub async fn insert_record(context: &mut dyn WIPICContext, db_id: i32, buffer: u32, length: i32) -> Result<i32> {
@@ -111,8 +126,12 @@ pub async fn insert_record(context: &mut dyn WIPICContext, db_id: i32, buffer: u
     let mut bytes = vec![0; handle.record_size as usize];
     context.read_bytes(buffer, &mut bytes[..length as usize])?;
     let system = context.system();
-    let mut database = system.platform().database_repository().open(&name, system.pid()).await;
-    let mut ids = database.get_record_ids().await;
+    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
+    let Ok(mut ids) = database.get_record_ids().await else {
+        return Ok(M_E_ERROR);
+    };
     ids.sort_unstable();
     let mut id = 1;
     for existing in ids {
@@ -120,7 +139,10 @@ pub async fn insert_record(context: &mut dyn WIPICContext, db_id: i32, buffer: u
             id += 1;
         }
     }
-    Ok(if database.set(id, &bytes).await { id as i32 } else { M_E_ERROR })
+    if database.set(id, &bytes).await.is_err() {
+        return Ok(M_E_ERROR);
+    }
+    Ok(id as i32)
 }
 
 pub async fn select_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32, buffer: u32, length: i32) -> Result<i32> {
@@ -138,9 +160,13 @@ pub async fn select_record(context: &mut dyn WIPICContext, db_id: i32, record_id
         return Ok(M_E_BADRECID);
     }
     let system = context.system();
-    let database = system.platform().database_repository().open(&name, system.pid()).await;
-    let Some(bytes) = database.get(record_id as u32).await else {
-        return Ok(M_E_BADRECID);
+    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
+    let bytes = match database.get(record_id as u32).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(M_E_BADRECID),
+        Err(_) => return Ok(M_E_ERROR),
     };
     context.write_bytes(buffer, &bytes)?;
     Ok(0)
@@ -161,12 +187,19 @@ pub async fn update_record(context: &mut dyn WIPICContext, db_id: i32, record_id
         return Ok(M_E_BADRECID);
     }
     let system = context.system().clone();
-    let mut database = system.platform().database_repository().open(&name, system.pid()).await;
-    let Some(mut bytes) = database.get(record_id as u32).await else {
-        return Ok(M_E_BADRECID);
+    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
+    let mut bytes = match database.get(record_id as u32).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(M_E_BADRECID),
+        Err(_) => return Ok(M_E_ERROR),
     };
     context.read_bytes(buffer, &mut bytes[..length as usize])?;
-    Ok(if database.set(record_id as u32, &bytes).await { 0 } else { M_E_ERROR })
+    if database.set(record_id as u32, &bytes).await.is_err() {
+        return Ok(M_E_ERROR);
+    }
+    Ok(0)
 }
 
 pub async fn delete_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32) -> Result<i32> {
@@ -178,11 +211,19 @@ pub async fn delete_record(context: &mut dyn WIPICContext, db_id: i32, record_id
         return Ok(M_E_BADRECID);
     }
     let system = context.system();
-    let mut database = system.platform().database_repository().open(&name, system.pid()).await;
-    if database.get(record_id as u32).await.is_none() {
-        return Ok(M_E_BADRECID);
+    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
+    match database.get(record_id as u32).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return Ok(M_E_BADRECID),
+        Err(_) => return Ok(M_E_ERROR),
     }
-    Ok(if database.delete(record_id as u32).await { 0 } else { M_E_ERROR })
+    Ok(if matches!(database.delete(record_id as u32).await, Ok(true)) {
+        0
+    } else {
+        M_E_ERROR
+    })
 }
 
 pub async fn list_records(context: &mut dyn WIPICContext, db_id: i32, buffer: u32, length: i32) -> Result<i32> {
@@ -194,8 +235,12 @@ pub async fn list_records(context: &mut dyn WIPICContext, db_id: i32, buffer: u3
         return Ok(M_E_INVALID);
     }
     let system = context.system();
-    let database = system.platform().database_repository().open(&name, system.pid()).await;
-    let mut ids = database.get_record_ids().await;
+    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
+    let Ok(mut ids) = database.get_record_ids().await else {
+        return Ok(M_E_ERROR);
+    };
     ids.retain(|id| *id != 0);
     if (length as usize) < ids.len() {
         return Ok(M_E_SHORTBUF);
@@ -213,11 +258,15 @@ pub async fn get_access_mode(context: &mut dyn WIPICContext, name: u32) -> Resul
         return Ok(M_E_INVALID);
     };
     let system = context.system();
-    if !system.platform().database_repository().exists(&name, system.pid()).await {
-        return Ok(M_E_NOENT);
+    match system.platform().database_repository().exists(&name, system.pid()).await {
+        Ok(true) => {}
+        Ok(false) => return Ok(M_E_NOENT),
+        Err(_) => return Ok(M_E_ERROR),
     }
-    let database = system.platform().database_repository().open(&name, system.pid()).await;
-    let Some(header) = database.get(0).await else {
+    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
+    let Ok(Some(header)) = database.get(0).await else {
         return Ok(M_E_ERROR);
     };
     let Ok(header) = <[u8; 8]>::try_from(header.as_slice()) else {
@@ -232,8 +281,13 @@ pub async fn get_number_of_records(context: &mut dyn WIPICContext, db_id: i32) -
         return Ok(M_E_BADFD);
     };
     let system = context.system();
-    let database = system.platform().database_repository().open(&name, system.pid()).await;
-    Ok(database.get_record_ids().await.into_iter().filter(|id| *id != 0).count() as i32)
+    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
+        return Ok(M_E_ERROR);
+    };
+    let Ok(ids) = database.get_record_ids().await else {
+        return Ok(M_E_ERROR);
+    };
+    Ok(ids.into_iter().filter(|id| *id != 0).count() as i32)
 }
 
 pub async fn get_record_size(context: &mut dyn WIPICContext, db_id: i32) -> Result<i32> {
@@ -269,7 +323,7 @@ mod tests {
 
     use test_utils::TestPlatform;
     use wie_backend::{DefaultTaskRunner, System};
-    use wie_util::{ByteRead, ByteWrite, read_generic};
+    use wie_util::{ByteRead, ByteWrite, Result, read_generic};
 
     use crate::context::test::TestContext;
 
@@ -279,75 +333,77 @@ mod tests {
     };
 
     #[futures_test::test]
-    async fn fixed_records_persist_size_and_support_crud() {
+    async fn fixed_records_persist_size_and_support_crud() -> Result<()> {
         let system = System::new(Box::new(TestPlatform::new()), "test-pid", "same-aid", DefaultTaskRunner);
         let mut context = TestContext::with_system(system.clone());
-        context.write_bytes(0x1000, b"/ga/tm\0").unwrap();
-        context.write_bytes(0x2000, &[1, 2, 3, 4]).unwrap();
-        assert_eq!(open(&mut context, 0x1000, 0, 0, 1).await.unwrap(), -12);
-        assert_eq!(open(&mut context, 0x1000, 0, 1, 1).await.unwrap(), -9);
-        assert_eq!(open(&mut context, 0x1000, 4, 1, 0).await.unwrap(), -9);
-        assert_eq!(open(&mut context, 0, 4, 1, 1).await.unwrap(), -9);
-        let first = open(&mut context, 0x1000, 4, 1, 1).await.unwrap();
+        context.write_bytes(0x1000, b"/ga/tm\0")?;
+        context.write_bytes(0x2000, &[1, 2, 3, 4])?;
+        assert_eq!(open(&mut context, 0x1000, 0, 0, 1).await?, -12);
+        assert_eq!(open(&mut context, 0x1000, 0, 1, 1).await?, -9);
+        assert_eq!(open(&mut context, 0x1000, 4, 1, 0).await?, -9);
+        assert_eq!(open(&mut context, 0, 4, 1, 1).await?, -9);
+        let first = open(&mut context, 0x1000, 4, 1, 1).await?;
         assert!(first > 0);
-        assert_eq!(get_number_of_records(&mut context, first).await.unwrap(), 0);
-        assert_eq!(get_access_mode(&mut context, 0x1000).await.unwrap(), 1);
-        assert_eq!(get_record_size(&mut context, first).await.unwrap(), 4);
-        assert_eq!(insert_record(&mut context, first, 0x2000, 5).await.unwrap(), -21);
-        assert_eq!(insert_record(&mut context, first, 0, 2).await.unwrap(), -9);
-        let id = insert_record(&mut context, first, 0x2000, 2).await.unwrap();
+        assert_eq!(get_number_of_records(&mut context, first).await?, 0);
+        assert_eq!(get_access_mode(&mut context, 0x1000).await?, 1);
+        assert_eq!(get_record_size(&mut context, first).await?, 4);
+        assert_eq!(insert_record(&mut context, first, 0x2000, 5).await?, -21);
+        assert_eq!(insert_record(&mut context, first, 0, 2).await?, -9);
+        let id = insert_record(&mut context, first, 0x2000, 2).await?;
         assert!(id > 0);
-        assert_eq!(select_record(&mut context, first, id, 0x2100, 3).await.unwrap(), -18);
-        assert_eq!(select_record(&mut context, first, 0, 0x2100, 4).await.unwrap(), -22);
-        assert_eq!(select_record(&mut context, first, id, 0x2100, 4).await.unwrap(), 0);
+        assert_eq!(select_record(&mut context, first, id, 0x2100, 3).await?, -18);
+        assert_eq!(select_record(&mut context, first, 0, 0x2100, 4).await?, -22);
+        assert_eq!(select_record(&mut context, first, id, 0x2100, 4).await?, 0);
         let mut bytes = [0; 4];
-        context.read_bytes(0x2100, &mut bytes).unwrap();
+        context.read_bytes(0x2100, &mut bytes)?;
         assert_eq!(bytes, [1, 2, 0, 0]);
-        context.write_bytes(0x2000, &[9]).unwrap();
-        assert_eq!(update_record(&mut context, first, id, 0x2000, 1).await.unwrap(), 0);
-        assert_eq!(get_number_of_records(&mut context, first).await.unwrap(), 1);
-        assert_eq!(list_records(&mut context, first, 0x2200, 1).await.unwrap(), 1);
-        assert_eq!(read_generic::<u32, _>(&context, 0x2200).unwrap(), id as u32);
-        let second = open(&mut context, 0x1000, 99, 1, 1).await.unwrap();
-        assert_eq!(get_record_size(&mut context, second).await.unwrap(), 4);
-        assert_eq!(close(&mut context, first).await.unwrap(), 0);
-        assert_eq!(close(&mut context, first).await.unwrap(), -2);
-        assert_eq!(get_record_size(&mut context, first).await.unwrap(), -2);
-        assert_eq!(close(&mut context, second).await.unwrap(), 0);
+        context.write_bytes(0x2000, &[9])?;
+        assert_eq!(update_record(&mut context, first, id, 0x2000, 1).await?, 0);
+        assert_eq!(get_number_of_records(&mut context, first).await?, 1);
+        assert_eq!(list_records(&mut context, first, 0x2200, 1).await?, 1);
+        assert_eq!(read_generic::<u32, _>(&context, 0x2200)?, id as u32);
+        let second = open(&mut context, 0x1000, 99, 1, 1).await?;
+        assert_eq!(get_record_size(&mut context, second).await?, 4);
+        assert_eq!(close(&mut context, first).await?, 0);
+        assert_eq!(close(&mut context, first).await?, -2);
+        assert_eq!(get_record_size(&mut context, first).await?, -2);
+        assert_eq!(close(&mut context, second).await?, 0);
 
         let repository = system.platform().database_repository();
-        assert!(repository.exists("ga/tm", "test-pid").await);
-        assert!(!repository.exists("ga/tm", "same-aid").await);
-        assert!(!repository.exists("ga/tm", "other-pid").await);
+        assert!(repository.exists("ga/tm", "test-pid").await?);
+        assert!(!repository.exists("ga/tm", "same-aid").await?);
+        assert!(!repository.exists("ga/tm", "other-pid").await?);
         let mut context = TestContext::with_system(system);
-        context.write_bytes(0x1000, b"ga/tm\0").unwrap();
-        let reopened = open(&mut context, 0x1000, 0, 0, 1).await.unwrap();
-        assert_eq!(get_record_size(&mut context, reopened).await.unwrap(), 4);
-        assert_eq!(select_record(&mut context, reopened, id, 0x2100, 4).await.unwrap(), 0);
-        context.read_bytes(0x2100, &mut bytes).unwrap();
+        context.write_bytes(0x1000, b"ga/tm\0")?;
+        let reopened = open(&mut context, 0x1000, 0, 0, 1).await?;
+        assert_eq!(get_record_size(&mut context, reopened).await?, 4);
+        assert_eq!(select_record(&mut context, reopened, id, 0x2100, 4).await?, 0);
+        context.read_bytes(0x2100, &mut bytes)?;
         assert_eq!(bytes, [9, 2, 0, 0]);
-        context.write_bytes(0x2000, &[4, 3, 2, 1]).unwrap();
-        let next_id = insert_record(&mut context, reopened, 0x2000, 4).await.unwrap();
+        context.write_bytes(0x2000, &[4, 3, 2, 1])?;
+        let next_id = insert_record(&mut context, reopened, 0x2000, 4).await?;
         assert_ne!(next_id, id);
-        assert_eq!(list_records(&mut context, reopened, 0x2200, 1).await.unwrap(), -18);
-        assert_eq!(list_records(&mut context, reopened, 0x2200, 2).await.unwrap(), 2);
-        assert_eq!(read_generic::<[u32; 2], _>(&context, 0x2200).unwrap(), [id as u32, next_id as u32]);
-        assert_eq!(delete_record(&mut context, reopened, id).await.unwrap(), 0);
-        assert_eq!(delete_record(&mut context, reopened, id).await.unwrap(), -22);
-        assert_eq!(insert_record(&mut context, reopened, 0x2000, 4).await.unwrap(), id);
-        assert_eq!(get_number_of_records(&mut context, reopened).await.unwrap(), 2);
-        assert_eq!(select_record(&mut context, reopened, next_id, 0x2100, 4).await.unwrap(), 0);
-        context.read_bytes(0x2100, &mut bytes).unwrap();
+        assert_eq!(list_records(&mut context, reopened, 0x2200, 1).await?, -18);
+        assert_eq!(list_records(&mut context, reopened, 0x2200, 2).await?, 2);
+        assert_eq!(read_generic::<[u32; 2], _>(&context, 0x2200)?, [id as u32, next_id as u32]);
+        assert_eq!(delete_record(&mut context, reopened, id).await?, 0);
+        assert_eq!(delete_record(&mut context, reopened, id).await?, -22);
+        assert_eq!(insert_record(&mut context, reopened, 0x2000, 4).await?, id);
+        assert_eq!(get_number_of_records(&mut context, reopened).await?, 2);
+        assert_eq!(select_record(&mut context, reopened, next_id, 0x2100, 4).await?, 0);
+        context.read_bytes(0x2100, &mut bytes)?;
         assert_eq!(bytes, [4, 3, 2, 1]);
-        assert_eq!(delete_record(&mut context, reopened, next_id).await.unwrap(), 0);
-        assert_eq!(delete_record(&mut context, reopened, id).await.unwrap(), 0);
-        assert_eq!(get_number_of_records(&mut context, reopened).await.unwrap(), 0);
-        assert_eq!(close(&mut context, reopened).await.unwrap(), 0);
-        assert_eq!(delete(&mut context, 0x1000, 1).await.unwrap(), 0);
-        assert_eq!(open(&mut context, 0x1000, 4, 0, 1).await.unwrap(), -12);
-        let shared = open(&mut context, 0x1000, 4, 1, 2).await.unwrap();
-        assert_eq!(get_access_mode(&mut context, 0x1000).await.unwrap(), 2);
-        assert_eq!(delete(&mut context, 0x1000, 2).await.unwrap(), 0);
-        assert_eq!(close(&mut context, shared).await.unwrap(), 0);
+        assert_eq!(delete_record(&mut context, reopened, next_id).await?, 0);
+        assert_eq!(delete_record(&mut context, reopened, id).await?, 0);
+        assert_eq!(get_number_of_records(&mut context, reopened).await?, 0);
+        assert_eq!(close(&mut context, reopened).await?, 0);
+        assert_eq!(delete(&mut context, 0x1000, 1).await?, 0);
+        assert_eq!(open(&mut context, 0x1000, 4, 0, 1).await?, -12);
+        let shared = open(&mut context, 0x1000, 4, 1, 2).await?;
+        assert_eq!(get_access_mode(&mut context, 0x1000).await?, 2);
+        assert_eq!(delete(&mut context, 0x1000, 2).await?, 0);
+        assert_eq!(insert_record(&mut context, shared, 0x2000, 4).await?, super::M_E_ERROR);
+        assert_eq!(close(&mut context, shared).await?, 0);
+        Ok(())
     }
 }

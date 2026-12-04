@@ -256,8 +256,8 @@ mod tests {
             let repository = DatabaseRepository { store: store.clone() };
             let filesystem = SqliteFilesystem { store };
             for (id, data) in saves {
-                repository.create("save", id).await;
-                assert!(repository.open("save", id).await.set(1, data).await);
+                repository.create("save", id).await?;
+                repository.open("save", id).await?.set(1, data).await?;
                 assert_eq!(filesystem.write(id, "save", 0, data).await?, data.len());
             }
             Ok::<(), anyhow::Error>(())
@@ -300,17 +300,17 @@ mod tests {
             let repository = DatabaseRepository { store: store.clone() };
             let filesystem = SqliteFilesystem { store };
             for (pid, data) in saves {
-                assert_eq!(repository.open("save", pid).await.get(1).await.as_deref(), Some(data));
+                assert_eq!(repository.open("save", pid).await?.get(1).await?.as_deref(), Some(data));
                 let mut bytes = [0; 8];
                 assert_eq!(filesystem.read(pid, "save", 0, bytes.len(), &mut bytes).await?, Some(data.len()));
                 assert_eq!(&bytes[..data.len()], data);
             }
 
             store::delete_app_storage(&filesystem.store, &first.id)?;
-            assert!(!repository.exists("save", &first.id).await);
-            assert_eq!(repository.open("save", &first.id).await.get(1).await, None);
+            assert!(!repository.exists("save", &first.id).await?);
+            assert_eq!(repository.open("save", &first.id).await?.get(1).await?, None);
             assert!(!filesystem.exists(&first.id, "save").await?);
-            assert!(repository.exists("save", &second.id).await);
+            assert!(repository.exists("save", &second.id).await?);
             assert!(filesystem.exists(&second.id, "save").await?);
             Ok(())
         })

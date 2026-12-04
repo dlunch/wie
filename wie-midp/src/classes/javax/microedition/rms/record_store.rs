@@ -1,4 +1,4 @@
-use alloc::{borrow::ToOwned, boxed::Box, vec::Vec};
+use alloc::{borrow::ToOwned, boxed::Box, string::ToString, vec::Vec};
 
 use bytemuck::cast_vec;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
@@ -53,9 +53,10 @@ impl RecordStore {
             jvm.load_array(&data, offset as _, length as _).await?
         };
 
-        let id = database.add(&cast_vec(data)).await;
-
-        Ok(id as _)
+        match database.add(&cast_vec(data)).await {
+            Ok(id) => Ok(id as _),
+            Err(error) => Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        }
     }
 
     #[method(public)]
@@ -63,11 +64,11 @@ impl RecordStore {
         tracing::debug!("javax.microedition.rms.RecordStore::deleteRecord({this:?}, {record_id})");
 
         let mut database = Self::get_database(jvm, context, &this).await?;
-        if !database.delete(record_id as _).await {
-            return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await);
+        match database.delete(record_id as _).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await),
+            Err(error) => Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
         }
-
-        Ok(())
     }
 
     #[method(public)]
@@ -91,9 +92,17 @@ impl RecordStore {
 
         let database = Self::get_database(jvm, context, &this).await?;
 
+        let record_ids = match database.get_record_ids().await {
+            Ok(record_ids) => record_ids,
+            Err(error) => return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        };
         let mut size = 0;
-        for record_id in database.get_record_ids().await {
-            size += database.get(record_id).await.map_or(0, |data| data.len());
+        for record_id in record_ids {
+            match database.get(record_id).await {
+                Ok(Some(data)) => size += data.len(),
+                Ok(None) => {}
+                Err(error) => return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+            }
         }
 
         Ok(size as _)
@@ -112,9 +121,10 @@ impl RecordStore {
 
         let database = Self::get_database(jvm, context, &this).await?;
 
-        let next_id = database.next_id().await;
-
-        Ok(next_id as _)
+        match database.next_id().await {
+            Ok(next_id) => Ok(next_id as _),
+            Err(error) => Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        }
     }
 
     #[method(public)]
@@ -128,12 +138,11 @@ impl RecordStore {
 
         let database = Self::get_database(jvm, context, &this).await?;
 
-        let result = database.get(record_id as _).await;
-        if result.is_none() {
-            return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await);
-        }
-
-        let data = result.unwrap();
+        let data = match database.get(record_id as _).await {
+            Ok(Some(data)) => data,
+            Ok(None) => return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await),
+            Err(error) => return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        };
         if data.is_empty() {
             return Ok(None.into());
         }
@@ -157,12 +166,11 @@ impl RecordStore {
 
         let database = Self::get_database(jvm, context, &this).await?;
 
-        let result = database.get(record_id as _).await;
-        if result.is_none() {
-            return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await);
-        }
-
-        let data = result.unwrap();
+        let data = match database.get(record_id as _).await {
+            Ok(Some(data)) => data,
+            Ok(None) => return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await),
+            Err(error) => return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        };
         let data_length = data.len();
         jvm.store_array(&mut buffer, offset as _, cast_vec::<u8, i8>(data)).await?;
 
@@ -175,12 +183,11 @@ impl RecordStore {
 
         let database = Self::get_database(jvm, context, &this).await?;
 
-        let result = database.get(record_id as _).await;
-        if result.is_none() {
-            return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await);
-        }
-
-        let data = result.unwrap();
+        let data = match database.get(record_id as _).await {
+            Ok(Some(data)) => data,
+            Ok(None) => return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await),
+            Err(error) => return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        };
 
         Ok(data.len() as _)
     }
@@ -207,9 +214,10 @@ impl RecordStore {
         };
 
         let mut database = Self::get_database(jvm, context, &this).await?;
-        database.set(record_id as _, &cast_vec(data)).await;
-
-        Ok(())
+        match database.set(record_id as _, &cast_vec(data)).await {
+            Ok(()) => Ok(()),
+            Err(error) => Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        }
     }
 
     #[method(public)]
@@ -218,9 +226,10 @@ impl RecordStore {
 
         let database = Self::get_database(jvm, context, &this).await?;
 
-        let count = database.get_record_ids().await.len();
-
-        Ok(count as _)
+        match database.get_record_ids().await {
+            Ok(record_ids) => Ok(record_ids.len() as _),
+            Err(error) => Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        }
     }
 
     #[method(public)]
@@ -264,11 +273,19 @@ impl RecordStore {
         let pid = system.pid().to_owned();
         let repository = system.platform().database_repository();
         if create {
-            repository.create(&db_name, &pid).await;
-        } else if !repository.exists(&db_name, &pid).await {
-            return Err(jvm
-                .exception("javax/microedition/rms/RecordStoreNotFoundException", "Record store not found")
-                .await);
+            if let Err(error) = repository.create(&db_name, &pid).await {
+                return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await);
+            }
+        } else {
+            match repository.exists(&db_name, &pid).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(jvm
+                        .exception("javax/microedition/rms/RecordStoreNotFoundException", "Record store not found")
+                        .await);
+                }
+                Err(error) => return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+            }
         }
 
         let store = jvm
@@ -303,7 +320,10 @@ impl RecordStore {
         let system = context.system();
         let pid = system.pid().to_owned();
 
-        Ok(system.platform().database_repository().open(&db_name_str, &pid).await)
+        match system.platform().database_repository().open(&db_name_str, &pid).await {
+            Ok(database) => Ok(database),
+            Err(error) => Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
+        }
     }
 }
 
