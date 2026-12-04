@@ -13,7 +13,7 @@ use wie_jvm_support::JvmSupport;
 use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
 use wie_wipi_c::{
     MethodImpl, WIPICContext, WIPICMethodBody, WIPICResult,
-    api::{fs, graphics as shared_graphics, im, kernel, media, misc, net, serial, term_res, uic as shared_uic, util},
+    api::{fs, graphics as shared_graphics, im, kernel, media, misc, net, phone, serial, term_res, uic as shared_uic, util},
 };
 
 use context::LgtWIPICContext;
@@ -197,6 +197,7 @@ async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm),
         WIPICSvcId::GetDefaultVolume => media::get_default_volume.into_body(),
         WIPICSvcId::SetMuteState => media::set_mute_state.into_body(),
         WIPICSvcId::GetMuteState => media::get_mute_state.into_body(),
+        WIPICSvcId::CallPlace => phone::call_place.into_body(),
         WIPICSvcId::BackLight => misc::back_light.into_body(),
         WIPICSvcId::Unk16 => unk16.into_body(),
     };
