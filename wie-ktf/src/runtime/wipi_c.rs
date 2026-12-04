@@ -116,7 +116,7 @@ mod tests {
         let observed_paints = paints.clone();
         let platform = TestPlatform::with_paint_handler(move |image| {
             assert_eq!((image.width(), image.height()), (3, 2));
-            let expected = [(255, 0, 0), (0, 255, 0)][observed_paints.fetch_add(1, Ordering::Relaxed)];
+            let expected = [(255, 0, 0), (0, 255, 0), (255, 255, 0)][observed_paints.fetch_add(1, Ordering::Relaxed)];
             let pixel = image.get_pixel(2, 1);
             assert_eq!((pixel.r, pixel.g, pixel.b), expected);
             let neighbor = image.get_pixel(1, 1);
@@ -183,13 +183,25 @@ mod tests {
                 .unwrap();
             assert_eq!(read_generic::<u16, _>(&core, address)?, 0x07e0);
             core.run_function::<u32>(flush, &[]).await?;
+            let offscreen: u32 = core.run_function(graphics.create_offscreen_framebuffer, &[3, 2]).await?;
+            let offscreen_data: u32 = read_generic(&core, offscreen)?;
+            let offscreen_framebuffer: WIPICFramebuffer = read_generic(&core, offscreen_data + 8)?;
+            let offscreen_pixels: u32 = read_generic(&core, offscreen_framebuffer.buf.0)?;
+            write_generic(
+                &mut core,
+                offscreen_pixels + 8 + offscreen_framebuffer.bpl + 2 * size_of::<u16>() as u32,
+                0xffe0u16,
+            )?;
+            // Only the flushed region reaches the screen framebuffer, so the blue neighbor stays.
+            core.run_function::<()>(graphics.flush_lcd, &[0, offscreen, 2, 1, 1, 1]).await?;
+            assert_eq!(read_generic::<u16, _>(&core, address)?, 0xffe0);
             completed.store(true, Ordering::Relaxed);
             Ok(())
         });
         while !done.load(Ordering::Relaxed) {
             system.tick()?;
         }
-        assert_eq!(paints.load(Ordering::Relaxed), 2);
+        assert_eq!(paints.load(Ordering::Relaxed), 3);
         Ok(())
     }
 }

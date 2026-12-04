@@ -654,16 +654,16 @@ mod test {
 
             let class = jvm.resolve_class("javax/microedition/lcdui/Display").await.unwrap();
             let class = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
-            let field = class.field("paintDisabled", "Z", false)?.unwrap();
-            assert!(class.field("paintDisabled", "Z", true)?.is_none());
-            assert!(class.field("paintDisabled", "I", false)?.is_none());
+            let field = class.field("repaintPending", "Z", false)?.unwrap();
+            assert!(class.field("repaintPending", "Z", true)?.is_none());
+            assert!(class.field("repaintPending", "I", false)?.is_none());
             assert!(class.field("missing", "Z", false)?.is_none());
             let mut raw: RawJavaField = read_generic(&core, field.ptr_raw)?;
             let flags = raw.access_flags;
             raw.access_flags |= u32::from(FieldAccessFlags::STATIC.bits());
             write_generic(&mut core, field.ptr_raw, raw)?;
-            assert!(class.field("paintDisabled", "Z", false)?.is_none());
-            assert_eq!(class.field("paintDisabled", "Z", true)?.unwrap().ptr_raw, field.ptr_raw);
+            assert!(class.field("repaintPending", "Z", false)?.is_none());
+            assert_eq!(class.field("repaintPending", "Z", true)?.unwrap().ptr_raw, field.ptr_raw);
             raw.access_flags = flags;
             write_generic(&mut core, field.ptr_raw, raw)?;
 

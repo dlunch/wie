@@ -51,6 +51,10 @@ pub async fn fill_polygon(
 pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWord) -> Result<WIPICIndirectPtr> {
     tracing::debug!("MC_grpGetScreenFrameBuffer({a0:#x})");
 
+    screen_framebuffer(context).await
+}
+
+async fn screen_framebuffer(context: &mut dyn WIPICContext) -> Result<WIPICIndirectPtr> {
     let framebuffer_ptr: u32 = read_generic(context, SCREEN_FRAMEBUFFER_PTR)?;
     if framebuffer_ptr != 0 {
         return Ok(WIPICIndirectPtr(framebuffer_ptr));
@@ -431,14 +435,24 @@ pub async fn flush_lcd(
 ) -> Result<()> {
     tracing::debug!("MC_grpFlushLcd({i:#x}, {:#x}, {x:#x}, {y:#x}, {w:#x}, {h:#x})", framebuffer.0);
 
-    let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(framebuffer)?)?);
+    // The screen framebuffer is the LCD output buffer that Java paints also present, so flushed contents must land in it.
+    let screen = screen_framebuffer(context).await?;
+    let screen_framebuffer = FrameBuffer(read_generic(context, context.data_ptr(screen)?)?);
+    if framebuffer.0 != screen.0 {
+        let source = FrameBuffer(read_generic(context, context.data_ptr(framebuffer)?)?).image(context)?;
+        let clip = Clip {
+            x: 0,
+            y: 0,
+            width: screen_framebuffer.0.width,
+            height: screen_framebuffer.0.height,
+        };
+        let mut canvas = screen_framebuffer.canvas(context)?;
+        canvas.draw(x as _, y as _, w, h, &*source, x as _, y as _, clip);
+        canvas.flush()?;
+    }
 
-    let src_canvas = framebuffer.image(context)?;
-
-    let platform = context.system().platform();
-    let screen = platform.screen();
-
-    screen.paint(&*src_canvas);
+    let image = screen_framebuffer.image(context)?;
+    context.system().platform().screen().paint(&*image);
 
     Ok(())
 }
