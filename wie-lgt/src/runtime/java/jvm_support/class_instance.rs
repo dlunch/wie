@@ -3,6 +3,7 @@ use core::{
     fmt::{self, Debug, Formatter},
     hash::{Hash, Hasher},
     mem::size_of,
+    ops::Range,
 };
 
 use jvm::{ClassDefinition, ClassInstance, Field, JavaValue, Result as JvmResult};
@@ -52,13 +53,22 @@ impl JavaClassInstance {
 
     pub fn destroy_with_storage(mut self, storage_size: usize) -> Result<()> {
         let ptr_fields = self.ptr_fields()?;
-        let runtime_storage_size = self.class()?.runtime_field_word_count()? * size_of::<LgtJvmWord>();
-        Allocator::free(
-            &mut self.core,
-            ptr_fields,
-            (storage_size + runtime_storage_size).max(size_of::<LgtJvmWord>()) as u32,
-        )?;
+        let allocated_storage_size = self.allocated_storage_size(storage_size)?;
+        Allocator::free(&mut self.core, ptr_fields, allocated_storage_size as u32)?;
         Allocator::free(&mut self.core, self.ptr_raw, size_of::<RawJavaClassInstance>() as u32)
+    }
+
+    pub fn guest_ranges(&self, storage_size: usize) -> Result<[Range<u32>; 2]> {
+        let ptr_fields = self.ptr_fields()?;
+        Ok([
+            self.ptr_raw..self.ptr_raw + size_of::<RawJavaClassInstance>() as u32,
+            ptr_fields..ptr_fields + self.allocated_storage_size(storage_size)? as u32,
+        ])
+    }
+
+    fn allocated_storage_size(&self, storage_size: usize) -> Result<usize> {
+        let runtime_storage_size = self.class()?.runtime_field_word_count()? * size_of::<LgtJvmWord>();
+        Ok((storage_size + runtime_storage_size).max(size_of::<LgtJvmWord>()))
     }
 
     pub fn class(&self) -> Result<JavaClassDefinition> {

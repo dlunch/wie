@@ -1,10 +1,4 @@
-use alloc::{
-    boxed::Box,
-    collections::{BTreeMap, BTreeSet},
-    format,
-    sync::Arc,
-    vec::Vec,
-};
+use alloc::{boxed::Box, collections::BTreeMap, format, sync::Arc, vec::Vec};
 use core::{
     mem::size_of,
     ops::{Deref, DerefMut},
@@ -17,7 +11,7 @@ use spin::Mutex;
 use wipi_types::ktf::java::JavaClassInstance as RawJavaClassInstance;
 
 use wie_core_arm::ArmCore;
-use wie_jvm_support::JvmImplementation;
+use wie_jvm_support::{JvmImplementation, native::stack_referenced_objects};
 use wie_util::read_generic;
 
 use crate::runtime::java::{JavaSvcFunctions, register_java_svc_handler, self_relocating::visit_gc_roots};
@@ -90,8 +84,7 @@ impl ExternalRoots for KtfJvmImplementation {
         } else {
             Vec::new()
         };
-        let words = core.stack_words()?.into_iter().collect::<BTreeSet<_>>();
-        for object in objects {
+        roots.extend(stack_referenced_objects(core.stack_words()?, objects, |object| {
             let identity = object.identity() as u32;
             let raw: RawJavaClassInstance = read_generic(&core, identity)?;
             let field_size = if let Some(array) = object.as_array_instance() {
@@ -99,15 +92,11 @@ impl ExternalRoots for KtfJvmImplementation {
             } else {
                 JavaClassDefinition::from_raw(raw.ptr_class, &core).field_size()?
             };
-            if words
-                .range(identity..identity + size_of::<RawJavaClassInstance>() as u32)
-                .next()
-                .is_some()
-                || words.range(raw.ptr_fields..raw.ptr_fields + field_size as u32 + 4).next().is_some()
-            {
-                roots.push(object.identity());
-            }
-        }
+            Ok([
+                identity..identity + size_of::<RawJavaClassInstance>() as u32,
+                raw.ptr_fields..raw.ptr_fields + field_size as u32 + 4,
+            ])
+        })?);
         Ok(roots)
     }
 }
