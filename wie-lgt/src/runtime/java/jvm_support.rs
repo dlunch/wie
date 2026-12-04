@@ -82,6 +82,10 @@ impl LgtJvmSupport {
         }
     }
 
+    pub fn array_elements_raw(array: &dyn ClassInstance) -> u32 {
+        array.as_any().downcast_ref::<JavaArrayClassInstance>().unwrap().base_address()
+    }
+
     pub fn class_definition_raw(definition: &dyn ClassDefinition) -> u32 {
         if let Some(definition) = definition.as_any().downcast_ref::<JavaClassDefinition>() {
             definition.ptr_raw

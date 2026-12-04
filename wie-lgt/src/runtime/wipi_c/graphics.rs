@@ -7,7 +7,7 @@ use wipi_types::{
     wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
 };
 
-use wie_backend::canvas::{ArgbPixel, Clip, Color, Image, PixelType, TextAlignment, VecImageBuffer};
+use wie_backend::canvas::{Clip, TextAlignment};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
@@ -52,10 +52,11 @@ struct ResolvedContext {
     operation: PixelOperation,
 }
 
-pub fn init_process_state(core: &mut ArmCore, physical_width: u32, physical_height: u32) -> Result<()> {
+pub fn init_process_state(core: &mut ArmCore, physical_width: u32, physical_height: u32) -> Result<(u32, u32)> {
     let ptr_state: u32 = read_generic(core, GRAPHICS_STATE_ROOT)?;
     if ptr_state != 0 {
-        return Ok(());
+        let state: LgtGraphicsState = read_generic(core, ptr_state)?;
+        return Ok((state.physical_width, state.physical_height));
     }
 
     let properties: LgtDisplayProperties = read_generic(core, DISPLAY_PROPERTIES_ROOT)?;
@@ -75,7 +76,8 @@ pub fn init_process_state(core: &mut ArmCore, physical_width: u32, physical_heig
     };
     let ptr_state = Allocator::alloc(core, size_of::<LgtGraphicsState>() as u32)?;
     write_generic(core, ptr_state, state)?;
-    write_generic(core, GRAPHICS_STATE_ROOT, ptr_state)
+    write_generic(core, GRAPHICS_STATE_ROOT, ptr_state)?;
+    Ok((state.physical_width, state.physical_height))
 }
 
 #[derive(Clone, Copy)]
@@ -99,7 +101,9 @@ impl TryFrom<u32> for DisplayProperty {
     }
 }
 
-pub async fn set_display_property(core: &mut ArmCore, _: &mut (), _ptr_display: u32, property: u32, value: u32, size: u32) -> Result<u32> {
+pub async fn set_display_property(core: &mut ArmCore, _: &mut (), ptr_display: u32, property: u32, value: u32, size: u32) -> Result<u32> {
+    tracing::debug!("SetDisplayProperty({ptr_display:#x}, {property:#x}, {value}, {size})");
+
     if size != 0 {
         return Ok(0);
     }
@@ -115,17 +119,6 @@ pub async fn set_display_property(core: &mut ArmCore, _: &mut (), _ptr_display: 
         DisplayProperty::UseAnnunciator => properties.use_annunciator = value,
     }
     write_generic(core, DISPLAY_PROPERTIES_ROOT, properties)?;
-
-    let ptr_state: u32 = read_generic(core, GRAPHICS_STATE_ROOT)?;
-    if ptr_state != 0 {
-        let mut state: LgtGraphicsState = read_generic(core, ptr_state)?;
-        match property {
-            DisplayProperty::Width => state.physical_width = value,
-            DisplayProperty::Height => state.physical_height = value,
-            DisplayProperty::UseAnnunciator => state.use_annunciator = value,
-        }
-        write_generic(core, ptr_state, state)?;
-    }
 
     Ok(0)
 }
@@ -160,38 +153,6 @@ fn application_y(state: &LgtGraphicsState) -> u32 {
     } else {
         0
     }
-}
-
-fn resize_presentation(context: &mut dyn WIPICContext, width: u32, height: u32) -> Result<()> {
-    let screen = context.system().platform().screen();
-    if screen.width() != width || screen.height() != height {
-        screen.resize(width, height)?;
-    }
-    Ok(())
-}
-
-fn presentation_image(image: &dyn Image, view: LgtGraphicsView, width: u32, height: u32) -> Result<VecImageBuffer<ArgbPixel>> {
-    if view.x < 0
-        || view.y < 0
-        || i64::from(view.x) + i64::from(view.width) > i64::from(image.width())
-        || i64::from(view.y) + i64::from(view.height) > i64::from(image.height())
-        || view.width > width
-        || view.height > height
-    {
-        return Err(WieError::FatalError("LGT presentation view is outside its physical backing".into()));
-    }
-
-    let pixel_count = width.checked_mul(height).ok_or(WieError::AllocationFailure)? as usize;
-    let mut pixels = vec![ArgbPixel::from_color(Color { a: 0xff, r: 0, g: 0, b: 0 }); pixel_count];
-    let destination_x = (width - view.width) / 2;
-    let destination_y = (height - view.height) / 2;
-    for y in 0..view.height {
-        for x in 0..view.width {
-            let destination = ((destination_y + y) * width + destination_x + x) as usize;
-            pixels[destination] = ArgbPixel::from_color(image.get_pixel(view.x + x as i32, view.y + y as i32));
-        }
-    }
-    Ok(VecImageBuffer::<ArgbPixel>::from_raw(width, height, pixels))
 }
 
 fn alloc_record<T: Pod>(context: &mut dyn WIPICContext, value: T) -> Result<WIPICIndirectPtr> {
@@ -331,11 +292,11 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, kind: WIPICW
         return Err(WieError::FatalError(alloc::format!("Unsupported LGT screen kind {kind}")));
     }
 
-    let slot = screen_framebuffer_slot(context)?;
+    let slot = screen_framebuffer_slot(context).await?;
     Ok(WIPICIndirectPtr(read_generic(context, slot)?))
 }
 
-fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
+async fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
     let (ptr_state, mut state) = state(context)?;
     let slot = ptr_state + offset_of!(LgtGraphicsState, ptr_screen_wrapper) as u32;
     if state.ptr_screen_wrapper != 0 {
@@ -350,7 +311,14 @@ fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
             state.physical_height
         ))
     })?;
-    let ptr_backing = create_backing(context, state.physical_width, state.physical_height)?;
+    // The physical LCD backing is Java's screen image, so Java paints and native flushes present the same pixels.
+    let shared = context
+        .screen_framebuffer()
+        .await?
+        .ok_or_else(|| WieError::FatalError("LGT screen framebuffer is not shared".into()))?;
+    // wie draws no annunciator, so its band stays black instead of showing the Java image's initial white.
+    context.write_bytes(shared.buf.0, &vec![0; (app_y * shared.bpl) as usize])?;
+    let ptr_backing = alloc_record(context, shared)?;
     let ptr_screen_view = create_view(context, ptr_backing, 0, app_y as i32, state.physical_width, app_height)?;
     let ptr_wrapper = alloc_record(
         context,
@@ -364,7 +332,6 @@ fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
 
     state.ptr_screen_wrapper = ptr_wrapper.0;
     write_generic(context, ptr_state, state)?;
-    resize_presentation(context, state.physical_width, state.physical_height)?;
 
     Ok(slot)
 }
@@ -952,21 +919,42 @@ pub async fn flush_lcd(
     context: &mut dyn WIPICContext,
     kind: WIPICWord,
     source: WIPICIndirectPtr,
-    _x: WIPICWord,
-    _y: WIPICWord,
-    _width: WIPICWord,
-    _height: WIPICWord,
+    x: WIPICWord,
+    y: WIPICWord,
+    width: WIPICWord,
+    height: WIPICWord,
 ) -> Result<()> {
-    tracing::debug!("MC_grpFlushLcd({kind}, {:#x})", source.0);
+    tracing::debug!("MC_grpFlushLcd({kind}, {:#x}, {x}, {y}, {width}, {height})", source.0);
     if kind != 0 {
         return Err(WieError::FatalError(alloc::format!("Unsupported LGT display kind {kind}")));
     }
+    let slot = screen_framebuffer_slot(context).await?;
+    let screen = resolve_framebuffer(context, WIPICIndirectPtr(read_generic(context, slot)?))?;
     let resolved = resolve_framebuffer(context, source)?;
-    let image = resolved.framebuffer.image(context)?;
-    let (_, state) = state(context)?;
-    let presented = presentation_image(&*image, resolved.view, state.physical_width, state.physical_height)?;
-    resize_presentation(context, state.physical_width, state.physical_height)?;
-    context.system().platform().screen().paint(&presented);
+    if resolved.view.ptr_backing != screen.view.ptr_backing {
+        // Off-screen contents reach the LCD through its backing at the application area origin.
+        let image = resolved.framebuffer.image(context)?;
+        let clip = Clip {
+            x: screen.view.x,
+            y: screen.view.y,
+            width: screen.view.width,
+            height: screen.view.height,
+        };
+        let mut canvas = screen.framebuffer.canvas(context)?;
+        canvas.draw(
+            screen.view.x + x as i32,
+            screen.view.y + y as i32,
+            width,
+            height,
+            &*image,
+            resolved.view.x + x as i32,
+            resolved.view.y + y as i32,
+            clip,
+        );
+        canvas.flush()?;
+    }
+    let image = screen.framebuffer.image(context)?;
+    context.system().platform().screen().paint(&*image);
     Ok(())
 }
 
@@ -1069,26 +1057,29 @@ pub async fn get_image_property(context: &mut dyn WIPICContext, ptr_image: WIPIC
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, vec};
+    use alloc::{boxed::Box, sync::Arc, vec};
+    use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use futures::FutureExt;
     use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use wie_backend::{DefaultTaskRunner, System, canvas::Rgb565Pixel};
     use wie_core_arm::{Allocator, ArmCore};
+    use wie_midp::classes::javax::microedition::lcdui::Display;
     use wie_util::{ByteWrite, Result, read_generic, write_generic};
     use wie_wipi_c::WIPICContext;
     use wipi_types::wipic::{WIPICDisplayInfo, WIPICIndirectPtr};
 
     use super::{
         DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT, LgtDisplayProperties, LgtGraphicsState, LgtGraphicsView, LgtImageHandle, WIPICGraphicsContext,
-        WIPICImage, create_image, create_offscreen_framebuffer, destroy_image, destroy_offscreen_framebuffer, draw_image, draw_string, get_context,
-        get_display_info, get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer, get_screen_framebuffer,
-        init_context, init_process_state, lgt_wipic, normalize_context, presentation_image, set_context, set_display_property, set_use_annunciator,
+        WIPICImage, create_image, create_offscreen_framebuffer, destroy_image, destroy_offscreen_framebuffer, draw_image, draw_string, flush_lcd,
+        get_context, get_display_info, get_framebuffer_bpl, get_framebuffer_height, get_framebuffer_pointer, get_image_framebuffer,
+        get_screen_framebuffer, init_context, init_process_state, lgt_wipic, normalize_context, set_context, set_display_property,
+        set_use_annunciator,
     };
     use crate::runtime::{
-        SVC_CATEGORY_WIPIC,
+        LgtJvmSupport, SVC_CATEGORY_WIPIC,
         wipi_c::{context::LgtWIPICContext, register_wipic_svc_handler},
     };
-    use wie_backend::canvas::{ArgbPixel, Image, PixelType, VecImageBuffer};
 
     #[test]
     fn destroying_an_image_releases_its_guest_allocations() -> Result<()> {
@@ -1303,57 +1294,57 @@ mod tests {
     }
 
     #[test]
-    fn presentation_centers_the_application_view_in_the_physical_display() {
-        let source = VecImageBuffer::<ArgbPixel>::from_raw(2, 3, vec![0xff000001, 0xff000002, 0xff000003, 0xff000004, 0xff000005, 0xff000006]);
-        let view = LgtGraphicsView {
-            ptr_backing: 0,
-            x: 0,
-            y: 1,
-            width: 2,
-            height: 2,
-        };
-
-        let presented = presentation_image(&source, view, 2, 4).unwrap();
-
-        assert_eq!(presented.width(), 2);
-        assert_eq!(presented.height(), 4);
-        assert_eq!(ArgbPixel::from_color(presented.get_pixel(0, 0)), 0xff000000);
-        assert_eq!(ArgbPixel::from_color(presented.get_pixel(0, 1)), 0xff000003);
-        assert_eq!(ArgbPixel::from_color(presented.get_pixel(1, 2)), 0xff000006);
-        assert_eq!(ArgbPixel::from_color(presented.get_pixel(1, 3)), 0xff000000);
-    }
-
-    #[test]
-    fn screen_geometry_is_stable_before_and_after_raw_pointer_access() -> Result<()> {
+    fn screen_backing_is_the_presented_physical_display() -> Result<()> {
         for (use_annunciator, app_y) in [(1, 24u32), (0, 0)] {
-            run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), move |jvm, system| async move {
-                let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
-                Allocator::init(&mut core).unwrap();
-                init_process_state(&mut core, 240, 320).unwrap();
-                set_use_annunciator(&mut core, use_annunciator).unwrap();
-                register_wipic_svc_handler(&mut core, &system, &jvm).unwrap();
+            let presented = Arc::new(AtomicUsize::new(0));
+            let observed = presented.clone();
+            let platform = TestPlatform::with_paint_handler(move |image| {
+                observed.fetch_add(1, Ordering::Relaxed);
+                assert_eq!((image.width(), image.height()), (240, 320));
+                // The flushed off-screen pixel lands at the application origin below the annunciator band.
+                let pixel = image.get_pixel(20, app_y as i32 + 1);
+                assert_eq!((pixel.r, pixel.g, pixel.b), (0, 255, 0));
+                if app_y != 0 {
+                    let band = image.get_pixel(0, app_y as i32 - 1);
+                    assert_eq!((band.r, band.g, band.b), (0, 0, 0));
+                }
+            });
+            let system = System::new(Box::new(platform), "", "", DefaultTaskRunner);
+            system.platform().screen().resize(240, 320)?;
+            let done = Arc::new(AtomicBool::new(false));
+            let completed = done.clone();
+            let task_system = system.clone();
+            system.spawn(async move || {
+                let mut core = ArmCore::new(wie_backend::Options::default())?;
+                Allocator::init(&mut core)?;
+                init_process_state(&mut core, 240, 320)?;
+                set_use_annunciator(&mut core, use_annunciator)?;
                 let mut registers = core.save_context();
-                registers.sp = Allocator::alloc(&mut core, 0x100).unwrap() + 0x100;
+                registers.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
                 core.restore_context(&registers);
-                let mut context = LgtWIPICContext::new(core.clone(), system, jvm);
-                let info = context.alloc_raw(size_of::<WIPICDisplayInfo>() as u32).unwrap();
-                get_display_info(&mut context, 0, info).await.unwrap();
-                let before: WIPICDisplayInfo = read_generic(&context, info).unwrap();
+                let jvm = LgtJvmSupport::init(&mut core, &task_system, None, &[]).await?;
+                register_wipic_svc_handler(&mut core, &task_system, &jvm)?;
+                let mut context = LgtWIPICContext::new(core.clone(), task_system, jvm.clone());
+                let info = context.alloc_raw(size_of::<WIPICDisplayInfo>() as u32)?;
+                get_display_info(&mut context, 0, info).await?;
+                let before: WIPICDisplayInfo = read_generic(&context, info)?;
                 assert_eq!(before.height, 320 - app_y);
 
-                let screen = get_screen_framebuffer(&mut context, 0).await.unwrap();
-                let height = get_framebuffer_height(&mut context, screen).await.unwrap() as u32;
-                let bpl = get_framebuffer_bpl(&mut context, screen).await.unwrap() as u32;
-                let pixels = get_framebuffer_pointer(&mut context, screen).await.unwrap();
+                let screen = get_screen_framebuffer(&mut context, 0).await?;
+                let height = get_framebuffer_height(&mut context, screen).await? as u32;
+                let bpl = get_framebuffer_bpl(&mut context, screen).await? as u32;
+                let pixels = get_framebuffer_pointer(&mut context, screen).await?;
                 assert_eq!(height, before.height);
-                assert_eq!(get_framebuffer_height(&mut context, screen).await.unwrap() as u32, height);
-                get_display_info(&mut context, 0, info).await.unwrap();
-                assert_eq!(read_generic::<WIPICDisplayInfo, _>(&context, info).unwrap().height, height);
+                get_display_info(&mut context, 0, info).await?;
+                assert_eq!(read_generic::<WIPICDisplayInfo, _>(&context, info)?.height, height);
+                // The screen pixels are the elements of Java's screen image.
+                let shared = Display::screen_buffer::<Rgb565Pixel>(&jvm).await.unwrap();
+                assert_eq!(LgtJvmSupport::array_elements_raw(&**shared.pixels), pixels);
 
-                let following = context.alloc(1024).unwrap();
-                context.write_bytes(pixels + app_y * bpl, &vec![0x5a; (height * bpl) as usize]).unwrap();
+                let following = context.alloc(1024)?;
+                context.write_bytes(pixels + app_y * bpl, &vec![0x5a; (height * bpl) as usize])?;
                 // A full native draw must leave the next heap allocation intact.
-                context.free(following).unwrap();
+                context.free(following)?;
 
                 // A text widget at (0, 0) paints below the annunciator in the physical framebuffer.
                 let mut svc = async |id: u32, args: &[u32]| {
@@ -1361,18 +1352,31 @@ mod tests {
                     core.run_function::<u32>(method, args).await.unwrap()
                 };
                 let app = svc(0x320, &[]).await;
-                context.write_bytes(info, b"TextComponent\0").unwrap();
+                context.write_bytes(info, b"TextComponent\0")?;
                 let class = svc(0x321, &[info]).await;
                 let cc = svc(0x322, &[app, class]).await;
-                let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
-                init_context(&mut context, gc).await.unwrap();
+                let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+                init_context(&mut context, gc).await?;
                 svc(0x329, &[cc, 0, 0, 10, 10, 3]).await;
                 svc(0x330, &[cc, 0xff0000]).await;
                 svc(0x325, &[cc, gc]).await;
-                assert_eq!(read_generic::<u16, _>(&context, pixels + app_y * bpl).unwrap(), 0xf800);
+                assert_eq!(read_generic::<u16, _>(&context, pixels + app_y * bpl)?, 0xf800);
                 svc(0x323, &[cc]).await;
+
+                let offscreen = create_offscreen_framebuffer(&mut context, 32, 4).await?;
+                let offscreen_pixels = get_framebuffer_pointer(&mut context, offscreen).await?;
+                write_generic(&mut context, offscreen_pixels + (32 + 20) * 2, 0x07e0u16)?;
+                flush_lcd(&mut context, 0, offscreen, 20, 1, 1, 1).await?;
+                let row = pixels + (app_y + 1) * bpl;
+                assert_eq!(read_generic::<u16, _>(&context, row + 20 * 2)?, 0x07e0);
+                assert_eq!(read_generic::<u16, _>(&context, row + 21 * 2)?, 0x5a5a);
+                completed.store(true, Ordering::Relaxed);
                 Ok(())
-            })?;
+            });
+            while !done.load(Ordering::Relaxed) {
+                system.tick()?;
+            }
+            assert_eq!(presented.load(Ordering::Relaxed), 1);
         }
         Ok(())
     }

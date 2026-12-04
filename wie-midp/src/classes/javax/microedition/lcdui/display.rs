@@ -60,8 +60,6 @@ pub struct Display {
     #[field(private)]
     height: i32,
     #[field(private)]
-    paintDisabled: bool,
-    #[field(private)]
     repaintPending: bool,
     #[field(private)]
     painting: bool,
@@ -1169,19 +1167,15 @@ impl Display {
             }
         }
 
-        // HACK: disable paint for clet apps, as they handle paint by themselves
-        let disable_paint: bool = jvm.get_field(&this, "javax/microedition/lcdui/Display", "paintDisabled", "Z").await?;
-        if !disable_paint {
-            let screen_image: ClassInstanceRef<Image> = jvm
-                .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
-                .await?;
-            let image = Image::image(jvm, &screen_image).await?;
+        let screen_image: ClassInstanceRef<Image> = jvm
+            .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+            .await?;
+        let image = Image::image(jvm, &screen_image).await?;
 
-            let platform = context.system().platform();
-            let screen = platform.screen();
+        let platform = context.system().platform();
+        let screen = platform.screen();
 
-            screen.paint(&*image);
-        }
+        screen.paint(&*image);
         if let Err(error) = jvm.collect_garbage() {
             return Err(jvm.exception("net/wie/WieError", &error.to_string()).await);
         }
@@ -1381,16 +1375,6 @@ impl Display {
             let platform = context.system().platform();
             platform.screen().request_redraw().unwrap();
         }
-
-        Ok(())
-    }
-
-    #[method]
-    async fn disable_paint(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::debug!("javax.microedition.lcdui.Display::disablePaint({this:?})");
-
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "paintDisabled", "Z", true)
-            .await?;
 
         Ok(())
     }

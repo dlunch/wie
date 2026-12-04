@@ -62,7 +62,7 @@ impl JavaArrayClassInstance {
         length as usize
     }
 
-    fn base_address(&self) -> u32 {
+    pub fn base_address(&self) -> u32 {
         self.class_instance.storage_address(array_data_offset(self.element_size())).unwrap()
     }
 

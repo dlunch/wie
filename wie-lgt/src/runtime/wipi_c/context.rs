@@ -12,13 +12,14 @@ use jvm::{
 };
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::{AsyncCallable, Event, Instant, System};
+use wie_backend::{AsyncCallable, Event, Instant, System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
+use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{WIPICContext, WIPICMethodBody};
 
-use crate::runtime::with_arm_context;
+use crate::runtime::{LgtJvmSupport, with_arm_context};
 
 // mostly same as ktf's one, can we merge those?
 #[derive(Clone)]
@@ -37,7 +38,18 @@ impl LgtWIPICContext {
 #[async_trait::async_trait]
 impl WIPICContext for LgtWIPICContext {
     async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
-        Ok(None)
+        let screen = match Display::screen_buffer::<Rgb565Pixel>(&self.jvm).await {
+            Ok(screen) => screen,
+            Err(error) => return Err(JvmSupport::to_wie_err(&self.jvm, error).await),
+        };
+        // LGT handles address their data directly, so the pixel handle is the Java array's elements.
+        Ok(Some(WIPICFramebuffer {
+            width: screen.width as u32,
+            height: screen.height as u32,
+            bpl: screen.stride as u32,
+            bpp: u16::BITS,
+            buf: WIPICIndirectPtr(LgtJvmSupport::array_elements_raw(&**screen.pixels)),
+        }))
     }
 
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord> {

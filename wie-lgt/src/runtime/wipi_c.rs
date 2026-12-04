@@ -261,7 +261,9 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
         let screen = system.platform().screen();
         (screen.width(), screen.height())
     };
-    graphics::init_process_state(core, screen_width, screen_height)?;
+    // Java's screen image is created at the platform screen size when the Clet starts, so the LCD size is final here.
+    let (physical_width, physical_height) = graphics::init_process_state(core, screen_width, screen_height)?;
+    system.platform().screen().resize(physical_width, physical_height)?;
     graphics::set_use_annunciator(core, a1)?;
     let functions: CletFunctions = read_generic(core, function_table)?;
 

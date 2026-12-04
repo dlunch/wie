@@ -3,7 +3,7 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
-use wie_midp::classes::javax::microedition::{lcdui::Display, midlet::MIDlet};
+use wie_midp::classes::javax::microedition::midlet::MIDlet;
 
 // class org.kwis.msp.lcdui.Main
 #[java_class(name = "org/kwis/msp/lcdui/Main", public)]
@@ -39,21 +39,6 @@ impl Main {
 
         let main_class_name = JavaLangString::to_rust_string(jvm, &jvm.load_array::<ClassInstanceRef<String>>(&args, 0, 1).await?[0]).await?;
         let _main_class = jvm.new_class(&main_class_name, "()V", ()).await?;
-
-        if clet {
-            // Clets present their own framebuffer from the paint callback.
-            let display: ClassInstanceRef<Display> = jvm
-                .invoke_static(
-                    "javax/microedition/lcdui/Display",
-                    "getDisplay",
-                    "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                    (wipi_midlet.clone(),),
-                )
-                .await?;
-            let _: () = jvm
-                .invoke_virtual(&display, "javax/microedition/lcdui/Display", "disablePaint", "()V", ())
-                .await?;
-        }
 
         // The first Clet event can use state initialized by startClet.
         jvm.invoke_static(
