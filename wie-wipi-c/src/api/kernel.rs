@@ -351,6 +351,12 @@ pub async fn get_access_level(context: &mut dyn WIPICContext) -> Result<i32> {
     Ok(slvl.and_then(|x| u128::from_str_radix(&x, 16).ok()).unwrap_or(0) as i32)
 }
 
+pub async fn get_shared_buf(_context: &mut dyn WIPICContext, name: WIPICWord) -> Result<WIPICIndirectPtr> {
+    tracing::warn!("stub MC_knlGetSharedBuf({name:#x})");
+
+    Ok(WIPICIndirectPtr(0))
+}
+
 pub async fn get_program_name(context: &mut dyn WIPICContext, name_buf: WIPICWord, buf_size: i32) -> Result<i32> {
     tracing::debug!("MC_knlGetProgramName({name_buf:#x}, {buf_size})");
 

@@ -6,6 +6,8 @@ use wie_util::{Result, WieError};
 
 use crate::{WIPICResult, context::WIPICContext, method::MethodBody};
 
+use super::{M_E_BADFD, M_E_ERROR};
+
 pub async fn connect(context: &mut dyn WIPICContext, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
     tracing::warn!("stub MC_netConnect({cb:#x}, {param:#x})");
 
@@ -79,4 +81,54 @@ pub async fn set_write_callback(_context: &mut dyn WIPICContext, fd: i32, cb: WI
     tracing::warn!("stub MC_netSetWriteCB({fd}, {cb:#x}, {param:#x})");
 
     Ok(-1)
+}
+
+pub async fn socket_send_to(
+    _context: &mut dyn WIPICContext,
+    fd: i32,
+    buffer: WIPICWord,
+    length: i32,
+    address: WIPICWord,
+    port: WIPICWord,
+) -> Result<i32> {
+    tracing::warn!("stub MC_netSocketSendTo({fd}, {buffer:#x}, {length}, {address:#x}, {port:#x})");
+
+    Ok(M_E_BADFD)
+}
+
+pub async fn socket_rcv_from(
+    _context: &mut dyn WIPICContext,
+    fd: i32,
+    buffer: WIPICWord,
+    length: i32,
+    ptr_address: WIPICWord,
+    ptr_port: WIPICWord,
+) -> Result<i32> {
+    tracing::warn!("stub MC_netSocketRcvFrom({fd}, {buffer:#x}, {length}, {ptr_address:#x}, {ptr_port:#x})");
+
+    Ok(M_E_BADFD)
+}
+
+pub async fn get_host_addr(_context: &mut dyn WIPICContext, dns_server: i32, hostname: WIPICWord, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
+    tracing::warn!("stub MC_netGetHostAddr({dns_server:#x}, {hostname:#x}, {cb:#x}, {param:#x})");
+
+    Ok(M_E_ERROR)
+}
+
+pub async fn http_open(_context: &mut dyn WIPICContext, url: WIPICWord) -> Result<i32> {
+    tracing::warn!("stub MC_netHttpOpen({url:#x})");
+
+    Ok(M_E_ERROR)
+}
+
+pub async fn http_connect(_context: &mut dyn WIPICContext, fd: i32, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
+    tracing::warn!("stub MC_netHttpConnect({fd}, {cb:#x}, {param:#x})");
+
+    Ok(M_E_BADFD)
+}
+
+pub async fn http_close(_context: &mut dyn WIPICContext, fd: i32) -> Result<i32> {
+    tracing::warn!("stub MC_netHttpClose({fd})");
+
+    Ok(M_E_BADFD)
 }
