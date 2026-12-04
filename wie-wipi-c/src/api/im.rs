@@ -11,6 +11,15 @@ use crate::{
     globals::{INPUT_MODES_PTR, UIC_INPUT_COMPONENT},
 };
 
+use super::M_E_NOTSUP;
+
+// The name describes the observed LGT input buffer ABI.
+pub async fn oem_ime_read_input(_context: &mut dyn WIPICContext, buffer: WIPICWord, capacity: i32) -> Result<i32> {
+    tracing::warn!("stub oem_ime_read_input({buffer:#x}, {capacity})");
+
+    Ok(M_E_NOTSUP)
+}
+
 const INPUT_MODES: [&[u8]; 4] = [b"EN/L\0", b"EN/S\0", b"KO\0", b"N123\0"];
 
 pub async fn get_support_mode_count(_context: &mut dyn WIPICContext) -> Result<i32> {
