@@ -1,7 +1,9 @@
-use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 
-use js_sys::{Array, Uint8Array};
+use js_sys::{Array, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
+
+use wie_util::{Result as WieResult, StorageError};
 
 use crate::util::run_js_future;
 
@@ -12,11 +14,11 @@ extern "C" {
     #[wasm_bindgen(static_method_of = IndexedDBStore)]
     async fn open(db_name: &str, store_name: &str) -> IndexedDBStore;
 
-    #[wasm_bindgen(method)]
-    async fn get_all_keys(this: &IndexedDBStore) -> js_sys::Array;
+    #[wasm_bindgen(method, catch)]
+    async fn get_all_keys(this: &IndexedDBStore) -> Result<js_sys::Array, JsValue>;
 
-    #[wasm_bindgen(method)]
-    async fn get(this: &IndexedDBStore, key: &JsValue) -> JsValue;
+    #[wasm_bindgen(method, catch)]
+    async fn get(this: &IndexedDBStore, key: &JsValue) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(method)]
     async fn set(this: &IndexedDBStore, key: &JsValue, data: Uint8Array);
@@ -39,14 +41,14 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     async fn rename(this: &IndexedDBStore, from: &JsValue, to: &JsValue) -> Result<bool, JsValue>;
 
-    #[wasm_bindgen(method)]
-    async fn delete(this: &IndexedDBStore, key: &JsValue);
+    #[wasm_bindgen(method, catch)]
+    async fn delete(this: &IndexedDBStore, key: &JsValue) -> Result<(), JsValue>;
 }
 
 #[wasm_bindgen(module = "/src/ts/filesystem_store.ts")]
 extern "C" {
-    #[wasm_bindgen(js_name = openFilesystemStore)]
-    async fn open_filesystem_store() -> IndexedDBStore;
+    #[wasm_bindgen(js_name = openFilesystemStore, catch)]
+    async fn open_filesystem_store() -> Result<IndexedDBStore, JsValue>;
 }
 
 unsafe impl Sync for IndexedDBStore {}
@@ -77,6 +79,25 @@ impl Clone for Store {
     }
 }
 
+pub fn storage_error(operation: &str, error: JsValue) -> StorageError {
+    let name = Reflect::get(&error, &JsValue::from_str("name"))
+        .ok()
+        .and_then(|value| value.as_string())
+        .unwrap_or_else(|| "Error".to_owned());
+    let message = Reflect::get(&error, &JsValue::from_str("message"))
+        .ok()
+        .and_then(|value| value.as_string())
+        .or_else(|| error.as_string())
+        .unwrap_or_else(|| format!("{error:?}"));
+    tracing::warn!(operation, %name, %message, "Browser storage operation failed");
+    StorageError {
+        operation: operation.to_owned(),
+
+        name,
+        message,
+    }
+}
+
 impl Store {
     pub async fn open(db_name: &str, store_name: &str) -> Self {
         let db_name = db_name.to_owned();
@@ -85,16 +106,19 @@ impl Store {
         Self { js }
     }
 
-    pub async fn open_filesystem() -> Self {
-        let js = run_js_future(async { open_filesystem_store().await }).await;
-        Self { js }
+    pub async fn open_filesystem() -> WieResult<Self> {
+        run_js_future(async {
+            let js = open_filesystem_store().await.map_err(|error| storage_error("open filesystem", error))?;
+            Ok(Self { js })
+        })
+        .await
     }
 
-    pub async fn get_all_keys(&self) -> Vec<StoreKey> {
+    pub async fn get_all_keys(&self) -> WieResult<Vec<StoreKey>> {
         let js: IndexedDBStore = self.js.clone().into();
         run_js_future(async move {
-            js.get_all_keys()
-                .await
+            let keys = js.get_all_keys().await.map_err(|error| storage_error("list stored keys", error))?;
+            Ok(keys
                 .iter()
                 .filter_map(|key| {
                     if let Some(key) = key.as_string() {
@@ -106,19 +130,22 @@ impl Store {
                         None
                     }
                 })
-                .collect()
+                .collect())
         })
         .await
     }
 
-    pub async fn get(&self, key: StoreKey) -> Option<Vec<u8>> {
+    pub async fn get(&self, key: StoreKey) -> WieResult<Option<Vec<u8>>> {
         let js: IndexedDBStore = self.js.clone().into();
         run_js_future(async move {
-            let data = js.get(&key.into_js_value()).await;
+            let data = js
+                .get(&key.into_js_value())
+                .await
+                .map_err(|error| storage_error("read stored value", error))?;
             if data.is_null() || data.is_undefined() {
-                None
+                Ok(None)
             } else {
-                Some(Uint8Array::from(data).to_vec())
+                Ok(Some(Uint8Array::from(data).to_vec()))
             }
         })
         .await
@@ -134,50 +161,76 @@ impl Store {
         .await;
     }
 
-    pub async fn create_directory(&self, key: StoreKey) -> bool {
+    pub async fn create_directory(&self, key: StoreKey) -> WieResult<bool> {
         let js: IndexedDBStore = self.js.clone().into();
-        run_js_future(async move { js.create_directory(&key.into_js_value()).await.is_ok() }).await
+        run_js_future(async move {
+            js.create_directory(&key.into_js_value())
+                .await
+                .map(|()| true)
+                .map_err(|error| storage_error("create directory", error).into())
+        })
+        .await
     }
 
-    pub async fn is_directory(&self, key: StoreKey) -> bool {
+    pub async fn is_directory(&self, key: StoreKey) -> WieResult<bool> {
         let js: IndexedDBStore = self.js.clone().into();
-        run_js_future(async move { js.is_directory(&key.into_js_value()).await.unwrap_or(false) }).await
+        run_js_future(async move {
+            js.is_directory(&key.into_js_value())
+                .await
+                .map_err(|error| storage_error("check directory", error).into())
+        })
+        .await
     }
 
-    pub async fn list(&self, key: StoreKey) -> Vec<String> {
+    pub async fn list(&self, key: StoreKey) -> WieResult<Vec<String>> {
         let js: IndexedDBStore = self.js.clone().into();
         run_js_future(async move {
             js.list(&key.into_js_value())
                 .await
                 .map(|names| names.iter().filter_map(|name| name.as_string()).collect())
-                .unwrap_or_default()
+                .map_err(|error| storage_error("list directory", error).into())
         })
         .await
     }
 
-    pub async fn remove_directory(&self, key: StoreKey) -> bool {
+    pub async fn remove_directory(&self, key: StoreKey) -> WieResult<bool> {
         let js: IndexedDBStore = self.js.clone().into();
-        run_js_future(async move { js.remove_directory(&key.into_js_value()).await.unwrap_or(false) }).await
+        run_js_future(async move {
+            js.remove_directory(&key.into_js_value())
+                .await
+                .map_err(|error| storage_error("remove directory", error).into())
+        })
+        .await
     }
 
-    pub async fn update_file(&self, key: StoreKey, offset: usize, data: Option<&[u8]>) -> bool {
+    pub async fn update_file(&self, key: StoreKey, offset: usize, data: Option<&[u8]>) -> WieResult<bool> {
         let js: IndexedDBStore = self.js.clone().into();
         let data = data.map(|bytes| bytes.to_vec());
         run_js_future(async move {
             js.update_file(&key.into_js_value(), offset, data.as_deref().map(Uint8Array::from))
                 .await
-                .unwrap_or(false)
+                .map_err(|error| storage_error("update file", error).into())
         })
         .await
     }
 
-    pub async fn rename(&self, from: StoreKey, to: StoreKey) -> bool {
+    pub async fn rename(&self, from: StoreKey, to: StoreKey) -> WieResult<bool> {
         let js: IndexedDBStore = self.js.clone().into();
-        run_js_future(async move { js.rename(&from.into_js_value(), &to.into_js_value()).await.unwrap_or(false) }).await
+        run_js_future(async move {
+            js.rename(&from.into_js_value(), &to.into_js_value())
+                .await
+                .map_err(|error| storage_error("rename file", error).into())
+        })
+        .await
     }
 
-    pub async fn delete(&self, key: StoreKey) {
+    pub async fn delete(&self, key: StoreKey) -> WieResult<()> {
         let js: IndexedDBStore = self.js.clone().into();
-        run_js_future(async move { js.delete(&key.into_js_value()).await }).await;
+        run_js_future(async move {
+            js.delete(&key.into_js_value())
+                .await
+                .map_err(|error| storage_error("delete stored value", error).into())
+        })
+        .await
     }
 }

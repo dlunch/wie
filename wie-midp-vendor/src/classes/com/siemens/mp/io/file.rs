@@ -1,4 +1,7 @@
-use alloc::{string::String, vec::Vec};
+use alloc::{
+    string::{String, ToString},
+    vec::Vec,
+};
 
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
 use jvm_class_proto::{java_class, java_methods};
@@ -152,7 +155,10 @@ impl File {
         tracing::debug!("com.siemens.mp.io.File::exists({name:?})");
 
         let path = Self::check_path(jvm, context, &name).await?;
-        Ok(if context.system().filesystem().exists(&path).await { 1 } else { -1 })
+        match context.system().filesystem().exists(&path).await {
+            Ok(found) => Ok(if found { 1 } else { -1 }),
+            Err(error) => Err(jvm.exception("java/io/IOException", &error.to_string()).await),
+        }
     }
 
     #[method(public, static)]
@@ -160,7 +166,10 @@ impl File {
         tracing::debug!("com.siemens.mp.io.File::delete({name:?})");
 
         let path = Self::check_path(jvm, context, &name).await?;
-        Ok(if context.system().filesystem().remove(&path).await { 1 } else { -1 })
+        match context.system().filesystem().remove(&path).await {
+            Ok(removed) => Ok(if removed { 1 } else { -1 }),
+            Err(error) => Err(jvm.exception("java/io/IOException", &error.to_string()).await),
+        }
     }
 
     #[method(public, static)]
@@ -174,11 +183,10 @@ impl File {
 
         let source = Self::check_path(jvm, context, &source).await?;
         let dest = Self::check_path(jvm, context, &dest).await?;
-        Ok(if context.system().filesystem().rename(&source, &dest).await {
-            1
-        } else {
-            -1
-        })
+        match context.system().filesystem().rename(&source, &dest).await {
+            Ok(renamed) => Ok(if renamed { 1 } else { -1 }),
+            Err(error) => Err(jvm.exception("java/io/IOException", &error.to_string()).await),
+        }
     }
 
     #[method(public, static)]
@@ -186,7 +194,10 @@ impl File {
         tracing::debug!("com.siemens.mp.io.File::isDirectory({name:?})");
 
         let path = Self::check_path(jvm, context, &name).await?;
-        Ok(context.system().filesystem().is_directory(&path).await)
+        match context.system().filesystem().is_directory(&path).await {
+            Ok(is_directory) => Ok(is_directory),
+            Err(error) => Err(jvm.exception("java/io/IOException", &error.to_string()).await),
+        }
     }
 
     #[method(public, static)]
@@ -194,8 +205,10 @@ impl File {
         tracing::debug!("com.siemens.mp.io.File::list({name:?})");
 
         let path = Self::check_path(jvm, context, &name).await?;
-        let Some(names) = context.system().filesystem().list(&path).await else {
-            return Err(jvm.exception("java/io/IOException", "Not a directory").await);
+        let names = match context.system().filesystem().list(&path).await {
+            Ok(Some(names)) => names,
+            Ok(None) => return Err(jvm.exception("java/io/IOException", "Not a directory").await),
+            Err(error) => return Err(jvm.exception("java/io/IOException", &error.to_string()).await),
         };
 
         let mut entries = Vec::with_capacity(names.len());
@@ -209,10 +222,13 @@ impl File {
     }
 
     #[method(public, static)]
-    async fn space_available(_: &Jvm, context: &mut WieJvmContext) -> JvmResult<i32> {
+    async fn space_available(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<i32> {
         tracing::debug!("com.siemens.mp.io.File::spaceAvailable()");
 
-        Ok(STORAGE_LIMIT.saturating_sub(context.system().filesystem().usage().await) as i32)
+        match context.system().filesystem().usage().await {
+            Ok(usage) => Ok(STORAGE_LIMIT.saturating_sub(usage) as i32),
+            Err(error) => Err(jvm.exception("java/io/IOException", &error.to_string()).await),
+        }
     }
 
     async fn files(jvm: &Jvm) -> JvmResult<ClassInstanceRef<Vector>> {

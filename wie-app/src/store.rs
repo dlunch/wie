@@ -7,7 +7,19 @@ use std::{
 use anyhow::Result;
 use rusqlite::Connection;
 
+use wie_util::{StorageError, WieError};
+
 mod migration;
+
+pub fn storage_error(operation: &str, error: rusqlite::Error) -> WieError {
+    let code = error.sqlite_error_code();
+    StorageError {
+        operation: operation.into(),
+        name: code.map_or_else(|| "SQLite".into(), |code| format!("{code:?}")),
+        message: error.to_string(),
+    }
+    .into()
+}
 
 // ponytail: one connection serializes guest storage; split connections if contention is measured.
 pub(crate) type Store = Arc<Mutex<Connection>>;

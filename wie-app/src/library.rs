@@ -136,6 +136,7 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Result;
     use std::{
         fs,
         io::{Cursor, Write},
@@ -225,23 +226,23 @@ mod tests {
     }
 
     #[test]
-    fn library_reopens_archives_and_preserves_guest_saves_on_delete() {
-        let root = tempdir().unwrap();
+    fn library_reopens_archives_and_preserves_guest_saves_on_delete() -> Result<()> {
+        let root = tempdir()?;
         let ktf = archive(include_bytes!("../../wie-ktf/tests/data/helloworld_ktf.zip"), "__adf__", "00000000");
         let lgt = archive(include_bytes!("../../wie-lgt/tests/data/helloworld_lgt.zip"), "app_info", "00000001");
         let data = data_archive(b"data");
         let updated = data_archive(b"updated");
         let imported = {
-            let mut library = Library::new(root.path().to_owned()).unwrap();
-            assert!(library.list().unwrap().is_empty());
-            library.import("hello.zip", &ktf).unwrap();
-            library.import("other.zip", &lgt).unwrap();
+            let mut library = Library::new(root.path().to_owned())?;
+            assert!(library.list()?.is_empty());
+            library.import("hello.zip", &ktf)?;
+            library.import("other.zip", &lgt)?;
             assert!(library.import("duplicate.zip", &ktf).is_err());
-            library.install_additional_archive("PD00000000", "b.zip", &data).unwrap();
-            library.install_additional_archive("PD00000000", "a.zip", &data).unwrap();
-            library.install_additional_archive("PD00000000", "a.zip", &updated).unwrap();
+            library.install_additional_archive("PD00000000", "b.zip", &data)?;
+            library.install_additional_archive("PD00000000", "a.zip", &data)?;
+            library.install_additional_archive("PD00000000", "a.zip", &updated)?;
             assert!(library.install_additional_archive("PD00000000", "a.zip", b"invalid").is_err());
-            library.list().unwrap()
+            library.list()?
         };
         let [first, second] = imported.as_slice() else {
             panic!("Both apps should be imported");
@@ -251,68 +252,67 @@ mod tests {
 
         let saves = [(first.id.as_str(), b"record".as_slice()), (second.id.as_str(), b"other".as_slice())];
         tauri::async_runtime::block_on(async {
-            let store = store::open(root.path()).unwrap();
+            let store = store::open(root.path())?;
             let repository = DatabaseRepository { store: store.clone() };
             let filesystem = SqliteFilesystem { store };
             for (id, data) in saves {
                 repository.create("save", id).await;
                 assert!(repository.open("save", id).await.set(1, data).await);
-                assert_eq!(filesystem.write(id, "save", 0, data).await, data.len());
+                assert_eq!(filesystem.write(id, "save", 0, data).await?, data.len());
             }
-        });
+            Ok::<(), anyhow::Error>(())
+        })?;
 
         {
-            let mut library = Library::new(root.path().to_owned()).unwrap();
-            let (metadata, bytes) = library.read_archive(&first.id).unwrap();
+            let mut library = Library::new(root.path().to_owned())?;
+            let (metadata, bytes) = library.read_archive(&first.id)?;
             assert_eq!(metadata.id, first.id);
             assert_eq!(metadata.filename, "hello.zip");
             assert_eq!(metadata.title, first.title);
             assert_eq!(metadata.added_at, first.added_at);
             assert_eq!(metadata.icon, first.icon);
             assert_eq!(bytes, ktf);
-            assert_eq!(
-                library.read_additional_archives(&first.id).unwrap(),
-                [updated.as_slice(), data.as_slice()]
-            );
-            library.delete(&first.id).unwrap();
-            assert!(library.read_additional_archives(&first.id).unwrap().is_empty());
+            assert_eq!(library.read_additional_archives(&first.id)?, [updated.as_slice(), data.as_slice()]);
+            library.delete(&first.id)?;
+            assert!(library.read_additional_archives(&first.id)?.is_empty());
             assert!(library.read_archive(&first.id).is_err());
-            let apps = library.list().unwrap();
+            let apps = library.list()?;
             assert_eq!(apps.len(), 1);
             assert_eq!(apps[0].id, second.id);
             assert!(library.read_archive("../outside").is_err());
             assert!(library.delete("../outside").is_err());
-            library.import("hello.zip", &ktf).unwrap();
-            assert_eq!(library.list().unwrap().len(), 2);
+            library.import("hello.zip", &ktf)?;
+            assert_eq!(library.list()?.len(), 2);
         }
         // Cloud backup excludes the library; restore only the closed state database.
-        let restored = tempdir().unwrap();
-        fs::copy(root.path().join("state.sqlite"), restored.path().join("state.sqlite")).unwrap();
+        let restored = tempdir()?;
+        fs::copy(root.path().join("state.sqlite"), restored.path().join("state.sqlite"))?;
         assert!(!restored.path().join("library.sqlite").exists());
-        let mut library = Library::new(restored.path().to_owned()).unwrap();
-        assert!(library.list().unwrap().is_empty());
-        library.import("hello.zip", &ktf).unwrap();
-        library.import("other.zip", &lgt).unwrap();
-        assert_eq!(library.list().unwrap().len(), 2);
-        assert_eq!(library.read_archive(&first.id).unwrap().1, ktf);
-        assert_eq!(library.read_archive(&second.id).unwrap().1, lgt);
+        let mut library = Library::new(restored.path().to_owned())?;
+        assert!(library.list()?.is_empty());
+        library.import("hello.zip", &ktf)?;
+        library.import("other.zip", &lgt)?;
+        assert_eq!(library.list()?.len(), 2);
+        assert_eq!(library.read_archive(&first.id)?.1, ktf);
+        assert_eq!(library.read_archive(&second.id)?.1, lgt);
         tauri::async_runtime::block_on(async {
-            let store = store::open(restored.path()).unwrap();
+            let store = store::open(restored.path())?;
             let repository = DatabaseRepository { store: store.clone() };
             let filesystem = SqliteFilesystem { store };
             for (pid, data) in saves {
                 assert_eq!(repository.open("save", pid).await.get(1).await.as_deref(), Some(data));
                 let mut bytes = [0; 8];
-                assert_eq!(filesystem.read(pid, "save", 0, bytes.len(), &mut bytes).await, Some(data.len()));
+                assert_eq!(filesystem.read(pid, "save", 0, bytes.len(), &mut bytes).await?, Some(data.len()));
                 assert_eq!(&bytes[..data.len()], data);
             }
 
-            store::delete_app_storage(&filesystem.store, &first.id).unwrap();
+            store::delete_app_storage(&filesystem.store, &first.id)?;
             assert!(!repository.exists("save", &first.id).await);
             assert_eq!(repository.open("save", &first.id).await.get(1).await, None);
-            assert!(!filesystem.exists(&first.id, "save").await);
+            assert!(!filesystem.exists(&first.id, "save").await?);
             assert!(repository.exists("save", &second.id).await);
-            assert!(filesystem.exists(&second.id, "save").await);
-        });
+            assert!(filesystem.exists(&second.id, "save").await?);
+            Ok(())
+        })
     }
 }

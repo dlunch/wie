@@ -13,7 +13,10 @@ export type StorageRequest =
   | { op: "recordAdd"; pid: string; name: string; data: number[] }
   | { op: "recordSet"; pid: string; name: string; id: number; data: number[] };
 
-export type StorageResult = null | boolean | number | number[] | string[];
+type StorageValue = null | boolean | number | number[] | string[];
+export type StorageResult = { Ok: StorageValue } | {
+  Err: { operation: string; name: string; message: string };
+};
 export type HostLifecycle = { type: "lifecycle"; suspended: boolean; guestTimeMs: number };
 export type HostEvent = HostLifecycle
   | { type: "warning"; message: string }

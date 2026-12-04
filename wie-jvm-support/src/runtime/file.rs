@@ -16,17 +16,17 @@ pub struct FileImpl {
 impl FileImpl {
     pub async fn new(system: System, path: &str, options: FileOpenOptions) -> Result<Self, IOError> {
         let filesystem = system.filesystem();
-        let exists = filesystem.exists(path).await;
+        let exists = filesystem.exists(path).await.map_err(|_| IOError::Io)?;
         if !exists && !options.create {
             return Err(IOError::NotFound);
         }
 
-        if (options.truncate || !exists) && !filesystem.truncate(path, 0).await {
+        if (options.truncate || !exists) && !filesystem.truncate(path, 0).await.map_err(|_| IOError::Io)? {
             return Err(IOError::Io);
         }
 
         let cursor = if options.append {
-            filesystem.size(path).await.ok_or(IOError::NotFound)? as u64
+            filesystem.size(path).await.map_err(|_| IOError::Io)?.ok_or(IOError::NotFound)? as u64
         } else {
             0
         };
@@ -50,7 +50,11 @@ impl File for FileImpl {
         let cursor = self.cursor.load(Ordering::SeqCst) as usize;
         let fs = self.system.filesystem();
 
-        let read = fs.read(&self.path, cursor, buf.len(), buf).await.ok_or(IOError::NotFound)?;
+        let read = fs
+            .read(&self.path, cursor, buf.len(), buf)
+            .await
+            .map_err(|_| IOError::Io)?
+            .ok_or(IOError::NotFound)?;
 
         self.cursor.fetch_add(read as u64, Ordering::SeqCst);
 
@@ -64,11 +68,11 @@ impl File for FileImpl {
 
         let filesystem = self.system.filesystem();
         let cursor = if self.options.append {
-            filesystem.size(&self.path).await.ok_or(IOError::NotFound)?
+            filesystem.size(&self.path).await.map_err(|_| IOError::Io)?.ok_or(IOError::NotFound)?
         } else {
             self.cursor.load(Ordering::SeqCst) as usize
         };
-        let written = filesystem.write(&self.path, cursor, buf).await;
+        let written = filesystem.write(&self.path, cursor, buf).await.map_err(|_| IOError::Io)?;
         if written != buf.len() {
             return Err(IOError::Io);
         }
@@ -93,7 +97,13 @@ impl File for FileImpl {
             return Err(IOError::Unsupported);
         }
 
-        if !self.system.filesystem().truncate(&self.path, len as usize).await {
+        if !self
+            .system
+            .filesystem()
+            .truncate(&self.path, len as usize)
+            .await
+            .map_err(|_| IOError::Io)?
+        {
             return Err(IOError::Io);
         }
 
@@ -101,7 +111,13 @@ impl File for FileImpl {
     }
 
     async fn metadata(&self) -> IOResult<FileStat> {
-        let size = self.system.filesystem().size(&self.path).await.ok_or(IOError::NotFound)?;
+        let size = self
+            .system
+            .filesystem()
+            .size(&self.path)
+            .await
+            .map_err(|_| IOError::Io)?
+            .ok_or(IOError::NotFound)?;
 
         Ok(FileStat {
             size: size as _,
