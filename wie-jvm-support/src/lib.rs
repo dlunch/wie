@@ -102,3 +102,19 @@ impl JvmSupport {
         }
     }
 }
+
+/// Converts a host error into the caller's exception class using its display message.
+#[async_trait::async_trait]
+pub trait WieResultExt<T> {
+    async fn or_java_exception(self, jvm: &Jvm, class: &str) -> JvmResult<T>;
+}
+
+#[async_trait::async_trait]
+impl<T: Send> WieResultExt<T> for Result<T> {
+    async fn or_java_exception(self, jvm: &Jvm, class: &str) -> JvmResult<T> {
+        match self {
+            Ok(value) => Ok(value),
+            Err(error) => Err(jvm.exception(class, &error.to_string()).await),
+        }
+    }
+}
