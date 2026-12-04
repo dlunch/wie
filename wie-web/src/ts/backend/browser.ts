@@ -1,4 +1,4 @@
-import { extractAppMetadata, validateAdditionalArchive } from "@pkg";
+import { extractAppMetadata, packJ2meSuite, validateAdditionalArchive } from "@pkg";
 
 import { AppLibraryStore } from "../app_library_store";
 import type { LibraryApp, Wie } from "../backend";
@@ -40,6 +40,9 @@ export const initializeWie = async (): Promise<Wie> => {
       } finally {
         extracted.free();
       }
+    },
+    async packJ2meSuite(jad, jar) {
+      return new Uint8Array(packJ2meSuite(jad.name, new Uint8Array(await jad.arrayBuffer()), jar.name, new Uint8Array(await jar.arrayBuffer())));
     },
     async installAdditionalArchive(id, file) {
       const app = await store.getApp(id);

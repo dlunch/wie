@@ -165,6 +165,11 @@ impl Platform for WieWebPlatform {
     }
 }
 
+#[wasm_bindgen(js_name = packJ2meSuite)]
+pub fn pack_j2me_suite(jad_filename: &str, jad: &[u8], jar_filename: &str, jar: &[u8]) -> Result<Vec<u8>, JsError> {
+    wie::pack_j2me_suite(jad_filename, jad, jar_filename, jar).map_err(|error| JsError::new(&error.to_string()))
+}
+
 #[wasm_bindgen]
 pub struct WieWeb {
     emulator: Box<dyn Emulator>,

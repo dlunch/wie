@@ -1,4 +1,7 @@
+use std::io::{Cursor, Write};
+
 use serde::Deserialize;
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 use wie_backend::{Emulator, Options, Platform, extract_zip};
 use wie_j2me::{J2MEEmulator, J2MESuite};
@@ -161,6 +164,16 @@ pub fn validate_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::
     Ok(())
 }
 
+/// Packs a JAD and its JAR into one MIDlet suite archive, so both are kept as a single app.
+pub fn pack_j2me_suite(jad_filename: &str, jad: &[u8], jar_filename: &str, jar: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (filename, bytes) in [(jad_filename, jad), (jar_filename, jar)] {
+        writer.start_file(filename, SimpleFileOptions::default())?;
+        writer.write_all(bytes)?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
 pub fn load_emulator(
     filename: &str,
     bytes: Vec<u8>,
@@ -215,7 +228,20 @@ mod tests {
 
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    use super::{J2MESuite, Options, SktEmulator, app_options, j2me_options};
+    use super::{FileType, J2MESuite, Options, SktEmulator, app_options, determine_file_type, extract_app_metadata, j2me_options, pack_j2me_suite};
+
+    #[test]
+    fn packed_suite_imports_with_jad_attributes() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default()).unwrap();
+        writer.write_all(b"MIDlet-Name: Manifest name\nMIDlet-1: Game, , example.Main\n").unwrap();
+        let jar = writer.finish().unwrap().into_inner();
+        let archive = pack_j2me_suite("game.jad", b"MIDlet-1: Descriptor name, , example.Main\n", "game.jar", &jar).unwrap();
+
+        let file_type = determine_file_type("game.zip", &archive).unwrap();
+        assert!(matches!(file_type, FileType::J2me));
+        assert_eq!(extract_app_metadata("game.zip", &archive, file_type).unwrap().title, "Descriptor name");
+    }
 
     #[test]
     fn screen_size_matches_app_identity() {
