@@ -329,11 +329,26 @@ impl RecordStore {
     }
 
     #[method(public, static)]
-    async fn list_record_stores(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Array<String>>> {
-        tracing::warn!("stub javax.microedition.rms.RecordStore::listRecordStores()");
+    async fn list_record_stores(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Array<String>>> {
+        tracing::debug!("javax.microedition.rms.RecordStore::listRecordStores()");
 
-        let result = jvm.instantiate_array("Ljava/lang/String;", 0).await?;
+        let system = context.system();
+        let names = system
+            .platform()
+            .database_repository()
+            .list(system.pid())
+            .await
+            .or_java_exception(jvm, "javax/microedition/rms/RecordStoreException")
+            .await?;
+        if names.is_empty() {
+            return Ok(None.into());
+        }
 
+        let mut result = jvm.instantiate_array("Ljava/lang/String;", names.len()).await?;
+        for (index, name) in names.into_iter().enumerate() {
+            let name = JavaLangString::from_rust_string(jvm, &name).await?;
+            jvm.store_array(&mut result, index, [name]).await?;
+        }
         Ok(result.into())
     }
 
@@ -358,16 +373,49 @@ impl RecordStore {
 
 #[cfg(test)]
 mod test {
-    use alloc::boxed::Box;
+    use alloc::{boxed::Box, vec::Vec};
 
     use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
     use rustjava_runtime::classes::java::lang::String;
-    use test_utils::run_jvm_test;
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_util::Result;
 
     use crate::get_protos;
 
     use super::{RecordComparator, RecordEnumeration, RecordFilter, RecordStore};
+
+    #[test]
+    fn list_returns_exact_names_of_the_suites_stores() -> Result<()> {
+        run_jvm_test_with_system(Box::new([get_protos().into()]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let class = "javax/microedition/rms/RecordStore";
+            let signature = "()[Ljava/lang/String;";
+            system.platform().database_repository().create("other", "other-pid").await.unwrap();
+            let names: ClassInstanceRef<Array<String>> = jvm.invoke_static(class, "listRecordStores", signature, ()).await?;
+            assert!(names.is_null());
+
+            for name in ["/기록", "기록"] {
+                let name = JavaLangString::from_rust_string(&jvm, name).await?;
+                let _: ClassInstanceRef<RecordStore> = jvm
+                    .invoke_static(
+                        class,
+                        "openRecordStore",
+                        "(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;",
+                        (name, true),
+                    )
+                    .await?;
+            }
+
+            let names: ClassInstanceRef<Array<String>> = jvm.invoke_static(class, "listRecordStores", signature, ()).await?;
+            assert_eq!(jvm.array_length(&names).await?, 2);
+            let mut actual = Vec::new();
+            for name in jvm.load_array::<ClassInstanceRef<String>>(&names, 0, 2).await? {
+                actual.push(JavaLangString::to_rust_string(&jvm, &name).await?);
+            }
+            actual.sort();
+            assert_eq!(actual, ["/기록", "기록"]);
+            Ok(())
+        })
+    }
 
     #[test]
     fn empty_records_can_be_updated_and_deleted() -> Result<()> {

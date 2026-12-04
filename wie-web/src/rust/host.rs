@@ -70,6 +70,10 @@ impl DatabaseRepository for WasmHost {
         }))
     }
 
+    async fn list(&self, app_id: &str) -> WieResult<Vec<String>> {
+        self.request(StorageRequest::DbList { pid: app_id }).await
+    }
+
     async fn exists(&self, name: &str, app_id: &str) -> WieResult<bool> {
         self.request(StorageRequest::DbExists { pid: app_id, name }).await
     }
@@ -258,6 +262,7 @@ mod tests {
                 },
                 json!({"op": "dbCreate", "pid": "owner", "name": "records"}),
             ),
+            (StorageRequest::DbList { pid: "owner" }, json!({"op": "dbList", "pid": "owner"})),
             (
                 StorageRequest::DbExists {
                     pid: "owner",

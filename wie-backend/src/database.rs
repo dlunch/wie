@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 
 use wie_util::Result;
 
@@ -21,6 +21,7 @@ pub trait DatabaseRepository {
     async fn create(&self, name: &str, app_id: &str) -> Result<()>;
     /// Access records without creating the store.
     async fn open(&self, name: &str, app_id: &str) -> Result<Box<dyn Database>>;
+    async fn list(&self, app_id: &str) -> Result<Vec<String>>;
     async fn exists(&self, name: &str, app_id: &str) -> Result<bool>;
     async fn delete(&self, name: &str, app_id: &str) -> Result<bool>;
 }

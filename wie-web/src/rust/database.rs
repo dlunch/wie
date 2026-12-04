@@ -35,6 +35,20 @@ impl wie_backend::DatabaseRepository for DatabaseRepository {
         }))
     }
 
+    async fn list(&self, app_id: &str) -> Result<Vec<String>> {
+        let db_name = format!("wie_{app_id}");
+        let store = Store::open(&db_name, &db_name).await?;
+        Ok(store
+            .get_all_keys()
+            .await?
+            .into_iter()
+            .filter_map(|key| match key {
+                StoreKey::Pair(name, suffix) if suffix.is_empty() => Some(name),
+                _ => None,
+            })
+            .collect())
+    }
+
     async fn exists(&self, name: &str, app_id: &str) -> Result<bool> {
         let db_name = format!("wie_{app_id}");
         let store = Store::open(&db_name, &db_name).await?;

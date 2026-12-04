@@ -20,6 +20,7 @@ pub enum StorageRequest<S = String, B = Vec<u8>> {
     FileRename { pid: S, from: S, to: S },
     FileUsage { pid: S },
     DbCreate { pid: S, name: S },
+    DbList { pid: S },
     DbExists { pid: S, name: S },
     DbDelete { pid: S, name: S },
     RecordNextId { pid: S, name: S },
