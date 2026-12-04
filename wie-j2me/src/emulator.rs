@@ -170,7 +170,7 @@ impl J2MEEmulator {
             .collect::<Vec<_>>();
         let properties = [
             ("microedition.platform", "wie"),
-            ("microedition.locale", "en-US"),
+            ("microedition.locale", "en"),
             ("wie.phoneNumber", phone_number),
         ]
         .into_iter()
