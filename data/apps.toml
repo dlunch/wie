@@ -10,6 +10,16 @@ phone_number = ""
 pid = "PD005489"
 phone_number = ""
 
+[[app]]
+# The playfield uses eight rows of 32-pixel tiles and a fixed 176-pixel layout.
+pid = "0050608483"
+screen_size = [176, 220]
+
+[[app]]
+# The menu and country selector are laid out over 128x160 backgrounds.
+pid = "0053688813"
+screen_size = [128, 160]
+
 [[j2me]]
 # The color SpeedChaser build checks that its Canvas matches a 101x80 image.
 name = "SpeedChaser"

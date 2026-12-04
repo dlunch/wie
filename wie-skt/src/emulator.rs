@@ -43,7 +43,7 @@ impl SktEmulator {
             Some(msd.main_class),
             msd.properties,
             files.iter().chain(additional_archives.iter().flatten()),
-            options.phone_number,
+            options,
         )
     }
 
@@ -58,7 +58,7 @@ impl SktEmulator {
         let main_class_name = (!msd.main_class.is_empty()).then_some(msd.main_class);
         let files = [(jar_filename.to_owned(), jar)].into_iter().collect::<BTreeMap<_, _>>();
 
-        Self::load(platform, jar_filename, id, main_class_name, msd.properties, &files, options.phone_number)
+        Self::load(platform, jar_filename, id, main_class_name, msd.properties, &files, options)
     }
 
     pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
@@ -114,8 +114,11 @@ impl SktEmulator {
         main_class_name: Option<String>,
         properties: BTreeMap<String, String>,
         files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>,
-        phone_number: Option<String>,
+        options: Options,
     ) -> Result<Self> {
+        if let Some((width, height)) = options.screen_size {
+            platform.screen().resize(width, height)?;
+        }
         let system = System::new(platform, id, id, DefaultTaskRunner);
 
         for (filename, data) in files {
@@ -124,7 +127,7 @@ impl SktEmulator {
 
         let system_clone = system.clone();
         let jar_filename_clone = jar_filename.to_owned();
-        let phone_number = phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
+        let phone_number = options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
 
         system.spawn(async move || Self::do_start(&system_clone, jar_filename_clone, properties, main_class_name, &phone_number).await);
 

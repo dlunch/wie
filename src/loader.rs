@@ -113,7 +113,8 @@ struct Apps {
 #[derive(Deserialize)]
 struct App {
     pid: String,
-    phone_number: String,
+    phone_number: Option<String>,
+    screen_size: Option<(u32, u32)>,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +122,15 @@ struct J2meApp {
     name: String,
     vendor: String,
     screen_size: (u32, u32),
+}
+
+fn app_options(pid: &str, mut options: Options) -> Options {
+    let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
+    if let Some(app) = apps.app.into_iter().find(|app| app.pid == pid) {
+        options.phone_number = options.phone_number.or(app.phone_number);
+        options.screen_size = options.screen_size.or(app.screen_size);
+    }
+    options
 }
 
 fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
@@ -172,11 +182,8 @@ pub fn load_emulator(
         FileType::Skt => SktEmulator::archive_id(files),
         FileType::J2me => None,
     });
-    if options.phone_number.is_none()
-        && let Some(pid) = pid
-    {
-        let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
-        options.phone_number = apps.app.into_iter().find(|app| app.pid == pid).map(|app| app.phone_number);
+    if let Some(pid) = pid {
+        options = app_options(&pid, options);
     }
     Ok(match (file_type, files) {
         (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, additional_archives, options)?),
@@ -208,10 +215,10 @@ mod tests {
 
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    use super::{J2MESuite, j2me_options};
+    use super::{J2MESuite, Options, SktEmulator, app_options, j2me_options};
 
     #[test]
-    fn j2me_screen_size_matches_merged_suite_identity() {
+    fn screen_size_matches_app_identity() {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         writer.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default()).unwrap();
         writer
@@ -221,6 +228,18 @@ mod tests {
         let jad = b"MIDlet-Name: SpeedChaser\n".to_vec();
         let suite = J2MESuite::from_archive(BTreeMap::from([("game.jad".into(), jad), ("game.jar".into(), jar)])).unwrap();
 
-        assert_eq!(j2me_options(&suite, Default::default()).screen_size, Some((101, 80)));
+        assert_eq!(j2me_options(&suite, Options::default()).screen_size, Some((101, 80)));
+
+        let msd = b"MIDlet-1: Game, , example.Main\nDD-ProgName: 0050608483\n".to_vec();
+        let files = BTreeMap::from([("0000000082.msd".into(), msd)]);
+        let pid = SktEmulator::archive_id(&files).unwrap();
+        let options = app_options(&pid, Options::default());
+        assert_eq!(options.screen_size, Some((176, 220)));
+        assert_eq!(options.phone_number, None);
+        let explicit = Options {
+            screen_size: Some((240, 320)),
+            ..Options::default()
+        };
+        assert_eq!(app_options(&pid, explicit).screen_size, Some((240, 320)));
     }
 }
