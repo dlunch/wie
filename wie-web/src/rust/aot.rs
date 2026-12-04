@@ -31,8 +31,6 @@ extern "C" {
         key: &JsValue,
         cached_digest: &JsValue,
         imports: &Object,
-        frame: u32,
-        regions: u32,
         recompilation: bool,
     ) -> Result<Promise, JsValue>;
 
@@ -172,7 +170,7 @@ async fn prepare_module(request: CompileRequest, module: u32) -> Result<(Compile
             }
             let digest = Reflect::get(&lookup, &"digest".into())?;
             let code = record.subarray(code.start as u32, code.end as u32);
-            let dispatcher = prepare_dispatcher(&code, &JsValue::UNDEFINED, &key, &digest, regions.len(), false).await?;
+            let dispatcher = prepare_dispatcher(&code, &JsValue::UNDEFINED, &key, &digest, false).await?;
             Ok::<_, JsValue>((CompiledArtifact { regions }, dispatcher))
         }
         .await;
@@ -221,7 +219,7 @@ async fn prepare_module(request: CompileRequest, module: u32) -> Result<(Compile
     }
     let code = buffer.subarray(code_start as u32, (code_start + code_length) as u32);
     let record = if caching { buffer.into() } else { JsValue::UNDEFINED };
-    let dispatcher = prepare_dispatcher(&code, &record, &key, &JsValue::UNDEFINED, regions.len(), module != 0).await?;
+    let dispatcher = prepare_dispatcher(&code, &record, &key, &JsValue::UNDEFINED, module != 0).await?;
     Ok((CompiledArtifact { regions }, dispatcher))
 }
 
@@ -238,28 +236,11 @@ async fn prepare_dispatcher(
     record: &JsValue,
     key: &JsValue,
     cached_digest: &JsValue,
-    region_count: usize,
     recompilation: bool,
 ) -> Result<Function, JsValue> {
-    let mut warmup = Box::new(RunFrame {
-        cpsr: 0x1f,
-        end: 0x1000,
-        ..RunFrame::default()
-    });
-    warmup.regs[15] = 0x1000;
     let imports = execution_imports()?;
-    let promise = compile_arm(
-        bytes,
-        record,
-        key,
-        cached_digest,
-        &imports,
-        &mut *warmup as *mut RunFrame as u32,
-        region_count as u32,
-        recompilation,
-    )?;
-    let result = JsFuture::from(promise).await;
-    result?.dyn_into::<Function>()
+    let promise = compile_arm(bytes, record, key, cached_digest, &imports, recompilation)?;
+    JsFuture::from(promise).await?.dyn_into::<Function>()
 }
 
 fn execution_imports() -> Result<Object, JsValue> {
