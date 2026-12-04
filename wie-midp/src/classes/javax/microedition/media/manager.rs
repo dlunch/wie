@@ -21,6 +21,10 @@ impl Manager {
     ) -> Result<ClassInstanceRef<Player>> {
         tracing::debug!("javax.microedition.media.Manager::createPlayer({stream:?}, {type:?})");
 
+        if stream.is_null() {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "Null stream").await);
+        }
+
         Ok(jvm
             .new_class("net/wie/SequencePlayer", "(Ljava/io/InputStream;Ljava/lang/String;)V", (stream, r#type))
             .await?
@@ -83,7 +87,7 @@ impl Manager {
 mod test {
     use alloc::{boxed::Box, vec::Vec};
 
-    use jvm::{Array, ClassInstanceRef, runtime::JavaLangString};
+    use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
     use rustjava_runtime::classes::java::lang::String;
     use test_utils::run_jvm_test;
     use wie_util::Result;
@@ -146,6 +150,26 @@ mod test {
                     .await?;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &player_content_type).await?, content_type_string);
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn null_stream_is_rejected() -> Result<()> {
+        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
+            let content_type = JavaLangString::from_rust_string(&jvm, "audio/midi").await?;
+            let result: JvmResult<ClassInstanceRef<Player>> = jvm
+                .invoke_static(
+                    "javax/microedition/media/Manager",
+                    "createPlayer",
+                    "(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;",
+                    (None, content_type),
+                )
+                .await;
+            let Err(JavaError::JavaException(exception)) = result else {
+                panic!("created a player from a null stream")
+            };
+            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
             Ok(())
         })
     }
