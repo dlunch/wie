@@ -31,6 +31,15 @@ impl BackendDatabaseRepository for DatabaseRepository {
         }))
     }
 
+    async fn list(&self, app_id: &str) -> Result<Vec<String>> {
+        let result = (|| -> SqliteResult<Vec<String>> {
+            let connection = self.store.lock().unwrap();
+            let mut statement = connection.prepare("SELECT name FROM record_stores WHERE pid = ?1 ORDER BY name")?;
+            statement.query_map([app_id], |row| row.get(0))?.collect()
+        })();
+        result.map_err(|error| storage_error("list record stores", error))
+    }
+
     async fn exists(&self, name: &str, app_id: &str) -> Result<bool> {
         self.store
             .lock()
@@ -223,7 +232,10 @@ mod tests {
                 repository.create(name, pid).await?;
                 assert_eq!(repository.open(name, pid).await?.add(format!("{pid}:{name}").as_bytes()).await?, 1);
             }
+            repository.create("/empty", "pid/./app").await?;
             assert!(repository.delete("save:1", "pid/./app").await?);
+            assert_eq!(repository.list("pid/./app").await?, ["/empty", "save_1"]);
+            assert_eq!(repository.list("pid/app").await?, ["save:1", "save_1"]);
             for &(pid, name) in &stores[1..] {
                 assert_eq!(
                     repository.open(name, pid).await?.get(1).await?.as_deref(),

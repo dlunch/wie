@@ -205,6 +205,16 @@ impl DatabaseRepository for MemoryDatabaseRepository {
         }))
     }
 
+    async fn list(&self, app_id: &str) -> Result<Vec<String>> {
+        Ok(self
+            .store
+            .lock()
+            .keys()
+            .filter(|(pid, _)| pid == app_id)
+            .map(|(_, name)| name.clone())
+            .collect())
+    }
+
     async fn exists(&self, name: &str, app_id: &str) -> Result<bool> {
         Ok(self.store.lock().contains_key(&(app_id.to_string(), name.to_string())))
     }

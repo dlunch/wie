@@ -6,7 +6,7 @@ export type StorageRequest =
   | { op: "fileWrite"; pid: string; path: string; offset: number; data: number[] }
   | { op: "fileTruncate"; pid: string; path: string; length: number }
   | { op: "dbCreate" | "dbExists" | "dbDelete" | "recordNextId" | "recordIds"; pid: string; name: string }
-  | { op: "fileUsage"; pid: string }
+  | { op: "fileUsage" | "dbList"; pid: string }
   | { op: "fileRename"; pid: string; from: string; to: string }
   | { op: "fileRemove"; pid: string; path: string }
   | { op: "recordGet" | "recordDelete"; pid: string; name: string; id: number }

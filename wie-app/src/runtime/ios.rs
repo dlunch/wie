@@ -127,6 +127,7 @@ async fn dispatch_storage(request: StorageRequest, store: &Store) -> WieResult<V
             repository.create(&name, &pid).await?;
             Value::Null
         }
+        StorageRequest::DbList { pid } => json!(repository.list(&pid).await?),
         StorageRequest::DbExists { pid, name } => json!(repository.exists(&name, &pid).await?),
         StorageRequest::DbDelete { pid, name } => json!(repository.delete(&name, &pid).await?),
         StorageRequest::FileRemove { pid, path } => json!(filesystem.remove(&pid, &path).await?),

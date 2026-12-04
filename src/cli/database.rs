@@ -4,6 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use data_encoding::BASE32_DNSSEC;
+
 use wie_backend::RecordId;
 use wie_util::Result;
 
@@ -20,32 +22,15 @@ impl DatabaseRepository {
         }
     }
 
+    // Lowercase Base32 keeps keys distinct on case-insensitive filesystems. The prefix avoids reserved filenames.
     fn get_path_for_database(&self, name: &str, app_id: &str) -> PathBuf {
-        let sanitized_app_id: String = app_id.chars().filter(|c| !matches!(c, '/' | '\\' | '\0')).collect();
-        let app_id = if sanitized_app_id.is_empty() || sanitized_app_id == "." || sanitized_app_id == ".." {
-            "_"
-        } else {
-            &sanitized_app_id
-        };
-
-        let name: String = name.chars().map(|c| if matches!(c, '\\' | '\0') { '_' } else { c }).collect();
-        let mut normalized_name = PathBuf::new();
-        for segment in name.trim_start_matches('/').split('/') {
-            match segment {
-                "" | "." => {}
-                ".." => normalized_name.push("_"),
-                segment => normalized_name.push(segment),
-            }
-        }
-        if normalized_name.as_os_str().is_empty() {
-            normalized_name.push("_");
-        }
-
-        self.base_path.join(app_id).join("db").join(normalized_name)
+        self.root(app_id).join(format!("_{}", BASE32_DNSSEC.encode(name.as_bytes())))
     }
 
     pub fn root(&self, app_id: &str) -> PathBuf {
-        self.get_path_for_database("_", app_id).parent().unwrap().to_owned()
+        self.base_path
+            .join("record-stores")
+            .join(format!("_{}", BASE32_DNSSEC.encode(app_id.as_bytes())))
     }
 }
 
@@ -61,6 +46,28 @@ impl wie_backend::DatabaseRepository for DatabaseRepository {
         Ok(Box::new(Database {
             base_path: self.get_path_for_database(name, app_id),
         }))
+    }
+
+    async fn list(&self, app_id: &str) -> Result<Vec<String>> {
+        let entries = match fs::read_dir(self.root(app_id)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(storage_error("list record stores", error)),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| storage_error("list record stores", error))?;
+            let kind = entry.file_type().map_err(|error| storage_error("list record stores", error))?;
+            let key = entry.file_name();
+            if kind.is_dir()
+                && let Some(key) = key.to_str().and_then(|name| name.strip_prefix('_'))
+                && let Ok(bytes) = BASE32_DNSSEC.decode(key.as_bytes())
+                && let Ok(name) = String::from_utf8(bytes)
+            {
+                names.push(name);
+            }
+        }
+        Ok(names)
     }
 
     async fn exists(&self, name: &str, app_id: &str) -> Result<bool> {
@@ -172,7 +179,7 @@ impl wie_backend::Database for Database {
 #[cfg(test)]
 mod tests {
     use anyhow::Result;
-    use std::path::{Path, PathBuf};
+    use std::fs;
 
     use wie_backend::DatabaseRepository as _;
 
@@ -182,8 +189,6 @@ mod tests {
     async fn database_creation_is_explicit_and_preserves_records() -> Result<()> {
         let root = tempfile::tempdir()?;
         let repo = DatabaseRepository::new(root.path());
-        let path = repo.get_path_for_database("records", "app123");
-        assert_eq!(path, root.path().join("app123/db/records"));
         let mut database = repo.open("records", "app123").await?;
         assert_eq!(database.get(1).await?, None);
         assert!(!repo.exists("records", "app123").await?);
@@ -199,17 +204,31 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn database_path_strips_guest_leading_slash() {
-        let repo = DatabaseRepository::new(Path::new("/tmp/wie_test"));
-        let path = repo.get_path_for_database("/save0.dat", "PD140106");
-        assert_eq!(path, PathBuf::from("/tmp/wie_test/PD140106/db/save0.dat"));
-    }
+    #[futures_test::test]
+    async fn record_stores_keep_exact_names_and_are_isolated_by_pid() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let repo = DatabaseRepository::new(root.path());
+        assert!(repo.list("pid/app").await?.is_empty());
 
-    #[test]
-    fn database_path_does_not_escape_app_scope() {
-        let repo = DatabaseRepository::new(Path::new("/tmp/wie_test"));
-        let path = repo.get_path_for_database("/../save0.dat", "PD140106");
-        assert!(path.starts_with(PathBuf::from("/tmp/wie_test/PD140106/db")));
+        for name in ["/save", "save", "Save", "data/save", "기록"] {
+            repo.create(name, "pid/app").await?;
+            assert!(repo.open(name, "pid/app").await?.get_record_ids().await?.is_empty());
+        }
+        repo.create("save", "pidapp").await?;
+        repo.open("/save", "pid/app").await?.set(1, b"slash").await?;
+        assert_eq!(repo.open("save", "pid/app").await?.get(1).await?, None);
+
+        let mut names = repo.list("pid/app").await?;
+        names.sort();
+        assert_eq!(names, ["/save", "Save", "data/save", "save", "기록"]);
+        assert_eq!(repo.list("pidapp").await?, ["save"]);
+
+        assert!(repo.delete("save", "pid/app").await?);
+        assert!(!repo.exists("save", "pid/app").await?);
+        assert!(repo.exists("/save", "pid/app").await?);
+        fs::remove_dir_all(repo.root("pid/app"))?;
+        assert!(repo.list("pid/app").await?.is_empty());
+        assert_eq!(repo.list("pidapp").await?, ["save"]);
+        Ok(())
     }
 }
