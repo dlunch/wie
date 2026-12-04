@@ -3,7 +3,10 @@ use core::mem::{offset_of, replace};
 
 use bytemuck::{Pod, Zeroable};
 use encoding_rs::EUC_KR;
-use wipi_types::{ktf::wipic::WIPICGraphicsContext, wipic::WIPICIndirectPtr};
+use wipi_types::{
+    ktf::wipic::WIPICGraphicsContext,
+    wipic::{WIPICError, WIPICIndirectPtr},
+};
 
 use wie_backend::{
     Event,
@@ -12,6 +15,7 @@ use wie_backend::{
 use wie_util::{Result, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
 use crate::{
+    WIPICMethodResult,
     api::{
         graphics::{self, FrameBuffer},
         im,
@@ -440,16 +444,16 @@ pub async fn get_text(context: &mut dyn WIPICContext, cc: u32, idx: i32, destina
     Ok(n as i32)
 }
 
-pub async fn set_max_text_size(context: &mut dyn WIPICContext, cc: u32, max: i32) -> Result<i32> {
+pub async fn set_max_text_size(context: &mut dyn WIPICContext, cc: u32, max: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_uicSetMaxTextSize({cc:#x}, {max})");
     if cc == 0 || max < 0 {
-        return Ok(-9);
+        return Err(WIPICError::Invalid.into());
     }
     let address = context.data_ptr(WIPICIndirectPtr(cc))?;
     let mut c: TextComponent = read_generic(context, address)?;
     let old = i32::from(c.maximum);
     if max > i32::from(i16::MAX) {
-        return Ok(-17);
+        return Err(WIPICError::NoMemory.into());
     }
     if max != old {
         let bytes = c.text(context)?;
@@ -491,10 +495,10 @@ pub async fn get_max_text_size(context: &mut dyn WIPICContext, cc: u32) -> Resul
     Ok(i32::from(c.maximum))
 }
 
-pub async fn get_cursor_position(context: &mut dyn WIPICContext, cc: u32) -> Result<i32> {
+pub async fn get_cursor_position(context: &mut dyn WIPICContext, cc: u32) -> WIPICMethodResult<i32> {
     tracing::debug!("OEMC_uicGetCursorPosition({cc:#x})");
     if cc == 0 {
-        return Ok(-9);
+        return Err(WIPICError::Invalid.into());
     }
     let address = context.data_ptr(WIPICIndirectPtr(cc))?;
     let c: TextComponent = read_generic(context, address)?;
@@ -540,15 +544,15 @@ pub async fn set_font(context: &mut dyn WIPICContext, cc: u32, font: i32) -> Res
     Ok(previous)
 }
 
-pub async fn set_cursor_position(context: &mut dyn WIPICContext, cc: u32, idx: i32) -> Result<i32> {
+pub async fn set_cursor_position(context: &mut dyn WIPICContext, cc: u32, idx: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("OEMC_uicSetCursorPosition({cc:#x}, {idx})");
     if cc == 0 {
-        return Ok(-9);
+        return Err(WIPICError::Invalid.into());
     }
     let address = context.data_ptr(WIPICIndirectPtr(cc))?;
     let mut c: TextComponent = read_generic(context, address)?;
     if idx < 0 || boundary(&c.text(context)?, idx as usize) != idx as usize {
-        return Ok(-9);
+        return Err(WIPICError::Invalid.into());
     }
     c.cursor = idx as i16;
     write_generic(context, address, c)?;
@@ -629,7 +633,7 @@ fn civil_from_days(days: i64) -> (i32, i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::test::TestContext;
+    use crate::context::test::{TestContext, guest_result};
     use alloc::boxed::Box;
     use test_utils::TestPlatform;
     use wie_backend::{DefaultTaskRunner, System};
@@ -647,7 +651,7 @@ mod tests {
         let cc = create(&mut ctx, app, class).await?;
         configure(&mut ctx, cc, 2, 3, 24, 16, 3).await?;
         set_enable(&mut ctx, cc, 1).await?;
-        set_max_text_size(&mut ctx, cc, 4).await?;
+        guest_result(set_max_text_size(&mut ctx, cc, 4).await).unwrap();
         write_generic(&mut ctx, buf, b'A')?;
         insert_text(&mut ctx, cc, 0, buf, 1).await?;
         for (key, expected) in [(53, b"A\xb0\xa1".as_slice()), (-16, b"A")] {

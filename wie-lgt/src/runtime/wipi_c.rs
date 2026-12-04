@@ -5,14 +5,14 @@ pub(super) mod graphics;
 mod uic;
 
 use jvm::{Jvm, Result as JvmResult, runtime::JavaLangString};
-use wipi_types::lgt::CletFunctions;
+use wipi_types::{lgt::CletFunctions, wipic::WIPICError};
 
 use wie_backend::System;
 use wie_core_arm::{ArmCore, EmulatedFunction, EmulatedFunctionParam, ResultWriter, SvcId};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
 use wie_wipi_c::{
-    MethodImpl, WIPICContext, WIPICMethodBody, WIPICResult,
+    MethodImpl, WIPICContext, WIPICMethodBody, WIPICMethodResult as SharedWIPICMethodResult, WIPICResult,
     api::{fs, graphics as shared_graphics, im, kernel, media, misc, net, phone, serial, term_res, uic as shared_uic, util},
 };
 
@@ -299,10 +299,10 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
     Ok(())
 }
 
-async fn unk_socket(_context: &mut dyn WIPICContext, domain: i32, socket_type: i32) -> Result<i32> {
+async fn unk_socket(_context: &mut dyn WIPICContext, domain: i32, socket_type: i32) -> SharedWIPICMethodResult<i32> {
     tracing::warn!("stub unk_socket({domain}, {socket_type})");
 
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
 async fn unk2(context: &mut dyn WIPICContext) -> Result<u32> {

@@ -2,13 +2,13 @@ use alloc::{format, vec, vec::Vec};
 
 use wipi_types::{
     ktf::wipic::{WIPICFsInterface, WIPICGraphicsInterface, WIPICKnlInterface},
-    wipic::WIPICWord,
+    wipic::{WIPICError, WIPICWord},
 };
 
 use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError};
 use wie_wipi_c::{
-    MethodImpl, WIPICContext, WIPICMethodBody,
+    MethodImpl, WIPICContext, WIPICMethodBody, WIPICMethodResult,
     api::{database, fs, graphics, im, kernel, media, misc, net, uic, util},
 };
 
@@ -299,19 +299,19 @@ pub fn get_media_method_table() -> Vec<WIPICMethodBody> {
     ]
 }
 
-async fn net_reserved1(_: &mut dyn WIPICContext, fd: i32, address: u32, port: u32, a3: u32, cb: u32, param: u32) -> Result<i32> {
+async fn net_reserved1(_: &mut dyn WIPICContext, fd: i32, address: u32, port: u32, a3: u32, cb: u32, param: u32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netReserved1({fd}, {address:#x}, {port}, {a3:#x}, {cb:#x}, {param:#x})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
-async fn net_reserved2(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> Result<i32> {
+async fn net_reserved2(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netReserved2({fd}, {buffer:#x}, {length})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
-async fn net_reserved3(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> Result<i32> {
+async fn net_reserved3(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netReserved3({fd}, {buffer:#x}, {length})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
 pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
@@ -355,7 +355,7 @@ pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
 fn gen_unk_stub(id: u32, index: u32) -> WIPICMethodBody {
     let body = move |_: &mut dyn WIPICContext| async move {
         tracing::warn!("stub unk{id}-{index}");
-        Ok::<u32, _>(0)
+        Ok::<u32, WieError>(0)
     };
 
     body.into_body()

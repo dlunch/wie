@@ -1,12 +1,10 @@
 use alloc::{boxed::Box, vec::Vec};
 
-use wipi_types::wipic::WIPICWord;
+use wipi_types::wipic::{WIPICError, WIPICWord};
 
-use wie_util::{Result, WieError};
+use wie_util::Result;
 
-use crate::{WIPICResult, context::WIPICContext, method::MethodBody};
-
-use super::{M_E_BADFD, M_E_ERROR};
+use crate::{WIPICMethodResult, WIPICResult, context::WIPICContext, method::MethodBody};
 
 pub async fn connect(context: &mut dyn WIPICContext, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
     tracing::warn!("stub MC_netConnect({cb:#x}, {param:#x})");
@@ -17,7 +15,7 @@ pub async fn connect(context: &mut dyn WIPICContext, cb: WIPICWord, param: WIPIC
     }
 
     #[async_trait::async_trait]
-    impl MethodBody<WieError> for ConnectCallback {
+    impl MethodBody for ConnectCallback {
         #[tracing::instrument(name = "timer", skip_all)]
         async fn call(&self, context: &mut dyn WIPICContext, _: Box<[WIPICWord]>) -> Result<WIPICResult> {
             context.system().sleep(1).await; // simulate some delay
@@ -39,15 +37,15 @@ pub async fn close(_context: &mut dyn WIPICContext) -> Result<()> {
     Ok(())
 }
 
-pub async fn socket_close(_context: &mut dyn WIPICContext, fd: i32) -> Result<i32> {
+pub async fn socket_close(_context: &mut dyn WIPICContext, fd: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSocketClose({fd})");
 
-    Ok(-1) // M_E_ERROR
+    Err(WIPICError::Error.into())
 }
 
-pub async fn socket(_context: &mut dyn WIPICContext, domain: i32, socket_type: i32) -> Result<i32> {
+pub async fn socket(_context: &mut dyn WIPICContext, domain: i32, socket_type: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSocket({domain}, {socket_type})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
 pub async fn socket_connect(
@@ -57,30 +55,30 @@ pub async fn socket_connect(
     port: WIPICWord,
     cb: WIPICWord,
     param: WIPICWord,
-) -> Result<i32> {
+) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSocketConnect({fd}, {address:#x}, {port}, {cb:#x}, {param:#x})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
-pub async fn socket_write(_context: &mut dyn WIPICContext, fd: i32, buffer: WIPICWord, length: i32) -> Result<i32> {
+pub async fn socket_write(_context: &mut dyn WIPICContext, fd: i32, buffer: WIPICWord, length: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSocketWrite({fd}, {buffer:#x}, {length})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
-pub async fn socket_read(_context: &mut dyn WIPICContext, fd: i32, buffer: WIPICWord, length: i32) -> Result<i32> {
+pub async fn socket_read(_context: &mut dyn WIPICContext, fd: i32, buffer: WIPICWord, length: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSocketRead({fd}, {buffer:#x}, {length})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
-pub async fn set_read_callback(_context: &mut dyn WIPICContext, fd: i32, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
+pub async fn set_read_callback(_context: &mut dyn WIPICContext, fd: i32, cb: WIPICWord, param: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSetReadCB({fd}, {cb:#x}, {param:#x})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
-pub async fn set_write_callback(_context: &mut dyn WIPICContext, fd: i32, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
+pub async fn set_write_callback(_context: &mut dyn WIPICContext, fd: i32, cb: WIPICWord, param: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSetWriteCB({fd}, {cb:#x}, {param:#x})");
 
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
 pub async fn socket_send_to(
@@ -90,10 +88,10 @@ pub async fn socket_send_to(
     length: i32,
     address: WIPICWord,
     port: WIPICWord,
-) -> Result<i32> {
+) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSocketSendTo({fd}, {buffer:#x}, {length}, {address:#x}, {port:#x})");
 
-    Ok(M_E_BADFD)
+    Err(WIPICError::BadFileDescriptor.into())
 }
 
 pub async fn socket_rcv_from(
@@ -103,32 +101,38 @@ pub async fn socket_rcv_from(
     length: i32,
     ptr_address: WIPICWord,
     ptr_port: WIPICWord,
-) -> Result<i32> {
+) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netSocketRcvFrom({fd}, {buffer:#x}, {length}, {ptr_address:#x}, {ptr_port:#x})");
 
-    Ok(M_E_BADFD)
+    Err(WIPICError::BadFileDescriptor.into())
 }
 
-pub async fn get_host_addr(_context: &mut dyn WIPICContext, dns_server: i32, hostname: WIPICWord, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
+pub async fn get_host_addr(
+    _context: &mut dyn WIPICContext,
+    dns_server: i32,
+    hostname: WIPICWord,
+    cb: WIPICWord,
+    param: WIPICWord,
+) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netGetHostAddr({dns_server:#x}, {hostname:#x}, {cb:#x}, {param:#x})");
 
-    Ok(M_E_ERROR)
+    Err(WIPICError::Error.into())
 }
 
-pub async fn http_open(_context: &mut dyn WIPICContext, url: WIPICWord) -> Result<i32> {
+pub async fn http_open(_context: &mut dyn WIPICContext, url: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netHttpOpen({url:#x})");
 
-    Ok(M_E_ERROR)
+    Err(WIPICError::Error.into())
 }
 
-pub async fn http_connect(_context: &mut dyn WIPICContext, fd: i32, cb: WIPICWord, param: WIPICWord) -> Result<i32> {
+pub async fn http_connect(_context: &mut dyn WIPICContext, fd: i32, cb: WIPICWord, param: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netHttpConnect({fd}, {cb:#x}, {param:#x})");
 
-    Ok(M_E_BADFD)
+    Err(WIPICError::BadFileDescriptor.into())
 }
 
-pub async fn http_close(_context: &mut dyn WIPICContext, fd: i32) -> Result<i32> {
+pub async fn http_close(_context: &mut dyn WIPICContext, fd: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netHttpClose({fd})");
 
-    Ok(M_E_BADFD)
+    Err(WIPICError::BadFileDescriptor.into())
 }

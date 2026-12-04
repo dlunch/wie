@@ -2,19 +2,12 @@ use alloc::{string::String, vec};
 use core::mem::size_of;
 
 use bytemuck::{Pod, Zeroable};
+use wipi_types::wipic::WIPICError;
 
 use wie_backend::normalize_guest_path;
 use wie_util::{Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
-use crate::WIPICContext;
-
-use super::{M_E_BADFD, M_E_ERROR};
-
-const M_E_INVALID: i32 = -9;
-const M_E_NOENT: i32 = -12;
-const M_E_SHORTBUF: i32 = -18;
-const M_E_DATABIG: i32 = -21;
-const M_E_BADRECID: i32 = -22;
+use crate::{WIPICContext, WIPICMethodResult};
 
 const DATABASE_HANDLE_MAGIC: u32 = 0x44424844;
 
@@ -27,46 +20,38 @@ struct DatabaseHandle {
     name_length: u32,
 }
 
-pub async fn open(context: &mut dyn WIPICContext, name: u32, record_size: i32, create: i32, mode: i32) -> Result<i32> {
+pub async fn open(context: &mut dyn WIPICContext, name: u32, record_size: i32, create: i32, mode: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbOpenDataBase({name:#x}, {record_size}, {create}, {mode})");
     if !(1..=3).contains(&mode) || (create != 0 && record_size <= 0) {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
     let Some(name) = read_name(context, name)? else {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     };
     let system = context.system().clone();
-    let Ok(exists) = system.platform().database_repository().exists(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
+    let exists = system.platform().database_repository().exists(&name, system.pid()).await?;
     if !exists {
         if create == 0 {
-            return Ok(M_E_NOENT);
+            return Err(WIPICError::NoSuchEntry.into());
         }
-        if system.platform().database_repository().create(&name, system.pid()).await.is_err() {
-            return Ok(M_E_ERROR);
-        }
+        system.platform().database_repository().create(&name, system.pid()).await?;
     }
-    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    let header = match database.get(0).await {
-        Ok(Some(header)) => header,
-        Ok(None) if create != 0 => {
+    let mut database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let header = match database.get(0).await? {
+        Some(header) => header,
+        None if create != 0 => {
             let header = [record_size.to_le_bytes(), mode.to_le_bytes()].concat();
-            if database.set(0, &header).await.is_err() {
-                return Ok(M_E_ERROR);
-            }
+            database.set(0, &header).await?;
             header
         }
-        _ => return Ok(M_E_ERROR),
+        None => return Err(WIPICError::Error.into()),
     };
     let Ok(header) = <[u8; 8]>::try_from(header.as_slice()) else {
-        return Ok(M_E_ERROR);
+        return Err(WIPICError::Error.into());
     };
     let record_size = i32::from_le_bytes(header[..4].try_into().unwrap());
     if record_size <= 0 {
-        return Ok(M_E_ERROR);
+        return Err(WIPICError::Error.into());
     }
     let handle = DatabaseHandle {
         magic: DATABASE_HANDLE_MAGIC,
@@ -79,59 +64,50 @@ pub async fn open(context: &mut dyn WIPICContext, name: u32, record_size: i32, c
     Ok(address as i32)
 }
 
-pub async fn close(context: &mut dyn WIPICContext, db_id: i32) -> Result<i32> {
+pub async fn close(context: &mut dyn WIPICContext, db_id: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbCloseDataBase({db_id:#x})");
     let Some((handle, _)) = load_handle(context, db_id)? else {
-        return Ok(M_E_BADFD);
+        return Err(WIPICError::BadFileDescriptor.into());
     };
     write_generic(context, db_id as u32, 0u32)?;
     context.free_raw(db_id as u32, size_of::<DatabaseHandle>() as u32 + handle.name_length)?;
     Ok(0)
 }
 
-pub async fn delete(context: &mut dyn WIPICContext, name: u32, mode: i32) -> Result<i32> {
+pub async fn delete(context: &mut dyn WIPICContext, name: u32, mode: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbDeleteDataBase({name:#x}, {mode})");
     if !(1..=3).contains(&mode) {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
     let Some(name) = read_name(context, name)? else {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     };
     let system = context.system();
-    match system.platform().database_repository().exists(&name, system.pid()).await {
-        Ok(true) => {}
-        Ok(false) => return Ok(M_E_NOENT),
-        Err(_) => return Ok(M_E_ERROR),
+    if !system.platform().database_repository().exists(&name, system.pid()).await? {
+        return Err(WIPICError::NoSuchEntry.into());
     }
-    Ok(
-        if matches!(system.platform().database_repository().delete(&name, system.pid()).await, Ok(true)) {
-            0
-        } else {
-            M_E_ERROR
-        },
-    )
+    if !system.platform().database_repository().delete(&name, system.pid()).await? {
+        return Err(WIPICError::Error.into());
+    }
+    Ok(0)
 }
 
-pub async fn insert_record(context: &mut dyn WIPICContext, db_id: i32, buffer: u32, length: i32) -> Result<i32> {
+pub async fn insert_record(context: &mut dyn WIPICContext, db_id: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbInsertRecord({db_id:#x}, {buffer:#x}, {length})");
     let Some((handle, name)) = load_handle(context, db_id)? else {
-        return Ok(M_E_BADFD);
+        return Err(WIPICError::BadFileDescriptor.into());
     };
     if buffer == 0 || length <= 0 {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
     if length as u32 > handle.record_size {
-        return Ok(M_E_DATABIG);
+        return Err(WIPICError::DataTooBig.into());
     }
     let mut bytes = vec![0; handle.record_size as usize];
     context.read_bytes(buffer, &mut bytes[..length as usize])?;
     let system = context.system();
-    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    let Ok(mut ids) = database.get_record_ids().await else {
-        return Ok(M_E_ERROR);
-    };
+    let mut database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let mut ids = database.get_record_ids().await?;
     ids.sort_unstable();
     let mut id = 1;
     for existing in ids {
@@ -139,111 +115,86 @@ pub async fn insert_record(context: &mut dyn WIPICContext, db_id: i32, buffer: u
             id += 1;
         }
     }
-    if database.set(id, &bytes).await.is_err() {
-        return Ok(M_E_ERROR);
-    }
+    database.set(id, &bytes).await?;
     Ok(id as i32)
 }
 
-pub async fn select_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32, buffer: u32, length: i32) -> Result<i32> {
+pub async fn select_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbSelectRecord({db_id:#x}, {record_id}, {buffer:#x}, {length})");
     let Some((handle, name)) = load_handle(context, db_id)? else {
-        return Ok(M_E_BADFD);
+        return Err(WIPICError::BadFileDescriptor.into());
     };
     if buffer == 0 || length <= 0 {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
     if (length as u32) < handle.record_size {
-        return Ok(M_E_SHORTBUF);
+        return Err(WIPICError::InsufficientBufferSize.into());
     }
     if record_id <= 0 {
-        return Ok(M_E_BADRECID);
+        return Err(WIPICError::BadRecordId.into());
     }
     let system = context.system();
-    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    let bytes = match database.get(record_id as u32).await {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(M_E_BADRECID),
-        Err(_) => return Ok(M_E_ERROR),
-    };
+    let database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let bytes = database.get(record_id as u32).await?.ok_or(WIPICError::BadRecordId)?;
     context.write_bytes(buffer, &bytes)?;
     Ok(0)
 }
 
-pub async fn update_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32, buffer: u32, length: i32) -> Result<i32> {
+pub async fn update_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbUpdateRecord({db_id:#x}, {record_id}, {buffer:#x}, {length})");
     let Some((handle, name)) = load_handle(context, db_id)? else {
-        return Ok(M_E_BADFD);
+        return Err(WIPICError::BadFileDescriptor.into());
     };
     if buffer == 0 || length <= 0 {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
     if length as u32 > handle.record_size {
-        return Ok(M_E_DATABIG);
+        return Err(WIPICError::DataTooBig.into());
     }
     if record_id <= 0 {
-        return Ok(M_E_BADRECID);
+        return Err(WIPICError::BadRecordId.into());
     }
     let system = context.system().clone();
-    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    let mut bytes = match database.get(record_id as u32).await {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(M_E_BADRECID),
-        Err(_) => return Ok(M_E_ERROR),
-    };
+    let mut database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let mut bytes = database.get(record_id as u32).await?.ok_or(WIPICError::BadRecordId)?;
     context.read_bytes(buffer, &mut bytes[..length as usize])?;
-    if database.set(record_id as u32, &bytes).await.is_err() {
-        return Ok(M_E_ERROR);
+    database.set(record_id as u32, &bytes).await?;
+    Ok(0)
+}
+
+pub async fn delete_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32) -> WIPICMethodResult<i32> {
+    tracing::debug!("MC_dbDeleteRecord({db_id:#x}, {record_id})");
+    let Some((_, name)) = load_handle(context, db_id)? else {
+        return Err(WIPICError::BadFileDescriptor.into());
+    };
+    if record_id <= 0 {
+        return Err(WIPICError::BadRecordId.into());
+    }
+    let system = context.system();
+    let mut database = system.platform().database_repository().open(&name, system.pid()).await?;
+    if database.get(record_id as u32).await?.is_none() {
+        return Err(WIPICError::BadRecordId.into());
+    }
+    if !database.delete(record_id as u32).await? {
+        return Err(WIPICError::Error.into());
     }
     Ok(0)
 }
 
-pub async fn delete_record(context: &mut dyn WIPICContext, db_id: i32, record_id: i32) -> Result<i32> {
-    tracing::debug!("MC_dbDeleteRecord({db_id:#x}, {record_id})");
-    let Some((_, name)) = load_handle(context, db_id)? else {
-        return Ok(M_E_BADFD);
-    };
-    if record_id <= 0 {
-        return Ok(M_E_BADRECID);
-    }
-    let system = context.system();
-    let Ok(mut database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    match database.get(record_id as u32).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return Ok(M_E_BADRECID),
-        Err(_) => return Ok(M_E_ERROR),
-    }
-    Ok(if matches!(database.delete(record_id as u32).await, Ok(true)) {
-        0
-    } else {
-        M_E_ERROR
-    })
-}
-
-pub async fn list_records(context: &mut dyn WIPICContext, db_id: i32, buffer: u32, length: i32) -> Result<i32> {
+pub async fn list_records(context: &mut dyn WIPICContext, db_id: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbListRecords({db_id:#x}, {buffer:#x}, {length})");
     let Some((_, name)) = load_handle(context, db_id)? else {
-        return Ok(M_E_BADFD);
+        return Err(WIPICError::BadFileDescriptor.into());
     };
     if buffer == 0 || length <= 0 {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
     let system = context.system();
-    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    let Ok(mut ids) = database.get_record_ids().await else {
-        return Ok(M_E_ERROR);
-    };
+    let database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let mut ids = database.get_record_ids().await?;
     ids.retain(|id| *id != 0);
     if (length as usize) < ids.len() {
-        return Ok(M_E_SHORTBUF);
+        return Err(WIPICError::InsufficientBufferSize.into());
     }
     ids.sort_unstable();
     for (index, id) in ids.iter().enumerate() {
@@ -252,47 +203,38 @@ pub async fn list_records(context: &mut dyn WIPICContext, db_id: i32, buffer: u3
     Ok(ids.len() as i32)
 }
 
-pub async fn get_access_mode(context: &mut dyn WIPICContext, name: u32) -> Result<i32> {
+pub async fn get_access_mode(context: &mut dyn WIPICContext, name: u32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbGetAccessMode({name:#x})");
     let Some(name) = read_name(context, name)? else {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     };
     let system = context.system();
-    match system.platform().database_repository().exists(&name, system.pid()).await {
-        Ok(true) => {}
-        Ok(false) => return Ok(M_E_NOENT),
-        Err(_) => return Ok(M_E_ERROR),
+    if !system.platform().database_repository().exists(&name, system.pid()).await? {
+        return Err(WIPICError::NoSuchEntry.into());
     }
-    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    let Ok(Some(header)) = database.get(0).await else {
-        return Ok(M_E_ERROR);
-    };
+    let database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let header = database.get(0).await?.ok_or(WIPICError::Error)?;
     let Ok(header) = <[u8; 8]>::try_from(header.as_slice()) else {
-        return Ok(M_E_ERROR);
+        return Err(WIPICError::Error.into());
     };
     Ok(i32::from_le_bytes(header[4..].try_into().unwrap()))
 }
 
-pub async fn get_number_of_records(context: &mut dyn WIPICContext, db_id: i32) -> Result<i32> {
+pub async fn get_number_of_records(context: &mut dyn WIPICContext, db_id: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbGetNumberOfRecords({db_id:#x})");
     let Some((_, name)) = load_handle(context, db_id)? else {
-        return Ok(M_E_BADFD);
+        return Err(WIPICError::BadFileDescriptor.into());
     };
     let system = context.system();
-    let Ok(database) = system.platform().database_repository().open(&name, system.pid()).await else {
-        return Ok(M_E_ERROR);
-    };
-    let Ok(ids) = database.get_record_ids().await else {
-        return Ok(M_E_ERROR);
-    };
+    let database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let ids = database.get_record_ids().await?;
     Ok(ids.into_iter().filter(|id| *id != 0).count() as i32)
 }
 
-pub async fn get_record_size(context: &mut dyn WIPICContext, db_id: i32) -> Result<i32> {
+pub async fn get_record_size(context: &mut dyn WIPICContext, db_id: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbGetRecordSize({db_id:#x})");
-    Ok(load_handle(context, db_id)?.map_or(M_E_BADFD, |(handle, _)| handle.record_size as i32))
+    let (handle, _) = load_handle(context, db_id)?.ok_or(WIPICError::BadFileDescriptor)?;
+    Ok(handle.record_size as i32)
 }
 
 fn read_name(context: &dyn WIPICContext, address: u32) -> Result<Option<String>> {
@@ -322,10 +264,12 @@ mod tests {
     use alloc::boxed::Box;
 
     use test_utils::TestPlatform;
+    use wipi_types::wipic::WIPICError;
+
     use wie_backend::{DefaultTaskRunner, System};
     use wie_util::{ByteRead, ByteWrite, Result, read_generic};
 
-    use crate::context::test::TestContext;
+    use crate::context::test::{TestContext, guest_result};
 
     use super::{
         close, delete, delete_record, get_access_mode, get_number_of_records, get_record_size, insert_record, list_records, open, select_record,
@@ -338,36 +282,48 @@ mod tests {
         let mut context = TestContext::with_system(system.clone());
         context.write_bytes(0x1000, b"/ga/tm\0")?;
         context.write_bytes(0x2000, &[1, 2, 3, 4])?;
-        assert_eq!(open(&mut context, 0x1000, 0, 0, 1).await?, -12);
-        assert_eq!(open(&mut context, 0x1000, 0, 1, 1).await?, -9);
-        assert_eq!(open(&mut context, 0x1000, 4, 1, 0).await?, -9);
-        assert_eq!(open(&mut context, 0, 4, 1, 1).await?, -9);
-        let first = open(&mut context, 0x1000, 4, 1, 1).await?;
+        assert_eq!(guest_result(open(&mut context, 0x1000, 0, 0, 1).await), Err(WIPICError::NoSuchEntry));
+        assert_eq!(guest_result(open(&mut context, 0x1000, 0, 1, 1).await), Err(WIPICError::Invalid));
+        assert_eq!(guest_result(open(&mut context, 0x1000, 4, 1, 0).await), Err(WIPICError::Invalid));
+        assert_eq!(guest_result(open(&mut context, 0, 4, 1, 1).await), Err(WIPICError::Invalid));
+        let first = guest_result(open(&mut context, 0x1000, 4, 1, 1).await).unwrap();
         assert!(first > 0);
-        assert_eq!(get_number_of_records(&mut context, first).await?, 0);
-        assert_eq!(get_access_mode(&mut context, 0x1000).await?, 1);
-        assert_eq!(get_record_size(&mut context, first).await?, 4);
-        assert_eq!(insert_record(&mut context, first, 0x2000, 5).await?, -21);
-        assert_eq!(insert_record(&mut context, first, 0, 2).await?, -9);
-        let id = insert_record(&mut context, first, 0x2000, 2).await?;
+        assert_eq!(guest_result(get_number_of_records(&mut context, first).await), Ok(0));
+        assert_eq!(guest_result(get_access_mode(&mut context, 0x1000).await), Ok(1));
+        assert_eq!(guest_result(get_record_size(&mut context, first).await), Ok(4));
+        assert_eq!(
+            guest_result(insert_record(&mut context, first, 0x2000, 5).await),
+            Err(WIPICError::DataTooBig)
+        );
+        assert_eq!(guest_result(insert_record(&mut context, first, 0, 2).await), Err(WIPICError::Invalid));
+        let id = guest_result(insert_record(&mut context, first, 0x2000, 2).await).unwrap();
         assert!(id > 0);
-        assert_eq!(select_record(&mut context, first, id, 0x2100, 3).await?, -18);
-        assert_eq!(select_record(&mut context, first, 0, 0x2100, 4).await?, -22);
-        assert_eq!(select_record(&mut context, first, id, 0x2100, 4).await?, 0);
+        assert_eq!(
+            guest_result(select_record(&mut context, first, id, 0x2100, 3).await),
+            Err(WIPICError::InsufficientBufferSize)
+        );
+        assert_eq!(
+            guest_result(select_record(&mut context, first, 0, 0x2100, 4).await),
+            Err(WIPICError::BadRecordId)
+        );
+        assert_eq!(guest_result(select_record(&mut context, first, id, 0x2100, 4).await), Ok(0));
         let mut bytes = [0; 4];
         context.read_bytes(0x2100, &mut bytes)?;
         assert_eq!(bytes, [1, 2, 0, 0]);
         context.write_bytes(0x2000, &[9])?;
-        assert_eq!(update_record(&mut context, first, id, 0x2000, 1).await?, 0);
-        assert_eq!(get_number_of_records(&mut context, first).await?, 1);
-        assert_eq!(list_records(&mut context, first, 0x2200, 1).await?, 1);
+        assert_eq!(guest_result(update_record(&mut context, first, id, 0x2000, 1).await), Ok(0));
+        assert_eq!(guest_result(get_number_of_records(&mut context, first).await), Ok(1));
+        assert_eq!(guest_result(list_records(&mut context, first, 0x2200, 1).await), Ok(1));
         assert_eq!(read_generic::<u32, _>(&context, 0x2200)?, id as u32);
-        let second = open(&mut context, 0x1000, 99, 1, 1).await?;
-        assert_eq!(get_record_size(&mut context, second).await?, 4);
-        assert_eq!(close(&mut context, first).await?, 0);
-        assert_eq!(close(&mut context, first).await?, -2);
-        assert_eq!(get_record_size(&mut context, first).await?, -2);
-        assert_eq!(close(&mut context, second).await?, 0);
+        let second = guest_result(open(&mut context, 0x1000, 99, 1, 1).await).unwrap();
+        assert_eq!(guest_result(get_record_size(&mut context, second).await), Ok(4));
+        assert_eq!(guest_result(close(&mut context, first).await), Ok(0));
+        assert_eq!(guest_result(close(&mut context, first).await), Err(WIPICError::BadFileDescriptor));
+        assert_eq!(
+            guest_result(get_record_size(&mut context, first).await),
+            Err(WIPICError::BadFileDescriptor)
+        );
+        assert_eq!(guest_result(close(&mut context, second).await), Ok(0));
 
         let repository = system.platform().database_repository();
         assert!(repository.exists("ga/tm", "test-pid").await?);
@@ -375,35 +331,41 @@ mod tests {
         assert!(!repository.exists("ga/tm", "other-pid").await?);
         let mut context = TestContext::with_system(system);
         context.write_bytes(0x1000, b"ga/tm\0")?;
-        let reopened = open(&mut context, 0x1000, 0, 0, 1).await?;
-        assert_eq!(get_record_size(&mut context, reopened).await?, 4);
-        assert_eq!(select_record(&mut context, reopened, id, 0x2100, 4).await?, 0);
+        let reopened = guest_result(open(&mut context, 0x1000, 0, 0, 1).await).unwrap();
+        assert_eq!(guest_result(get_record_size(&mut context, reopened).await), Ok(4));
+        assert_eq!(guest_result(select_record(&mut context, reopened, id, 0x2100, 4).await), Ok(0));
         context.read_bytes(0x2100, &mut bytes)?;
         assert_eq!(bytes, [9, 2, 0, 0]);
         context.write_bytes(0x2000, &[4, 3, 2, 1])?;
-        let next_id = insert_record(&mut context, reopened, 0x2000, 4).await?;
+        let next_id = guest_result(insert_record(&mut context, reopened, 0x2000, 4).await).unwrap();
         assert_ne!(next_id, id);
-        assert_eq!(list_records(&mut context, reopened, 0x2200, 1).await?, -18);
-        assert_eq!(list_records(&mut context, reopened, 0x2200, 2).await?, 2);
+        assert_eq!(
+            guest_result(list_records(&mut context, reopened, 0x2200, 1).await),
+            Err(WIPICError::InsufficientBufferSize)
+        );
+        assert_eq!(guest_result(list_records(&mut context, reopened, 0x2200, 2).await), Ok(2));
         assert_eq!(read_generic::<[u32; 2], _>(&context, 0x2200)?, [id as u32, next_id as u32]);
-        assert_eq!(delete_record(&mut context, reopened, id).await?, 0);
-        assert_eq!(delete_record(&mut context, reopened, id).await?, -22);
-        assert_eq!(insert_record(&mut context, reopened, 0x2000, 4).await?, id);
-        assert_eq!(get_number_of_records(&mut context, reopened).await?, 2);
-        assert_eq!(select_record(&mut context, reopened, next_id, 0x2100, 4).await?, 0);
+        assert_eq!(guest_result(delete_record(&mut context, reopened, id).await), Ok(0));
+        assert_eq!(
+            guest_result(delete_record(&mut context, reopened, id).await),
+            Err(WIPICError::BadRecordId)
+        );
+        assert_eq!(guest_result(insert_record(&mut context, reopened, 0x2000, 4).await), Ok(id));
+        assert_eq!(guest_result(get_number_of_records(&mut context, reopened).await), Ok(2));
+        assert_eq!(guest_result(select_record(&mut context, reopened, next_id, 0x2100, 4).await), Ok(0));
         context.read_bytes(0x2100, &mut bytes)?;
         assert_eq!(bytes, [4, 3, 2, 1]);
-        assert_eq!(delete_record(&mut context, reopened, next_id).await?, 0);
-        assert_eq!(delete_record(&mut context, reopened, id).await?, 0);
-        assert_eq!(get_number_of_records(&mut context, reopened).await?, 0);
-        assert_eq!(close(&mut context, reopened).await?, 0);
-        assert_eq!(delete(&mut context, 0x1000, 1).await?, 0);
-        assert_eq!(open(&mut context, 0x1000, 4, 0, 1).await?, -12);
-        let shared = open(&mut context, 0x1000, 4, 1, 2).await?;
-        assert_eq!(get_access_mode(&mut context, 0x1000).await?, 2);
-        assert_eq!(delete(&mut context, 0x1000, 2).await?, 0);
-        assert_eq!(insert_record(&mut context, shared, 0x2000, 4).await?, super::M_E_ERROR);
-        assert_eq!(close(&mut context, shared).await?, 0);
+        assert_eq!(guest_result(delete_record(&mut context, reopened, next_id).await), Ok(0));
+        assert_eq!(guest_result(delete_record(&mut context, reopened, id).await), Ok(0));
+        assert_eq!(guest_result(get_number_of_records(&mut context, reopened).await), Ok(0));
+        assert_eq!(guest_result(close(&mut context, reopened).await), Ok(0));
+        assert_eq!(guest_result(delete(&mut context, 0x1000, 1).await), Ok(0));
+        assert_eq!(guest_result(open(&mut context, 0x1000, 4, 0, 1).await), Err(WIPICError::NoSuchEntry));
+        let shared = guest_result(open(&mut context, 0x1000, 4, 1, 2).await).unwrap();
+        assert_eq!(guest_result(get_access_mode(&mut context, 0x1000).await), Ok(2));
+        assert_eq!(guest_result(delete(&mut context, 0x1000, 2).await), Ok(0));
+        assert_eq!(guest_result(insert_record(&mut context, shared, 0x2000, 4).await), Err(WIPICError::Error));
+        assert_eq!(guest_result(close(&mut context, shared).await), Ok(0));
         Ok(())
     }
 }

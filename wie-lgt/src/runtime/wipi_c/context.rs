@@ -225,7 +225,7 @@ mod tests {
                 for timer_callback in [true, false] {
                     let error = if timer_callback {
                         kernel::def_timer(&mut context, timer, callback + 1).await?;
-                        kernel::set_timer(&mut context, timer, 0, 0, 0).await?;
+                        assert!(matches!(kernel::set_timer(&mut context, timer, 0, 0, 0).await, Ok(0)));
                         let event = jvm.instantiate_array("I", 4).await.unwrap();
                         jvm.invoke_virtual::<_, ()>(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event,))
                             .await

@@ -3,21 +3,20 @@ use alloc::vec::Vec;
 use wie_backend::{Event, KeyCode};
 use wie_util::{Result, read_generic, write_generic, write_null_terminated_table};
 
-use wipi_types::wipic::WIPICWord;
+use wipi_types::wipic::{WIPICError, WIPICWord};
 
 use crate::{
+    WIPICMethodResult,
     api::uic,
     context::WIPICContext,
     globals::{INPUT_MODES_PTR, UIC_INPUT_COMPONENT},
 };
 
-use super::M_E_NOTSUP;
-
 // The name describes the observed LGT input buffer ABI.
-pub async fn oem_ime_read_input(_context: &mut dyn WIPICContext, buffer: WIPICWord, capacity: i32) -> Result<i32> {
+pub async fn oem_ime_read_input(_context: &mut dyn WIPICContext, buffer: WIPICWord, capacity: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub oem_ime_read_input({buffer:#x}, {capacity})");
 
-    Ok(M_E_NOTSUP)
+    Err(WIPICError::NotSupported.into())
 }
 
 const INPUT_MODES: [&[u8]; 4] = [b"EN/L\0", b"EN/S\0", b"KO\0", b"N123\0"];
@@ -50,14 +49,14 @@ pub async fn get_supported_modes(context: &mut dyn WIPICContext) -> Result<WIPIC
     Ok(modes)
 }
 
-pub async fn set_current_mode(_context: &mut dyn WIPICContext, mode: i32) -> Result<i32> {
+pub async fn set_current_mode(_context: &mut dyn WIPICContext, mode: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_imSetCurrentMode({mode})");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
-pub async fn get_current_mode(_context: &mut dyn WIPICContext) -> Result<i32> {
+pub async fn get_current_mode(_context: &mut dyn WIPICContext) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_imGetCurrentMode()");
-    Ok(-1)
+    Err(WIPICError::Error.into())
 }
 
 pub async fn handle_input(

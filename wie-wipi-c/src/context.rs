@@ -92,16 +92,29 @@ pub mod test {
         vec::Vec,
     };
 
-    use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
+    use core::result;
+
+    use wipi_types::wipic::{WIPICError, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
     use wie_backend::{Instant, System};
     use wie_util::{ByteRead, ByteWrite, Result, WieError};
 
     use super::{WIPICContext, WIPICMethodBody};
 
+    use crate::{WIPICMethodError, WIPICMethodResult};
+
     const TEST_MEMORY_SIZE: usize = 0x20000;
     const TEST_ALLOC_START: usize = 0x10000;
     const GLOBAL_DATA_BASE: u32 = 0x7fff0000;
+
+    #[track_caller]
+    pub fn guest_result<T>(result: WIPICMethodResult<T>) -> result::Result<T, WIPICError> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(WIPICMethodError::Code(code)) => Err(code),
+            Err(WIPICMethodError::Fatal(error)) => panic!("Unexpected emulator error: {error}"),
+        }
+    }
 
     pub struct TestContext {
         memory: [u8; TEST_MEMORY_SIZE],

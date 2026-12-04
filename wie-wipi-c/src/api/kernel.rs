@@ -9,11 +9,11 @@ use core::iter;
 
 use bytemuck::{Pod, Zeroable};
 
-use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICError, WIPICIndirectPtr, WIPICWord};
 
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
-use crate::{WIPICResult, context::WIPICContext, globals::PENDING_TIMERS_HEAD, method::MethodBody};
+use crate::{WIPICMethodResult, WIPICResult, context::WIPICContext, globals::PENDING_TIMERS_HEAD, method::MethodBody};
 
 pub use self::sprintf::sprintf;
 
@@ -61,7 +61,7 @@ pub async fn current_time(context: &mut dyn WIPICContext) -> Result<u64> {
     Ok(context.system().platform().now().raw())
 }
 
-pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWord, p_out: WIPICWord, buf_size: WIPICWord) -> Result<i32> {
+pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWord, p_out: WIPICWord, buf_size: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_knlGetSystemProperty({ptr_id:#x}, {p_out:#x}, {buf_size:#x})");
 
     let id_bytes = read_null_terminated_string_bytes(context, ptr_id)?;
@@ -83,13 +83,13 @@ pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWo
         "DS_LOCK" => "0",
         _ => {
             tracing::warn!("unknown system property id: {id}");
-            return Ok(-9); // M_E_INVALID
+            return Err(WIPICError::Invalid.into());
         }
     };
 
     let bytes = value.as_bytes();
     if bytes.len() + 1 > buf_size as usize {
-        return Ok(-18); // M_E_SHORTBUF
+        return Err(WIPICError::InsufficientBufferSize.into());
     }
 
     write_null_terminated_string_bytes(context, p_out, value.as_bytes())?;
@@ -120,7 +120,7 @@ pub async fn set_timer(
     timeout_low: WIPICWord,
     timeout_high: WIPICWord,
     param: WIPICWord,
-) -> Result<i32> {
+) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_knlSetTimer({ptr_timer:#x}, {timeout_low:#x}, {timeout_high:#x}, {param:#x})");
 
     struct TimerCallback {
@@ -128,7 +128,7 @@ pub async fn set_timer(
     }
 
     #[async_trait::async_trait]
-    impl MethodBody<WieError> for TimerCallback {
+    impl MethodBody for TimerCallback {
         #[tracing::instrument(name = "timer", skip_all)]
         async fn call(&self, context: &mut dyn WIPICContext, _: Box<[WIPICWord]>) -> Result<WIPICResult> {
             let timer: PendingTimer = read_generic(context, self.pending)?;
@@ -147,7 +147,7 @@ pub async fn set_timer(
     let now = context.system().platform().now();
     let timeout = (((timeout_high as u64) << 32) | (timeout_low as u64)) as _;
     if find_timer(context, ptr_timer)?.1 != 0 {
-        return Ok(-5); // M_E_EXIST
+        return Err(WIPICError::AlreadyExists.into());
     }
     let timer: WIPICTimer = read_generic(context, ptr_timer)?;
     let pending = context.alloc_raw(size_of::<PendingTimer>() as _)?;
@@ -206,7 +206,7 @@ pub async fn free(context: &mut dyn WIPICContext, memory: WIPICIndirectPtr) -> R
     Ok(memory)
 }
 
-pub async fn get_resource_id(context: &mut dyn WIPICContext, ptr_name: WIPICWord, ptr_size: WIPICWord) -> Result<i32> {
+pub async fn get_resource_id(context: &mut dyn WIPICContext, ptr_name: WIPICWord, ptr_size: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_knlGetResourceID({ptr_name:#x}, {ptr_size:#x})");
 
     let raw_name = read_null_terminated_string_bytes(context, ptr_name)?;
@@ -219,7 +219,7 @@ pub async fn get_resource_id(context: &mut dyn WIPICContext, ptr_name: WIPICWord
         if ptr_size != 0 {
             write_generic(context, ptr_size, 0u32)?;
         }
-        return Ok(-12); // M_E_NOENT
+        return Err(WIPICError::NoSuchEntry.into());
     }
 
     let size = size.unwrap();
@@ -236,11 +236,11 @@ pub async fn get_resource_id(context: &mut dyn WIPICContext, ptr_name: WIPICWord
     Ok(ptr_handle as _)
 }
 
-pub async fn get_resource(context: &mut dyn WIPICContext, id: i32, buf: WIPICIndirectPtr, buf_size: WIPICWord) -> Result<i32> {
+pub async fn get_resource(context: &mut dyn WIPICContext, id: i32, buf: WIPICIndirectPtr, buf_size: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_knlGetResource({id}, {:#x}, {buf_size})", buf.0);
 
     if id < 0 {
-        return Ok(-9); // M_E_INVALID
+        return Err(WIPICError::Invalid.into());
     }
 
     let name_bytes = read_null_terminated_string_bytes(context, id as _)?;
@@ -250,7 +250,7 @@ pub async fn get_resource(context: &mut dyn WIPICContext, id: i32, buf: WIPICInd
     let data = context.read_resource(&name).await?;
 
     if data.len() as u32 > buf_size {
-        return Ok(-1);
+        return Err(WIPICError::Error.into());
     }
 
     context.write_bytes(context.data_ptr(buf)?, &data)?;
@@ -312,14 +312,16 @@ pub async fn exit(context: &mut dyn WIPICContext, code: i32) -> Result<()> {
     Ok(())
 }
 
-pub async fn execute(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_count: i32) -> Result<i32> {
+pub async fn execute(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_count: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_knlExecute({name:#x}, {parameter_count})");
-    Ok(-9) // M_E_INVALID: the execution name does not identify an installed program.
+    // The execution name does not identify an installed program.
+    Err(WIPICError::Invalid.into())
 }
 
-pub async fn load(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_count: i32) -> Result<i32> {
+pub async fn load(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_count: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_knlLoad({name:#x}, {parameter_count})");
-    Ok(-9) // M_E_INVALID: the library name does not identify an installed DLL.
+    // The library name does not identify an installed DLL.
+    Err(WIPICError::Invalid.into())
 }
 
 pub async fn get_exec_names(
@@ -357,13 +359,13 @@ pub async fn get_shared_buf(_context: &mut dyn WIPICContext, name: WIPICWord) ->
     Ok(WIPICIndirectPtr(0))
 }
 
-pub async fn get_program_name(context: &mut dyn WIPICContext, name_buf: WIPICWord, buf_size: i32) -> Result<i32> {
+pub async fn get_program_name(context: &mut dyn WIPICContext, name_buf: WIPICWord, buf_size: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_knlGetProgramName({name_buf:#x}, {buf_size})");
 
     let aid = context.system().aid().to_string();
 
     if buf_size < aid.len() as i32 + 1 {
-        return Ok(-18); // M_E_SHORTBUF
+        return Err(WIPICError::InsufficientBufferSize.into());
     }
 
     let aid_bytes = aid.as_bytes();
@@ -378,11 +380,16 @@ mod test {
     use alloc::{boxed::Box, string::String, sync::Arc, vec};
 
     use test_utils::{TestClock, TestPlatform};
+    use wipi_types::wipic::WIPICError;
 
     use wie_backend::{DefaultTaskRunner, System};
     use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
-    use crate::{WIPICContext, context::test::TestContext, method::MethodImpl};
+    use crate::{
+        WIPICContext,
+        context::test::{TestContext, guest_result},
+        method::MethodImpl,
+    };
 
     use super::{alloc, calloc, def_timer, free, get_resource, get_resource_id, get_system_property, set_timer, sprintk, unset_timer};
 
@@ -390,7 +397,7 @@ mod test {
     async fn timers_cancel_and_rearm_without_stale_callbacks() -> Result<()> {
         async fn timer_callback(context: &mut dyn WIPICContext, timer: u32, param: u32) -> Result<u32> {
             if param == 3 {
-                assert_eq!(set_timer(context, timer, 10, 0, 4).await?, 0);
+                assert_eq!(guest_result(set_timer(context, timer, 10, 0, 4).await), Ok(0));
             }
             Ok(0)
         }
@@ -407,23 +414,26 @@ mod test {
             def_timer(&mut context, timer, callback).await?;
         }
         for rearm in [false, true] {
-            assert_eq!(set_timer(&mut context, timer, 10, 0, 1).await?, 0);
+            assert_eq!(guest_result(set_timer(&mut context, timer, 10, 0, 1).await), Ok(0));
             let (_, stale) = context.timers.pop_front().unwrap();
             for _ in 0..2 {
                 unset_timer(&mut context, timer).await?;
             }
             if rearm {
-                assert_eq!(set_timer(&mut context, timer, 10, 0, 2).await?, 0);
+                assert_eq!(guest_result(set_timer(&mut context, timer, 10, 0, 2).await), Ok(0));
             }
             clock.advance(10);
             stale.call(&mut context, Box::new([])).await?;
             assert!(context.function_calls.is_empty(), "A cancelled reservation must not invoke the callback");
         }
-        assert_eq!(set_timer(&mut context, other_timer, 10, 0, 99).await?, 0);
+        assert_eq!(guest_result(set_timer(&mut context, other_timer, 10, 0, 99).await), Ok(0));
 
         def_timer(&mut context, timer, callback).await?;
-        assert_eq!(set_timer(&mut context, timer, 10, 0, 3).await?, 0);
-        assert_eq!(set_timer(&mut context, timer, 10, 0, 77).await?, -5);
+        assert_eq!(guest_result(set_timer(&mut context, timer, 10, 0, 3).await), Ok(0));
+        assert_eq!(
+            guest_result(set_timer(&mut context, timer, 10, 0, 77).await),
+            Err(WIPICError::AlreadyExists)
+        );
         while let Some((due, callback)) = context.timers.pop_front() {
             clock.set(due.raw());
             callback.call(&mut context, Box::new([])).await?;
@@ -469,7 +479,7 @@ mod test {
             for property in ["PHONENUMBER", "MIN"] {
                 write_null_terminated_string_bytes(&mut context, id, property.as_bytes())?;
                 write_null_terminated_string_bytes(&mut context, out, b"previous")?;
-                assert_eq!(get_system_property(&mut context, id, out, 16).await?, 0);
+                assert_eq!(guest_result(get_system_property(&mut context, id, out, 16).await), Ok(0));
                 assert_eq!(read_null_terminated_string_bytes(&context, out)?, number.as_bytes());
             }
         }
@@ -513,7 +523,7 @@ mod test {
 
         write_null_terminated_string_bytes(&mut context, name, &[0xc7, 0xd1, 0xb1, 0xdb]).unwrap();
 
-        let handle = get_resource_id(&mut context, name, size).await.unwrap();
+        let handle = guest_result(get_resource_id(&mut context, name, size).await).unwrap();
         assert!(handle >= 0);
 
         let mut size_bytes = [0; 4];
@@ -521,7 +531,7 @@ mod test {
         assert_eq!(u32::from_le_bytes(size_bytes), 4);
 
         let buf = context.alloc(4).unwrap();
-        assert_eq!(get_resource(&mut context, handle, buf, 4).await.unwrap(), 0);
+        assert_eq!(guest_result(get_resource(&mut context, handle, buf, 4).await), Ok(0));
 
         let mut result = [0; 4];
         context.read_bytes(context.data_ptr(buf).unwrap(), &mut result).unwrap();
@@ -539,7 +549,10 @@ mod test {
         write_null_terminated_string_bytes(&mut context, name, b"missing").unwrap();
         context.write_bytes(size, &[0xff; 4]).unwrap();
 
-        assert_eq!(get_resource_id(&mut context, name, size).await.unwrap(), -12);
+        assert_eq!(
+            guest_result(get_resource_id(&mut context, name, size).await),
+            Err(WIPICError::NoSuchEntry)
+        );
         let mut result = [0; 4];
         context.read_bytes(size, &mut result).unwrap();
         assert_eq!(u32::from_le_bytes(result), 0);

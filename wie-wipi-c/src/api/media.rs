@@ -3,16 +3,15 @@ use core::mem::offset_of;
 
 use bytemuck::{Pod, Zeroable};
 
-use wipi_types::wipic::WIPICWord;
+use wipi_types::wipic::{WIPICError, WIPICWord};
 
 use wie_util::{Result, read_generic, write_generic};
 
 use crate::{
+    WIPICMethodResult,
     context::WIPICContext,
     globals::{CLIPS_HEAD, LAST_CLIP_ID},
 };
-
-const M_E_INVALID: i32 = -9;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -121,11 +120,11 @@ pub async fn clip_create(context: &mut dyn WIPICContext, ptr_type: WIPICWord, bu
     Ok(clip)
 }
 
-pub async fn clip_free(context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<i32> {
+pub async fn clip_free(context: &mut dyn WIPICContext, clip: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_mdaClipFree({clip:#x})");
 
     let Some(link) = find_clip_link(context, clip)? else {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     };
     let record: MdaClip = read_generic(context, clip)?;
     write_generic(context, link, record.next_ptr)?;
@@ -159,11 +158,11 @@ pub async fn clip_get_info(
     Ok(0)
 }
 
-pub async fn clip_put_data(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> Result<i32> {
+pub async fn clip_put_data(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, buf: WIPICWord, buf_size: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_mdaClipPutData({ptr_clip:#x}, {buf:#x}, {buf_size:#x})");
 
     if find_clip_link(context, ptr_clip)?.is_none() {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
 
     let mut data = vec![0; buf_size as _];
@@ -240,11 +239,11 @@ pub async fn get_default_volume(context: &mut dyn WIPICContext, category: WIPICW
     Ok(context.system().audio().volume() as _)
 }
 
-pub async fn play(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, repeat: WIPICWord) -> Result<i32> {
+pub async fn play(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, repeat: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_mdaPlay({ptr_clip:#x}, {repeat})");
 
     if find_clip_link(context, ptr_clip)?.is_none() {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
 
     let clip: MdaClip = read_generic(context, ptr_clip)?;
@@ -298,11 +297,11 @@ pub async fn resume(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<
     Ok(0)
 }
 
-pub async fn stop(context: &mut dyn WIPICContext, ptr_clip: WIPICWord) -> Result<i32> {
+pub async fn stop(context: &mut dyn WIPICContext, ptr_clip: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_mdaStop({ptr_clip:#x})");
 
     if find_clip_link(context, ptr_clip)?.is_none() {
-        return Ok(M_E_INVALID);
+        return Err(WIPICError::Invalid.into());
     }
 
     let clip: MdaClip = read_generic(context, ptr_clip)?;
@@ -340,11 +339,13 @@ pub async fn unk18(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<W
 
 #[cfg(test)]
 mod tests {
+    use wipi_types::wipic::WIPICError;
+
     use wie_util::Result;
 
-    use crate::context::test::TestContext;
+    use crate::context::test::{TestContext, guest_result};
 
-    use super::{M_E_INVALID, clip_create, clip_free, play};
+    use super::{clip_create, clip_free, play};
 
     #[futures_test::test]
     async fn empty_clip_creation_fails() -> Result<()> {
@@ -358,12 +359,12 @@ mod tests {
         let mut context = TestContext::new();
         let first = clip_create(&mut context, 0, 1, 0).await?;
         let second = clip_create(&mut context, 0, 1, 0).await?;
-        assert_eq!(clip_free(&mut context, first).await?, 0);
-        assert_eq!(play(&mut context, first, 0).await?, M_E_INVALID);
-        assert_eq!(clip_free(&mut context, first).await?, M_E_INVALID);
+        assert_eq!(guest_result(clip_free(&mut context, first).await), Ok(0));
+        assert_eq!(guest_result(play(&mut context, first, 0).await), Err(WIPICError::Invalid));
+        assert_eq!(guest_result(clip_free(&mut context, first).await), Err(WIPICError::Invalid));
         let third = clip_create(&mut context, 0, 1, 0).await?;
-        assert_eq!(clip_free(&mut context, third).await?, 0);
-        assert_eq!(clip_free(&mut context, second).await?, 0);
+        assert_eq!(guest_result(clip_free(&mut context, third).await), Ok(0));
+        assert_eq!(guest_result(clip_free(&mut context, second).await), Ok(0));
         Ok(())
     }
 }
