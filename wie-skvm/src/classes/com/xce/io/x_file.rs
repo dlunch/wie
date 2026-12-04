@@ -1,5 +1,3 @@
-use alloc::string::ToString;
-
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
@@ -8,7 +6,7 @@ use rustjava_runtime::classes::java::{
     util::jar::JarEntry,
 };
 
-use wie_jvm_support::{JvmSupport, WieJvmContext};
+use wie_jvm_support::{JvmSupport, WieJvmContext, WieResultExt};
 
 pub(super) const STDSTREAM: i32 = 0;
 pub(super) const NORMAL: i32 = 1;
@@ -569,20 +567,28 @@ impl XFile {
     async fn fs_used(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<i32> {
         tracing::debug!("com.xce.io.XFile::fsused()");
 
-        match context.system().filesystem().usage().await {
-            Ok(usage) => Ok(usage as i32),
-            Err(error) => Err(jvm.exception("java/io/IOException", &error.to_string()).await),
-        }
+        let usage = context
+            .system()
+            .filesystem()
+            .usage()
+            .await
+            .or_java_exception(jvm, "java/io/IOException")
+            .await?;
+        Ok(usage as i32)
     }
 
     #[method(name = "fsavail", public, static)]
     async fn fs_available(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<i32> {
         tracing::warn!("stub com.xce.io.XFile::fsavail()");
 
-        match context.system().filesystem().usage().await {
-            Ok(usage) => Ok((1024_u64 * 1024).saturating_sub(usage) as i32),
-            Err(error) => Err(jvm.exception("java/io/IOException", &error.to_string()).await),
-        }
+        let usage = context
+            .system()
+            .filesystem()
+            .usage()
+            .await
+            .or_java_exception(jvm, "java/io/IOException")
+            .await?;
+        Ok((1024_u64 * 1024).saturating_sub(usage) as i32)
     }
 
     pub async fn raf(jvm: &Jvm, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<RandomAccessFile>> {

@@ -1,9 +1,9 @@
-use alloc::{string::ToString, vec::Vec};
+use alloc::vec::Vec;
 
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::WieJvmContext;
+use wie_jvm_support::{WieJvmContext, WieResultExt};
 
 use crate::classes::javax::microedition::rms::{RecordComparator, RecordFilter, RecordStore};
 
@@ -98,10 +98,11 @@ impl RecordEnumeration {
             )
             .await?;
         let database = RecordStore::get_database(jvm, context, &store).await?;
-        let record_ids = match database.get_record_ids().await {
-            Ok(record_ids) => record_ids,
-            Err(error) => return Err(jvm.exception("javax/microedition/rms/RecordStoreException", &error.to_string()).await),
-        };
+        let record_ids = database
+            .get_record_ids()
+            .await
+            .or_java_exception(jvm, "javax/microedition/rms/RecordStoreException")
+            .await?;
         let mut records: Vec<(i32, ClassInstanceRef<Array<i8>>)> = Vec::new();
         for id in record_ids {
             let data: ClassInstanceRef<Array<i8>> = if filter.is_null() && comparator.is_null() {
