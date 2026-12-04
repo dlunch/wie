@@ -1,16 +1,44 @@
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec};
 use core::{future::Future, marker::PhantomData};
 
-use wipi_types::wipic::WIPICWord;
+use wipi_types::wipic::{WIPICError, WIPICWord};
+
+use wie_util::{Result, WieError};
 
 use crate::{WIPICContext, WIPICResult};
+
+pub enum WIPICMethodError {
+    Code(WIPICError),
+    Fatal(WieError),
+}
+
+impl From<WIPICError> for WIPICMethodError {
+    fn from(error: WIPICError) -> Self {
+        Self::Code(error)
+    }
+}
+
+// Host storage failures are recoverable and reported to the guest as M_E_ERROR; other host errors stay fatal.
+impl From<WieError> for WIPICMethodError {
+    fn from(error: WieError) -> Self {
+        match error {
+            WieError::Storage(error) => {
+                tracing::warn!("WIPI-C storage error: {}: {}: {}", error.operation, error.name, error.message);
+                Self::Code(WIPICError::Error)
+            }
+            error => Self::Fatal(error),
+        }
+    }
+}
+
+pub type WIPICMethodResult<T> = core::result::Result<T, WIPICMethodError>;
 
 macro_rules! __impl_fn_helper {
     ($context: ident, $raw_type: ty, $($arg: ident),*) => {
         impl<'a, E, R, F, Fut, $($arg),*> FnHelper<'a, E, R, ($($arg,)*)> for F
         where
             F: Fn(&'a mut dyn $context, $($arg),*) -> Fut,
-            Fut: Future<Output = Result<R, E>> + 'a + Send,
+            Fut: Future<Output = core::result::Result<R, E>> + 'a + Send,
             $($arg: ParamConverter<$arg> + 'a),*
         {
             type Output = Fut;
@@ -29,16 +57,21 @@ macro_rules! __impl_fn_helper {
 macro_rules! __impl_method_body {
     ($context: ident, $raw_type: ty, $($arg: ident),*) => {
         #[async_trait::async_trait]
-        impl<F, R, E, $($arg),*> MethodBody<E> for MethodHolder<F, R, ($($arg,)*)>
+        impl<F, R, E, $($arg),*> MethodBody for MethodHolder<F, R, E, ($($arg,)*)>
         where
             F: for<'a> FnHelper<'a, E, R, ($($arg,)*)> + Sync + Send,
             R: ResultConverter<R> + Sync + Send,
+            E: Into<WIPICMethodError> + Sync + Send,
             $($arg: Sync + Send),*
         {
-            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> Result<WIPICResult, E> {
-                let result = self.0.do_call(context, args).await?;
-
-                Ok(R::convert(context, result))
+            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> Result<WIPICResult> {
+                match self.0.do_call(context, args).await.map_err(Into::into) {
+                    Ok(result) => Ok(R::convert(context, result)),
+                    Err(WIPICMethodError::Code(code)) => Ok(WIPICResult {
+                        results: vec![code as i32 as WIPICWord],
+                    }),
+                    Err(WIPICMethodError::Fatal(error)) => Err(error),
+                }
             }
         }
     };
@@ -50,9 +83,10 @@ macro_rules! __impl_method_impl {
         where
             F: for<'a> FnHelper<'a, E, R, ($($arg,)*)> + 'static + Sync + Send,
             R: ResultConverter<R> + 'static + Sync + Send,
+            E: Into<WIPICMethodError> + 'static + Sync + Send,
             $($arg: 'static + Sync + Send),*
         {
-            fn into_body(self) -> Box<dyn MethodBody<E>> {
+            fn into_body(self) -> Box<dyn MethodBody> {
                 Box::new(MethodHolder(self, PhantomData))
             }
         }
@@ -70,16 +104,16 @@ macro_rules! __generate {
 macro_rules! methods {
     ($context: ident, $raw_type: ty) => {
         #[async_trait::async_trait]
-        pub trait MethodBody<E>: Sync + Send {
-            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> Result<WIPICResult, E>;
+        pub trait MethodBody: Sync + Send {
+            async fn call(&self, context: &mut dyn $context, args: Box<[$raw_type]>) -> Result<WIPICResult>;
         }
 
         trait FnHelper<'a, E, R, P> {
-            type Output: Future<Output = Result<R, E>> + 'a + Send;
+            type Output: Future<Output = core::result::Result<R, E>> + 'a + Send;
             fn do_call(&self, context: &'a mut dyn $context, args: Box<[$raw_type]>) -> Self::Output;
         }
 
-        struct MethodHolder<F, R, P>(pub F, PhantomData<(R, P)>);
+        struct MethodHolder<F, R, E, P>(pub F, PhantomData<(R, E, P)>);
 
         pub trait ParamConverter<T> {
             fn convert(context: &mut dyn $context, raw: $raw_type) -> T;
@@ -90,7 +124,7 @@ macro_rules! methods {
         }
 
         pub trait MethodImpl<F, R, E, P> {
-            fn into_body(self) -> Box<dyn MethodBody<E>>;
+            fn into_body(self) -> Box<dyn MethodBody>;
         }
 
         __generate!($context, $raw_type,);

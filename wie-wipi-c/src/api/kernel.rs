@@ -128,7 +128,7 @@ pub async fn set_timer(
     }
 
     #[async_trait::async_trait]
-    impl MethodBody<WieError> for TimerCallback {
+    impl MethodBody for TimerCallback {
         #[tracing::instrument(name = "timer", skip_all)]
         async fn call(&self, context: &mut dyn WIPICContext, _: Box<[WIPICWord]>) -> Result<WIPICResult> {
             let timer: PendingTimer = read_generic(context, self.pending)?;

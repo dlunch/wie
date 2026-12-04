@@ -2,7 +2,7 @@ use alloc::{boxed::Box, vec::Vec};
 
 use wipi_types::wipic::WIPICWord;
 
-use wie_util::{Result, WieError};
+use wie_util::Result;
 
 use crate::{WIPICResult, context::WIPICContext, method::MethodBody};
 
@@ -17,7 +17,7 @@ pub async fn connect(context: &mut dyn WIPICContext, cb: WIPICWord, param: WIPIC
     }
 
     #[async_trait::async_trait]
-    impl MethodBody<WieError> for ConnectCallback {
+    impl MethodBody for ConnectCallback {
         #[tracing::instrument(name = "timer", skip_all)]
         async fn call(&self, context: &mut dyn WIPICContext, _: Box<[WIPICWord]>) -> Result<WIPICResult> {
             context.system().sleep(1).await; // simulate some delay
