@@ -313,7 +313,7 @@ mod tests {
                 write_generic(&mut core, callback + 2, 0x2000u16)?; // movs r0, #0
                 write_generic(&mut core, callback + 4, instruction)?; // ldr r0, [r0] or undefined instruction
                 kernel::def_timer(&mut context, timer, callback + 1).await?;
-                kernel::set_timer(&mut context, timer, 0, 0, 0).await?;
+                assert!(matches!(kernel::set_timer(&mut context, timer, 0, 0, 0).await, Ok(0)));
                 let event = jvm.instantiate_array("I", 4).await.unwrap();
                 let error = jvm
                     .invoke_virtual::<_, ()>(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event,))

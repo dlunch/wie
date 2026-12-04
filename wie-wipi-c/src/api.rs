@@ -11,7 +11,3 @@ pub mod serial;
 pub mod term_res;
 pub mod uic;
 pub mod util;
-
-const M_E_ERROR: i32 = -1;
-const M_E_BADFD: i32 = -2;
-const M_E_NOTSUP: i32 = -16;

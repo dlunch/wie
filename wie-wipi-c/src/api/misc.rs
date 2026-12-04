@@ -1,10 +1,8 @@
 use wie_util::Result;
 
-use wipi_types::wipic::WIPICWord;
+use wipi_types::wipic::{WIPICError, WIPICWord};
 
-use crate::context::WIPICContext;
-
-use super::M_E_NOTSUP;
+use crate::{WIPICMethodResult, context::WIPICContext};
 
 pub async fn back_light(
     _context: &mut dyn WIPICContext,
@@ -19,8 +17,13 @@ pub async fn back_light(
 }
 
 // The name describes the observed LGT service request ABI.
-pub async fn oem_service_call(_context: &mut dyn WIPICContext, selector: WIPICWord, service: WIPICWord, request: WIPICWord) -> Result<i32> {
+pub async fn oem_service_call(
+    _context: &mut dyn WIPICContext,
+    selector: WIPICWord,
+    service: WIPICWord,
+    request: WIPICWord,
+) -> WIPICMethodResult<i32> {
     tracing::warn!("stub oem_service_call({selector:#x}, {service:#x}, {request:#x})");
 
-    Ok(M_E_NOTSUP)
+    Err(WIPICError::NotSupported.into())
 }
