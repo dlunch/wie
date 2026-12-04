@@ -33,7 +33,7 @@ An installed application contains:
 
 ## Native initialization
 
-When a module contains a `.raptor` section, its `RAPT` record selects the native bootstrap. The little-endian word at +0x08 gives the record size in bytes. The word at +0x0c gives the bootstrap offset from the start of the loaded image (the executable `.text` section in observed modules). Bit 0 may be set or clear. Clear it to locate the instruction and enter in Thumb mode. The ELF entry can name a different routine. Modules without this record section use the ELF entry.
+When a module contains a `.raptor` section, its `RAPT` record selects the native bootstrap. The little-endian word at +0x08 gives the record size in bytes. The word at +0x0c gives the bootstrap offset from the start of the loaded image, the lowest address among the loaded sections. In observed modules that is the code section, named `.text` or, in modules linked with scatter-loading region names, `ER_RO`. Bit 0 may be set or clear. Clear it to locate the instruction and enter in Thumb mode. The ELF entry can name a different routine. Modules without this record section use the ELF entry.
 
 The platform passes two writable native-memory blocks to the bootstrap:
 

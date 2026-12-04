@@ -53,7 +53,7 @@ impl JavaArrayClassInstance {
         Ok(Self::from_raw(class_instance.ptr_raw, core))
     }
 
-    fn storage_size(&self) -> usize {
+    pub fn storage_size(&self) -> usize {
         array_storage_size(self.array_length(), self.element_size())
     }
 
