@@ -10,7 +10,7 @@ repository.workspace = true
 cranelift-codegen = "0.136.2"
 cranelift-frontend = "0.136.2"
 cranelift-jit = "0.136.2"
-cranelift-module = "0.136.2"
+cranelift-module = "0.138.0"
 futures = { workspace = true }
 nom = { version = "^8", default-features = false, features = ["alloc"] }
 rayon = "1.12"
