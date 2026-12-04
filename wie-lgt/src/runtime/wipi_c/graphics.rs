@@ -1,4 +1,4 @@
-use alloc::{vec, vec::Vec};
+use alloc::vec;
 use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
@@ -12,7 +12,9 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
     WIPICContext,
-    api::graphics::{FrameBuffer, PixelOperation, PixelOrder, copy_rgb_pixels, decode_image_planes, image_buffer, read_rgb_pixels, read_text},
+    api::graphics::{
+        FrameBuffer, PixelOperation, PixelOrder, copy_rgb_pixels, decode_image_planes, image_buffer, read_polygon_points, read_rgb_pixels, read_text,
+    },
 };
 
 use crate::runtime::globals::{DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT};
@@ -634,13 +636,9 @@ pub async fn draw_polygon(
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
-    let mut points = Vec::new();
-    for index in 0..n_points as u32 {
-        let offset = index.wrapping_mul(size_of::<i32>() as u32);
-        let x: i32 = read_generic(context, x_points.wrapping_add(offset))?;
-        let y: i32 = read_generic(context, y_points.wrapping_add(offset))?;
-        points.push((x.wrapping_add(graphics.translation_x), y.wrapping_add(graphics.translation_y)));
-    }
+    let points = read_polygon_points(context, x_points, y_points, n_points, |x, y| {
+        (x.wrapping_add(graphics.translation_x), y.wrapping_add(graphics.translation_y))
+    })?;
     resolved
         .framebuffer
         .draw(context, graphics.operation, move |canvas| {
