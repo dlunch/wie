@@ -21,7 +21,7 @@ use crate::{
         im,
     },
     context::WIPICContext,
-    globals::{SCREEN_FRAMEBUFFER_PTR, UIC_INPUT_COMPONENT, UIC_LAST_DESTROYED, UIC_TEXT_CLASS},
+    globals::{UIC_INPUT_COMPONENT, UIC_LAST_DESTROYED, UIC_TEXT_CLASS},
 };
 
 #[repr(C)]
@@ -115,8 +115,15 @@ fn boundary(bytes: &[u8], limit: usize) -> usize {
 
 pub async fn create_application_context(context: &mut dyn WIPICContext) -> Result<u32> {
     tracing::debug!("MC_uicCreateApplicationContext()");
-    graphics::get_screen_framebuffer(context, 0).await?;
-    Ok(SCREEN_FRAMEBUFFER_PTR)
+    let screen = graphics::get_screen_framebuffer(context, 0).await?;
+    alloc_application_context(context, screen)
+}
+
+// The context is an `MC_UicApplication { screen }` record on the app heap; there is no destroy API, so apps release it with MC_knlFree.
+pub fn alloc_application_context(context: &mut dyn WIPICContext, screen: WIPICIndirectPtr) -> Result<u32> {
+    let ac = context.alloc(size_of::<u32>() as u32)?;
+    write_generic(context, context.data_ptr(ac)?, screen.0)?;
+    Ok(ac.0)
 }
 
 pub async fn get_class(context: &mut dyn WIPICContext, psz: u32) -> Result<u32> {
@@ -147,7 +154,7 @@ pub async fn create(context: &mut dyn WIPICContext, pac: u32, cls: u32) -> Resul
     if cls != UIC_TEXT_CLASS || pac == 0 {
         return Ok(u32::MAX);
     }
-    let screen = read_generic(context, pac)?;
+    let screen = read_generic(context, context.data_ptr(WIPICIndirectPtr(pac))?)?;
     let cc = context.alloc(size_of::<TextComponent>() as u32)?.0;
     if read_generic::<u32, _>(context, UIC_LAST_DESTROYED)? == cc {
         write_generic(context, UIC_LAST_DESTROYED, 0u32)?;
@@ -664,7 +671,7 @@ mod tests {
         graphics::init_context(&mut ctx, gc).await?;
         set_fg_color(&mut ctx, cc, 0xff0000).await?;
         paint(&mut ctx, cc, gc).await?;
-        let screen = WIPICIndirectPtr(read_generic(&ctx, app)?);
+        let screen = WIPICIndirectPtr(read_generic(&ctx, ctx.data_ptr(WIPICIndirectPtr(app))?)?);
         graphics::get_rgb_pixels(&mut ctx, screen, 2, 3, 1, 1, buf, 4).await?;
         assert_eq!(read_generic::<u32, _>(&ctx, buf)?, 0xff0000);
         destroy(&mut ctx, cc).await?;

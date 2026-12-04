@@ -5,7 +5,8 @@ use crate::runtime::wipi_c::graphics;
 
 pub async fn create_application_context(context: &mut dyn WIPICContext) -> Result<u32> {
     tracing::debug!("MC_uicCreateApplicationContext()");
-    graphics::screen_framebuffer_slot(context)
+    let screen = graphics::get_screen_framebuffer(context, 0).await?;
+    uic::alloc_application_context(context, screen)
 }
 
 pub async fn paint(context: &mut dyn WIPICContext, cc: u32, gc: u32) -> Result<()> {

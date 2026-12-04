@@ -335,7 +335,7 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, kind: WIPICW
     Ok(WIPICIndirectPtr(read_generic(context, slot)?))
 }
 
-pub fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
+fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
     let (ptr_state, mut state) = state(context)?;
     let slot = ptr_state + offset_of!(LgtGraphicsState, ptr_screen_wrapper) as u32;
     if state.ptr_screen_wrapper != 0 {
