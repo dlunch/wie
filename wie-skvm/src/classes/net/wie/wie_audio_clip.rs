@@ -55,7 +55,6 @@ impl WieAudioClip {
             return Err(jvm.exception("com/skt/m/UnsupportedFormatException", "Expected SMAF audio data").await);
         }
 
-        let _: () = jvm.invoke_virtual(&this, "net/wie/WieAudioClip", "stop", "()V", ()).await?;
         let _: () = jvm.invoke_virtual(&this, "net/wie/WieAudioClip", "close", "()V", ()).await?;
         let handle = context.system().audio().load_smaf(data);
         let handle = match handle {
@@ -157,9 +156,8 @@ impl WieAudioClip {
     async fn close(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.WieAudioClip::close({this:?})");
 
-        if jvm.get_field::<bool>(&this, "net/wie/WieAudioClip", "playing", "Z").await? {
-            return Err(jvm.exception("java/io/IOException", "Audio clip is playing").await);
-        }
+        // Closing a playing clip ends its playback as stop() does.
+        let _: () = jvm.invoke_virtual(&this, "net/wie/WieAudioClip", "stop", "()V", ()).await?;
         let handle: i32 = jvm.get_field(&this, "net/wie/WieAudioClip", "audioHandle", "I").await?;
         if handle != -1 {
             let result = context.system().audio().close(handle as u32);
@@ -315,11 +313,6 @@ mod test {
                         }
                     }
                     assert_eq!(stopped.load(Ordering::SeqCst), 0);
-                    let close: JvmResult<()> = jvm.invoke_virtual(&clip, "com/skt/m/AudioClip", "close", "()V", ()).await;
-                    let Err(JavaError::JavaException(exception)) = close else {
-                        panic!("closed active audio")
-                    };
-                    assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 
                     // Hold the monitor until the replay is queued ahead of the stopped waiter.
                     jvm.monitor_enter(&clip).await?;
@@ -361,7 +354,17 @@ mod test {
                 }
                 assert_eq!(interrupted.load(Ordering::SeqCst), 3);
                 assert!(matches!(commands.lock().unwrap().last(), Some(AudioCommand::Stop { .. })));
+
+                let closed = Arc::new(AtomicUsize::new(0));
+                start_playback(&system, jvm.clone(), clip.clone(), "play", closed.clone());
+                for _ in 0..10 {
+                    system.yield_now().await;
+                }
                 let _: () = jvm.invoke_virtual(&clip, "com/skt/m/AudioClip", "close", "()V", ()).await?;
+                for _ in 0..10 {
+                    system.yield_now().await;
+                }
+                assert_eq!(closed.load(Ordering::SeqCst), 2);
                 Ok(())
             },
         );
