@@ -633,7 +633,7 @@ fn civil_from_days(days: i64) -> (i32, i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::test::{TestContext, guest_result};
+    use crate::test_context::{TestContext, guest_result};
     use alloc::boxed::Box;
     use test_utils::TestPlatform;
     use wie_backend::{DefaultTaskRunner, System};

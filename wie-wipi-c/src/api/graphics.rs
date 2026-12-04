@@ -957,7 +957,7 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, System};
     use wie_util::ByteWrite;
 
-    use crate::{MethodImpl, context::test::TestContext};
+    use crate::{MethodImpl, test_context::TestContext};
 
     use super::*;
 

@@ -370,7 +370,7 @@ mod tests {
 
     use crate::{
         MethodImpl, WIPICContext,
-        context::test::{TestContext, guest_result},
+        test_context::{TestContext, guest_result},
     };
 
     use super::{

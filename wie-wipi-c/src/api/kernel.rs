@@ -387,8 +387,8 @@ mod test {
 
     use crate::{
         WIPICContext,
-        context::test::{TestContext, guest_result},
         method::MethodImpl,
+        test_context::{TestContext, guest_result},
     };
 
     use super::{alloc, calloc, def_timer, free, get_resource, get_resource_id, get_system_property, set_timer, sprintk, unset_timer};

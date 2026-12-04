@@ -144,7 +144,7 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, Event, KeyCode, System};
     use wie_util::{Result, read_generic, read_null_terminated_string_bytes, read_null_terminated_table, write_generic};
 
-    use crate::context::test::TestContext;
+    use crate::test_context::TestContext;
 
     use super::{get_support_mode_count, get_supported_modes, handle_input};
 

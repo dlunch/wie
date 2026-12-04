@@ -5,6 +5,8 @@ pub mod api;
 mod context;
 mod globals;
 mod method;
+#[cfg(test)]
+mod test_context;
 
 pub use self::context::{WIPICContext, WIPICResult};
 pub use self::method::{MethodBody, MethodImpl, WIPICMethodError, WIPICMethodResult};

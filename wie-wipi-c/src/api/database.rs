@@ -269,7 +269,7 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, System};
     use wie_util::{ByteRead, ByteWrite, Result, read_generic};
 
-    use crate::context::test::{TestContext, guest_result};
+    use crate::test_context::{TestContext, guest_result};
 
     use super::{
         close, delete, delete_record, get_access_mode, get_number_of_records, get_record_size, insert_record, list_records, open, select_record,
