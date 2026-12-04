@@ -289,7 +289,7 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
     jvm.store_array(&mut args_array, 0, vec![main_class_name]).await.unwrap();
 
     let result: JvmResult<()> = jvm
-        .invoke_static("org/kwis/msp/lcdui/Main", "main", "([Ljava/lang/String;)V", (args_array,))
+        .invoke_static("org/kwis/msp/lcdui/Main", "startClet", "([Ljava/lang/String;)V", (args_array,))
         .await;
 
     if let Err(x) = result {
