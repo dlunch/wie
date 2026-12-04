@@ -16,10 +16,6 @@ use crate::{
     },
 };
 
-fn is_clet_mode(main_class_name: &str) -> bool {
-    main_class_name == "Clet"
-}
-
 pub struct KtfEmulator {
     core: ArmCore,
     system: System,
@@ -167,7 +163,6 @@ impl KtfEmulator {
             properties.push(("wie.slvl", slvl));
         }
         let (jvm, class_loader) = KtfJvmSupport::init(core, system, Some((&jar_filename, layout)), &properties).await?;
-        let clet_mode = is_clet_mode(&adf.mclass);
 
         if adf.mclass.is_empty() {
             return Err(WieError::FatalError("Main class not found".into()));
@@ -189,16 +184,13 @@ impl KtfEmulator {
 
             let mut args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
             jvm.store_array(&mut args_array, 0, vec![main_class_name_java]).await?;
-            jvm.invoke_static("org/kwis/msp/lcdui/Main", "main", "([Ljava/lang/String;)V", (args_array,))
+            let entry = if adf.mclass == "Clet" { "startClet" } else { "main" };
+            jvm.invoke_static("org/kwis/msp/lcdui/Main", entry, "([Ljava/lang/String;)V", (args_array,))
                 .await
         }
         .await;
 
         if let Err(x) = result {
-            return Err(JvmSupport::to_wie_err(&jvm, x).await);
-        }
-
-        if clet_mode && let Err(x) = KtfJvmSupport::disable_midp_paint(&jvm).await {
             return Err(JvmSupport::to_wie_err(&jvm, x).await);
         }
 

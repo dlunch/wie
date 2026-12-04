@@ -27,8 +27,13 @@ impl Launcher {
             )
             .await?;
 
-        jvm.invoke_static("net/wie/Launcher", "startMIDlet", "(Ljavax/microedition/midlet/MIDlet;)V", (midlet,))
-            .await
+        jvm.invoke_static(
+            "net/wie/Launcher",
+            "startMIDlet",
+            "(Ljavax/microedition/midlet/MIDlet;Z)V",
+            (midlet, true),
+        )
+        .await
     }
 
     /// Creates the MIDlet the application manager runs. MIDlets the application constructs itself do not replace it.
@@ -50,14 +55,22 @@ impl Launcher {
     }
 
     #[method(name = "startMIDlet", public, static)]
-    async fn start_midlet(jvm: &Jvm, context: &mut WieJvmContext, midlet: ClassInstanceRef<MIDlet>) -> JvmResult<()> {
-        tracing::debug!("net.wie.Launcher::startMIDlet({midlet:?})");
+    async fn start_midlet(jvm: &Jvm, context: &mut WieJvmContext, midlet: ClassInstanceRef<MIDlet>, dispatch_during_start: bool) -> JvmResult<()> {
+        tracing::debug!("net.wie.Launcher::startMIDlet({midlet:?}, {dispatch_during_start})");
 
-        // Lifecycle methods are not UI callbacks: a startApp that keeps running still receives serialized paints and keys.
-        context.spawn(jvm, Box::new(EventLoopRunner))?;
+        // A MIDlet can wait for serialized paints and keys from inside startApp.
+        if dispatch_during_start {
+            context.spawn(jvm, Box::new(EventLoopRunner))?;
+        }
 
-        jvm.invoke_virtual(&midlet, "javax/microedition/midlet/MIDlet", "startApp", "()V", ())
-            .await
+        let _: () = jvm
+            .invoke_virtual(&midlet, "javax/microedition/midlet/MIDlet", "startApp", "()V", ())
+            .await?;
+
+        if !dispatch_during_start {
+            context.spawn(jvm, Box::new(EventLoopRunner))?;
+        }
+        Ok(())
     }
 }
 
@@ -127,12 +140,16 @@ mod test {
     }
 
     #[java_class(name = "test/StartWaitMidlet", extends = "javax/microedition/midlet/MIDlet", public)]
-    struct StartWaitMidlet;
+    struct StartWaitMidlet {
+        #[field(private)]
+        dispatchAfterStart: bool,
+    }
 
     #[java_methods]
     impl StartWaitMidlet {
         #[method(protected)]
         async fn start_app(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            let dispatch_after_start: bool = jvm.get_field(&this, "test/StartWaitMidlet", "dispatchAfterStart", "Z").await?;
             let canvas: ClassInstanceRef<Canvas> = jvm.instantiate_class("test/StartWaitCanvas").await?.into();
             let _: () = jvm
                 .invoke_special(&canvas, "javax/microedition/lcdui/Canvas", "<init>", "()V", ())
@@ -161,17 +178,28 @@ mod test {
             context.system().event_queue().push(Event::Redraw);
             context.system().event_queue().push(Event::Keydown(KeyCode::NUM1));
 
-            // Each sleep lets other tasks run once; the event loop needs one turn to deliver the key and the paint.
-            for _ in 0..10 {
-                let painted: bool = jvm.get_field(&canvas, "test/StartWaitCanvas", "painted", "Z").await?;
-                let pressed: bool = jvm.get_field(&canvas, "test/StartWaitCanvas", "pressed", "Z").await?;
-                if painted && pressed {
-                    return Ok(());
-                }
-                let _: () = jvm.invoke_static("java/lang/Thread", "sleep", "(J)V", (10i64,)).await?;
+            if dispatch_after_start {
+                context.system().yield_now().await;
+                assert!(!jvm.get_field::<bool>(&canvas, "test/StartWaitCanvas", "painted", "Z").await?);
+                assert!(!jvm.get_field::<bool>(&canvas, "test/StartWaitCanvas", "pressed", "Z").await?);
+                return Ok(());
             }
-            panic!("startApp received no paint or key while it was running")
+
+            wait_for_events_on_canvas(jvm, &canvas).await
         }
+    }
+
+    async fn wait_for_events_on_canvas(jvm: &Jvm, canvas: &ClassInstanceRef<Canvas>) -> JvmResult<()> {
+        // The event loop runs on another task and needs a turn to deliver the key and the paint.
+        for _ in 0..10 {
+            let painted: bool = jvm.get_field(canvas, "test/StartWaitCanvas", "painted", "Z").await?;
+            let pressed: bool = jvm.get_field(canvas, "test/StartWaitCanvas", "pressed", "Z").await?;
+            if painted && pressed {
+                return Ok(());
+            }
+            let _: () = jvm.invoke_static("java/lang/Thread", "sleep", "(J)V", (10i64,)).await?;
+        }
+        panic!("Event loop did not deliver both paint and key")
     }
 
     #[java_class(name = "test/SecondInstanceMidlet", extends = "test/StartWaitMidlet", public)]
@@ -229,19 +257,51 @@ mod test {
     }
 
     #[test]
-    fn running_start_app_receives_paint_and_key_events() -> Result<()> {
-        run_jvm_test_with_system(
-            Box::new([get_protos().into(), Box::new([StartWaitCanvas::as_proto(), StartWaitMidlet::as_proto()])]),
-            Box::new(TestPlatform::new()),
-            |jvm, _system| async move {
-                let midlet = jvm.instantiate_class("test/StartWaitMidlet").await?;
-                let _: () = jvm
-                    .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
-                    .await?;
+    fn startup_order_controls_paint_and_key_dispatch() -> Result<()> {
+        for dispatch_during_start in [true, false] {
+            run_jvm_test_with_system(
+                Box::new([get_protos().into(), Box::new([StartWaitCanvas::as_proto(), StartWaitMidlet::as_proto()])]),
+                Box::new(TestPlatform::new()),
+                move |jvm, _system| async move {
+                    let mut midlet = jvm.instantiate_class("test/StartWaitMidlet").await?;
+                    let _: () = jvm
+                        .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
+                        .await?;
+                    jvm.put_field(&mut midlet, "test/StartWaitMidlet", "dispatchAfterStart", "Z", !dispatch_during_start)
+                        .await?;
 
-                jvm.invoke_static("net/wie/Launcher", "startMIDlet", "(Ljavax/microedition/midlet/MIDlet;)V", (midlet,))
-                    .await
-            },
-        )
+                    let _: () = jvm
+                        .invoke_static(
+                            "net/wie/Launcher",
+                            "startMIDlet",
+                            "(Ljavax/microedition/midlet/MIDlet;Z)V",
+                            (midlet.clone(), dispatch_during_start),
+                        )
+                        .await?;
+                    if !dispatch_during_start {
+                        let display: ClassInstanceRef<Display> = jvm
+                            .invoke_static(
+                                "javax/microedition/lcdui/Display",
+                                "getDisplay",
+                                "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
+                                (midlet,),
+                            )
+                            .await?;
+                        let canvas = jvm
+                            .invoke_virtual(
+                                &display,
+                                "javax/microedition/lcdui/Display",
+                                "getCurrent",
+                                "()Ljavax/microedition/lcdui/Displayable;",
+                                (),
+                            )
+                            .await?;
+                        wait_for_events_on_canvas(&jvm, &canvas).await?;
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
     }
 }

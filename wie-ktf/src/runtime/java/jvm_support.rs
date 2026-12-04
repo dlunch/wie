@@ -26,7 +26,6 @@ use rustjava_runtime::classes::java::{
 use wie_backend::System;
 use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmSupport;
-use wie_midp::classes::javax::microedition::{lcdui::Display as MidpDisplay, midlet::MIDlet};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use wipi_types::ktf::java::JavaClass as RawJavaClass;
@@ -198,23 +197,6 @@ impl KtfJvmSupport {
         }
     }
 
-    pub(crate) async fn disable_midp_paint(jvm: &Jvm) -> JvmResult<()> {
-        let midlet: ClassInstanceRef<MIDlet> = jvm
-            .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
-            .await?;
-        let display: ClassInstanceRef<MidpDisplay> = jvm
-            .invoke_static(
-                "javax/microedition/lcdui/Display",
-                "getDisplay",
-                "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                (midlet,),
-            )
-            .await?;
-
-        jvm.invoke_virtual(&display, "javax/microedition/lcdui/Display", "disablePaint", "()V", ())
-            .await
-    }
-
     pub fn class_definition_raw(definition: &dyn ClassDefinition) -> Result<u32> {
         if let Some(class) = definition.as_any().downcast_ref::<JavaClassDefinition>() {
             return Ok(class.ptr_raw);
@@ -297,7 +279,6 @@ mod test {
     use wie_backend::{DefaultTaskRunner, System};
     use wie_core_arm::{Allocator, ArmCore, ArmCoreContext, EmulatedFunction, ResultWriter};
     use wie_jvm_support::native::encode_method_arguments;
-    use wie_midp::classes::javax::microedition::{lcdui::Display as MidpDisplay, midlet::MIDlet};
     use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic, write_null_terminated_string_bytes, write_null_terminated_table};
     use wipi_types::ktf::mn::{
         context::{MnExceptionFrame, MnExceptionFrameHeader, MnThreadContext},
@@ -670,39 +651,6 @@ mod test {
         let system_clone = system.clone();
         system.spawn(async move || {
             let (jvm, mut core) = init_jvm(&system_clone).await?;
-
-            let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await.unwrap();
-            let midlet: ClassInstanceRef<MIDlet> = jvm
-                .invoke_static(
-                    "net/wie/Launcher",
-                    "createMIDlet",
-                    "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
-                    (wipi_midlet_class,),
-                )
-                .await
-                .unwrap();
-            let display: ClassInstanceRef<MidpDisplay> = jvm
-                .invoke_static(
-                    "javax/microedition/lcdui/Display",
-                    "getDisplay",
-                    "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                    (midlet,),
-                )
-                .await
-                .unwrap();
-            let paint_disabled: bool = jvm
-                .get_field(&display, "javax/microedition/lcdui/Display", "paintDisabled", "Z")
-                .await
-                .unwrap();
-            assert!(!paint_disabled);
-
-            KtfJvmSupport::disable_midp_paint(&jvm).await.unwrap();
-
-            let paint_disabled: bool = jvm
-                .get_field(&display, "javax/microedition/lcdui/Display", "paintDisabled", "Z")
-                .await
-                .unwrap();
-            assert!(paint_disabled);
 
             let class = jvm.resolve_class("javax/microedition/lcdui/Display").await.unwrap();
             let class = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
