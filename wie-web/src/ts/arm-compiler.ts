@@ -62,7 +62,7 @@ export async function loadArmCache(input: Uint8Array): Promise<ArmCacheLookup> {
     }
 }
 
-// This detached task owns only cache data, never an instance, imports or a warmup frame.
+// This detached task owns only cache data, never an instance or imports.
 async function storeArmCache(record: Uint8Array, key: string, digest: Uint8Array): Promise<void> {
     let outcome = "stored";
     try {
@@ -91,7 +91,7 @@ export function yieldToMainThread(): Promise<void> {
 
 export async function compileArm(
     bytes: Uint8Array, record: Uint8Array | undefined, keyBytes: Uint8Array | undefined, cachedDigest: Uint8Array | undefined, imports: WebAssembly.Imports,
-    frame: number, regionCount: number, recompilation: boolean,
+    recompilation: boolean,
 ): Promise<Function> {
     let outcome = cachedDigest === undefined ? "compiled" : "persistent-hit";
     try {
@@ -115,17 +115,8 @@ export async function compileArm(
             module = await WebAssembly.compile(bytes as Uint8Array<ArrayBuffer>);
         }
         const instance = await WebAssembly.instantiate(module, imports);
-        let groupStarted = performance.now();
         const dispatcher = instance.exports.dispatch;
         if (typeof dispatcher !== "function") throw new Error("missing compiled dispatcher");
-        for (let slot = 0; slot < Math.max(regionCount, 1); slot++) {
-            // The boxed host frame has PC and return address 0x1000: no guest context is needed.
-            if (dispatcher(frame, 0, slot) !== 3) throw new Error(`compiled region ${slot} failed return-boundary warmup`);
-            if (slot + 1 < regionCount && performance.now() - groupStarted >= 4) {
-                await yieldToMainThread();
-                groupStarted = performance.now();
-            }
-        }
         if (key !== undefined && digest !== undefined) latestModule = { key, digest, module };
         if (key !== undefined && record !== undefined && digest !== undefined && cachedDigest === undefined) {
             void storeArmCache(record, key, digest);

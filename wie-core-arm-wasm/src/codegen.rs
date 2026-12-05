@@ -151,10 +151,6 @@ impl ModuleBuilder {
         exports.encode(&mut export_bytes);
         let mut dispatcher = Function::new([(1, ValType::I32)]);
         let mut s = dispatcher.instructions();
-        // Warmup has no access context and returns at the frame's current PC.
-        s.local_get(1).i32_eqz().if_(BlockType::Empty);
-        s.local_get(0).local_get(0).i32_load(field(60)).i32_const(0x1f).call(ENTRY).drop();
-        s.end();
         if regions == 0 {
             s.i32_const(CompiledExit::End as i32);
         } else {
