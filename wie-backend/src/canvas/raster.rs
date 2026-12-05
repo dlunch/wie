@@ -1,6 +1,6 @@
 use hashbrown::HashSet;
 
-use super::{Clip, Color, FONT_SIZE, Font, GlyphFont, Image, ScaleFont, TextAlignment, clamp_span, clip_segment, point_in_sweep};
+use super::{Clip, Color, FONT_SIZE, Font, GlyphFont, Image, ScaleFont, TextAlignment, blit_rows, clamp_span, clip_segment, point_in_sweep};
 
 /// Geometry shared by immediate canvases and consumers of ordered pixel writes.
 #[allow(clippy::too_many_arguments)]
@@ -139,36 +139,22 @@ pub trait Rasterizer {
     }
 
     fn draw(&mut self, dx: i32, dy: i32, w: u32, h: u32, src: &dyn Image, sx: i32, sy: i32, clip: Clip) {
-        // iterate only the overlap of destination, source, and image bounds; i64 keeps
-        // extreme guest offsets from overflowing or spinning through offscreen pixels
-        let x_start = 0i64.max(-(dx as i64)).max(-(sx as i64));
-        let x_end = (w as i64).min(self.width() as i64 - dx as i64).min(src.width() as i64 - sx as i64);
-        let y_start = 0i64.max(-(dy as i64)).max(-(sy as i64));
-        let y_end = (h as i64).min(self.height() as i64 - dy as i64).min(src.height() as i64 - sy as i64);
+        blit_rows(
+            (dx, dy),
+            (sx, sy),
+            (w, h),
+            (self.width(), self.height()),
+            (src.width(), src.height()),
+            clip,
+            |dx, dy, sx, sy, width| self.draw_row(dx, dy, src, sx, sy, width),
+        );
+    }
 
-        if x_start >= x_end || y_start >= y_end {
-            return;
-        }
-
-        let x_step = if dx > sx { -1 } else { 1 };
-        let y_step = if dy > sy { -1 } else { 1 };
-        let mut y = if y_step < 0 { y_end - 1 } else { y_start };
-        while y >= y_start && y < y_end {
-            let mut x = if x_step < 0 { x_end - 1 } else { x_start };
-            while x >= x_start && x < x_end {
-                let px = (dx as i64 + x) as i32;
-                let py = (dy as i64 + y) as i32;
-                if (px as i64) >= clip.x as i64
-                    && (px as i64) < clip.x as i64 + clip.width as i64
-                    && (py as i64) >= clip.y as i64
-                    && (py as i64) < clip.y as i64 + clip.height as i64
-                {
-                    self.write_sample(px, py, src.get_pixel((sx as i64 + x) as i32, (sy as i64 + y) as i32), true);
-                }
-
-                x += x_step;
-            }
-            y += y_step;
+    /// Draw an in-bounds span. Guest callbacks can observe the order of individual writes.
+    fn draw_row(&mut self, dx: i32, dy: i32, src: &dyn Image, sx: i32, sy: i32, width: u32) {
+        for i in 0..width {
+            let offset = if dx > sx { width - 1 - i } else { i } as i32;
+            self.write_sample(dx + offset, dy, src.get_pixel(sx + offset, sy), true);
         }
     }
 
