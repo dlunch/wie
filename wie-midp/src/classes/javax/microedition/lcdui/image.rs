@@ -231,11 +231,20 @@ impl Image {
 
         // Transforms 4 to 7 include a quarter turn, which swaps the output dimensions.
         let (out_width, out_height) = if transform >= 4 { (height, width) } else { (width, height) };
-        let mut pixels = Vec::with_capacity((out_width * out_height) as usize);
-        for out_y in 0..out_height {
-            for out_x in 0..out_width {
-                let (src_x, src_y) = Self::transform_source(transform, width, height, out_x, out_y);
-                pixels.push(ArgbPixel::from_color(src.get_pixel(x + src_x, y + src_y)));
+        if width == 0 || height == 0 {
+            return Some((out_width, out_height, Vec::new()));
+        }
+        let inverse = match transform {
+            5 => 6,
+            6 => 5,
+            other => other,
+        };
+        let mut pixels = vec![0; out_width as usize * out_height as usize];
+        for src_y in 0..height {
+            let row = src.get_pixels(x, y + src_y, width as u32);
+            for (src_x, color) in row.into_iter().enumerate() {
+                let (out_x, out_y) = Self::transform_source(inverse, out_width, out_height, src_x as i32, src_y);
+                pixels[out_y as usize * out_width as usize + out_x as usize] = ArgbPixel::from_color(color);
             }
         }
 
@@ -473,6 +482,13 @@ where
         T::to_color(raw)
     }
 
+    fn get_pixels(&self, x: i32, y: i32, width: u32) -> Vec<Color> {
+        let offset = (y as usize * self.width as usize + x as usize) * size_of::<T::DataType>();
+        let mut raw = vec![T::DataType::zeroed(); width as usize];
+        self.raw_buffer.read(offset, bytemuck::cast_slice_mut(&mut raw)).unwrap();
+        raw.into_iter().map(T::to_color).collect()
+    }
+
     fn raw(&self) -> Cow<'_, [u8]> {
         let size = self.width() * self.height() * self.bytes_per_pixel();
         let mut buffer = vec![0; size as usize];
@@ -530,6 +546,18 @@ where
 
         let raw = T::xor_color(raw, color);
         self.raw_buffer.write(offset as _, bytemuck::bytes_of(&raw)).unwrap();
+    }
+
+    fn xor_pixels(&mut self, x: i32, y: i32, colors: &[Color]) {
+        let offset = (y as usize * self.width as usize + x as usize) * size_of::<T::DataType>();
+        let mut raw = vec![T::DataType::zeroed(); colors.len()];
+        self.raw_buffer.read(offset, bytemuck::cast_slice_mut(&mut raw)).unwrap();
+        for (pixel, color) in raw.iter_mut().zip(colors) {
+            if color.a != 0 {
+                *pixel = T::xor_color(*pixel, color.xor_source());
+            }
+        }
+        self.raw_buffer.write(offset, bytemuck::cast_slice(&raw)).unwrap();
     }
 }
 
@@ -627,10 +655,11 @@ mod tests {
                     .await?;
                 assert_eq!(jvm.load_array::<i32>(&output, 0, 1).await?, [source[3]]);
 
-                // A cropped column, then the whole image rotated a quarter turn clockwise (TRANS_ROT90).
-                for ((x, width, transform), (out_width, out_height), positions) in
-                    [((1, 1, 0), (1, 2), &[1, 3][..]), ((0, 2, 5), (2, 2), &[2, 0, 3, 1][..])]
-                {
+                for ((x, width, transform), (out_width, out_height), positions) in [
+                    ((1, 1, 0), (1, 2), &[1, 3][..]),
+                    ((0, 2, 5), (2, 2), &[2, 0, 3, 1][..]),
+                    ((1, 1, 6), (2, 1), &[1, 3][..]),
+                ] {
                     let region: ClassInstanceRef<Image> = jvm
                         .invoke_static(
                             "javax/microedition/lcdui/Image",
@@ -888,6 +917,15 @@ mod tests {
         buffer.xor_pixel(1, 0, color);
         let expected = [pixels[1], T::xor_color(pixels[0], color)];
         assert_eq!(&*buffer.raw(), bytemuck::cast_slice::<_, u8>(&expected));
+
+        buffer.xor_pixels(0, 0, &[Color { a: 0, ..color }, Color { a: 128, ..color }]);
+        let weighted = Color { a: 255, r: 64, g: 32, b: 16 };
+        let expected = [expected[0], T::xor_color(expected[1], weighted)];
+        assert_eq!(&*buffer.raw(), bytemuck::cast_slice::<_, u8>(&expected));
+        assert_eq!(
+            buffer.get_pixels(0, 0, 2).into_iter().map(ArgbPixel::from_color).collect::<Vec<_>>(),
+            expected.map(|raw| ArgbPixel::from_color(T::to_color(raw)))
+        );
         Ok(())
     }
 
