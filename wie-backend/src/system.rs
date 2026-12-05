@@ -12,7 +12,7 @@ use crate::{
     AsyncCallable,
     executor::{Executor, NextTick},
     platform::Platform,
-    task::{SleepFuture, YieldFuture},
+    task::SleepFuture,
     task_runner::TaskRunner,
 };
 
@@ -92,8 +92,9 @@ impl System {
         self.inner.executor.current_task_id()
     }
 
-    pub fn yield_now(&self) -> YieldFuture {
-        YieldFuture::new()
+    /// A guest-requested yield: the task continues on the next tick.
+    pub fn yield_now(&self) -> SleepFuture {
+        self.sleep(0)
     }
 
     /// Unified filesystem view. Reads consult the persistent platform
