@@ -432,6 +432,17 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
         }
         self.image_buffer.put_pixels(dx, dy, width, &colors);
     }
+
+    fn fill_row(&mut self, x: i32, y: i32, width: u32, color: Color) {
+        if self.xor_mode {
+            for i in 0..width {
+                self.write_sample(x + i as i32, y, color, false);
+            }
+            return;
+        }
+
+        self.image_buffer.put_pixels(x, y, width, &vec![color; width as usize]);
+    }
 }
 
 fn blit_rows(
