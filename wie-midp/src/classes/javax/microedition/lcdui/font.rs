@@ -30,6 +30,8 @@ pub struct Font {
     SIZE_MEDIUM: i32,
     #[field(public, static, final)]
     SIZE_LARGE: i32,
+    #[field(private, static, final)]
+    defaultFont: ClassInstanceRef<Self>,
 }
 
 #[java_methods]
@@ -51,6 +53,13 @@ impl Font {
         jvm.put_static_field("javax/microedition/lcdui/Font", "SIZE_MEDIUM", "I", 0).await?;
         jvm.put_static_field("javax/microedition/lcdui/Font", "SIZE_SMALL", "I", 8).await?;
         jvm.put_static_field("javax/microedition/lcdui/Font", "SIZE_LARGE", "I", 16).await?;
+        jvm.put_static_field(
+            "javax/microedition/lcdui/Font",
+            "defaultFont",
+            "Ljavax/microedition/lcdui/Font;",
+            jvm.new_class("javax/microedition/lcdui/Font", "()V", ()).await?,
+        )
+        .await?;
 
         Ok(())
     }
@@ -78,11 +87,10 @@ impl Font {
 
     #[method(public, static)]
     async fn get_default_font(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Self>> {
-        tracing::warn!("stub javax.microedition.lcdui.Font::getDefaultFont");
+        tracing::debug!("javax.microedition.lcdui.Font::getDefaultFont()");
 
-        let instance = jvm.new_class("javax/microedition/lcdui/Font", "()V", []).await?;
-
-        Ok(instance.into())
+        jvm.get_static_field("javax/microedition/lcdui/Font", "defaultFont", "Ljavax/microedition/lcdui/Font;")
+            .await
     }
 
     #[method(public, static)]
