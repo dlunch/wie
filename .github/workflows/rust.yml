@@ -23,6 +23,9 @@ jobs:
       matrix:
         os: [xcode-27, ubuntu-latest, windows-latest]
         rust: [stable, beta]
+    env:
+      # Full debug info pushes the dependency caches past the repository cache quota.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
     steps:
       - uses: actions/checkout@v7
