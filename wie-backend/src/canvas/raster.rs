@@ -43,11 +43,24 @@ pub trait Rasterizer {
     }
 
     fn fill_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip) {
-        // TODO use put_pixels
-        for py in clamp_span(y, h, self.height()) {
-            for px in clamp_span(x, w, self.width()) {
-                self.plot(px, py, color, &clip);
-            }
+        let area = Clip { x, y, width: w, height: h }.intersect(&clip).intersect(&Clip {
+            x: 0,
+            y: 0,
+            width: self.width(),
+            height: self.height(),
+        });
+        if area.width == 0 {
+            return;
+        }
+        for py in area.y..area.y + area.height as i32 {
+            self.fill_row(area.x, py, area.width, color);
+        }
+    }
+
+    /// Fill an in-bounds span. Guest callbacks can observe the order of individual writes.
+    fn fill_row(&mut self, x: i32, y: i32, width: u32, color: Color) {
+        for i in 0..width {
+            self.write_sample(x + i as i32, y, color, false);
         }
     }
 
