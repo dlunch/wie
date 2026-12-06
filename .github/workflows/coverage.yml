@@ -20,7 +20,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
 
       - name: Install required packages
         run: sudo apt update;sudo apt install -y libwebkit2gtk-4.1-dev libasound2-dev
