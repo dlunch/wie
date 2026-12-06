@@ -35,7 +35,7 @@ impl Sprite {
     async fn init_images(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         pixels: ClassInstanceRef<MidpImage>,
         mask: ClassInstanceRef<MidpImage>,
         frames: i32,
@@ -52,18 +52,12 @@ impl Sprite {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid frame dimensions").await);
         }
         let image = masked_image(jvm, pixels, mask).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "frames", "I", frames).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "collisionWidth", "I", w).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "collisionHeight", "I", h / frames)
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "frames", "I", frames).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "collisionWidth", "I", w).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "collisionHeight", "I", h / frames)
             .await?;
-        jvm.put_field(
-            &mut this,
-            "com/siemens/mp/game/Sprite",
-            "image",
-            "Ljavax/microedition/lcdui/Image;",
-            image,
-        )
-        .await
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "image", "Ljavax/microedition/lcdui/Image;", image)
+            .await
     }
 
     #[method(constructor, public)]
@@ -173,29 +167,29 @@ impl Sprite {
     }
 
     #[method(public)]
-    async fn set_position(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
+    async fn set_position(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.Sprite::setPosition({this:?}, {x}, {y})");
 
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "x", "I", x).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "y", "I", y).await
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "x", "I", x).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "y", "I", y).await
     }
 
     #[method(public)]
-    async fn set_frame(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, frame: i32) -> JvmResult<()> {
+    async fn set_frame(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, frame: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.Sprite::setFrame({this:?}, {frame})");
 
         let count: i32 = jvm.get_field(&this, "com/siemens/mp/game/Sprite", "frames", "I").await?;
         if !(0..count).contains(&frame) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Frame outside sprite").await);
         }
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "frame", "I", frame).await
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "frame", "I", frame).await
     }
 
     #[method(public)]
     async fn set_collision_rectangle(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
         width: i32,
@@ -203,12 +197,10 @@ impl Sprite {
     ) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.Sprite::setCollisionRectangle({this:?}, {x}, {y}, {width}, {height})");
 
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "collisionX", "I", x).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "collisionY", "I", y).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "collisionWidth", "I", width)
-            .await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Sprite", "collisionHeight", "I", height)
-            .await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "collisionX", "I", x).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "collisionY", "I", y).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "collisionWidth", "I", width).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Sprite", "collisionHeight", "I", height).await?;
         Ok(())
     }
 

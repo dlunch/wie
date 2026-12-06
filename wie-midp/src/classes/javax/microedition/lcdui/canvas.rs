@@ -276,13 +276,7 @@ impl Canvas {
 
     // Protected so vendor canvases in other Java packages can translate key codes.
     #[method(protected)]
-    async fn handle_key_event(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        event_type: i32,
-        code: i32,
-    ) -> JvmResult<()> {
+    async fn handle_key_event(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Canvas::handleKeyEvent({this:?}, {event_type}, {code})");
 
         let event_type = if let Some(event_type) = KeyboardEventType::from_raw(event_type) {
@@ -302,16 +296,10 @@ impl Canvas {
                     let pressed: i32 = jvm
                         .get_field(&this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I")
                         .await?;
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I", held | (1 << action))
+                        .await?;
                     jvm.put_field(
-                        &mut this,
-                        "javax/microedition/lcdui/Displayable",
-                        "heldGameKeys",
-                        "I",
-                        held | (1 << action),
-                    )
-                    .await?;
-                    jvm.put_field(
-                        &mut this,
+                        &this,
                         "javax/microedition/lcdui/Displayable",
                         "pressedGameKeys",
                         "I",
@@ -320,14 +308,8 @@ impl Canvas {
                     .await?;
                 }
                 KeyboardEventType::KeyReleased => {
-                    jvm.put_field(
-                        &mut this,
-                        "javax/microedition/lcdui/Displayable",
-                        "heldGameKeys",
-                        "I",
-                        held & !(1 << action),
-                    )
-                    .await?;
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I", held & !(1 << action))
+                        .await?;
                 }
                 _ => {}
             }
@@ -463,16 +445,11 @@ mod test {
         }
 
         #[method(protected)]
-        async fn paint(
-            jvm: &Jvm,
-            _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
-            graphics: ClassInstanceRef<Graphics>,
-        ) -> JvmResult<()> {
+        async fn paint(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "paintCount", "I")
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "paintCount", "I", count + 1)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "paintCount", "I", count + 1)
                 .await?;
             for (field, method) in [
                 ("translateX", "getTranslateX"),
@@ -485,7 +462,7 @@ mod test {
                 let value: i32 = jvm
                     .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", method, "()I", ())
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", field, "I", value)
+                jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", field, "I", value)
                     .await?;
             }
 
@@ -493,14 +470,8 @@ mod test {
                 .get_field::<bool>(&this, "javax/microedition/lcdui/TestRecordingCanvas", "repaintDuringPaint", "Z")
                 .await?
             {
-                jvm.put_field(
-                    &mut this,
-                    "javax/microedition/lcdui/TestRecordingCanvas",
-                    "repaintDuringPaint",
-                    "Z",
-                    false,
-                )
-                .await?;
+                jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "repaintDuringPaint", "Z", false)
+                    .await?;
                 jvm.invoke_virtual::<_, ()>(&this, "javax/microedition/lcdui/Canvas", "repaint", "(IIII)V", (4, 5, 6, 7))
                     .await?;
                 // Servicing repaints from inside paint must leave the request above for the next cycle.
@@ -516,51 +487,45 @@ mod test {
         }
 
         #[method(protected)]
-        async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
+        async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "sizeChangedCount", "I")
                 .await?;
-            jvm.put_field(
-                &mut this,
-                "javax/microedition/lcdui/TestRecordingCanvas",
-                "sizeChangedCount",
-                "I",
-                count + 1,
-            )
-            .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "lastWidth", "I", width)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "sizeChangedCount", "I", count + 1)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "lastHeight", "I", height)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "lastWidth", "I", width)
+                .await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "lastHeight", "I", height)
                 .await
         }
 
         #[method(protected)]
-        async fn key_pressed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "pressed", "I", code)
+        async fn key_pressed(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "pressed", "I", code)
                 .await
         }
 
         #[method(protected)]
-        async fn key_repeated(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "repeated", "I", code)
+        async fn key_repeated(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "repeated", "I", code)
                 .await
         }
 
         #[method(protected)]
-        async fn key_released(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "released", "I", code)
+        async fn key_released(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "released", "I", code)
                 .await
         }
 
         #[method(protected)]
-        async fn show_notify(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "shown", "Z", true)
+        async fn show_notify(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "shown", "Z", true)
                 .await
         }
 
         #[method(protected)]
-        async fn hide_notify(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingCanvas", "shown", "Z", false)
+        async fn hide_notify(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCanvas", "shown", "Z", false)
                 .await?;
 
             let redirect: ClassInstanceRef<Canvas> = jvm
@@ -607,39 +572,39 @@ mod test {
         }
 
         #[method(protected)]
-        async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
+        async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "sizeChangedCount", "I")
                 .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingGameCanvas",
                 "sizeChangedCount",
                 "I",
                 count + 1,
             )
             .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingGameCanvas", "lastWidth", "I", width)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "lastWidth", "I", width)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingGameCanvas", "lastHeight", "I", height)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "lastHeight", "I", height)
                 .await
         }
 
         #[method(protected)]
-        async fn key_pressed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingGameCanvas", "pressed", "I", code)
+        async fn key_pressed(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "pressed", "I", code)
                 .await
         }
 
         #[method(protected)]
-        async fn key_repeated(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingGameCanvas", "repeated", "I", code)
+        async fn key_repeated(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "repeated", "I", code)
                 .await
         }
 
         #[method(protected)]
-        async fn key_released(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingGameCanvas", "released", "I", code)
+        async fn key_released(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "released", "I", code)
                 .await
         }
     }
@@ -669,7 +634,7 @@ mod test {
                             )
                             .await?;
                     }
-                    let mut canvas: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
+                    let canvas: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
                     assert_eq!(
                         jvm.invoke_virtual::<_, i32>(&canvas, "javax/microedition/lcdui/Displayable", "getHeight", "()I", ())
                             .await?,
@@ -837,7 +802,7 @@ mod test {
                                 assert_eq!(jvm.get_field::<i32>(&canvas, class, field, "I").await?, expected);
                             }
 
-                            jvm.put_field(&mut canvas, class, "repaintDuringPaint", "Z", true).await?;
+                            jvm.put_field(&canvas, class, "repaintDuringPaint", "Z", true).await?;
                             jvm.invoke_virtual::<_, ()>(&canvas, "javax/microedition/lcdui/Canvas", "repaint", "(IIII)V", (-5, -6, 10, 12))
                                 .await?;
                             for expected in [[0, 0, 5, 6], [4, 5, 6, 7]] {
@@ -1005,18 +970,12 @@ mod test {
 
                 // The first canvas switches to `redirect` from hideNotify, which supersedes the switch to `superseded`.
                 let class = "javax/microedition/lcdui/TestRecordingCanvas";
-                let mut first: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
+                let first: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
                 let superseded: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
                 let redirect: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
-                jvm.put_field(
-                    &mut first,
-                    class,
-                    "redirectDisplay",
-                    "Ljavax/microedition/lcdui/Display;",
-                    display.clone(),
-                )
-                .await?;
-                jvm.put_field(&mut first, class, "redirect", "Ljavax/microedition/lcdui/Displayable;", redirect.clone())
+                jvm.put_field(&first, class, "redirectDisplay", "Ljavax/microedition/lcdui/Display;", display.clone())
+                    .await?;
+                jvm.put_field(&first, class, "redirect", "Ljavax/microedition/lcdui/Displayable;", redirect.clone())
                     .await?;
                 for shown in [first, superseded.clone()] {
                     let _: () = jvm
@@ -1043,23 +1002,11 @@ mod test {
                 assert!(!jvm.get_field::<bool>(&superseded, class, "shown", "Z").await?);
 
                 // A hideNotify that switches to the screen already being shown must not cancel that screen's activation.
-                let mut hidden: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
-                jvm.put_field(
-                    &mut hidden,
-                    class,
-                    "redirectDisplay",
-                    "Ljavax/microedition/lcdui/Display;",
-                    display.clone(),
-                )
-                .await?;
-                jvm.put_field(
-                    &mut hidden,
-                    class,
-                    "redirect",
-                    "Ljavax/microedition/lcdui/Displayable;",
-                    superseded.clone(),
-                )
-                .await?;
+                let hidden: ClassInstanceRef<Canvas> = jvm.new_class(class, "()V", ()).await?.into();
+                jvm.put_field(&hidden, class, "redirectDisplay", "Ljavax/microedition/lcdui/Display;", display.clone())
+                    .await?;
+                jvm.put_field(&hidden, class, "redirect", "Ljavax/microedition/lcdui/Displayable;", superseded.clone())
+                    .await?;
                 for shown in [hidden, superseded.clone()] {
                     let _: () = jvm
                         .invoke_virtual(

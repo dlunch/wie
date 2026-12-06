@@ -1,5 +1,5 @@
 use alloc::{borrow::Cow, boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
-use core::{fmt, fmt::Debug, fmt::Formatter, mem::offset_of, mem::size_of, ops::Deref, ops::DerefMut};
+use core::{fmt, fmt::Debug, fmt::Formatter, mem::offset_of, mem::size_of};
 
 use jvm::{ClassDefinition, ClassInstance, Field, JavaError, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaClassProto;
@@ -42,16 +42,9 @@ impl JavaClassDefinition {
         Self { ptr_raw, core: core.clone() }
     }
 
-    pub async fn new<C, Context>(
-        core: &mut ArmCore,
-        jvm: &Jvm,
-        proto: JavaClassProto<C>,
-        context: Context,
-        functions: JavaSvcFunctions,
-    ) -> Result<Self>
+    pub async fn new<C>(core: &mut ArmCore, jvm: &Jvm, proto: JavaClassProto<C>, context: C, functions: JavaSvcFunctions) -> Result<Self>
     where
-        C: ?Sized + 'static + Send,
-        Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+        C: Clone + Sync + Send + 'static,
     {
         let JavaClassProto {
             name: class_name,
@@ -389,8 +382,8 @@ impl JavaClassDefinition {
         Ok(self.descriptor()?.ptr_class_fields + size_of::<RawJavaClassFieldStorage>() as u32)
     }
 
-    pub async fn bind_class_object_storage(&self, jvm: &Jvm, class_object: &mut Box<dyn ClassInstance>) -> Result<()> {
-        let instance = class_object.as_any_mut().downcast_mut::<JavaClassInstance>().unwrap();
+    pub async fn bind_class_object_storage(&self, jvm: &Jvm, class_object: &Arc<dyn ClassInstance>) -> Result<()> {
+        let instance = class_object.as_any().downcast_ref::<JavaClassInstance>().unwrap();
         let current_fields = instance.ptr_fields()?;
         let ptr_class_fields = self.descriptor()?.ptr_class_fields;
 
@@ -896,8 +889,8 @@ impl EmulatedFunction<(), u32, ()> for JavaClassGetterProxy {
         let class = self.jvm.resolve_class(&class_name).await.map_err(|error| match error {
             JavaError::JavaException(instance) => WieError::JavaException(JavaValueCodec::new(core).object_to_raw(&*instance)),
         })?;
-        let mut java_class = class.java_class();
-        self.class.bind_class_object_storage(&self.jvm, &mut java_class).await?;
+        let java_class = class.java_class();
+        self.class.bind_class_object_storage(&self.jvm, &java_class).await?;
 
         if self.initialize {
             self.jvm.ensure_initialized(&class).await.map_err(|error| match error {
@@ -905,7 +898,7 @@ impl EmulatedFunction<(), u32, ()> for JavaClassGetterProxy {
             })?;
             self.jvm
                 .put_field(
-                    &mut java_class,
+                    &java_class,
                     "java/lang/Class",
                     CLASS_INITIALIZATION_STATE_FIELD,
                     WORD_FIELD_DESCRIPTOR,
@@ -959,9 +952,9 @@ impl ClassDefinition for JavaClassDefinition {
         ClassAccessFlags::from_bits_truncate(self.descriptor().unwrap().access_flags as u16)
     }
 
-    async fn instantiate(&self, jvm: &Jvm) -> JvmResult<Box<dyn ClassInstance>> {
-        match JavaClassInstance::new(&mut self.core.clone(), self) {
-            Ok(instance) => Ok(Box::new(instance)),
+    async fn instantiate(self: Arc<Self>, jvm: &Jvm) -> JvmResult<Arc<dyn ClassInstance>> {
+        match JavaClassInstance::new(&mut self.core.clone(), &self) {
+            Ok(instance) => Ok(Arc::new(instance)),
             Err(error) => Err(jvm.exception("net/wie/WieError", &format!("Failed to instantiate class: {error}")).await),
         }
     }
@@ -970,32 +963,32 @@ impl ClassDefinition for JavaClassDefinition {
         Ok(())
     }
 
-    fn method(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Box<dyn Method>> {
+    fn method(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Arc<dyn Method>> {
         self.methods()
             .unwrap()
             .into_iter()
             .find(|method| {
                 method.name() == name && method.descriptor() == descriptor && method.access_flags().contains(MethodAccessFlags::STATIC) == is_static
             })
-            .map(|method| Box::new(method) as Box<_>)
+            .map(|method| Arc::new(method) as Arc<_>)
     }
 
-    fn field(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Box<dyn Field>> {
+    fn field(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Arc<dyn Field>> {
         self.fields()
             .unwrap()
             .into_iter()
             .find(|field| {
                 field.name() == name && field.descriptor() == descriptor && field.access_flags().contains(FieldAccessFlags::STATIC) == is_static
             })
-            .map(|field| Box::new(field) as Box<_>)
+            .map(|field| Arc::new(field) as Arc<_>)
     }
 
-    fn fields(&self) -> Vec<Box<dyn Field>> {
+    fn fields(&self) -> Vec<Arc<dyn Field>> {
         let mut fields = self
             .fields()
             .unwrap()
             .into_iter()
-            .map(|field| Box::new(field) as Box<dyn Field>)
+            .map(|field| Arc::new(field) as Arc<dyn Field>)
             .collect::<Vec<_>>();
         let descriptor = self.descriptor().unwrap();
         if descriptor.ptr_instance_reference_bitmap != 0 {
@@ -1003,7 +996,7 @@ impl ClassDefinition for JavaClassDefinition {
             for word_index in 0..descriptor.instance_field_word_count as u32 {
                 let byte: u8 = read_generic(&self.core, descriptor.ptr_instance_reference_bitmap + word_index / 8).unwrap();
                 if byte & (0x80 >> (word_index % 8)) != 0 {
-                    fields.push(Box::new(JavaReferenceField { word_index }));
+                    fields.push(Arc::new(JavaReferenceField { word_index }));
                 }
             }
         }
@@ -1033,7 +1026,7 @@ impl ClassDefinition for JavaClassDefinition {
                 continue;
             };
             if class.unk1 == instance.ptr_dispatch_table {
-                fields.push(Box::new(JavaStaticReferenceField {
+                fields.push(Arc::new(JavaStaticReferenceField {
                     ptr_class: self.ptr_raw,
                     word_index,
                 }));
@@ -1068,18 +1061,19 @@ impl ClassDefinition for JavaClassDefinition {
         })
     }
 
-    fn put_static_field(&mut self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
+    fn put_static_field(&self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
         let field = field.as_any().downcast_ref::<JavaField>().unwrap();
         let raw_field = field.raw().unwrap();
         let declaring_class = Self::from_raw(raw_field.ptr_class, &self.core);
         let address = declaring_class.ptr_static_fields().unwrap() + raw_field.word_index * size_of::<LgtJvmWord>() as u32;
         let codec = JavaValueCodec::new(&self.core);
+        let mut core = self.core.clone();
         if matches!(value, JavaValue::Long(_) | JavaValue::Double(_)) {
             let (low, high) = codec.encode_wide(&value);
-            write_generic(&mut self.core, address, low).unwrap();
-            write_generic(&mut self.core, address + 4, high).unwrap();
+            write_generic(&mut core, address, low).unwrap();
+            write_generic(&mut core, address + 4, high).unwrap();
         } else {
-            write_generic(&mut self.core, address, codec.encode_word(&value)).unwrap();
+            write_generic(&mut core, address, codec.encode_word(&value)).unwrap();
         }
         Ok(())
     }

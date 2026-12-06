@@ -24,7 +24,7 @@ impl GTextField {
     async fn init(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         form: ClassInstanceRef<GMenubarForm>,
         text: ClassInstanceRef<String>,
         constraint: i32,
@@ -63,16 +63,10 @@ impl GTextField {
                 (form.clone(),),
             )
             .await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GTextField", "m_gmbf", "Lcom/ktf/kfc/GMenubarForm;", form)
+        jvm.put_field(&this, "com/ktf/kfc/GTextField", "m_gmbf", "Lcom/ktf/kfc/GMenubarForm;", form)
             .await?;
-        jvm.put_field(
-            &mut this,
-            "com/ktf/kfc/GTextField",
-            "gtxtListener",
-            "Lcom/ktf/kfc/GTextListener;",
-            listener,
-        )
-        .await
+        jvm.put_field(&this, "com/ktf/kfc/GTextField", "gtxtListener", "Lcom/ktf/kfc/GTextListener;", listener)
+            .await
     }
 
     #[method(public, name = "getGTextListener")]
@@ -83,10 +77,10 @@ impl GTextField {
     }
 
     #[method(public)]
-    async fn set_caret_position(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, pos: i32) -> JvmResult<()> {
+    async fn set_caret_position(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, pos: i32) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GTextField::setCaretPosition({this:?}, {pos})");
         let length: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/TextComponent", "charCount", "I").await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "m_cPos", "I", pos.clamp(0, length))
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "m_cPos", "I", pos.clamp(0, length))
             .await
     }
 
@@ -198,8 +192,8 @@ mod test {
                 let listener: ClassInstanceRef<GTextListener> = jvm
                     .invoke_virtual(&field, field_class, "getGTextListener", "()Lcom/ktf/kfc/GTextListener;", ())
                     .await?;
-                let mut order = jvm.instantiate_array("I", 2).await?;
-                jvm.store_array(&mut order, 0, [3, 0]).await?;
+                let order = jvm.instantiate_array("I", 2).await?;
+                jvm.store_array(&order, 0, [3, 0]).await?;
                 let _: () = jvm
                     .invoke_virtual(&listener, "com/ktf/kfc/GTextListener", "setIMEModes", "([I)V", (order,))
                     .await?;

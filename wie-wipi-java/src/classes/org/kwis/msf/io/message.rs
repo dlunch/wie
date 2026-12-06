@@ -17,13 +17,13 @@ impl Message {
     async fn init(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         address: ClassInstanceRef<String>,
         data: ClassInstanceRef<Array<i8>>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msf.io.Message::<init>({this:?}, {address:?}, {data:?})");
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msf/io/Message", "data", "[B", data).await?;
+        jvm.put_field(&this, "org/kwis/msf/io/Message", "data", "[B", data).await?;
         Ok(())
     }
 
@@ -48,15 +48,15 @@ mod tests {
     fn message_retains_the_supplied_buffer() -> Result<()> {
         run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
             let address = JavaLangString::from_rust_string(&jvm, "127.0.0.1:1234").await?;
-            let mut data = jvm.instantiate_array("B", 2).await?;
-            jvm.store_array(&mut data, 0, [12i8, 34]).await?;
+            let data = jvm.instantiate_array("B", 2).await?;
+            jvm.store_array(&data, 0, [12i8, 34]).await?;
             let message = jvm
                 .new_class("org/kwis/msf/io/Message", "(Ljava/lang/String;[B)V", (address, data.clone()))
                 .await?;
             let buffer: ClassInstanceRef<Array<i8>> = jvm.invoke_virtual(&message, "org/kwis/msf/io/Message", "getData", "()[B", ()).await?;
             assert_eq!(jvm.load_array::<i8>(&buffer, 0, 2).await?, [12i8, 34]);
 
-            jvm.store_array(&mut data, 1, [56i8]).await?;
+            jvm.store_array(&data, 1, [56i8]).await?;
             assert_eq!(jvm.load_array::<i8>(&buffer, 0, 2).await?, [12i8, 56]);
             Ok(())
         })

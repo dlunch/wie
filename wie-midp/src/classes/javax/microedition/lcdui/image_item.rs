@@ -83,7 +83,7 @@ impl ImageItem {
     async fn init_with_appearance(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         label: ClassInstanceRef<String>,
         image: ClassInstanceRef<Image>,
         layout: i32,
@@ -108,7 +108,7 @@ impl ImageItem {
             .invoke_special(&this, "javax/microedition/lcdui/Item", "setLayout", "(I)V", (layout,))
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/ImageItem",
             "image",
             "Ljavax/microedition/lcdui/Image;",
@@ -116,16 +116,16 @@ impl ImageItem {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/ImageItem",
             "displayImage",
             "Ljavax/microedition/lcdui/Image;",
             display_image,
         )
         .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ImageItem", "altText", "Ljava/lang/String;", alt_text)
+        jvm.put_field(&this, "javax/microedition/lcdui/ImageItem", "altText", "Ljava/lang/String;", alt_text)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ImageItem", "appearanceMode", "I", appearance_mode)
+        jvm.put_field(&this, "javax/microedition/lcdui/ImageItem", "appearanceMode", "I", appearance_mode)
             .await?;
 
         Ok(())
@@ -154,12 +154,12 @@ impl ImageItem {
     }
 
     #[method(public)]
-    async fn set_image(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn set_image(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.ImageItem::setImage({this:?}, {image:?})");
 
         let display_image = Self::snapshot(jvm, &image).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/ImageItem",
             "image",
             "Ljavax/microedition/lcdui/Image;",
@@ -167,7 +167,7 @@ impl ImageItem {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/ImageItem",
             "displayImage",
             "Ljavax/microedition/lcdui/Image;",
@@ -190,12 +190,12 @@ impl ImageItem {
     async fn set_alt_text(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         alt_text: ClassInstanceRef<String>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.ImageItem::setAltText({this:?}, {alt_text:?})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ImageItem", "altText", "Ljava/lang/String;", alt_text)
+        jvm.put_field(&this, "javax/microedition/lcdui/ImageItem", "altText", "Ljava/lang/String;", alt_text)
             .await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
             .await

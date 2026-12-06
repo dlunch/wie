@@ -20,12 +20,12 @@ pub struct RecordStore {
 #[java_methods]
 impl RecordStore {
     #[method(constructor, private)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, db_name: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, db_name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.rms.RecordStore::<init>({this:?}, {db_name:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
 
-        jvm.put_field(&mut this, "javax/microedition/rms/RecordStore", "dbName", "Ljava/lang/String;", db_name)
+        jvm.put_field(&this, "javax/microedition/rms/RecordStore", "dbName", "Ljava/lang/String;", db_name)
             .await?;
 
         Ok(())
@@ -163,8 +163,8 @@ impl RecordStore {
             return Ok(None.into());
         }
 
-        let mut array = jvm.instantiate_array("B", data.len() as _).await?;
-        jvm.store_array(&mut array, 0, cast_vec::<u8, i8>(data)).await?;
+        let array = jvm.instantiate_array("B", data.len() as _).await?;
+        jvm.store_array(&array, 0, cast_vec::<u8, i8>(data)).await?;
 
         Ok(array.into())
     }
@@ -175,7 +175,7 @@ impl RecordStore {
         context: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
         record_id: i32,
-        mut buffer: ClassInstanceRef<Array<i8>>,
+        buffer: ClassInstanceRef<Array<i8>>,
         offset: i32,
     ) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.rms.RecordStore::getRecord({this:?}, {record_id}, {buffer:?}, {offset})");
@@ -191,7 +191,7 @@ impl RecordStore {
             return Err(jvm.exception("javax/microedition/rms/InvalidRecordIDException", "Record not found").await);
         };
         let data_length = data.len();
-        jvm.store_array(&mut buffer, offset as _, cast_vec::<u8, i8>(data)).await?;
+        jvm.store_array(&buffer, offset as _, cast_vec::<u8, i8>(data)).await?;
 
         Ok(data_length as _)
     }
@@ -344,10 +344,10 @@ impl RecordStore {
             return Ok(None.into());
         }
 
-        let mut result = jvm.instantiate_array("Ljava/lang/String;", names.len()).await?;
+        let result = jvm.instantiate_array("Ljava/lang/String;", names.len()).await?;
         for (index, name) in names.into_iter().enumerate() {
             let name = JavaLangString::from_rust_string(jvm, &name).await?;
-            jvm.store_array(&mut result, index, [name]).await?;
+            jvm.store_array(&result, index, [name]).await?;
         }
         Ok(result.into())
     }
@@ -445,8 +445,8 @@ mod test {
                 .await?;
             assert!(empty.is_null());
 
-            let mut data = jvm.instantiate_array("B", 2).await?;
-            jvm.store_array(&mut data, 0, [1i8, 2]).await?;
+            let data = jvm.instantiate_array("B", 2).await?;
+            jvm.store_array(&data, 0, [1i8, 2]).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &store,

@@ -38,9 +38,9 @@ impl DirectUtils {
                 .await);
         }
         let count = i64::from(width) * i64::from(height);
-        let mut pixels = jvm.instantiate_array("I", count as usize).await?;
-        jvm.store_array(&mut pixels, 0, iter::repeat_n(argb, count as usize)).await?;
-        let mut image: ClassInstanceRef<Image> = jvm
+        let pixels = jvm.instantiate_array("I", count as usize).await?;
+        jvm.store_array(&pixels, 0, iter::repeat_n(argb, count as usize)).await?;
+        let image: ClassInstanceRef<Image> = jvm
             .invoke_static(
                 "javax/microedition/lcdui/Image",
                 "createRGBImage",
@@ -48,7 +48,7 @@ impl DirectUtils {
                 (pixels, width, height, true),
             )
             .await?;
-        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "mutable", "Z", true).await?;
+        jvm.put_field(&image, "javax/microedition/lcdui/Image", "mutable", "Z", true).await?;
         Ok(image)
     }
 
@@ -62,7 +62,7 @@ impl DirectUtils {
     ) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("com.nokia.mid.ui.DirectUtils::createImage({data:?}, {offset}, {length})");
 
-        let mut image: ClassInstanceRef<Image> = jvm
+        let image: ClassInstanceRef<Image> = jvm
             .invoke_static(
                 "javax/microedition/lcdui/Image",
                 "createImage",
@@ -70,7 +70,7 @@ impl DirectUtils {
                 (data, offset, length),
             )
             .await?;
-        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "mutable", "Z", true).await?;
+        jvm.put_field(&image, "javax/microedition/lcdui/Image", "mutable", "Z", true).await?;
         Ok(image)
     }
 }
@@ -115,8 +115,8 @@ mod tests {
                     (graphics,),
                 )
                 .await?;
-            let mut pixels: ClassInstanceRef<Array<i32>> = jvm.instantiate_array("I", 3).await?.into();
-            jvm.store_array(&mut pixels, 0, [0x445566, 0x778899]).await?;
+            let pixels: ClassInstanceRef<Array<i32>> = jvm.instantiate_array("I", 3).await?.into();
+            jvm.store_array(&pixels, 0, [0x445566, 0x778899]).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &direct,

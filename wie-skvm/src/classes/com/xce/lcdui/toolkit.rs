@@ -186,8 +186,8 @@ impl Toolkit {
         let Ok(image_data_len) = i32::try_from(image_data.len()) else {
             return Err(jvm.exception("java/io/IOException", "image resource is too large").await);
         };
-        let mut image_array = jvm.instantiate_array("B", image_data.len()).await?;
-        jvm.array_raw_buffer_mut(&mut image_array).await?.write(0, &image_data)?;
+        let image_array = jvm.instantiate_array("B", image_data.len()).await?;
+        image_array.as_array_instance().unwrap().write(0, &image_data)?;
 
         jvm.invoke_static(
             "javax/microedition/lcdui/Image",

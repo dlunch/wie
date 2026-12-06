@@ -188,8 +188,8 @@ impl SktEmulator {
             jvm.invoke_static("net/wie/Launcher", "start", "(Ljava/lang/String;)V", (main_class_java,))
                 .await
         } else {
-            let mut args = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
-            jvm.store_array(&mut args, 0, vec![main_class_java]).await.unwrap();
+            let args = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
+            jvm.store_array(&args, 0, vec![main_class_java]).await.unwrap();
             jvm.invoke_static("org/kwis/msp/lcdui/Main", "main", "([Ljava/lang/String;)V", (args,))
                 .await
         };

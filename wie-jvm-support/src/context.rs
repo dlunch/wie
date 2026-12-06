@@ -31,9 +31,9 @@ impl WieJvmContext {
 
         impl AsyncCallable<Result<(), WieError>> for SpawnProxy {
             async fn call(self) -> Result<(), WieError> {
-                let mut context = WieJvmContext { system: self.system };
+                let context = WieJvmContext { system: self.system };
 
-                let result = self.callback.call(&self.jvm, &mut context, Box::new([])).await;
+                let result = self.callback.call(&self.jvm, context, Box::new([])).await;
                 if let Err(err) = result {
                     return Err(JvmSupport::to_wie_err(&self.jvm, err).await);
                 }

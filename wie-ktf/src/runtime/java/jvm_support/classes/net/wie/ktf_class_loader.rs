@@ -1,4 +1,4 @@
-use alloc::boxed::Box;
+use alloc::sync::Arc;
 
 use bytemuck::cast_slice;
 use jvm::{
@@ -42,7 +42,7 @@ impl KtfClassLoader {
     async fn init(
         jvm: &Jvm,
         context: &mut ClassLoaderContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         parent: ClassInstanceRef<ClassLoader>,
         binary_name: ClassInstanceRef<String>,
         ptr_class_base: i32,
@@ -84,7 +84,7 @@ impl KtfClassLoader {
             Err(error) => return Err(KtfJvmSupport::to_java_err(jvm, &context.core, error).await),
         };
 
-        jvm.put_field(&mut this, "net/wie/KtfClassLoader", "nativeFunctions", "I", native_functions as i32)
+        jvm.put_field(&this, "net/wie/KtfClassLoader", "nativeFunctions", "I", native_functions as i32)
             .await?;
 
         Ok(())
@@ -169,7 +169,7 @@ impl KtfClassLoader {
 
         if ptr_raw != 0 {
             let class = JavaClassDefinition::from_raw(ptr_raw, &context.core);
-            jvm.register_class(Box::new(class), Some(this.into())).await?;
+            jvm.register_class(Arc::new(class), Some(this.into())).await?;
 
             Ok(jvm.resolve_class(&name).await?.java_class().into())
         } else {

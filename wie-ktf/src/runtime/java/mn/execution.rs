@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, vec};
+use alloc::{sync::Arc, vec};
 use core::mem::offset_of;
 
 use jvm::{ClassInstance, Jvm};
@@ -45,7 +45,7 @@ pub async fn run_mn_with_unwind(core: &mut ArmCore, pc: u32, args: &[u32]) -> Re
     result
 }
 
-pub fn handle_mn_exception(core: &mut ArmCore, jvm: &Jvm, exception: Box<dyn ClassInstance>) -> Result<JavaMethodResult> {
+pub fn handle_mn_exception(core: &mut ArmCore, jvm: &Jvm, exception: Arc<dyn ClassInstance>) -> Result<JavaMethodResult> {
     let ptr_context = current_mn_thread_context(core)?;
     let ptr_exception = KtfJvmSupport::class_instance_raw(&exception);
     let mut context: MnThreadContext = read_generic(core, ptr_context)?;

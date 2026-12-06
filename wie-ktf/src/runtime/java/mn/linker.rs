@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, collections::BTreeSet, format, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeSet, format, sync::Arc, vec::Vec};
 use core::mem::size_of;
 
 use jvm::{ClassDefinition, Jvm};
@@ -107,10 +107,10 @@ async fn link_class(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescriptor, ptr
     write_generic(core, raw.ptr_descriptor, descriptor)?;
     class.build_vtable(core)?;
 
-    let class: Box<dyn ClassDefinition> = if is_array {
-        Box::new(JavaArrayClassDefinition::from_raw(ptr_class, core))
+    let class: Arc<dyn ClassDefinition> = if is_array {
+        Arc::new(JavaArrayClassDefinition::from_raw(ptr_class, core))
     } else {
-        Box::new(class)
+        Arc::new(class)
     };
     let _frame = jvm.push_native_frame(&[]);
     register_native_class(jvm, class).await?;

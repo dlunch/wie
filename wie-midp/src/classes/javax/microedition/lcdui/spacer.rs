@@ -36,7 +36,7 @@ impl Spacer {
     async fn set_minimum_size(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         min_width: i32,
         min_height: i32,
     ) -> JvmResult<()> {
@@ -47,9 +47,9 @@ impl Spacer {
         }
 
         let min_width = min_width.min(context.system().platform().screen().width() as i32);
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Spacer", "minWidth", "I", min_width)
+        jvm.put_field(&this, "javax/microedition/lcdui/Spacer", "minWidth", "I", min_width)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Spacer", "minHeight", "I", min_height)
+        jvm.put_field(&this, "javax/microedition/lcdui/Spacer", "minHeight", "I", min_height)
             .await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
             .await

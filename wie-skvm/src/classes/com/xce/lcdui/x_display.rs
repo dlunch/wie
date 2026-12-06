@@ -221,9 +221,9 @@ mod tests {
         run_jvm_test(
             Box::new([wie_midp::get_protos().into(), [XDisplay::as_proto()].into()]),
             |jvm| async move {
-                let mut pixels = jvm.instantiate_array("I", 8).await?;
+                let pixels = jvm.instantiate_array("I", 8).await?;
                 jvm.store_array(
-                    &mut pixels,
+                    &pixels,
                     0,
                     [
                         0xffabcdefu32 as i32,
@@ -378,8 +378,8 @@ mod tests {
                             (),
                         )
                         .await?;
-                    let mut pixels = jvm.instantiate_array("I", 4).await?;
-                    jvm.store_array(&mut pixels, 0, [0x0f0f0f, 0x333333, 0x555555, 0xaaaaaa]).await?;
+                    let pixels = jvm.instantiate_array("I", 4).await?;
+                    jvm.store_array(&pixels, 0, [0x0f0f0f, 0x333333, 0x555555, 0xaaaaaa]).await?;
                     let _: () = jvm
                         .invoke_virtual(
                             &graphics,

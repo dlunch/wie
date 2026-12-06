@@ -172,7 +172,7 @@ impl Card {
     async fn init_with_display_bounds_and_transparency(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Card>,
+        this: ClassInstanceRef<Card>,
         display: ClassInstanceRef<Display>,
         x: i32,
         y: i32,
@@ -193,28 +193,27 @@ impl Card {
         }
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "display", "Lorg/kwis/msp/lcdui/Display;", display)
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "display", "Lorg/kwis/msp/lcdui/Display;", display)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "x", "I", x).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "y", "I", y).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "w", "I", width).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "h", "I", height).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "transparent", "Z", transparent)
-            .await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "x", "I", x).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "y", "I", y).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "w", "I", width).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "h", "I", height).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "transparent", "Z", transparent).await?;
 
         Ok(())
     }
 
     #[method(name = "move", public)]
-    async fn move_card(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Card>, x: i32, y: i32) -> JvmResult<()> {
+    async fn move_card(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Card>, x: i32, y: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Card::move({this:?}, {x}, {y})");
 
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "x", "I", x).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "y", "I", y).await
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "x", "I", x).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "y", "I", y).await
     }
 
     #[method(public)]
-    async fn resize(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Card>, width: i32, height: i32) -> JvmResult<()> {
+    async fn resize(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Card>, width: i32, height: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Card::resize({this:?}, {width}, {height})");
 
         if width <= 0 || height <= 0 {
@@ -223,8 +222,8 @@ impl Card {
                 .await);
         }
 
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "w", "I", width).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Card", "h", "I", height).await
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "w", "I", width).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "h", "I", height).await
     }
 
     #[method(public)]
@@ -377,7 +376,7 @@ impl Card {
 
     // wie private
     #[method(private)]
-    async fn set_canvas(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Card>, canvas: ClassInstanceRef<Canvas>) -> JvmResult<()> {
+    async fn set_canvas(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Card>, canvas: ClassInstanceRef<Canvas>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Card::setCanvas({this:?}, {canvas:?})");
 
         let shown = !canvas.is_null();
@@ -386,14 +385,8 @@ impl Card {
                 .invoke_virtual(&this, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (false,))
                 .await?;
         }
-        jvm.put_field(
-            &mut this,
-            "org/kwis/msp/lcdui/Card",
-            "canvas",
-            "Ljavax/microedition/lcdui/Canvas;",
-            canvas,
-        )
-        .await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Card", "canvas", "Ljavax/microedition/lcdui/Canvas;", canvas)
+            .await?;
         if shown {
             let _: () = jvm
                 .invoke_virtual(&this, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (true,))
@@ -475,9 +468,9 @@ mod test {
         }
 
         #[method(protected)]
-        async fn paint(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+        async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
             let paint_count: i32 = jvm.get_field(&this, "test/TestCard", "paintCount", "I").await?;
-            jvm.put_field(&mut this, "test/TestCard", "paintCount", "I", paint_count + 1).await?;
+            jvm.put_field(&this, "test/TestCard", "paintCount", "I", paint_count + 1).await?;
 
             let width: i32 = jvm.get_field(&this, "test/TestCard", "w", "I").await?;
             let height: i32 = jvm.get_field(&this, "test/TestCard", "h", "I").await?;
@@ -552,26 +545,26 @@ mod test {
         }
 
         #[method(protected)]
-        async fn show_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, show: bool) -> JvmResult<()> {
+        async fn show_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, show: bool) -> JvmResult<()> {
             let _: () = jvm
                 .invoke_special(&this, "org/kwis/msp/lcdui/Card", "showNotify", "(Z)V", (show,))
                 .await?;
             let field = if show { "showCount" } else { "hideCount" };
             let count: i32 = jvm.get_field(&this, "test/TestCard", field, "I").await?;
-            jvm.put_field(&mut this, "test/TestCard", field, "I", count + 1).await
+            jvm.put_field(&this, "test/TestCard", field, "I", count + 1).await
         }
 
         #[method(protected)]
-        async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, _: i32, _: i32) -> JvmResult<bool> {
+        async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, _: i32, _: i32) -> JvmResult<bool> {
             let count: i32 = jvm.get_field(&this, "test/TestCard", "keyCount", "I").await?;
-            jvm.put_field(&mut this, "test/TestCard", "keyCount", "I", count + 1).await?;
+            jvm.put_field(&this, "test/TestCard", "keyCount", "I", count + 1).await?;
             Ok(false)
         }
 
         #[method(public)]
-        async fn notify_event(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, _: i32, _: i32, _: i32) -> JvmResult<()> {
+        async fn notify_event(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, _: i32, _: i32, _: i32) -> JvmResult<()> {
             let count: i32 = jvm.get_field(&this, "test/TestCard", "notifyCount", "I").await?;
-            jvm.put_field(&mut this, "test/TestCard", "notifyCount", "I", count + 1).await
+            jvm.put_field(&this, "test/TestCard", "notifyCount", "I", count + 1).await
         }
     }
 
@@ -602,21 +595,13 @@ mod test {
         }
 
         #[method(public)]
-        async fn repaint(
-            jvm: &Jvm,
-            _: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
-            x: i32,
-            y: i32,
-            width: i32,
-            height: i32,
-        ) -> JvmResult<()> {
+        async fn repaint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, width: i32, height: i32) -> JvmResult<()> {
             let count: i32 = jvm.get_field(&this, "test/TestCanvas", "repaintCount", "I").await?;
-            jvm.put_field(&mut this, "test/TestCanvas", "repaintX", "I", x).await?;
-            jvm.put_field(&mut this, "test/TestCanvas", "repaintY", "I", y).await?;
-            jvm.put_field(&mut this, "test/TestCanvas", "repaintWidth", "I", width).await?;
-            jvm.put_field(&mut this, "test/TestCanvas", "repaintHeight", "I", height).await?;
-            jvm.put_field(&mut this, "test/TestCanvas", "repaintCount", "I", count + 1).await
+            jvm.put_field(&this, "test/TestCanvas", "repaintX", "I", x).await?;
+            jvm.put_field(&this, "test/TestCanvas", "repaintY", "I", y).await?;
+            jvm.put_field(&this, "test/TestCanvas", "repaintWidth", "I", width).await?;
+            jvm.put_field(&this, "test/TestCanvas", "repaintHeight", "I", height).await?;
+            jvm.put_field(&this, "test/TestCanvas", "repaintCount", "I", count + 1).await
         }
     }
 

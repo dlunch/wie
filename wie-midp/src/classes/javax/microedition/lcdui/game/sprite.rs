@@ -188,7 +188,7 @@ impl Sprite {
     }
 
     #[method(constructor, public)]
-    async fn init_with_sprite(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, sprite: ClassInstanceRef<Sprite>) -> JvmResult<()> {
+    async fn init_with_sprite(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, sprite: ClassInstanceRef<Sprite>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Sprite::<init>({this:?}, {sprite:?})");
 
         if sprite.is_null() {
@@ -197,11 +197,10 @@ impl Sprite {
         let _: () = jvm.invoke_special(&this, LAYER, "<init>", "()V", ()).await?;
 
         let image: ClassInstanceRef<Image> = jvm.get_field(&sprite, CLASS, "image", "Ljavax/microedition/lcdui/Image;").await?;
-        jvm.put_field(&mut this, CLASS, "image", "Ljavax/microedition/lcdui/Image;", image)
-            .await?;
+        jvm.put_field(&this, CLASS, "image", "Ljavax/microedition/lcdui/Image;", image).await?;
         // The sequence array is replaced, never modified in place, so both sprites can refer to the same one.
         let frame_sequence: ClassInstanceRef<Array<i32>> = jvm.get_field(&sprite, CLASS, "frameSequence", "[I").await?;
-        jvm.put_field(&mut this, CLASS, "frameSequence", "[I", frame_sequence).await?;
+        jvm.put_field(&this, CLASS, "frameSequence", "[I", frame_sequence).await?;
         for (class, field) in [
             (CLASS, "frameWidth"),
             (CLASS, "frameHeight"),
@@ -220,10 +219,10 @@ impl Sprite {
             (LAYER, "height"),
         ] {
             let value: i32 = jvm.get_field(&sprite, class, field, "I").await?;
-            jvm.put_field(&mut this, class, field, "I", value).await?;
+            jvm.put_field(&this, class, field, "I", value).await?;
         }
         let visible: bool = jvm.get_field(&sprite, LAYER, "visible", "Z").await?;
-        jvm.put_field(&mut this, LAYER, "visible", "Z", visible).await?;
+        jvm.put_field(&this, LAYER, "visible", "Z", visible).await?;
 
         Ok(())
     }
@@ -256,12 +255,11 @@ impl Sprite {
         let raw_frame_count = (image_width / frame_width) * (image_height / frame_height);
         // Sequence entries and the current frame may not exist in a smaller frame set.
         if raw_frame_count < old_raw_frame_count {
-            jvm.put_field(&mut this, CLASS, "frameSequence", "[I", None).await?;
-            jvm.put_field(&mut this, CLASS, "frame", "I", 0).await?;
+            jvm.put_field(&this, CLASS, "frameSequence", "[I", None).await?;
+            jvm.put_field(&this, CLASS, "frame", "I", 0).await?;
         }
-        jvm.put_field(&mut this, CLASS, "image", "Ljavax/microedition/lcdui/Image;", image)
-            .await?;
-        jvm.put_field(&mut this, CLASS, "rawFrameCount", "I", raw_frame_count).await?;
+        jvm.put_field(&this, CLASS, "image", "Ljavax/microedition/lcdui/Image;", image).await?;
+        jvm.put_field(&this, CLASS, "rawFrameCount", "I", raw_frame_count).await?;
 
         let old_frame_width: i32 = jvm.get_field(&this, CLASS, "frameWidth", "I").await?;
         let old_frame_height: i32 = jvm.get_field(&this, CLASS, "frameHeight", "I").await?;
@@ -274,7 +272,7 @@ impl Sprite {
                 ("collisionWidth", frame_width),
                 ("collisionHeight", frame_height),
             ] {
-                jvm.put_field(&mut this, CLASS, field, "I", value).await?;
+                jvm.put_field(&this, CLASS, field, "I", value).await?;
             }
         }
 
@@ -282,11 +280,11 @@ impl Sprite {
     }
 
     #[method(public)]
-    async fn define_reference_pixel(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
+    async fn define_reference_pixel(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Sprite::defineReferencePixel({this:?}, {x}, {y})");
 
-        jvm.put_field(&mut this, CLASS, "refX", "I", x).await?;
-        jvm.put_field(&mut this, CLASS, "refY", "I", y).await?;
+        jvm.put_field(&this, CLASS, "refX", "I", x).await?;
+        jvm.put_field(&this, CLASS, "refY", "I", y).await?;
 
         Ok(())
     }
@@ -317,7 +315,7 @@ impl Sprite {
     }
 
     #[method(public)]
-    async fn set_frame(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, sequence_index: i32) -> JvmResult<()> {
+    async fn set_frame(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, sequence_index: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Sprite::setFrame({this:?}, {sequence_index})");
 
         let length: i32 = jvm.invoke_virtual(&this, CLASS, "getFrameSequenceLength", "()I", ()).await?;
@@ -325,7 +323,7 @@ impl Sprite {
             return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "Invalid frame sequence index").await);
         }
 
-        jvm.put_field(&mut this, CLASS, "frame", "I", sequence_index).await
+        jvm.put_field(&this, CLASS, "frame", "I", sequence_index).await
     }
 
     #[method(public, final)]
@@ -355,35 +353,35 @@ impl Sprite {
     }
 
     #[method(public)]
-    async fn next_frame(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn next_frame(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Sprite::nextFrame({this:?})");
 
         let length: i32 = jvm.invoke_virtual(&this, CLASS, "getFrameSequenceLength", "()I", ()).await?;
         let frame: i32 = jvm.get_field(&this, CLASS, "frame", "I").await?;
-        jvm.put_field(&mut this, CLASS, "frame", "I", (frame + 1) % length).await
+        jvm.put_field(&this, CLASS, "frame", "I", (frame + 1) % length).await
     }
 
     #[method(public)]
-    async fn prev_frame(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn prev_frame(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Sprite::prevFrame({this:?})");
 
         let length: i32 = jvm.invoke_virtual(&this, CLASS, "getFrameSequenceLength", "()I", ()).await?;
         let frame: i32 = jvm.get_field(&this, CLASS, "frame", "I").await?;
-        jvm.put_field(&mut this, CLASS, "frame", "I", (frame + length - 1) % length).await
+        jvm.put_field(&this, CLASS, "frame", "I", (frame + length - 1) % length).await
     }
 
     #[method(public)]
     async fn set_frame_sequence(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         sequence: ClassInstanceRef<Array<i32>>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Sprite::setFrameSequence({this:?}, {sequence:?})");
 
-        jvm.put_field(&mut this, CLASS, "frame", "I", 0).await?;
+        jvm.put_field(&this, CLASS, "frame", "I", 0).await?;
         if sequence.is_null() {
-            return jvm.put_field(&mut this, CLASS, "frameSequence", "[I", None).await;
+            return jvm.put_field(&this, CLASS, "frameSequence", "[I", None).await;
         }
 
         let frames: Vec<i32> = jvm.load_array(&sequence, 0, jvm.array_length(&sequence).await?).await?;
@@ -396,16 +394,16 @@ impl Sprite {
         }
 
         // The sprite keeps its own copy so later changes to the caller's array have no effect.
-        let mut copy = jvm.instantiate_array("I", frames.len()).await?;
-        jvm.store_array(&mut copy, 0, frames).await?;
-        jvm.put_field(&mut this, CLASS, "frameSequence", "[I", copy).await
+        let copy = jvm.instantiate_array("I", frames.len()).await?;
+        jvm.store_array(&copy, 0, frames).await?;
+        jvm.put_field(&this, CLASS, "frameSequence", "[I", copy).await
     }
 
     #[method(public)]
     async fn define_collision_rectangle(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
         width: i32,
@@ -425,7 +423,7 @@ impl Sprite {
             ("collisionWidth", width),
             ("collisionHeight", height),
         ] {
-            jvm.put_field(&mut this, CLASS, field, "I", value).await?;
+            jvm.put_field(&this, CLASS, field, "I", value).await?;
         }
 
         Ok(())
@@ -732,8 +730,8 @@ mod test {
         run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
             // Two 2x2 frames: only the upper-left pixel of the first is opaque (red), the second is solid blue.
             let (red, blue) = (0xffff0000u32 as i32, 0xff0000ffu32 as i32);
-            let mut rgb = jvm.instantiate_array("I", 8).await?;
-            jvm.store_array(&mut rgb, 0, [red, 0, blue, blue, 0, 0, blue, blue]).await?;
+            let rgb = jvm.instantiate_array("I", 8).await?;
+            jvm.store_array(&rgb, 0, [red, 0, blue, blue, 0, 0, blue, blue]).await?;
             let frames: ClassInstanceRef<Image> = jvm
                 .invoke_static(
                     "javax/microedition/lcdui/Image",
@@ -786,8 +784,8 @@ mod test {
             );
 
             // Sequence [1, 0]: stepping back from entry 0 wraps to entry 1, which is the first raw frame.
-            let mut sequence = jvm.instantiate_array("I", 2).await?;
-            jvm.store_array(&mut sequence, 0, [1, 0]).await?;
+            let sequence = jvm.instantiate_array("I", 2).await?;
+            jvm.store_array(&sequence, 0, [1, 0]).await?;
             let _: () = jvm.invoke_virtual(&sprite, CLASS, "setFrameSequence", "([I)V", (sequence,)).await?;
             let _: () = jvm.invoke_virtual(&sprite, CLASS, "prevFrame", "()V", ()).await?;
             assert_eq!(jvm.invoke_virtual::<_, i32>(&sprite, CLASS, "getFrame", "()I", ()).await?, 1);

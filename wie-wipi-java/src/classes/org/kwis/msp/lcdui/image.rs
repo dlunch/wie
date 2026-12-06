@@ -17,33 +17,21 @@ pub struct Image {
 #[java_methods]
 impl Image {
     #[method(constructor, public)]
-    async fn init_empty(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn init_empty(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Image::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(
-            &mut this,
-            "org/kwis/msp/lcdui/Image",
-            "midpImage",
-            "Ljavax/microedition/lcdui/Image;",
-            None,
-        )
-        .await
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Image", "midpImage", "Ljavax/microedition/lcdui/Image;", None)
+            .await
     }
 
     #[method(constructor, private)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Image>, image: ClassInstanceRef<MidpImage>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Image>, image: ClassInstanceRef<MidpImage>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Image::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(
-            &mut this,
-            "org/kwis/msp/lcdui/Image",
-            "midpImage",
-            "Ljavax/microedition/lcdui/Image;",
-            image,
-        )
-        .await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Image", "midpImage", "Ljavax/microedition/lcdui/Image;", image)
+            .await?;
         Ok(())
     }
 
@@ -472,8 +460,8 @@ mod test {
             let pixel = MidpImage::image(&jvm, &clone_midp).await?.get_pixel(0, 0);
             assert_eq!((pixel.r, pixel.g, pixel.b), (0xff, 0, 0));
 
-            let mut pixels = jvm.instantiate_array("I", 2).await?;
-            jvm.store_array(&mut pixels, 0, [0x00ff0000i32, 0xff001122u32 as i32]).await?;
+            let pixels = jvm.instantiate_array("I", 2).await?;
+            jvm.store_array(&pixels, 0, [0x00ff0000i32, 0xff001122u32 as i32]).await?;
             let transparent_midp: ClassInstanceRef<MidpImage> = jvm
                 .invoke_static(
                     "javax/microedition/lcdui/Image",

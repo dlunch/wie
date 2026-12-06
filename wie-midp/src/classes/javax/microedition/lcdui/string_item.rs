@@ -51,7 +51,7 @@ impl StringItem {
     async fn init_with_appearance(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         label: ClassInstanceRef<String>,
         text: ClassInstanceRef<String>,
         appearance_mode: i32,
@@ -66,12 +66,12 @@ impl StringItem {
         let _: () = jvm
             .invoke_special(&this, "javax/microedition/lcdui/Item", "setLabel", "(Ljava/lang/String;)V", (label,))
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/StringItem", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "javax/microedition/lcdui/StringItem", "text", "Ljava/lang/String;", text)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/StringItem", "appearanceMode", "I", appearance_mode)
+        jvm.put_field(&this, "javax/microedition/lcdui/StringItem", "appearanceMode", "I", appearance_mode)
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/StringItem",
             "font",
             "Ljavax/microedition/lcdui/Font;",
@@ -91,10 +91,10 @@ impl StringItem {
     }
 
     #[method(public)]
-    async fn set_text(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_text(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.StringItem::setText({this:?}, {text:?})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/StringItem", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "javax/microedition/lcdui/StringItem", "text", "Ljava/lang/String;", text)
             .await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
             .await
@@ -108,11 +108,11 @@ impl StringItem {
     }
 
     #[method(public)]
-    async fn set_font(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
+    async fn set_font(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.StringItem::setFont({this:?}, {font:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/StringItem",
             "font",
             "Ljavax/microedition/lcdui/Font;",

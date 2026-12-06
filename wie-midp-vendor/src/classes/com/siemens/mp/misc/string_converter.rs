@@ -52,8 +52,8 @@ impl StringConverter {
                 bytes.push(value.map_or(b'?' as i8, |value| value as i8));
             }
         }
-        let mut result = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&mut result, 0, bytes).await?;
+        let result = jvm.instantiate_array("B", bytes.len()).await?;
+        jvm.store_array(&result, 0, bytes).await?;
         Ok(result.into())
     }
 }

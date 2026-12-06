@@ -3,6 +3,7 @@ use alloc::{
     boxed::Box,
     format,
     string::{String, ToString},
+    sync::Arc,
 };
 use core::{
     fmt::{self, Debug, Formatter},
@@ -19,7 +20,6 @@ use wie_util::{read_generic, write_generic, write_null_terminated_string_bytes};
 
 use super::{KtfJvmSupport, Result, array_class_instance::JavaArrayClassInstance, class_definition::JavaClassDefinition};
 
-#[derive(Clone)]
 pub struct JavaArrayClassDefinition {
     pub class: JavaClassDefinition,
     core: ArmCore,
@@ -115,8 +115,8 @@ impl ArrayClassDefinition for JavaArrayClassDefinition {
         Cow::Owned(class_name[1..].into())
     }
 
-    async fn instantiate_array(&self, jvm: &Jvm, length: usize) -> JvmResult<Box<dyn ClassInstance>> {
-        Ok(Box::new(match JavaArrayClassInstance::new(&mut self.core.clone(), self, length) {
+    async fn instantiate_array(self: Arc<Self>, jvm: &Jvm, length: usize) -> JvmResult<Arc<dyn ClassInstance>> {
+        Ok(Arc::new(match JavaArrayClassInstance::new(&mut self.core.clone(), &self, length) {
             Ok(x) => x,
             Err(x) => {
                 return Err(jvm.exception("net/wie/WieError", &format!("Failed to instantiate array: {x}")).await);

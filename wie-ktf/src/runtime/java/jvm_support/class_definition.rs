@@ -1,8 +1,7 @@
-use alloc::{borrow::Cow, boxed::Box, format, string::String, vec, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use core::{
     fmt::{self, Debug, Formatter},
     mem::{offset_of, size_of},
-    ops::{Deref, DerefMut},
 };
 
 use jvm::{ClassDefinition, ClassInstance, Field, JavaValue, Jvm, Method, Result as JvmResult};
@@ -38,16 +37,9 @@ impl JavaClassDefinition {
         Self { ptr_raw, core: core.clone() }
     }
 
-    pub async fn new<C, Context>(
-        core: &mut ArmCore,
-        jvm: &Jvm,
-        proto: JavaClassProto<C>,
-        context: Context,
-        java_functions: JavaSvcFunctions,
-    ) -> Result<Self>
+    pub async fn new<C>(core: &mut ArmCore, jvm: &Jvm, proto: JavaClassProto<C>, context: C, java_functions: JavaSvcFunctions) -> Result<Self>
     where
-        C: ?Sized + 'static + Send,
-        Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+        C: Clone + Sync + Send + 'static,
     {
         let parent_class = if let Some(x) = proto.parent_class {
             let class = jvm.resolve_class(x).await.unwrap().definition;
@@ -309,9 +301,9 @@ impl ClassDefinition for JavaClassDefinition {
         ClassAccessFlags::from_bits_truncate(descriptor.access_flag)
     }
 
-    async fn instantiate(&self, jvm: &Jvm) -> JvmResult<Box<dyn ClassInstance>> {
-        match JavaClassInstance::new(&mut self.core.clone(), self) {
-            Ok(instance) => Ok(Box::new(instance)),
+    async fn instantiate(self: Arc<Self>, jvm: &Jvm) -> JvmResult<Arc<dyn ClassInstance>> {
+        match JavaClassInstance::new(&mut self.core.clone(), &self) {
+            Ok(instance) => Ok(Arc::new(instance)),
             Err(e) => Err(jvm.exception("net/wie/WieError", &format!("Failed to instantiate class: {e}")).await),
         }
     }
@@ -333,16 +325,16 @@ impl ClassDefinition for JavaClassDefinition {
         }
     }
 
-    fn method(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Box<dyn Method>> {
-        self.method(name, descriptor, is_static).unwrap().map(|x| Box::new(x) as _)
+    fn method(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Arc<dyn Method>> {
+        self.method(name, descriptor, is_static).unwrap().map(|x| Arc::new(x) as _)
     }
 
-    fn field(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Box<dyn Field>> {
-        self.field(name, descriptor, is_static).unwrap().map(|x| Box::new(x) as _)
+    fn field(&self, name: &str, descriptor: &str, is_static: bool) -> Option<Arc<dyn Field>> {
+        self.field(name, descriptor, is_static).unwrap().map(|x| Arc::new(x) as _)
     }
 
-    fn fields(&self) -> Vec<Box<dyn Field>> {
-        self.fields().unwrap().map(|x| Box::new(x) as _).collect()
+    fn fields(&self) -> Vec<Arc<dyn Field>> {
+        self.fields().unwrap().map(|x| Arc::new(x) as _).collect()
     }
 
     fn get_static_field(&self, field: &dyn Field) -> JvmResult<JavaValue> {
@@ -362,17 +354,18 @@ impl ClassDefinition for JavaClassDefinition {
         }
     }
 
-    fn put_static_field(&mut self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
+    fn put_static_field(&self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
         let field = field.as_any().downcast_ref::<JavaField>().unwrap();
         let address = field.static_address().unwrap();
         let codec = JavaValueCodec::new(&self.core);
+        let mut core = self.core.clone();
 
         if matches!(value, JavaValue::Long(_) | JavaValue::Double(_)) {
             let (value, value_high) = codec.encode_wide(&value);
 
-            write_generic(&mut self.core, address, [value, value_high]).unwrap();
+            write_generic(&mut core, address, [value, value_high]).unwrap();
         } else {
-            write_generic(&mut self.core, address, codec.encode_word(&value)).unwrap();
+            write_generic(&mut core, address, codec.encode_word(&value)).unwrap();
         }
 
         Ok(())

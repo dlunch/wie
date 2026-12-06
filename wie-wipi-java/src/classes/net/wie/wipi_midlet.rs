@@ -27,15 +27,10 @@ impl WIPIMIDlet {
     }
 
     #[method(public)]
-    async fn set_current_jlet(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        jlet: ClassInstanceRef<Jlet>,
-    ) -> JvmResult<()> {
+    async fn set_current_jlet(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, jlet: ClassInstanceRef<Jlet>) -> JvmResult<()> {
         tracing::debug!("net.wie.WIPIMIDlet::setCurrentJlet({this:?}, {jlet:?})");
 
-        jvm.put_field(&mut this, "net/wie/WIPIMIDlet", "jlet", "Lorg/kwis/msp/lcdui/Jlet;", jlet)
+        jvm.put_field(&this, "net/wie/WIPIMIDlet", "jlet", "Lorg/kwis/msp/lcdui/Jlet;", jlet)
             .await?;
 
         Ok(())

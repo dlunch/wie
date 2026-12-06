@@ -162,14 +162,14 @@ pub struct EventQueue {
 #[java_methods]
 impl EventQueue {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.EventQueue::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
 
         let call_serially_events = jvm.new_class("java/util/Vector", "()V", ()).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/EventQueue",
             "callSeriallyEvents",
             "Ljava/util/Vector;",
@@ -479,7 +479,7 @@ mod test {
     #[java_methods]
     impl IdleCallback {
         #[method(public)]
-        async fn run(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        async fn run(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
             let count: i32 = jvm.get_field(&this, "net/wie/IdleCallback", "count", "I").await?;
             let now = context.system().platform().now().raw() as i64;
             if count > 0 {
@@ -494,8 +494,8 @@ mod test {
                     .invoke_virtual(&queue, "net/wie/EventQueue", "callSerially", "(Ljava/lang/Runnable;)V", (this.clone(),))
                     .await?;
             }
-            jvm.put_field(&mut this, "net/wie/IdleCallback", "count", "I", count + 1).await?;
-            jvm.put_field(&mut this, "net/wie/IdleCallback", "lastRun", "J", now).await
+            jvm.put_field(&this, "net/wie/IdleCallback", "count", "I", count + 1).await?;
+            jvm.put_field(&this, "net/wie/IdleCallback", "lastRun", "J", now).await
         }
     }
 
@@ -569,14 +569,9 @@ mod test {
     #[java_methods]
     impl RecurringCallback {
         #[method(protected)]
-        async fn paint(
-            jvm: &Jvm,
-            _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
-            graphics: ClassInstanceRef<Graphics>,
-        ) -> JvmResult<()> {
+        async fn paint(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
             let paint_count: i32 = jvm.get_field(&this, "net/wie/RecurringCallback", "paintCount", "I").await?;
-            jvm.put_field(&mut this, "net/wie/RecurringCallback", "paintCount", "I", paint_count + 1)
+            jvm.put_field(&this, "net/wie/RecurringCallback", "paintCount", "I", paint_count + 1)
                 .await?;
             let _: () = jvm
                 .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (0x22aa44,))
@@ -589,7 +584,7 @@ mod test {
         }
 
         #[method(public)]
-        async fn run(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        async fn run(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
             let count: i32 = jvm.get_field(&this, "net/wie/RecurringCallback", "count", "I").await?;
             let mut graphics: ClassInstanceRef<Graphics> = jvm
                 .invoke_static(
@@ -606,7 +601,7 @@ mod test {
                 (0x22, 0xaa, 0x44),
                 "pending Canvas paint must finish before run"
             );
-            jvm.put_field(&mut this, "net/wie/RecurringCallback", "count", "I", count + 1).await?;
+            jvm.put_field(&this, "net/wie/RecurringCallback", "count", "I", count + 1).await?;
             if jvm.get_field::<bool>(&this, "net/wie/RecurringCallback", "repeat", "Z").await? {
                 let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
                 let queue: ClassInstanceRef<EventQueue> = jvm
@@ -650,8 +645,8 @@ mod test {
                         (midlet,),
                     )
                     .await?;
-                let mut callback: ClassInstanceRef<RecurringCallback> = jvm.instantiate_class("net/wie/RecurringCallback").await?.into();
-                jvm.put_field(&mut callback, "net/wie/RecurringCallback", "repeat", "Z", true).await?;
+                let callback: ClassInstanceRef<RecurringCallback> = jvm.instantiate_class("net/wie/RecurringCallback").await?.into();
+                jvm.put_field(&callback, "net/wie/RecurringCallback", "repeat", "Z", true).await?;
                 let _: () = jvm
                     .invoke_special(&callback, "javax/microedition/lcdui/Canvas", "<init>", "()V", ())
                     .await?;
@@ -743,7 +738,7 @@ mod test {
                     assert_eq!(jvm.get_field::<i32>(&callback, "net/wie/RecurringCallback", "count", "I").await?, 0);
                 }
                 for count in 1..=2 {
-                    jvm.put_field(&mut callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", count == 2)
+                    jvm.put_field(&callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", count == 2)
                         .await?;
                     system.event_queue().push(Event::Redraw);
                     let _: () = jvm
@@ -766,9 +761,9 @@ mod test {
                             .await?
                     );
                 }
-                jvm.put_field(&mut callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", false)
+                jvm.put_field(&callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", false)
                     .await?;
-                jvm.put_field(&mut callback, "net/wie/RecurringCallback", "repeat", "Z", false).await?;
+                jvm.put_field(&callback, "net/wie/RecurringCallback", "repeat", "Z", false).await?;
                 for _ in 0..2 {
                     // Finish the callbacks; subsequent host redraws must not paint without a request.
                     system.event_queue().push(Event::Redraw);
@@ -788,8 +783,7 @@ mod test {
                 let _: () = jvm
                     .invoke_virtual(&callback, "javax/microedition/lcdui/Canvas", "repaint", "()V", ())
                     .await?;
-                jvm.put_field(&mut callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", true)
-                    .await?;
+                jvm.put_field(&callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", true).await?;
                 let _: () = jvm
                     .invoke_virtual(&callback, "javax/microedition/lcdui/Canvas", "serviceRepaints", "()V", ())
                     .await?;
@@ -798,7 +792,7 @@ mod test {
                     jvm.get_field::<bool>(&display, "javax/microedition/lcdui/Display", "repaintPending", "Z")
                         .await?
                 );
-                jvm.put_field(&mut callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", false)
+                jvm.put_field(&callback, "net/wie/RecurringCallback", "repaintOnPaint", "Z", false)
                     .await?;
                 for _ in 0..2 {
                     let _: () = jvm

@@ -33,7 +33,7 @@ impl SoundTrack {
 
     // Vodafone sound data is SMAF, which the MIDP Manager plays.
     #[method(public)]
-    async fn set_sound(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, sound: ClassInstanceRef<Sound>) -> JvmResult<()> {
+    async fn set_sound(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, sound: ClassInstanceRef<Sound>) -> JvmResult<()> {
         tracing::debug!("com.vodafone.v10.sound.SoundTrack::setSound({this:?}, {sound:?})");
 
         if sound.is_null() {
@@ -60,7 +60,7 @@ impl SoundTrack {
         }
 
         jvm.put_field(
-            &mut this,
+            &this,
             "com/vodafone/v10/sound/SoundTrack",
             "sound",
             "Lcom/vodafone/v10/sound/Sound;",
@@ -68,7 +68,7 @@ impl SoundTrack {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/vodafone/v10/sound/SoundTrack",
             "player",
             "Ljavax/microedition/media/Player;",
@@ -86,7 +86,7 @@ impl SoundTrack {
     }
 
     #[method(public)]
-    async fn remove_sound(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn remove_sound(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.vodafone.v10.sound.SoundTrack::removeSound({this:?})");
 
         let player = Self::player(jvm, &this).await?;
@@ -96,7 +96,7 @@ impl SoundTrack {
         let _: () = jvm.invoke_virtual(&player, "javax/microedition/media/Player", "close", "()V", ()).await?;
 
         jvm.put_field(
-            &mut this,
+            &this,
             "com/vodafone/v10/sound/SoundTrack",
             "sound",
             "Lcom/vodafone/v10/sound/Sound;",
@@ -104,7 +104,7 @@ impl SoundTrack {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/vodafone/v10/sound/SoundTrack",
             "player",
             "Ljavax/microedition/media/Player;",

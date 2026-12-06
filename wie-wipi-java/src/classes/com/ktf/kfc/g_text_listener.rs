@@ -34,7 +34,7 @@ impl GTextListener {
     async fn init(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         text: ClassInstanceRef<TextComponent>,
         handler: ClassInstanceRef<InputMethodHandler>,
         constraint: i32,
@@ -46,14 +46,13 @@ impl GTextListener {
             3 | 4 => &[IM_ROMAN_CAPS, IM_ROMAN_SMALL, IM_NUMERIC],
             _ => &NATIVE_MODES,
         };
-        let mut modes = jvm.instantiate_array("I", defaults.len()).await?;
-        jvm.store_array(&mut modes, 0, defaults.iter().copied()).await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GTextListener", "changableIndexs", "[I", modes)
-            .await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GTextListener", "txtCmp", "Lorg/kwis/msp/lwc/TextComponent;", text)
+        let modes = jvm.instantiate_array("I", defaults.len()).await?;
+        jvm.store_array(&modes, 0, defaults.iter().copied()).await?;
+        jvm.put_field(&this, "com/ktf/kfc/GTextListener", "changableIndexs", "[I", modes).await?;
+        jvm.put_field(&this, "com/ktf/kfc/GTextListener", "txtCmp", "Lorg/kwis/msp/lwc/TextComponent;", text)
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/ktf/kfc/GTextListener",
             "imHandler",
             "Lorg/kwis/msp/lcdui/InputMethodHandler;",
@@ -66,12 +65,12 @@ impl GTextListener {
     async fn set_g_text_mode_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<GTextModeListener>,
     ) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GTextListener::setGTextModeListener({this:?}, {listener:?})");
         jvm.put_field(
-            &mut this,
+            &this,
             "com/ktf/kfc/GTextListener",
             "modeListener",
             "Lcom/ktf/kfc/GTextModeListener;",
@@ -121,7 +120,7 @@ impl GTextListener {
     }
 
     #[method(public, name = "setIMEModes")]
-    async fn set_ime_modes(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, modes: ClassInstanceRef<Array<i32>>) -> JvmResult<()> {
+    async fn set_ime_modes(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, modes: ClassInstanceRef<Array<i32>>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GTextListener::setIMEModes({this:?}, {modes:?})");
         if modes.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "modes").await);
@@ -130,10 +129,9 @@ impl GTextListener {
         if values.iter().any(|mode| !NATIVE_MODES.contains(mode) && *mode != IM_SYMBOL) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Unknown KFC input mode").await);
         }
-        let mut order = jvm.instantiate_array("I", values.len()).await?;
-        jvm.store_array(&mut order, 0, values.iter().copied()).await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GTextListener", "changableIndexs", "[I", order)
-            .await?;
+        let order = jvm.instantiate_array("I", values.len()).await?;
+        jvm.store_array(&order, 0, values.iter().copied()).await?;
+        jvm.put_field(&this, "com/ktf/kfc/GTextListener", "changableIndexs", "[I", order).await?;
         Self::select_mode(jvm, &this, false).await
     }
 

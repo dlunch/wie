@@ -17,17 +17,12 @@ pub struct ProxyCard {
 #[java_methods]
 impl ProxyCard {
     #[method(constructor, public)]
-    async fn init(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        component: ClassInstanceRef<ContainerComponent>,
-    ) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, component: ClassInstanceRef<ContainerComponent>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ProxyCard::<init>({this:?}, {component:?})");
 
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/lcdui/Card", "<init>", "()V", ()).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/ProxyCard",
             "cmp",
             "Lorg/kwis/msp/lwc/ContainerComponent;",
@@ -40,7 +35,7 @@ impl ProxyCard {
     async fn init_transparent(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         component: ClassInstanceRef<ContainerComponent>,
         transparent: bool,
     ) -> JvmResult<()> {
@@ -50,7 +45,7 @@ impl ProxyCard {
             .invoke_special(&this, "org/kwis/msp/lcdui/Card", "<init>", "(Z)V", (transparent,))
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/ProxyCard",
             "cmp",
             "Lorg/kwis/msp/lwc/ContainerComponent;",
@@ -64,7 +59,7 @@ impl ProxyCard {
     async fn init_with_bounds(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         component: ClassInstanceRef<ContainerComponent>,
         x: i32,
         y: i32,
@@ -77,7 +72,7 @@ impl ProxyCard {
             .invoke_special(&this, "org/kwis/msp/lcdui/Card", "<init>", "(IIII)V", (x, y, width, height))
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/ProxyCard",
             "cmp",
             "Lorg/kwis/msp/lwc/ContainerComponent;",
@@ -91,7 +86,7 @@ impl ProxyCard {
     async fn init_with_bounds_and_transparency(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         component: ClassInstanceRef<ContainerComponent>,
         x: i32,
         y: i32,
@@ -114,7 +109,7 @@ impl ProxyCard {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/ProxyCard",
             "cmp",
             "Lorg/kwis/msp/lwc/ContainerComponent;",

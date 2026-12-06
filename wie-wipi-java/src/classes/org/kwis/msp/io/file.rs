@@ -65,7 +65,7 @@ impl File {
     async fn init_with_flag(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         filename: ClassInstanceRef<String>,
         mode: i32,
         flag: i32,
@@ -114,14 +114,14 @@ impl File {
             .await?
             .into();
 
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "raf", "Ljava/io/RandomAccessFile;", raf)
+        jvm.put_field(&this, "org/kwis/msp/io/File", "raf", "Ljava/io/RandomAccessFile;", raf)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "inputStream", "Ljava/io/InputStream;", input_stream)
+        jvm.put_field(&this, "org/kwis/msp/io/File", "inputStream", "Ljava/io/InputStream;", input_stream)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "file", "Ljava/io/File;", file).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "mode", "I", mode as i32).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "closed", "Z", false).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "outputStreamOpen", "Z", false).await?;
+        jvm.put_field(&this, "org/kwis/msp/io/File", "file", "Ljava/io/File;", file).await?;
+        jvm.put_field(&this, "org/kwis/msp/io/File", "mode", "I", mode as i32).await?;
+        jvm.put_field(&this, "org/kwis/msp/io/File", "closed", "Z", false).await?;
+        jvm.put_field(&this, "org/kwis/msp/io/File", "outputStreamOpen", "Z", false).await?;
 
         Ok(())
     }
@@ -193,7 +193,7 @@ impl File {
     }
 
     #[method(public)]
-    async fn close(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn close(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.io.File::close({this:?})");
 
         let closed: bool = jvm.get_field(&this, "org/kwis/msp/io/File", "closed", "Z").await?;
@@ -203,7 +203,7 @@ impl File {
 
         let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "org/kwis/msp/io/File", "raf", "Ljava/io/RandomAccessFile;").await?;
         let _: () = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "close", "()V", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "closed", "Z", true).await?;
+        jvm.put_field(&this, "org/kwis/msp/io/File", "closed", "Z", true).await?;
 
         Ok(())
     }
@@ -249,7 +249,7 @@ impl File {
     }
 
     #[method(public)]
-    async fn open_output_stream(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<OutputStream>> {
+    async fn open_output_stream(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<OutputStream>> {
         tracing::debug!("org.kwis.msp.io.File::openOutputStream({this:?})");
 
         let closed: bool = jvm.get_field(&this, "org/kwis/msp/io/File", "closed", "Z").await?;
@@ -270,7 +270,7 @@ impl File {
         let output_stream = jvm
             .new_class("net/wie/WIPIFileOutputStream", "(Lorg/kwis/msp/io/File;)V", (this.clone(),))
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/io/File", "outputStreamOpen", "Z", true).await?;
+        jvm.put_field(&this, "org/kwis/msp/io/File", "outputStreamOpen", "Z", true).await?;
 
         Ok(output_stream.into())
     }
@@ -297,8 +297,8 @@ impl File {
     async fn write_byte(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, byte: i32) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.io.File::write({this:?}, {byte})");
 
-        let mut buffer = jvm.instantiate_array("B", 1).await?;
-        jvm.store_array(&mut buffer, 0, [byte as i8]).await?;
+        let buffer = jvm.instantiate_array("B", 1).await?;
+        jvm.store_array(&buffer, 0, [byte as i8]).await?;
 
         let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "org/kwis/msp/io/File", "raf", "Ljava/io/RandomAccessFile;").await?;
         let _: () = jvm
@@ -322,7 +322,7 @@ impl File {
         }
 
         let mut value = [0u8; 1];
-        jvm.array_raw_buffer(&buffer).await?.read(0, &mut value)?;
+        buffer.as_array_instance().unwrap().read(0, &mut value)?;
 
         Ok(value[0] as i32)
     }

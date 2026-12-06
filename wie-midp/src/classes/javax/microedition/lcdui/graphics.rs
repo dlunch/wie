@@ -86,7 +86,7 @@ pub struct Graphics {
 #[java_methods]
 impl Graphics {
     #[method(constructor)]
-    async fn init_with_image(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn init_with_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::<init>({this:?}, {image:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -99,7 +99,7 @@ impl Graphics {
             .await?;
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Graphics",
             "img",
             "Ljavax/microedition/lcdui/Image;",
@@ -107,9 +107,8 @@ impl Graphics {
         )
         .await?;
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "width", "I", width).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "height", "I", height)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "width", "I", width).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "height", "I", height).await?;
 
         let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Graphics", "reset", "()V", ()).await?;
 
@@ -117,30 +116,26 @@ impl Graphics {
     }
 
     #[method]
-    async fn reset(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn reset(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::reset({this:?})");
 
         let width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "width", "I").await?;
         let height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "height", "I").await?;
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipX", "I", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipY", "I", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipWidth", "I", width)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipX", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipY", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipWidth", "I", width).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipHeight", "I", height)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipHeight", "I", height)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "translateX", "I", 0)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "translateY", "I", 0)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "color", "I", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "xorMode", "Z", false)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "color", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "xorMode", "Z", false).await?;
         let font: ClassInstanceRef<Font> = jvm
             .invoke_static("javax/microedition/lcdui/Font", "getDefaultFont", "()Ljavax/microedition/lcdui/Font;", ())
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Graphics",
             "font",
             "Ljavax/microedition/lcdui/Font;",
@@ -160,38 +155,38 @@ impl Graphics {
     }
 
     #[method(public)]
-    async fn set_color(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, rgb: i32) -> JvmResult<()> {
+    async fn set_color(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, rgb: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::setColor({this:?}, {rgb})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "color", "I", rgb).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "color", "I", rgb).await?;
 
         Ok(())
     }
 
     #[method(name = "setColor", public)]
-    async fn set_color_by_rgb(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Graphics>, r: i32, g: i32, b: i32) -> JvmResult<()> {
+    async fn set_color_by_rgb(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Graphics>, r: i32, g: i32, b: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::setColor({this:?}, {r}, {g}, {b})");
 
         let rgb = (r << 16) | (g << 8) | b;
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "color", "I", rgb).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "color", "I", rgb).await?;
 
         Ok(())
     }
 
     // WIPI wrapper bridge only; this is not part of the MIDP Graphics API.
     #[method(name = "setXORMode", private)]
-    async fn set_xor_mode(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, xor_mode: bool) -> JvmResult<()> {
+    async fn set_xor_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, xor_mode: bool) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::setXORMode({this:?}, {xor_mode})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "xorMode", "Z", xor_mode)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "xorMode", "Z", xor_mode)
             .await?;
 
         Ok(())
     }
 
     #[method(public)]
-    async fn set_font(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Graphics>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
+    async fn set_font(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Graphics>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::setFont({this:?}, {font:?})");
 
         let font = if font.is_null() {
@@ -201,7 +196,7 @@ impl Graphics {
             font
         };
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Graphics",
             "font",
             "Ljavax/microedition/lcdui/Font;",
@@ -211,15 +206,7 @@ impl Graphics {
     }
 
     #[method(public)]
-    async fn set_clip(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Graphics>,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-    ) -> JvmResult<()> {
+    async fn set_clip(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Graphics>, x: i32, y: i32, width: i32, height: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::setClip({this:?}, {x}, {y}, {width}, {height})");
 
         let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
@@ -227,28 +214,20 @@ impl Graphics {
 
         // clip fields hold absolute coordinates; negative w/h must clamp to 0 or `Self::clip()`'s
         // u32 cast produces a huge clip that copy_area's i64 extension treats as unbounded
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipX", "I", x + translate_x)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipX", "I", x + translate_x)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipY", "I", y + translate_y)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipY", "I", y + translate_y)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipWidth", "I", width.max(0))
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipWidth", "I", width.max(0))
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipHeight", "I", height.max(0))
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipHeight", "I", height.max(0))
             .await?;
 
         Ok(())
     }
 
     #[method(public)]
-    async fn clip_rect(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Graphics>,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-    ) -> JvmResult<()> {
+    async fn clip_rect(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Graphics>, x: i32, y: i32, width: i32, height: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::clipRect({this:?}, {x}, {y}, {width}, {height})");
 
         let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
@@ -264,13 +243,13 @@ impl Graphics {
 
         let new_clip = current_clip.intersect(&rect);
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipX", "I", new_clip.x)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipX", "I", new_clip.x)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipY", "I", new_clip.y)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipY", "I", new_clip.y)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipWidth", "I", new_clip.width as i32)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipWidth", "I", new_clip.width as i32)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "clipHeight", "I", new_clip.height as i32)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "clipHeight", "I", new_clip.height as i32)
             .await?;
 
         Ok(())
@@ -785,15 +764,15 @@ impl Graphics {
     }
 
     #[method(public)]
-    async fn translate(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Graphics>, x: i32, y: i32) -> JvmResult<()> {
+    async fn translate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Graphics>, x: i32, y: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::translate({this:?}, {x}, {y})");
 
         let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
         let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "translateX", "I", translate_x + x)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I", translate_x + x)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "translateY", "I", translate_y + y)
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I", translate_y + y)
             .await?;
 
         Ok(())
@@ -857,12 +836,12 @@ impl Graphics {
     }
 
     #[method(public)]
-    async fn set_gray_scale(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
+    async fn set_gray_scale(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::setGrayScale({this:?}, {value})");
 
         let color = (value << 16) | (value << 8) | value;
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Graphics", "color", "I", color).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "color", "I", color).await?;
 
         Ok(())
     }
@@ -1085,16 +1064,16 @@ impl Graphics {
     }
 
     // A compositor repaints only its dirty rectangle, even when a guest resets or enlarges the user clip.
-    pub async fn with_paint_clip<T>(jvm: &Jvm, mut graphics: ClassInstanceRef<Self>, paint: impl Future<Output = JvmResult<T>>) -> JvmResult<T> {
+    pub async fn with_paint_clip<T>(jvm: &Jvm, graphics: ClassInstanceRef<Self>, paint: impl Future<Output = JvmResult<T>>) -> JvmResult<T> {
         let clip = Self::clip(jvm, &graphics).await?;
         let previous: ClassInstanceRef<Array<i32>> = jvm.get_field(&graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I").await?;
-        let mut bounds = jvm.instantiate_array("I", 4).await?;
-        jvm.store_array(&mut bounds, 0, [clip.x, clip.y, clip.width as i32, clip.height as i32])
+        let bounds = jvm.instantiate_array("I", 4).await?;
+        jvm.store_array(&bounds, 0, [clip.x, clip.y, clip.width as i32, clip.height as i32])
             .await?;
-        jvm.put_field(&mut graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I", bounds)
+        jvm.put_field(&graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I", bounds)
             .await?;
         let result = paint.await;
-        jvm.put_field(&mut graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I", previous)
+        jvm.put_field(&graphics, "javax/microedition/lcdui/Graphics", "paintClip", "[I", previous)
             .await?;
         result
     }
@@ -1131,7 +1110,7 @@ impl Graphics {
 
 #[cfg(test)]
 mod test {
-    use alloc::{boxed::Box, vec};
+    use alloc::{boxed::Box, sync::Arc, vec};
 
     use jvm::{ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult};
 
@@ -1180,8 +1159,8 @@ mod test {
                 .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setXORMode", "(Z)V", (true,))
                 .await?;
 
-            let mut rgb_data = jvm.instantiate_array("I", 1).await?;
-            jvm.store_array(&mut rgb_data, 0, vec![0x00ff0000i32]).await?;
+            let rgb_data = jvm.instantiate_array("I", 1).await?;
+            jvm.store_array(&rgb_data, 0, vec![0x00ff0000i32]).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &graphics,
@@ -1202,7 +1181,7 @@ mod test {
         })
     }
 
-    async fn new_graphics(jvm: &Jvm) -> JvmResult<(ClassInstanceRef<Image>, Box<dyn ClassInstance>)> {
+    async fn new_graphics(jvm: &Jvm) -> JvmResult<(ClassInstanceRef<Image>, Arc<dyn ClassInstance>)> {
         let image: ClassInstanceRef<Image> = jvm
             .invoke_static(
                 "javax/microedition/lcdui/Image",
@@ -1344,8 +1323,8 @@ mod test {
         run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
             let (image, graphics) = new_graphics(&jvm).await?;
 
-            let mut rgb_data = jvm.instantiate_array("I", 2).await?;
-            jvm.store_array(&mut rgb_data, 0, [0xffff0000u32 as i32, 0xff0000ffu32 as i32]).await?;
+            let rgb_data = jvm.instantiate_array("I", 2).await?;
+            jvm.store_array(&rgb_data, 0, [0xffff0000u32 as i32, 0xff0000ffu32 as i32]).await?;
             let source: ClassInstanceRef<Image> = jvm
                 .invoke_static(
                     "javax/microedition/lcdui/Image",
@@ -1421,8 +1400,8 @@ mod test {
                 .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "translate", "(II)V", (10, 10))
                 .await?;
 
-            let mut rgb_data = jvm.instantiate_array("I", 1).await?;
-            jvm.store_array(&mut rgb_data, 0, vec![0x00ff0000i32]).await?;
+            let rgb_data = jvm.instantiate_array("I", 1).await?;
+            jvm.store_array(&rgb_data, 0, vec![0x00ff0000i32]).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &graphics,
@@ -1439,9 +1418,8 @@ mod test {
             let color = backend_image.get_pixel(0, 0);
             assert_eq!((color.r, color.g, color.b), (0xff, 0xff, 0xff));
 
-            let mut data = jvm.instantiate_array("I", 7).await?;
-            jvm.store_array(&mut data, 0, [0i32, 0xff0000, 0x00ff00, 0, 0x0000ff, 0xffff00, 0])
-                .await?;
+            let data = jvm.instantiate_array("I", 7).await?;
+            jvm.store_array(&data, 0, [0i32, 0xff0000, 0x00ff00, 0, 0x0000ff, 0xffff00, 0]).await?;
             for (offset, stride, expected) in [
                 (1, 3, [0xff0000u32, 0x00ff00, 0x0000ff, 0xffff00]),
                 (4, -3, [0x0000ff, 0xffff00, 0xff0000, 0x00ff00]),

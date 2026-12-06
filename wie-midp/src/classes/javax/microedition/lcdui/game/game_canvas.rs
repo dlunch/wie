@@ -20,7 +20,7 @@ pub struct GameCanvas {
 #[java_methods]
 impl GameCanvas {
     #[method(constructor, protected)]
-    async fn init(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, suppress_key_events: bool) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, suppress_key_events: bool) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.GameCanvas::<init>({this:?}, {suppress_key_events})");
 
         let _: () = jvm.invoke_special(&this, "javax/microedition/lcdui/Canvas", "<init>", "()V", ()).await?;
@@ -39,7 +39,7 @@ impl GameCanvas {
             .await?;
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/game/GameCanvas",
             "offscreenImage",
             "Ljavax/microedition/lcdui/Image;",
@@ -103,7 +103,7 @@ impl GameCanvas {
     }
 
     #[method(public)]
-    async fn get_key_states(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+    async fn get_key_states(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.game.GameCanvas::getKeyStates({this:?})");
 
         let held: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I").await?;
@@ -111,7 +111,7 @@ impl GameCanvas {
             .get_field(&this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I")
             .await?;
         // Presses since the last call stay reported once, so a quick tap between two polls is not lost.
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I", 0)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I", 0)
             .await?;
 
         let shown: bool = jvm

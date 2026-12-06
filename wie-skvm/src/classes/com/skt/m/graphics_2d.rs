@@ -44,7 +44,7 @@ impl Graphics2D {
     }
 
     #[method(constructor, private)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("com.skt.m.Graphics2D::<init>({this:?}, {graphics:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -53,14 +53,8 @@ impl Graphics2D {
             return Err(jvm.exception("java/lang/NullPointerException", "graphics is null").await);
         }
 
-        jvm.put_field(
-            &mut this,
-            "com/skt/m/Graphics2D",
-            "graphics",
-            "Ljavax/microedition/lcdui/Graphics;",
-            graphics,
-        )
-        .await?;
+        jvm.put_field(&this, "com/skt/m/Graphics2D", "graphics", "Ljavax/microedition/lcdui/Graphics;", graphics)
+            .await?;
 
         Ok(())
     }

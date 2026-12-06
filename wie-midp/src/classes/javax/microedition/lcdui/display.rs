@@ -80,7 +80,7 @@ pub struct Display {
 #[java_methods]
 impl Display {
     pub async fn screen_buffer<T: PixelType>(jvm: &Jvm) -> JvmResult<PixelBuffer> {
-        let mut image: ClassInstanceRef<Image> = jvm
+        let image: ClassInstanceRef<Image> = jvm
             .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
             .await?;
         let mut buffer = Image::pixel_buffer(jvm, &image).await?;
@@ -89,17 +89,17 @@ impl Display {
             return Ok(buffer);
         }
 
-        let mut pixels = jvm.instantiate_array("B", (stride * buffer.height) as usize).await?;
+        let pixels = jvm.instantiate_array("B", (stride * buffer.height) as usize).await?;
         let colors = Image::image(jvm, &image).await?.colors();
         let converted: Vec<_> = colors.into_iter().map(T::from_color).collect();
-        jvm.array_raw_buffer_mut(&mut pixels).await?.write(0, bytemuck::cast_slice(&converted))?;
+        pixels.as_array_instance().unwrap().write(0, bytemuck::cast_slice(&converted))?;
 
         // Existing Graphics objects retain this Image and acquire its current backing for each draw.
         buffer.pixels = pixels.into();
         buffer.stride = stride;
-        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "imgData", "[B", buffer.pixels.clone())
+        jvm.put_field(&image, "javax/microedition/lcdui/Image", "imgData", "[B", buffer.pixels.clone())
             .await?;
-        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "bpl", "I", stride).await?;
+        jvm.put_field(&image, "javax/microedition/lcdui/Image", "bpl", "I", stride).await?;
         Ok(buffer)
     }
 
@@ -162,7 +162,7 @@ impl Display {
     }
 
     #[method(constructor)]
-    async fn init(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -171,9 +171,8 @@ impl Display {
             let screen = platform.screen();
             (screen.width() as i32, screen.height() as i32)
         };
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "width", "I", width).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "height", "I", height)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "width", "I", width).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "height", "I", height).await?;
 
         Ok(())
     }
@@ -424,18 +423,18 @@ impl Display {
     async fn transition(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         displayable: ClassInstanceRef<Displayable>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::transition({this:?}, {displayable:?})");
 
         let alert_generation: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "alertGeneration", "I").await?;
         let alert_generation = alert_generation.wrapping_add(1);
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "alertGeneration", "I", alert_generation)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "alertGeneration", "I", alert_generation)
             .await?;
         let ticker_generation: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "tickerGeneration", "I").await?;
         let ticker_generation = ticker_generation.wrapping_add(1);
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "tickerGeneration", "I", ticker_generation)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "tickerGeneration", "I", ticker_generation)
             .await?;
 
         let old_displayable: ClassInstanceRef<Displayable> = jvm
@@ -461,7 +460,7 @@ impl Display {
         }
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Display",
             "currentDisplayable",
             "Ljavax/microedition/lcdui/Displayable;",
@@ -487,7 +486,7 @@ impl Display {
         let ticker_generation: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "tickerGeneration", "I").await?;
 
         if displayable.is_null() {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", false)
+            jvm.put_field(&this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", false)
                 .await?;
             let repaint_result: JvmResult<()> = jvm
                 .invoke_virtual(&this, "javax/microedition/lcdui/Display", "repaint", "(IIII)V", (0, 0, -1, -1))
@@ -511,7 +510,7 @@ impl Display {
         let fullscreen_mode: bool = jvm
             .invoke_virtual(&displayable, "javax/microedition/lcdui/Displayable", "isFullScreen", "()Z", ())
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", fullscreen_mode)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", fullscreen_mode)
             .await?;
 
         let notification_result: JvmResult<()> = jvm
@@ -621,12 +620,12 @@ impl Display {
     }
 
     #[method]
-    async fn alert_changed(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn alert_changed(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::alertChanged({this:?})");
 
         let generation: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "alertGeneration", "I").await?;
         let generation = generation.wrapping_add(1);
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "alertGeneration", "I", generation)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "alertGeneration", "I", generation)
             .await?;
         Self::schedule_alert_timeout(jvm, context, this, generation).await
     }
@@ -677,12 +676,12 @@ impl Display {
     }
 
     #[method]
-    async fn ticker_changed(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn ticker_changed(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::tickerChanged({this:?})");
 
         let generation: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "tickerGeneration", "I").await?;
         let generation = generation.wrapping_add(1);
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "tickerGeneration", "I", generation)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "tickerGeneration", "I", generation)
             .await?;
         Self::schedule_ticker_tick(jvm, context, this, generation).await
     }
@@ -879,15 +878,7 @@ impl Display {
     }
 
     #[method]
-    async fn repaint(
-        jvm: &Jvm,
-        context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-    ) -> JvmResult<()> {
+    async fn repaint(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, width: i32, height: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::repaint({this:?}, {x}, {y}, {width}, {height})");
 
         let displayable: ClassInstanceRef<Displayable> = jvm
@@ -934,9 +925,9 @@ impl Display {
             ("repaintRight", right),
             ("repaintBottom", bottom),
         ] {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Display", field, "I", value).await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/Display", field, "I", value).await?;
         }
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintPending", "Z", true)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z", true)
             .await?;
         let platform = context.system().platform();
         let screen = platform.screen();
@@ -1035,19 +1026,17 @@ impl Display {
     }
 
     #[method]
-    async fn handle_paint_event(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn handle_paint_event(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::handlePaintEvent({this:?})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "painting", "Z", true)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "painting", "Z", true).await?;
         let result = Self::paint_current(jvm, context, this.clone()).await;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "painting", "Z", false)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "painting", "Z", false).await?;
 
         result
     }
 
-    async fn paint_current(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn paint_current(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         let dirty_bounds = if jvm
             .get_field::<bool>(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z")
             .await?
@@ -1061,7 +1050,7 @@ impl Display {
             None
         };
         // Repaints requested during painting belong to the next cycle.
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintPending", "Z", false)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z", false)
             .await?;
         let current_displayable: ClassInstanceRef<Displayable> = jvm
             .get_field(
@@ -1351,10 +1340,10 @@ impl Display {
     }
 
     #[method]
-    async fn set_fullscreen(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, fullscreen: bool) -> JvmResult<()> {
+    async fn set_fullscreen(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, fullscreen: bool) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::setFullscreen({this:?}, {fullscreen})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", fullscreen)
+        jvm.put_field(&this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", fullscreen)
             .await?;
         let _: () = jvm
             .invoke_virtual(&this, "javax/microedition/lcdui/Display", "tickerChanged", "()V", ())
@@ -1459,7 +1448,7 @@ mod test {
         }
 
         #[method(protected)]
-        async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
+        async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
             let callback_count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestViewportScreen", "callbackCount", "I")
                 .await?;
@@ -1469,25 +1458,13 @@ mod test {
             let callback_count = callback_count + 1;
             let callback_depth = callback_depth + 1;
 
-            jvm.put_field(
-                &mut this,
-                "javax/microedition/lcdui/TestViewportScreen",
-                "callbackCount",
-                "I",
-                callback_count,
-            )
-            .await?;
-            jvm.put_field(
-                &mut this,
-                "javax/microedition/lcdui/TestViewportScreen",
-                "callbackDepth",
-                "I",
-                callback_depth,
-            )
-            .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestViewportScreen", "lastWidth", "I", width)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", "callbackCount", "I", callback_count)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestViewportScreen", "lastHeight", "I", height)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", "callbackDepth", "I", callback_depth)
+                .await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", "lastWidth", "I", width)
+                .await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", "lastHeight", "I", height)
                 .await?;
 
             let maximum_depth: i32 = jvm
@@ -1495,7 +1472,7 @@ mod test {
                 .await?;
             if callback_depth > maximum_depth {
                 jvm.put_field(
-                    &mut this,
+                    &this,
                     "javax/microedition/lcdui/TestViewportScreen",
                     "maximumCallbackDepth",
                     "I",
@@ -1536,7 +1513,7 @@ mod test {
             }
 
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestViewportScreen",
                 "callbackDepth",
                 "I",
@@ -1550,7 +1527,7 @@ mod test {
         async fn handle_paint_event(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             graphics: ClassInstanceRef<Graphics>,
         ) -> JvmResult<()> {
             let _: () = jvm
@@ -1574,7 +1551,7 @@ mod test {
                 let value: i32 = jvm
                     .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", method, "()I", ())
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/TestViewportScreen", field, "I", value)
+                jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", field, "I", value)
                     .await?;
             }
 
@@ -1611,18 +1588,18 @@ mod test {
         async fn handle_key_event(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             event_type: i32,
             code: i32,
         ) -> JvmResult<()> {
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestViewportScreen", "keyCount", "I")
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestViewportScreen", "keyCount", "I", count + 1)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", "keyCount", "I", count + 1)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestViewportScreen", "lastKeyType", "I", event_type)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", "lastKeyType", "I", event_type)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestViewportScreen", "lastKeyCode", "I", code)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestViewportScreen", "lastKeyCode", "I", code)
                 .await
         }
     }
@@ -1638,7 +1615,7 @@ mod test {
         async fn command_action(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             command: ClassInstanceRef<Command>,
             displayable: ClassInstanceRef<Displayable>,
         ) -> JvmResult<()> {
@@ -1647,7 +1624,7 @@ mod test {
                     .invoke_virtual(&displayable, "javax/microedition/lcdui/List", "getSelectedIndex", "()I", ())
                     .await?;
                 jvm.put_field(
-                    &mut this,
+                    &this,
                     "javax/microedition/lcdui/TestRecordingCommandListener",
                     "selectedIndex",
                     "I",
@@ -1660,7 +1637,7 @@ mod test {
                     .invoke_virtual(&displayable, "javax/microedition/lcdui/TextBox", "getString", "()Ljava/lang/String;", ())
                     .await?;
                 jvm.put_field(
-                    &mut this,
+                    &this,
                     "javax/microedition/lcdui/TestRecordingCommandListener",
                     "text",
                     "Ljava/lang/String;",
@@ -1671,16 +1648,10 @@ mod test {
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingCommandListener", "count", "I")
                 .await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingCommandListener", "count", "I", count + 1)
+                .await?;
             jvm.put_field(
-                &mut this,
-                "javax/microedition/lcdui/TestRecordingCommandListener",
-                "count",
-                "I",
-                count + 1,
-            )
-            .await?;
-            jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingCommandListener",
                 "lastCommand",
                 "Ljavax/microedition/lcdui/Command;",
@@ -1688,7 +1659,7 @@ mod test {
             )
             .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingCommandListener",
                 "lastDisplayable",
                 "Ljavax/microedition/lcdui/Displayable;",
@@ -1914,15 +1885,9 @@ mod test {
     #[test]
     fn size_changed_coalesces_callback_decoration_mutation() -> Result<()> {
         run_jvm_test(test_protos(), |jvm| async move {
-            let mut screen: ClassInstanceRef<ViewportScreen> = jvm.new_class("javax/microedition/lcdui/TestViewportScreen", "()V", ()).await?.into();
-            jvm.put_field(
-                &mut screen,
-                "javax/microedition/lcdui/TestViewportScreen",
-                "mutateOnFirstCallback",
-                "Z",
-                true,
-            )
-            .await?;
+            let screen: ClassInstanceRef<ViewportScreen> = jvm.new_class("javax/microedition/lcdui/TestViewportScreen", "()V", ()).await?.into();
+            jvm.put_field(&screen, "javax/microedition/lcdui/TestViewportScreen", "mutateOnFirstCallback", "Z", true)
+                .await?;
             let display: ClassInstanceRef<Display> = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?.into();
 
             let _: () = jvm

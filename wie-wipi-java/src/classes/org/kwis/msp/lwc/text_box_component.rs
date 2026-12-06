@@ -39,7 +39,7 @@ impl TextBoxComponent {
     async fn init_with_height(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<TextBoxComponent>,
+        this: ClassInstanceRef<TextBoxComponent>,
         data: ClassInstanceRef<String>,
         constraint: i32,
         height: i32,
@@ -56,19 +56,18 @@ impl TextBoxComponent {
             )
             .await?;
 
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextBoxComponent", "initialHeight", "I", height)
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextBoxComponent", "initialHeight", "I", height)
             .await
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.TextBoxComponent::calcPreferredSize({this:?}, {width})");
         let (natural_width, height) = TextComponent::measure_text(jvm, &this, Some(width)).await?;
         let min_height: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/TextBoxComponent", "initialHeight", "I").await?;
         let preferred_width = if width >= 0 { width } else { natural_width };
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", preferred_width)
-            .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", height.max(min_height))
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefW", "I", preferred_width).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefH", "I", height.max(min_height))
             .await
     }
 

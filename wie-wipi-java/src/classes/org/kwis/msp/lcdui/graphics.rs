@@ -27,7 +27,7 @@ pub struct Graphics {
 #[java_methods]
 impl Graphics {
     #[method(constructor, private)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, display: ClassInstanceRef<Display>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, display: ClassInstanceRef<Display>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Graphics::<init>({this:?})");
 
         let midp_display = Display::midp_display(jvm, &display).await?;
@@ -40,16 +40,16 @@ impl Graphics {
             .await?;
 
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lcdui/Graphics",
             "midpGraphics",
             "Ljavax/microedition/lcdui/Graphics;",
             midp_graphics,
         )
         .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", 255).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", 0).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", 255).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", 0).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
 
         Ok(())
     }
@@ -58,22 +58,22 @@ impl Graphics {
     async fn init_with_midp_graphics(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         midp_graphics: ClassInstanceRef<MidpGraphics>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Graphics::<init>({this:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lcdui/Graphics",
             "midpGraphics",
             "Ljavax/microedition/lcdui/Graphics;",
             midp_graphics,
         )
         .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", 255).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", 0).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", 255).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", 0).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
 
         Ok(())
     }
@@ -201,7 +201,7 @@ impl Graphics {
     }
 
     #[method(public)]
-    async fn set_alpha(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, alpha: i32) -> JvmResult<()> {
+    async fn set_alpha(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, alpha: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Graphics::setAlpha({this:?}, {alpha})");
 
         let midp_graphics: ClassInstanceRef<MidpGraphics> = jvm
@@ -215,9 +215,9 @@ impl Graphics {
         let _: () = jvm
             .invoke_virtual(&midp_graphics, "javax/microedition/lcdui/Graphics", "setXORMode", "(Z)V", (false,))
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", if alpha == 0 { 0 } else { 255 })
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", if alpha == 0 { 0 } else { 255 })
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
 
         Ok(())
     }
@@ -740,14 +740,14 @@ impl Graphics {
     }
 
     #[method(public)]
-    async fn set_stroke_style(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, style: i32) -> JvmResult<()> {
+    async fn set_stroke_style(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, style: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Graphics::setStrokeStyle({this:?}, {style})");
 
         if style != 0 && style != 1 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "invalid stroke style").await);
         }
 
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", style).await
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", style).await
     }
 
     #[method(public)]
@@ -929,7 +929,7 @@ impl Graphics {
     }
 
     #[method(name = "setXORMode", public)]
-    async fn set_xor_mode(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, xor_mode: bool) -> JvmResult<()> {
+    async fn set_xor_mode(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, xor_mode: bool) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Graphics::setXORMode({this:?}, {xor_mode})");
 
         let midp_graphics: ClassInstanceRef<MidpGraphics> = jvm
@@ -943,7 +943,7 @@ impl Graphics {
         let _: () = jvm
             .invoke_virtual(&midp_graphics, "javax/microedition/lcdui/Graphics", "setXORMode", "(Z)V", (xor_mode,))
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", xor_mode).await
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", xor_mode).await
     }
 
     #[method(public)]
@@ -989,7 +989,7 @@ impl Graphics {
         y: i32,
         width: i32,
         height: i32,
-        mut pixels: ClassInstanceRef<Array<i8>>,
+        pixels: ClassInstanceRef<Array<i8>>,
         offset: i32,
         bytes_per_line: i32,
     ) -> JvmResult<()> {
@@ -1034,7 +1034,7 @@ impl Graphics {
             let source = (y as usize + row as usize) * target.stride as usize + x as usize * pixel_size;
             let destination = i64::from(offset) + i64::from(row) * i64::from(bytes_per_line);
             let bytes: Vec<i8> = jvm.load_array(&target.pixels, source, width as usize * pixel_size).await?;
-            jvm.store_array(&mut pixels, usize::try_from(destination).unwrap_or(usize::MAX), bytes)
+            jvm.store_array(&pixels, usize::try_from(destination).unwrap_or(usize::MAX), bytes)
                 .await?;
         }
 
@@ -1060,7 +1060,7 @@ impl Graphics {
     }
 
     #[method(public)]
-    async fn reset(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn reset(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Graphics::reset({this:?})");
 
         let midp_graphics: ClassInstanceRef<MidpGraphics> = jvm
@@ -1074,9 +1074,9 @@ impl Graphics {
         let _: () = jvm
             .invoke_virtual(&midp_graphics, "javax/microedition/lcdui/Graphics", "reset", "()V", ())
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", 255).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", 0).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", 255).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "strokeStyle", "I", 0).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
 
         Ok(())
     }
@@ -1145,8 +1145,8 @@ impl Graphics {
         // TODO: fill in pixel data
 
         // Return as Java byte array
-        let mut data_array = jvm.instantiate_array("B", result.len()).await?;
-        jvm.array_raw_buffer_mut(&mut data_array).await?.write(0, &result)?;
+        let data_array = jvm.instantiate_array("B", result.len()).await?;
+        data_array.as_array_instance().unwrap().write(0, &result)?;
 
         Ok(data_array.into())
     }
@@ -1160,7 +1160,7 @@ impl Graphics {
         y: i32,
         width: i32,
         height: i32,
-        mut pixels: ClassInstanceRef<Array<i32>>,
+        pixels: ClassInstanceRef<Array<i32>>,
         offset: i32,
         bpl: i32,
     ) -> JvmResult<()> {
@@ -1203,7 +1203,7 @@ impl Graphics {
             for color in &mut colors {
                 *color &= 0x00ffffff;
             }
-            jvm.store_array(&mut pixels, destination as _, colors).await?;
+            jvm.store_array(&pixels, destination as _, colors).await?;
         }
 
         Ok(())
@@ -1265,8 +1265,8 @@ mod test {
             let _: () = jvm
                 .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setClip", "(IIII)V", (0, 0, 0, 0))
                 .await?;
-            let mut output = jvm.instantiate_array("I", 7).await?;
-            jvm.store_array(&mut output, 0, [-1i32; 7]).await?;
+            let output = jvm.instantiate_array("I", 7).await?;
+            jvm.store_array(&output, 0, [-1i32; 7]).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &graphics,

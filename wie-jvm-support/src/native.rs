@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
+use alloc::{collections::BTreeSet, sync::Arc, vec::Vec};
 use core::ops::Range;
 
 use jvm::{ClassInstance, JavaValue};
@@ -7,7 +7,7 @@ use jvm_types::JavaType;
 use wie_util::Result;
 
 pub trait NativeJavaValueCodec {
-    fn object_from_raw(&self, raw: u32) -> Box<dyn ClassInstance>;
+    fn object_from_raw(&self, raw: u32) -> Arc<dyn ClassInstance>;
     fn object_to_raw(&self, object: &dyn ClassInstance) -> u32;
 
     fn decode_word(&self, raw: u32, r#type: &JavaType) -> JavaValue {

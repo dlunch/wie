@@ -47,11 +47,11 @@ const INPUT: i32 = 4;
 #[java_methods]
 impl Component {
     #[method(constructor, protected)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "bg", "I", -1).await
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "bg", "I", -1).await
     }
 
     #[method(protected)]
@@ -62,12 +62,12 @@ impl Component {
     }
 
     #[method(public)]
-    async fn focus_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, focus: bool) -> JvmResult<()> {
+    async fn focus_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, focus: bool) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::focusNotify({this:?}, {focus:?})");
 
         let mask: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "mask", "I").await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/Component",
             "mask",
             "I",
@@ -89,29 +89,19 @@ impl Component {
 
     #[method(public)]
     #[allow(clippy::too_many_arguments)]
-    async fn configure(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        mask: i32,
-    ) -> JvmResult<()> {
+    async fn configure(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, w: i32, h: i32, mask: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::configure({this:?}, {x}, {y}, {w}, {h}, {mask})");
 
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await?;
         if mask & 1 != 0 {
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "x", "I", x).await?;
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "y", "I", y).await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/Component", "x", "I", x).await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/Component", "y", "I", y).await?;
         }
         if mask & 2 != 0 {
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "w", "I", w).await?;
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "h", "I", h).await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/Component", "w", "I", w).await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/Component", "h", "I", h).await?;
             let flags: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "mask", "I").await?;
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "mask", "I", flags & !VALID)
-                .await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/Component", "mask", "I", flags & !VALID).await?;
         }
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
@@ -120,7 +110,7 @@ impl Component {
     async fn set_focus(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::setFocus({this:?})");
 
-        let mut parent: ClassInstanceRef<ContainerComponent> = jvm
+        let parent: ClassInstanceRef<ContainerComponent> = jvm
             .get_field(&this, "org/kwis/msp/lwc/Component", "parent", "Lorg/kwis/msp/lwc/ContainerComponent;")
             .await?;
         if !parent.is_null() {
@@ -133,7 +123,7 @@ impl Component {
                     .await?;
             }
             jvm.put_field(
-                &mut parent,
+                &parent,
                 "org/kwis/msp/lwc/ContainerComponent",
                 "cmpFocus",
                 "Lorg/kwis/msp/lwc/Component;",
@@ -296,12 +286,12 @@ impl Component {
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::calcPreferredSize({this:?}, {width:?})");
 
         for (field, preferred) in [("w", "prefW"), ("h", "prefH")] {
             let value: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", field, "I").await?;
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", preferred, "I", value).await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/Component", preferred, "I", value).await?;
         }
         Ok(())
     }
@@ -337,18 +327,18 @@ impl Component {
     }
 
     #[method(public)]
-    async fn set_background(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, color: i32) -> JvmResult<()> {
+    async fn set_background(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, color: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::setBackground({this:?}, {color:?})");
 
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "bg", "I", color).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "bg", "I", color).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
     #[method(public)]
-    async fn set_foreground(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, color: i32) -> JvmResult<()> {
+    async fn set_foreground(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, color: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::setForeground({this:?}, {color:?})");
 
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "fg", "I", color).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "fg", "I", color).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
@@ -385,14 +375,14 @@ impl Component {
     }
 
     #[method(public)]
-    async fn invalidate(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn invalidate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::invalidate({this:?})");
 
         let mask: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "mask", "I").await?;
         let parent: ClassInstanceRef<ContainerComponent> = jvm
             .get_field(&this, "org/kwis/msp/lwc/Component", "parent", "Lorg/kwis/msp/lwc/ContainerComponent;")
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "mask", "I", mask & !VALID).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "mask", "I", mask & !VALID).await?;
         if parent.is_null() {
             return Ok(());
         }
@@ -400,14 +390,14 @@ impl Component {
     }
 
     #[method(public)]
-    async fn validate(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn validate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::validate({this:?})");
 
         let mask: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "mask", "I").await?;
         if mask & VALID != 0 {
             return Ok(());
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "mask", "I", mask | VALID).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "mask", "I", mask | VALID).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "layout", "()V", ()).await
     }
 
@@ -495,21 +485,21 @@ impl Component {
     async fn set_event_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<EventListener>,
         object: ClassInstanceRef<Object>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Component::setEventListener({this:?}, {listener:?}, {object:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/Component",
             "evtListener",
             "Lorg/kwis/msp/lwc/EventListener;",
             listener,
         )
         .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "evtListenerObj", "Ljava/lang/Object;", object)
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "evtListenerObj", "Ljava/lang/Object;", object)
             .await
     }
 }

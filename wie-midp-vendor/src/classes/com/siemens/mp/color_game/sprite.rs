@@ -15,7 +15,7 @@ pub struct Sprite {
 #[java_methods]
 impl Sprite {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.color_game.Sprite::<init>({this:?}, {image:?})");
 
         let sprite = jvm
@@ -35,7 +35,7 @@ impl Sprite {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/color_game/Sprite",
             "sprite",
             "Ljavax/microedition/lcdui/game/Sprite;",
@@ -48,7 +48,7 @@ impl Sprite {
     async fn init_with_frames(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         image: ClassInstanceRef<Image>,
         frame_width: i32,
         frame_height: i32,
@@ -75,7 +75,7 @@ impl Sprite {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/color_game/Sprite",
             "sprite",
             "Ljavax/microedition/lcdui/game/Sprite;",
@@ -85,7 +85,7 @@ impl Sprite {
     }
 
     #[method(constructor, public)]
-    async fn init_with_sprite(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, source: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init_with_sprite(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, source: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.color_game.Sprite::<init>({this:?}, {source:?})");
 
         let source_sprite = Self::synced_sprite(jvm, &source).await?;
@@ -136,7 +136,7 @@ impl Sprite {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/color_game/Sprite",
             "sprite",
             "Ljavax/microedition/lcdui/game/Sprite;",

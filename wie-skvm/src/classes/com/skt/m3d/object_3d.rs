@@ -16,11 +16,11 @@ pub struct Object3D {
 #[java_methods]
 impl Object3D {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("com.skt.m3d.Object3D::<init>({this:?}, {name:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/skt/m3d/Object3D", "name", "Ljava/lang/String;", name).await
+        jvm.put_field(&this, "com/skt/m3d/Object3D", "name", "Ljava/lang/String;", name).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -28,7 +28,7 @@ impl Object3D {
     async fn init_with_geometry(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         name: ClassInstanceRef<String>,
         vertices_x: ClassInstanceRef<Array<i32>>,
         vertices_y: ClassInstanceRef<Array<i32>>,
@@ -43,7 +43,7 @@ impl Object3D {
         );
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/skt/m3d/Object3D", "name", "Ljava/lang/String;", name).await
+        jvm.put_field(&this, "com/skt/m3d/Object3D", "name", "Ljava/lang/String;", name).await
     }
 
     #[method(public)]
@@ -70,8 +70,8 @@ impl Object3D {
     async fn get_matrix_row_0(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Array<i32>>> {
         tracing::warn!("stub com.skt.m3d.Object3D::getMatrixRow0({this:?})");
 
-        let mut row = jvm.instantiate_array("I", 4).await?;
-        jvm.store_array(&mut row, 0, [MATRIX_SCALE, 0, 0, 0]).await?;
+        let row = jvm.instantiate_array("I", 4).await?;
+        jvm.store_array(&row, 0, [MATRIX_SCALE, 0, 0, 0]).await?;
         Ok(row.into())
     }
 
@@ -79,8 +79,8 @@ impl Object3D {
     async fn get_matrix_row_1(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Array<i32>>> {
         tracing::warn!("stub com.skt.m3d.Object3D::getMatrixRow1({this:?})");
 
-        let mut row = jvm.instantiate_array("I", 4).await?;
-        jvm.store_array(&mut row, 0, [0, MATRIX_SCALE, 0, 0]).await?;
+        let row = jvm.instantiate_array("I", 4).await?;
+        jvm.store_array(&row, 0, [0, MATRIX_SCALE, 0, 0]).await?;
         Ok(row.into())
     }
 
@@ -88,8 +88,8 @@ impl Object3D {
     async fn get_matrix_row_2(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Array<i32>>> {
         tracing::warn!("stub com.skt.m3d.Object3D::getMatrixRow2({this:?})");
 
-        let mut row = jvm.instantiate_array("I", 4).await?;
-        jvm.store_array(&mut row, 0, [0, 0, MATRIX_SCALE, 0]).await?;
+        let row = jvm.instantiate_array("I", 4).await?;
+        jvm.store_array(&row, 0, [0, 0, MATRIX_SCALE, 0]).await?;
         Ok(row.into())
     }
 
@@ -111,8 +111,8 @@ impl Object3D {
     }
 
     #[method(public)]
-    async fn set_name(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
-        jvm.put_field(&mut this, "com/skt/m3d/Object3D", "name", "Ljava/lang/String;", name).await
+    async fn set_name(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
+        jvm.put_field(&this, "com/skt/m3d/Object3D", "name", "Ljava/lang/String;", name).await
     }
 
     #[method(public)]

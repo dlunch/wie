@@ -83,10 +83,10 @@ mod test {
     fn euc_kr_conversion_preserves_offsets_pending_bytes_and_flush_state() {
         let result = run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
             let converter = jvm.new_class("com/xce/io/ByteToCharEUC_KR", "()V", ()).await?;
-            let mut input = jvm.instantiate_array("B", 8).await?;
-            jvm.store_array(&mut input, 0, [88i8, 65, -80, -95, -77, -86, 90, 89]).await?;
-            let mut output = jvm.instantiate_array("C", 8).await?;
-            jvm.store_array(&mut output, 0, [0x2603u16; 8]).await?;
+            let input = jvm.instantiate_array("B", 8).await?;
+            jvm.store_array(&input, 0, [88i8, 65, -80, -95, -77, -86, 90, 89]).await?;
+            let output = jvm.instantiate_array("C", 8).await?;
+            jvm.store_array(&output, 0, [0x2603u16; 8]).await?;
 
             let count: i32 = jvm
                 .invoke_virtual(
@@ -164,9 +164,9 @@ mod test {
                 (&[0xef, 0xbb, 0xbf][..], &[0x7664, 0xfffd][..]),
             ] {
                 for capacity in 0..=4 {
-                    let mut bytes_array = jvm.instantiate_array("B", bytes.len()).await?;
-                    jvm.store_array(&mut bytes_array, 0, bytes.iter().map(|byte| *byte as i8)).await?;
-                    jvm.store_array(&mut output, 0, [0x2603u16; 8]).await?;
+                    let bytes_array = jvm.instantiate_array("B", bytes.len()).await?;
+                    jvm.store_array(&bytes_array, 0, bytes.iter().map(|byte| *byte as i8)).await?;
+                    jvm.store_array(&output, 0, [0x2603u16; 8]).await?;
                     let total: i32 = jvm
                         .invoke_virtual(
                             &converter,
@@ -216,7 +216,7 @@ mod test {
                 }
             }
 
-            jvm.store_array(&mut output, 0, [0x2603u16; 8]).await?;
+            jvm.store_array(&output, 0, [0x2603u16; 8]).await?;
             for (input_offset, input_length, output_offset, capacity) in [
                 (-1, 1, 0, 8),
                 (0, -1, 0, 8),

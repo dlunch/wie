@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, string::String, sync::Arc, vec, vec::Vec};
 
 use jvm::{
     ClassInstance, Jvm,
@@ -132,7 +132,7 @@ impl WIPICContext for KtfWIPICContext {
 
     async fn java_property(&self, name: &str) -> Result<Option<String>> {
         let name = JavaLangString::from_rust_string(&self.jvm, name).await.unwrap();
-        let value: Option<Box<dyn ClassInstance>> = self
+        let value: Option<Arc<dyn ClassInstance>> = self
             .jvm
             .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (name,))
             .await

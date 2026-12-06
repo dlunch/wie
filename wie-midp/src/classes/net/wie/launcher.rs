@@ -78,7 +78,7 @@ struct EventLoopRunner;
 
 #[async_trait::async_trait]
 impl MethodBody<JavaError, WieJvmContext> for EventLoopRunner {
-    async fn call(&self, jvm: &Jvm, _context: &mut WieJvmContext, _args: Box<[JavaValue]>) -> Result<JavaValue, JavaError> {
+    async fn call(&self, jvm: &Jvm, _context: WieJvmContext, _args: Box<[JavaValue]>) -> Result<JavaValue, JavaError> {
         jvm.attach_thread(None).await?;
 
         // event loop
@@ -129,13 +129,13 @@ mod test {
     #[java_methods]
     impl StartWaitCanvas {
         #[method(protected)]
-        async fn paint(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, _graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
-            jvm.put_field(&mut this, "test/StartWaitCanvas", "painted", "Z", true).await
+        async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, _graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+            jvm.put_field(&this, "test/StartWaitCanvas", "painted", "Z", true).await
         }
 
         #[method(protected)]
-        async fn key_pressed(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, _key: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "test/StartWaitCanvas", "pressed", "Z", true).await
+        async fn key_pressed(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, _key: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "test/StartWaitCanvas", "pressed", "Z", true).await
         }
     }
 
@@ -263,11 +263,11 @@ mod test {
                 Box::new([get_protos().into(), Box::new([StartWaitCanvas::as_proto(), StartWaitMidlet::as_proto()])]),
                 Box::new(TestPlatform::new()),
                 move |jvm, _system| async move {
-                    let mut midlet = jvm.instantiate_class("test/StartWaitMidlet").await?;
+                    let midlet = jvm.instantiate_class("test/StartWaitMidlet").await?;
                     let _: () = jvm
                         .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
                         .await?;
-                    jvm.put_field(&mut midlet, "test/StartWaitMidlet", "dispatchAfterStart", "Z", !dispatch_during_start)
+                    jvm.put_field(&midlet, "test/StartWaitMidlet", "dispatchAfterStart", "Z", !dispatch_during_start)
                         .await?;
 
                     let _: () = jvm

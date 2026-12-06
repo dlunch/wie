@@ -20,18 +20,18 @@ pub struct WieAudioClip {
 #[java_methods]
 impl WieAudioClip {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("net.wie.WieAudioClip::<init>({this:?}, {name:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "net/wie/WieAudioClip", "audioHandle", "I", -1).await
+        jvm.put_field(&this, "net/wie/WieAudioClip", "audioHandle", "I", -1).await
     }
 
     #[method(public, synchronized)]
     async fn open(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         data: ClassInstanceRef<Array<i8>>,
         offset: i32,
         buffer_size: i32,
@@ -65,7 +65,7 @@ impl WieAudioClip {
                 ));
             }
         };
-        jvm.put_field(&mut this, "net/wie/WieAudioClip", "audioHandle", "I", handle as i32).await
+        jvm.put_field(&this, "net/wie/WieAudioClip", "audioHandle", "I", handle as i32).await
     }
 
     #[method(public)]
@@ -81,7 +81,7 @@ impl WieAudioClip {
     }
 
     #[method(private, synchronized)]
-    async fn playback(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, repeat: bool) -> JvmResult<()> {
+    async fn playback(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, repeat: bool) -> JvmResult<()> {
         tracing::debug!("net.wie.WieAudioClip::playback({this:?}, {repeat})");
 
         let _: () = jvm.invoke_virtual(&this, "net/wie/WieAudioClip", "stop", "()V", ()).await?;
@@ -92,7 +92,7 @@ impl WieAudioClip {
             Err(_) => return Err(jvm.exception("java/io/IOException", "Audio clip is not open").await),
         };
         let generation: i64 = jvm.get_field(&this, "net/wie/WieAudioClip", "generation", "J").await?;
-        jvm.put_field(&mut this, "net/wie/WieAudioClip", "playing", "Z", true).await?;
+        jvm.put_field(&this, "net/wie/WieAudioClip", "playing", "Z", true).await?;
         let deadline = context.system().platform().now() + duration;
 
         loop {
@@ -102,7 +102,7 @@ impl WieAudioClip {
             let now = context.system().platform().now();
             if !repeat && now >= deadline {
                 context.system().audio().stop(handle as u32);
-                jvm.put_field(&mut this, "net/wie/WieAudioClip", "playing", "Z", false).await?;
+                jvm.put_field(&this, "net/wie/WieAudioClip", "playing", "Z", false).await?;
                 return Ok(());
             }
             let timeout = if repeat { 0 } else { (deadline - now) as i64 };
@@ -110,7 +110,7 @@ impl WieAudioClip {
             if let Err(error) = wait {
                 if jvm.get_field::<i64>(&this, "net/wie/WieAudioClip", "generation", "J").await? == generation {
                     context.system().audio().stop(handle as u32);
-                    jvm.put_field(&mut this, "net/wie/WieAudioClip", "playing", "Z", false).await?;
+                    jvm.put_field(&this, "net/wie/WieAudioClip", "playing", "Z", false).await?;
                 }
                 return match error {
                     JavaError::JavaException(exception) if jvm.is_instance(&*exception, "java/lang/InterruptedException") => {
@@ -137,23 +137,23 @@ impl WieAudioClip {
     }
 
     #[method(public, synchronized)]
-    async fn stop(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn stop(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.WieAudioClip::stop({this:?})");
 
         if jvm.get_field::<bool>(&this, "net/wie/WieAudioClip", "playing", "Z").await? {
             let handle: i32 = jvm.get_field(&this, "net/wie/WieAudioClip", "audioHandle", "I").await?;
             context.system().audio().stop(handle as u32);
             let generation: i64 = jvm.get_field(&this, "net/wie/WieAudioClip", "generation", "J").await?;
-            jvm.put_field(&mut this, "net/wie/WieAudioClip", "generation", "J", generation.wrapping_add(1))
+            jvm.put_field(&this, "net/wie/WieAudioClip", "generation", "J", generation.wrapping_add(1))
                 .await?;
-            jvm.put_field(&mut this, "net/wie/WieAudioClip", "playing", "Z", false).await?;
+            jvm.put_field(&this, "net/wie/WieAudioClip", "playing", "Z", false).await?;
             let _: () = jvm.invoke_virtual(&this, "java/lang/Object", "notifyAll", "()V", ()).await?;
         }
         Ok(())
     }
 
     #[method(public, synchronized)]
-    async fn close(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn close(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.WieAudioClip::close({this:?})");
 
         // Closing a playing clip ends its playback as stop() does.
@@ -164,7 +164,7 @@ impl WieAudioClip {
             if result.is_err() {
                 return Err(jvm.exception("java/io/IOException", "Unable to close audio clip").await);
             }
-            jvm.put_field(&mut this, "net/wie/WieAudioClip", "audioHandle", "I", -1).await?;
+            jvm.put_field(&this, "net/wie/WieAudioClip", "audioHandle", "I", -1).await?;
         }
         Ok(())
     }
@@ -246,8 +246,8 @@ mod test {
                 smaf.extend(track);
                 smaf.extend_from_slice(&[0, 0]);
                 let length = smaf.len() as i32;
-                let mut data = jvm.instantiate_array("B", smaf.len() + 2).await?;
-                jvm.store_array(&mut data, 1, smaf.into_iter().map(|byte| byte as i8)).await?;
+                let data = jvm.instantiate_array("B", smaf.len() + 2).await?;
+                jvm.store_array(&data, 1, smaf.into_iter().map(|byte| byte as i8)).await?;
                 let data: ClassInstanceRef<Array<i8>> = data.into();
                 let _: () = jvm
                     .invoke_virtual(&clip, "com/skt/m/AudioClip", "open", "([BII)V", (data.clone(), 1, length))

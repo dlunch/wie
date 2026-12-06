@@ -72,7 +72,7 @@ impl TiledLayer {
     async fn init(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         columns: i32,
         rows: i32,
         image: ClassInstanceRef<Image>,
@@ -87,12 +87,12 @@ impl TiledLayer {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid grid size").await);
         }
 
-        jvm.put_field(&mut this, CLASS, "columns", "I", columns).await?;
-        jvm.put_field(&mut this, CLASS, "rows", "I", rows).await?;
+        jvm.put_field(&this, CLASS, "columns", "I", columns).await?;
+        jvm.put_field(&this, CLASS, "rows", "I", rows).await?;
         let cells = jvm.instantiate_array("I", (columns as usize) * (rows as usize)).await?;
-        jvm.put_field(&mut this, CLASS, "cells", "[I", cells).await?;
+        jvm.put_field(&this, CLASS, "cells", "[I", cells).await?;
         let animated_tiles = jvm.instantiate_array("I", 0).await?;
-        jvm.put_field(&mut this, CLASS, "animatedTiles", "[I", animated_tiles).await?;
+        jvm.put_field(&this, CLASS, "animatedTiles", "[I", animated_tiles).await?;
 
         jvm.invoke_virtual(
             &this,
@@ -108,7 +108,7 @@ impl TiledLayer {
     async fn set_static_tile_set(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         image: ClassInstanceRef<Image>,
         tile_width: i32,
         tile_height: i32,
@@ -135,24 +135,23 @@ impl TiledLayer {
         // A smaller tile set can leave cells pointing at tiles that no longer exist, so the grid starts over.
         if tile_count < old_tile_count {
             let cells = jvm.instantiate_array("I", (columns as usize) * (rows as usize)).await?;
-            jvm.put_field(&mut this, CLASS, "cells", "[I", cells).await?;
+            jvm.put_field(&this, CLASS, "cells", "[I", cells).await?;
             let animated_tiles = jvm.instantiate_array("I", 0).await?;
-            jvm.put_field(&mut this, CLASS, "animatedTiles", "[I", animated_tiles).await?;
+            jvm.put_field(&this, CLASS, "animatedTiles", "[I", animated_tiles).await?;
         }
 
-        jvm.put_field(&mut this, CLASS, "image", "Ljavax/microedition/lcdui/Image;", image)
-            .await?;
-        jvm.put_field(&mut this, CLASS, "tileWidth", "I", tile_width).await?;
-        jvm.put_field(&mut this, CLASS, "tileHeight", "I", tile_height).await?;
-        jvm.put_field(&mut this, CLASS, "tileCount", "I", tile_count).await?;
-        jvm.put_field(&mut this, LAYER, "width", "I", columns.saturating_mul(tile_width)).await?;
-        jvm.put_field(&mut this, LAYER, "height", "I", rows.saturating_mul(tile_height)).await?;
+        jvm.put_field(&this, CLASS, "image", "Ljavax/microedition/lcdui/Image;", image).await?;
+        jvm.put_field(&this, CLASS, "tileWidth", "I", tile_width).await?;
+        jvm.put_field(&this, CLASS, "tileHeight", "I", tile_height).await?;
+        jvm.put_field(&this, CLASS, "tileCount", "I", tile_count).await?;
+        jvm.put_field(&this, LAYER, "width", "I", columns.saturating_mul(tile_width)).await?;
+        jvm.put_field(&this, LAYER, "height", "I", rows.saturating_mul(tile_height)).await?;
 
         Ok(())
     }
 
     #[method(public)]
-    async fn create_animated_tile(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, static_tile_index: i32) -> JvmResult<i32> {
+    async fn create_animated_tile(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, static_tile_index: i32) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.game.TiledLayer::createAnimatedTile({this:?}, {static_tile_index})");
 
         let tile_count: i32 = jvm.get_field(&this, CLASS, "tileCount", "I").await?;
@@ -164,9 +163,9 @@ impl TiledLayer {
         let mut tiles: Vec<i32> = jvm.load_array(&animated_tiles, 0, jvm.array_length(&animated_tiles).await?).await?;
         tiles.push(static_tile_index);
         let count = tiles.len();
-        let mut array = jvm.instantiate_array("I", count).await?;
-        jvm.store_array(&mut array, 0, tiles).await?;
-        jvm.put_field(&mut this, CLASS, "animatedTiles", "[I", array).await?;
+        let array = jvm.instantiate_array("I", count).await?;
+        jvm.store_array(&array, 0, tiles).await?;
+        jvm.put_field(&this, CLASS, "animatedTiles", "[I", array).await?;
 
         Ok(-(count as i32))
     }
@@ -182,13 +181,13 @@ impl TiledLayer {
         tracing::debug!("javax.microedition.lcdui.game.TiledLayer::setAnimatedTile({this:?}, {animated_tile_index}, {static_tile_index})");
 
         let tile_count: i32 = jvm.get_field(&this, CLASS, "tileCount", "I").await?;
-        let mut animated_tiles: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, CLASS, "animatedTiles", "[I").await?;
+        let animated_tiles: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, CLASS, "animatedTiles", "[I").await?;
         let count = jvm.array_length(&animated_tiles).await? as i32;
         if animated_tile_index >= 0 || animated_tile_index < -count || static_tile_index < 0 || static_tile_index > tile_count {
             return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "Invalid tile index").await);
         }
 
-        jvm.store_array(&mut animated_tiles, (-animated_tile_index - 1) as usize, [static_tile_index])
+        jvm.store_array(&animated_tiles, (-animated_tile_index - 1) as usize, [static_tile_index])
             .await
     }
 
@@ -256,9 +255,9 @@ impl TiledLayer {
                 .await);
         }
 
-        let mut cells: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, CLASS, "cells", "[I").await?;
+        let cells: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, CLASS, "cells", "[I").await?;
         for row in row..row + num_rows {
-            jvm.store_array(&mut cells, (row * columns + column) as usize, vec![tile_index; num_columns as usize])
+            jvm.store_array(&cells, (row * columns + column) as usize, vec![tile_index; num_columns as usize])
                 .await?;
         }
 

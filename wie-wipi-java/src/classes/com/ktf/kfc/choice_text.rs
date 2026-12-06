@@ -25,13 +25,12 @@ pub struct ChoiceText {
 #[java_methods]
 impl ChoiceText {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, item: ClassInstanceRef<Array<String>>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, item: ClassInstanceRef<Array<String>>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.ChoiceText::<init>({this:?}, {item:?})");
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await?;
         let mask: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "mask", "I").await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "mask", "I", mask | 4).await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/ChoiceText", "item", "[Ljava/lang/String;", item)
-            .await
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "mask", "I", mask | 4).await?;
+        jvm.put_field(&this, "com/ktf/kfc/ChoiceText", "item", "[Ljava/lang/String;", item).await
     }
 
     #[method(public)]
@@ -41,7 +40,7 @@ impl ChoiceText {
     }
 
     #[method(public)]
-    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
+    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
         tracing::debug!("com.ktf.kfc.ChoiceText::keyNotify({this:?}, {kind}, {key})");
         let delta = match WIPIKeyCode::from_raw(key) {
             Some(WIPIKeyCode::LEFT) => -1,
@@ -56,7 +55,7 @@ impl ChoiceText {
             let count = jvm.array_length(&item).await? as i32;
             if count > 1 {
                 let index: i32 = jvm.get_field(&this, "com/ktf/kfc/ChoiceText", "s_index", "I").await?;
-                jvm.put_field(&mut this, "com/ktf/kfc/ChoiceText", "s_index", "I", (index + delta).rem_euclid(count))
+                jvm.put_field(&this, "com/ktf/kfc/ChoiceText", "s_index", "I", (index + delta).rem_euclid(count))
                     .await?;
                 let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await?;
             }
@@ -65,7 +64,7 @@ impl ChoiceText {
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.ChoiceText::calcPreferredSize({this:?}, {width})");
         let font: ClassInstanceRef<Font> = jvm
             .invoke_static("org/kwis/msp/lcdui/Font", "getDefaultFont", "()Lorg/kwis/msp/lcdui/Font;", ())
@@ -82,10 +81,9 @@ impl ChoiceText {
                 longest = longest.max(length);
             }
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", longest + 2 * (INSET + ARROW_WIDTH))
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefW", "I", longest + 2 * (INSET + ARROW_WIDTH))
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", height + 2 * INSET)
-            .await
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefH", "I", height + 2 * INSET).await
     }
 
     #[method(public)]
@@ -206,10 +204,10 @@ mod test {
                 let form_class = "com/ktf/kfc/GFormComponent";
                 let choice_class = "com/ktf/kfc/ChoiceText";
                 let form = jvm.new_class(form_class, "()V", ()).await?;
-                let mut strings = jvm.instantiate_array("Ljava/lang/String;", 2).await?;
+                let strings = jvm.instantiate_array("Ljava/lang/String;", 2).await?;
                 let first = JavaLangString::from_rust_string(&jvm, "I").await?;
                 let second = JavaLangString::from_rust_string(&jvm, "MMMM").await?;
-                jvm.store_array(&mut strings, 0, [first, second]).await?;
+                jvm.store_array(&strings, 0, [first, second]).await?;
                 let choice = jvm.new_class(choice_class, "([Ljava/lang/String;)V", (strings,)).await?;
                 let _: () = jvm.invoke_virtual(&choice, choice_class, "setBackground", "(I)V", (0xffffff,)).await?;
                 let _: i32 = jvm

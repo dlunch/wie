@@ -30,16 +30,16 @@ impl LabelComponent {
     }
 
     #[method(constructor, public)]
-    async fn init_with_label(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init_with_label(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {label:?})");
 
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await?;
         let font: ClassInstanceRef<Font> = jvm
             .invoke_static("org/kwis/msp/lcdui/Font", "getDefaultFont", "()Lorg/kwis/msp/lcdui/Font;", ())
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/LabelComponent", "m_ft", "Lorg/kwis/msp/lcdui/Font;", font)
+        jvm.put_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_ft", "Lorg/kwis/msp/lcdui/Font;", font)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;", label)
+        jvm.put_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;", label)
             .await
     }
 
@@ -72,31 +72,25 @@ impl LabelComponent {
     }
 
     #[method(public)]
-    async fn set_label(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_label(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.LabelComponent::setLabel({this:?}, {label:?})");
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;", label)
+        jvm.put_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_str", "Ljava/lang/String;", label)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
     #[method(public)]
-    async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.LabelComponent::setImage({this:?}, {image:?})");
-        jvm.put_field(
-            &mut this,
-            "org/kwis/msp/lwc/LabelComponent",
-            "m_image",
-            "Lorg/kwis/msp/lcdui/Image;",
-            image,
-        )
-        .await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_image", "Lorg/kwis/msp/lcdui/Image;", image)
+            .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.LabelComponent::calcPreferredSize({this:?}, {width})");
         let font: ClassInstanceRef<Font> = jvm
             .get_field(&this, "org/kwis/msp/lwc/LabelComponent", "m_ft", "Lorg/kwis/msp/lcdui/Font;")
@@ -124,7 +118,7 @@ impl LabelComponent {
         };
         let gap = if image_width > 0 && label_width > 0 { INSET } else { 0 };
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/Component",
             "prefW",
             "I",
@@ -132,7 +126,7 @@ impl LabelComponent {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/Component",
             "prefH",
             "I",

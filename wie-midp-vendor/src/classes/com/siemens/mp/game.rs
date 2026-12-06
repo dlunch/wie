@@ -31,8 +31,8 @@ async fn masked_image(jvm: &Jvm, image: ClassInstanceRef<Image>, mask: ClassInst
         .zip(stencil.colors())
         .map(|(p, m)| if m.r < 128 { ArgbPixel::from_color(p) as i32 } else { 0 })
         .collect();
-    let mut rgb = jvm.instantiate_array("I", colors.len()).await?;
-    jvm.store_array(&mut rgb, 0, colors).await?;
+    let rgb = jvm.instantiate_array("I", colors.len()).await?;
+    jvm.store_array(&rgb, 0, colors).await?;
     jvm.invoke_static(
         "javax/microedition/lcdui/Image",
         "createRGBImage",

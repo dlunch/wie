@@ -103,7 +103,7 @@ impl TextField {
     async fn init(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         label: ClassInstanceRef<String>,
         text: ClassInstanceRef<String>,
         max_size: i32,
@@ -118,9 +118,9 @@ impl TextField {
         let _: () = jvm
             .invoke_special(&this, "javax/microedition/lcdui/Item", "setLabel", "(Ljava/lang/String;)V", (label,))
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/TextField", "maxSize", "I", max_size)
+        jvm.put_field(&this, "javax/microedition/lcdui/TextField", "maxSize", "I", max_size)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/TextField", "constraints", "I", constraints)
+        jvm.put_field(&this, "javax/microedition/lcdui/TextField", "constraints", "I", constraints)
             .await?;
         jvm.invoke_special(&this, "javax/microedition/lcdui/TextField", "setString", "(Ljava/lang/String;)V", (text,))
             .await
@@ -229,7 +229,7 @@ impl TextField {
         jvm: &Jvm,
         _context: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
-        mut data: ClassInstanceRef<Array<JavaChar>>,
+        data: ClassInstanceRef<Array<JavaChar>>,
     ) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.TextField::getChars({this:?}, {data:?})");
         if data.is_null() {
@@ -237,7 +237,7 @@ impl TextField {
         }
         let text = Self::contents(jvm, &this).await?;
         let size = text.len();
-        jvm.store_array(&mut data, 0, text).await?;
+        jvm.store_array(&data, 0, text).await?;
         Ok(size as i32)
     }
 
@@ -321,7 +321,7 @@ impl TextField {
             text.truncate(max_size as usize);
             Self::replace(jvm, &mut this, text).await?;
         }
-        jvm.put_field(&mut this, "javax/microedition/lcdui/TextField", "maxSize", "I", max_size)
+        jvm.put_field(&this, "javax/microedition/lcdui/TextField", "maxSize", "I", max_size)
             .await?;
         Ok(max_size)
     }
@@ -352,7 +352,7 @@ impl TextField {
         tracing::debug!("javax.microedition.lcdui.TextField::setConstraints({this:?}, {constraints})");
         Self::check_constraints(jvm, constraints).await?;
         let text = Self::contents(jvm, &this).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/TextField", "constraints", "I", constraints)
+        jvm.put_field(&this, "javax/microedition/lcdui/TextField", "constraints", "I", constraints)
             .await?;
         if !Self::accepts(&text, constraints) {
             return Self::store_text(jvm, &mut this, Vec::new()).await;

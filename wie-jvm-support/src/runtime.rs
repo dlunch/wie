@@ -6,7 +6,7 @@ use spin::Mutex;
 use jvm::{ClassDefinition, Jvm, Result as JvmResult};
 use jvm_bytecode::{ClassDefinitionError, ClassDefinitionImpl};
 use rustjava_runtime::{
-    File, FileDescriptorId, FileOpenOptions, FileSize, FileStat, FileType, IOError, IOResult, RT_RUSTJAR, Runtime, SpawnCallback,
+    File, FileDescriptorId, FileOpenOptions, FileSize, FileStat, FileType, IOError, IOResult, RT_RUSTJAR, Runtime, RuntimeContext, SpawnCallback,
     get_runtime_class_proto,
 };
 
@@ -23,7 +23,7 @@ const STDOUT_FD: u32 = 1;
 const STDERR_FD: u32 = 2;
 
 struct FileTableInner {
-    files: BTreeMap<u32, Box<dyn File>>,
+    files: BTreeMap<u32, Arc<dyn File>>,
     next_id: u32,
 }
 
@@ -35,7 +35,7 @@ impl FileTableInner {
         }
     }
 
-    fn add(&mut self, file: Box<dyn File>) -> FileDescriptorId {
+    fn add(&mut self, file: Arc<dyn File>) -> FileDescriptorId {
         let id = self.next_id;
         self.next_id += 1;
         self.files.insert(id, file);
@@ -43,24 +43,23 @@ impl FileTableInner {
     }
 }
 
-#[derive(Clone)]
 struct StdoutFile {
     system: System,
 }
 
 #[async_trait::async_trait]
 impl File for StdoutFile {
-    async fn read(&mut self, _buf: &mut [u8]) -> IOResult<usize> {
+    async fn read(&self, _buf: &mut [u8]) -> IOResult<usize> {
         Err(IOError::Unsupported)
     }
 
-    async fn write(&mut self, buf: &[u8]) -> IOResult<usize> {
+    async fn write(&self, buf: &[u8]) -> IOResult<usize> {
         self.system.platform().write_stdout(buf);
 
         Ok(buf.len())
     }
 
-    async fn seek(&mut self, _pos: FileSize) -> IOResult<()> {
+    async fn seek(&self, _pos: FileSize) -> IOResult<()> {
         Err(IOError::Unsupported)
     }
 
@@ -68,7 +67,7 @@ impl File for StdoutFile {
         Err(IOError::Unsupported)
     }
 
-    async fn set_len(&mut self, _len: FileSize) -> IOResult<()> {
+    async fn set_len(&self, _len: FileSize) -> IOResult<()> {
         Err(IOError::Unsupported)
     }
 
@@ -77,24 +76,23 @@ impl File for StdoutFile {
     }
 }
 
-#[derive(Clone)]
 struct StderrFile {
     system: System,
 }
 
 #[async_trait::async_trait]
 impl File for StderrFile {
-    async fn read(&mut self, _buf: &mut [u8]) -> IOResult<usize> {
+    async fn read(&self, _buf: &mut [u8]) -> IOResult<usize> {
         Err(IOError::Unsupported)
     }
 
-    async fn write(&mut self, buf: &[u8]) -> IOResult<usize> {
+    async fn write(&self, buf: &[u8]) -> IOResult<usize> {
         self.system.platform().write_stderr(buf);
 
         Ok(buf.len())
     }
 
-    async fn seek(&mut self, _pos: FileSize) -> IOResult<()> {
+    async fn seek(&self, _pos: FileSize) -> IOResult<()> {
         Err(IOError::Unsupported)
     }
 
@@ -102,7 +100,7 @@ impl File for StderrFile {
         Err(IOError::Unsupported)
     }
 
-    async fn set_len(&mut self, _len: FileSize) -> IOResult<()> {
+    async fn set_len(&self, _len: FileSize) -> IOResult<()> {
         Err(IOError::Unsupported)
     }
 
@@ -111,15 +109,14 @@ impl File for StderrFile {
     }
 }
 
-#[derive(Clone)]
 pub struct JvmRuntime<T>
 where
     T: JvmImplementation + Sync + Send + 'static,
 {
     system: System,
     implementation: T,
-    protos: Arc<Mutex<Vec<WieJavaClassProto>>>,
-    file_table: Arc<Mutex<FileTableInner>>,
+    protos: Mutex<Vec<WieJavaClassProto>>,
+    file_table: Mutex<FileTableInner>,
 }
 
 impl<T> JvmRuntime<T>
@@ -128,14 +125,14 @@ where
 {
     pub fn new(system: System, implementation: T, protos: Box<[Box<[WieJavaClassProto]>]>) -> Self {
         let mut file_table = FileTableInner::new();
-        file_table.files.insert(STDOUT_FD, Box::new(StdoutFile { system: system.clone() }));
-        file_table.files.insert(STDERR_FD, Box::new(StderrFile { system: system.clone() }));
+        file_table.files.insert(STDOUT_FD, Arc::new(StdoutFile { system: system.clone() }));
+        file_table.files.insert(STDERR_FD, Arc::new(StderrFile { system: system.clone() }));
 
         Self {
             system,
             implementation,
-            protos: Arc::new(Mutex::new(protos.into_vec().into_iter().flat_map(|x| x.into_vec()).collect())),
-            file_table: Arc::new(Mutex::new(file_table)),
+            protos: Mutex::new(protos.into_vec().into_iter().flat_map(|x| x.into_vec()).collect()),
+            file_table: Mutex::new(file_table),
         }
     }
 }
@@ -207,10 +204,10 @@ where
         tracing::debug!("open({path:?}, {options:?})");
 
         let file = FileImpl::new(self.system.clone(), path, options).await?;
-        Ok(self.file_table.lock().add(Box::new(file)))
+        Ok(self.file_table.lock().add(Arc::new(file)))
     }
 
-    fn get_file(&self, fd: FileDescriptorId) -> IOResult<Box<dyn File>> {
+    fn get_file(&self, fd: FileDescriptorId) -> IOResult<Arc<dyn File>> {
         self.file_table.lock().files.get(&fd.id()).cloned().ok_or(IOError::NotFound)
     }
 
@@ -244,34 +241,32 @@ where
         })
     }
 
-    async fn find_rustjar_class(&self, jvm: &Jvm, classpath: &str, class: &str) -> JvmResult<Option<Box<dyn ClassDefinition>>> {
+    async fn find_rustjar_class(self: Arc<Self>, jvm: &Jvm, classpath: &str, class: &str) -> JvmResult<Option<Arc<dyn ClassDefinition>>> {
         let class = class.replace('.', "/");
 
         if classpath == RT_RUSTJAR {
             let proto = get_runtime_class_proto(&class);
             if let Some(proto) = proto {
                 return Ok(Some(
-                    self.implementation
-                        .define_class_rust(jvm, proto, Box::new(self.clone()) as Box<_>)
-                        .await?,
+                    self.implementation.define_class_rust(jvm, proto, self.clone() as RuntimeContext).await?,
                 ));
             }
         } else if classpath == WIE_RUSTJAR {
             let proto_index = self.protos.lock().iter().position(|x| x.name == class);
             if let Some(proto_index) = proto_index {
                 let proto = self.protos.lock().remove(proto_index);
-                let context = Box::new(WieJvmContext::new(&self.system));
+                let context = WieJvmContext::new(&self.system);
 
-                return Ok(Some(self.implementation.define_class_rust(jvm, proto, context as Box<_>).await?));
+                return Ok(Some(self.implementation.define_class_rust(jvm, proto, context).await?));
             }
         }
 
         Ok(None)
     }
 
-    async fn define_class(&self, jvm: &Jvm, data: &[u8]) -> JvmResult<Box<dyn ClassDefinition>> {
+    async fn define_class(&self, jvm: &Jvm, data: &[u8]) -> JvmResult<Arc<dyn ClassDefinition>> {
         match ClassDefinitionImpl::from_classfile(data) {
-            Ok(class) => Ok(Box::new(class)),
+            Ok(class) => Ok(Arc::new(class)),
             Err(ClassDefinitionError::InvalidClassFile) => Err(jvm.exception("java/lang/ClassFormatError", "Invalid class file").await),
             Err(ClassDefinitionError::UnsupportedClassVersion(version)) => Err(jvm
                 .exception(
@@ -289,7 +284,7 @@ where
         }
     }
 
-    async fn define_array_class(&self, _jvm: &Jvm, element_type_name: &str) -> JvmResult<Box<dyn ClassDefinition>> {
+    async fn define_array_class(&self, _jvm: &Jvm, element_type_name: &str) -> JvmResult<Arc<dyn ClassDefinition>> {
         self.implementation.define_array_class(_jvm, element_type_name).await
     }
 }

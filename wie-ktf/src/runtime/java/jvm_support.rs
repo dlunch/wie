@@ -10,7 +10,7 @@ mod name;
 mod value;
 mod vtable;
 
-use alloc::{boxed::Box, format, string::ToString};
+use alloc::{boxed::Box, format, string::ToString, sync::Arc};
 use core::mem::{offset_of, size_of};
 use jvm_implementation::KtfJvmImplementation;
 
@@ -74,7 +74,7 @@ impl KtfJvmSupport {
         system: &System,
         native_archive: Option<(&str, ClientBinLayout)>,
         properties: &[(&str, &str)],
-    ) -> Result<(Jvm, Box<dyn ClassInstance>)> {
+    ) -> Result<(Jvm, Arc<dyn ClassInstance>)> {
         core.map(CLASS_AREA_BASE, CLASS_AREA_SIZE)?;
         let is_mn = matches!(native_archive, Some((_, ClientBinLayout::Mn)));
         let class_base = if is_mn { IMAGE_BASE } else { CLASS_AREA_BASE };
@@ -106,7 +106,7 @@ impl KtfJvmSupport {
         .await?;
         register_java_interface_svc_handler(core, &jvm)?;
 
-        let system_class_loader: Box<dyn ClassInstance> = match jvm
+        let system_class_loader: Arc<dyn ClassInstance> = match jvm
             .invoke_static("java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", [])
             .await
         {
@@ -128,15 +128,15 @@ impl KtfJvmSupport {
             core,
             &jvm,
             KtfClassLoader::as_proto(),
-            Box::new(ClassLoaderContext {
+            ClassLoaderContext {
                 core: core.clone(),
                 system: system.clone(),
-            }) as Box<_>,
+            },
             jvm_implementation.java_functions(),
         )
         .await?;
 
-        if let Err(error) = jvm.register_class(Box::new(class_loader_class), None).await {
+        if let Err(error) = jvm.register_class(Arc::new(class_loader_class), None).await {
             return Err(JvmSupport::to_wie_err(&jvm, error).await);
         }
 
@@ -191,7 +191,7 @@ impl KtfJvmSupport {
 
     pub async fn to_java_err(jvm: &Jvm, core: &ArmCore, error: WieError) -> JavaError {
         match error {
-            WieError::JavaException(ptr) => JavaError::JavaException(Box::new(JavaClassInstance::from_raw(ptr, core))),
+            WieError::JavaException(ptr) => JavaError::JavaException(Arc::new(JavaClassInstance::from_raw(ptr, core))),
             WieError::JavaExceptionUnwind { .. } => jvm.exception("net/wie/WieError", "Java exception unwind crossed into JVM caller").await,
             _ => jvm.exception("net/wie/WieError", &error.to_string()).await,
         }
@@ -215,8 +215,7 @@ impl KtfJvmSupport {
         JavaFullName::from_ptr(core, ptr_name)
     }
 
-    #[allow(clippy::borrowed_box)]
-    pub fn class_instance_raw(instance: &Box<dyn ClassInstance>) -> u32 {
+    pub fn class_instance_raw(instance: &Arc<dyn ClassInstance>) -> u32 {
         if let Some(x) = instance.as_any().downcast_ref::<JavaClassInstance>() {
             x.ptr_raw
         } else {
@@ -226,8 +225,7 @@ impl KtfJvmSupport {
         }
     }
 
-    #[allow(clippy::borrowed_box)]
-    pub fn array_elements_raw(array: &Box<dyn ClassInstance>) -> Result<u32> {
+    pub fn array_elements_raw(array: &Arc<dyn ClassInstance>) -> Result<u32> {
         array.as_any().downcast_ref::<JavaArrayClassInstance>().unwrap().base_address()
     }
 
@@ -487,10 +485,10 @@ mod test {
             let string: u32 = read_generic(&core, 0x100104)?;
             let (array, child, garbage) = {
                 let _frame = jvm.push_native_frame(&[]);
-                let mut array = jvm.instantiate_array("Ljava/lang/Object;", 2).await.unwrap();
+                let array = jvm.instantiate_array("Ljava/lang/Object;", 2).await.unwrap();
                 let child = jvm.new_class("java/lang/Object", "()V", ()).await.unwrap();
                 let references = [array.clone(), child.clone()];
-                jvm.store_array(&mut array, 0, references).await.unwrap();
+                jvm.store_array(&array, 0, references).await.unwrap();
                 let garbage = jvm.new_class("java/lang/Object", "()V", ()).await.unwrap();
                 (
                     KtfJvmSupport::class_instance_raw(&array),
@@ -571,7 +569,7 @@ mod test {
             assert!(Allocator::is_allocated(&core, string, instance_size)?);
             {
                 let _frame = jvm.push_native_frame(&[]);
-                let reference = Box::new(JavaClassInstance::from_raw(string, &core)) as Box<dyn ClassInstance>;
+                let reference = Arc::new(JavaClassInstance::from_raw(string, &core)) as Arc<dyn ClassInstance>;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &reference).await.unwrap(), "123");
             }
             registers.r4 = 0;
@@ -601,10 +599,10 @@ mod test {
                 &mut core.clone(),
                 &jvm,
                 KtfClassLoader::as_proto(),
-                Box::new(ClassLoaderContext {
+                ClassLoaderContext {
                     core: core.clone(),
                     system: task_system.clone(),
-                }),
+                },
                 java_functions,
             )
             .await?;
@@ -613,11 +611,11 @@ mod test {
                 raw.fn_body = core.make_svc_stub(5, method.ptr_raw)?;
                 write_generic(&mut core, method.ptr_raw, raw)?;
             }
-            jvm.register_class(Box::new(loader_class), None).await.unwrap();
-            let mut loader = jvm.instantiate_class("net/wie/KtfClassLoader").await.unwrap();
+            jvm.register_class(Arc::new(loader_class), None).await.unwrap();
+            let loader = jvm.instantiate_class("net/wie/KtfClassLoader").await.unwrap();
             let ptr_functions = Allocator::alloc(&mut core, size_of::<ExeInterfaceFunctions>() as u32)?;
             write_generic(&mut core, ptr_functions, ExeInterfaceFunctions::zeroed())?;
-            jvm.put_field(&mut loader, "net/wie/KtfClassLoader", "nativeFunctions", "I", ptr_functions as i32)
+            jvm.put_field(&loader, "net/wie/KtfClassLoader", "nativeFunctions", "I", ptr_functions as i32)
                 .await
                 .unwrap();
             let name = JavaLangString::from_rust_string(&jvm, "test/Missing").await.unwrap();
@@ -684,15 +682,15 @@ mod test {
 
             assert_eq!(JavaLangString::to_rust_string(&jvm, &string3).await.unwrap(), "test1test2");
 
-            let mut array = jvm.instantiate_array("S", 10).await.unwrap();
-            jvm.store_array(&mut array, 0, (0..10i16).collect::<Vec<_>>()).await.unwrap();
+            let array = jvm.instantiate_array("S", 10).await.unwrap();
+            jvm.store_array(&array, 0, (0..10i16).collect::<Vec<_>>()).await.unwrap();
             let temp: Vec<i16> = jvm.load_array(&array, 5, 4).await.unwrap();
 
             assert_eq!(temp, vec![5, 6, 7, 8]);
 
             let values = vec![i64::MIN, -1, 0x12345678_9abcdef0, i64::MAX];
-            let mut array = jvm.instantiate_array("J", 4).await.unwrap();
-            jvm.store_array(&mut array, 0, values.clone()).await.unwrap();
+            let array = jvm.instantiate_array("J", 4).await.unwrap();
+            jvm.store_array(&array, 0, values.clone()).await.unwrap();
             let loaded: Vec<i64> = jvm.load_array(&array, 0, 4).await.unwrap();
             assert_eq!(loaded, values);
 
@@ -703,8 +701,8 @@ mod test {
             assert_eq!(raw, 0x12345678_9abcdef0u64.to_le_bytes());
 
             let values = vec![f64::MIN_POSITIVE, -1.5, f64::MAX];
-            let mut array = jvm.instantiate_array("D", 3).await.unwrap();
-            jvm.store_array(&mut array, 0, values.clone()).await.unwrap();
+            let array = jvm.instantiate_array("D", 3).await.unwrap();
+            jvm.store_array(&array, 0, values.clone()).await.unwrap();
             let loaded: Vec<f64> = jvm.load_array(&array, 0, 3).await.unwrap();
             let to_bits = |x: &Vec<f64>| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
             assert_eq!(to_bits(&loaded), to_bits(&values));
@@ -829,7 +827,7 @@ mod test {
                     },
                 )?;
                 let class = JavaClassDefinition::from_raw(ptr_class, &core);
-                jvm.register_class(Box::new(class), None).await.unwrap();
+                jvm.register_class(Arc::new(class), None).await.unwrap();
                 classes.push(ptr_class);
             }
 
@@ -868,8 +866,8 @@ mod test {
         let system_clone = system.clone();
         system.spawn(async move || {
             let (jvm, mut core) = init_jvm(&system_clone).await?;
-            let mut chars = jvm.instantiate_array("C", 4).await.unwrap();
-            jvm.store_array(&mut chars, 0, vec![0x41u16, 0xd654, 0xc7a5, 0x42]).await.unwrap();
+            let chars = jvm.instantiate_array("C", 4).await.unwrap();
+            jvm.store_array(&chars, 0, vec![0x41u16, 0xd654, 0xc7a5, 0x42]).await.unwrap();
             let class = jvm.resolve_class("java/lang/String").await.unwrap();
             let class = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
             let method = class.method("valueOf", "([CII)Ljava/lang/String;", true)?.unwrap();
@@ -880,7 +878,7 @@ mod test {
 
             let args = vec![chars.clone().into(), 1.into(), 2.into()];
             let java_result = method.run(args.clone().into_boxed_slice()).await?;
-            let java_result = Box::<dyn jvm::ClassInstance>::from(java_result);
+            let java_result = Arc::<dyn jvm::ClassInstance>::from(java_result);
             assert_eq!(JavaLangString::to_rust_string(&jvm, &java_result).await.unwrap(), "화장");
 
             let codec = JavaValueCodec::new(&core);
@@ -892,7 +890,7 @@ mod test {
             // KTF AOT callers can use the native argument-buffer ABI even when
             // the host implementation's Java prototype is not marked native.
             let result: u32 = core.run_function(raw.fn_body_native_or_exception_table, &[ptr_args]).await?;
-            let result: Box<dyn jvm::ClassInstance> = Box::new(JavaClassInstance::from_raw(result, &core));
+            let result: Arc<dyn jvm::ClassInstance> = Arc::new(JavaClassInstance::from_raw(result, &core));
             jvm.collect_garbage().unwrap();
             assert_eq!(JavaLangString::to_rust_string(&jvm, &result).await.unwrap(), "화장");
 
@@ -955,9 +953,9 @@ mod test {
             let runtime = jvm.new_class("java/lang/Runtime", "()V", ()).await.unwrap();
             let pi: f64 = jvm.get_static_field("java/lang/Math", "PI", "D").await.unwrap();
             assert_eq!(pi, core::f64::consts::PI);
-            let mut source = jvm.instantiate_array("I", 4).await.unwrap();
-            let mut destination = jvm.instantiate_array("I", 4).await.unwrap();
-            jvm.store_array(&mut source, 0, vec![11i32, 22, 33, 44]).await.unwrap();
+            let source = jvm.instantiate_array("I", 4).await.unwrap();
+            let destination = jvm.instantiate_array("I", 4).await.unwrap();
+            jvm.store_array(&source, 0, vec![11i32, 22, 33, 44]).await.unwrap();
 
             for (class_name, name, descriptor, is_static, args, expected) in [
                 (
@@ -988,7 +986,7 @@ mod test {
                 assert_ne!(raw.fn_body, raw.fn_body_native_or_exception_table);
 
                 for native_entry in [false, true] {
-                    jvm.store_array(&mut destination, 0, vec![0i32; 4]).await.unwrap();
+                    jvm.store_array(&destination, 0, vec![0i32; 4]).await.unwrap();
                     let codec = JavaValueCodec::new(&core);
                     let actual = if native_entry {
                         let result = method.run(args.clone().into_boxed_slice()).await?;
@@ -1063,7 +1061,7 @@ mod test {
             let mut context = core.save_context();
             context.r4 = 0x99;
             core.restore_context(&context);
-            let exception = Box::new(JavaClassInstance::from_raw(*ptr_exception, core));
+            let exception = Arc::new(JavaClassInstance::from_raw(*ptr_exception, core));
             JavaMethod::handle_exception(core, jvm, exception).await
         }
 
@@ -1173,7 +1171,7 @@ mod test {
                 thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
                 0x10200u32,
             )?;
-            let exception = Box::new(JavaClassInstance::from_raw(ptr_exception, &core));
+            let exception = Arc::new(JavaClassInstance::from_raw(ptr_exception, &core));
             let result = JavaMethod::handle_exception(&mut core, &jvm, exception).await;
             assert!(matches!(
                 result,
@@ -1193,7 +1191,7 @@ mod test {
                 thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
                 0x1fff4u32,
             )?;
-            let exception = Box::new(JavaClassInstance::from_raw(ptr_exception, &core));
+            let exception = Arc::new(JavaClassInstance::from_raw(ptr_exception, &core));
             let result = JavaMethod::handle_exception(&mut core, &jvm, exception).await;
             assert!(matches!(result, Err(WieError::JavaException(ptr)) if ptr == ptr_exception));
             write_generic(
@@ -1201,7 +1199,7 @@ mod test {
                 thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
                 0x10200u32,
             )?;
-            let caught = Box::new(JavaClassInstance::from_raw(caught, &core)) as Box<dyn ClassInstance>;
+            let caught = Arc::new(JavaClassInstance::from_raw(caught, &core)) as Arc<dyn ClassInstance>;
             let _: () = jvm
                 .invoke_virtual(&caught, "java/lang/Throwable", "printStackTrace", "()V", ())
                 .await
@@ -1259,7 +1257,7 @@ mod test {
                     ..MnExceptionFrame::zeroed()
                 },
             )?;
-            let exception = Box::new(JavaClassInstance::from_raw(ptr_exception, &core));
+            let exception = Arc::new(JavaClassInstance::from_raw(ptr_exception, &core));
             JavaMethod::handle_exception(&mut core, &jvm, exception)
                 .await?
                 .write(&mut core, 0x10700)?;

@@ -51,7 +51,7 @@ impl ButtonComponent {
     async fn init_with_label(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         label: ClassInstanceRef<String>,
         image: ClassInstanceRef<Image>,
     ) -> JvmResult<()> {
@@ -59,20 +59,20 @@ impl ButtonComponent {
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await?;
         // Buttons take input focus so that the select key reaches them.
         let mask: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "mask", "I").await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "mask", "I", mask | 4).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "mask", "I", mask | 4).await?;
         let font: ClassInstanceRef<Font> = jvm
             .invoke_static("org/kwis/msp/lcdui/Font", "getDefaultFont", "()Lorg/kwis/msp/lcdui/Font;", ())
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "ft", "Lorg/kwis/msp/lcdui/Font;", font)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "ft", "Lorg/kwis/msp/lcdui/Font;", font)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "str", "Ljava/lang/String;", label)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "str", "Ljava/lang/String;", label)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "img", "Lorg/kwis/msp/lcdui/Image;", image)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "img", "Lorg/kwis/msp/lcdui/Image;", image)
             .await
     }
 
     #[method(public)]
-    async fn set_font(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
+    async fn set_font(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::setFont({this:?}, {font:?})");
         let font = if font.is_null() {
             jvm.invoke_static("org/kwis/msp/lcdui/Font", "getDefaultFont", "()Lorg/kwis/msp/lcdui/Font;", ())
@@ -80,7 +80,7 @@ impl ButtonComponent {
         } else {
             font
         };
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "ft", "Lorg/kwis/msp/lcdui/Font;", font)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "ft", "Lorg/kwis/msp/lcdui/Font;", font)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
@@ -97,25 +97,25 @@ impl ButtonComponent {
     async fn set_action_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<ActionListener>,
         object: ClassInstanceRef<Object>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::setActionListener({this:?}, {listener:?}, {object:?})");
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/ButtonComponent",
             "l",
             "Lorg/kwis/msp/lwc/ActionListener;",
             listener,
         )
         .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "o", "Ljava/lang/Object;", object)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "o", "Ljava/lang/Object;", object)
             .await
     }
 
     #[method(public)]
-    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
+    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::keyNotify({this:?}, {kind}, {key})");
         if key != WIPIKeyCode::FIRE as i32 {
             return Ok(false);
@@ -126,7 +126,7 @@ impl ButtonComponent {
             Some(KeyboardEventType::KeyReleased) if pressed => true,
             _ => return Ok(true),
         };
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "bPressed", "Z", !release)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "bPressed", "Z", !release)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await?;
         if !release {
@@ -154,9 +154,9 @@ impl ButtonComponent {
     }
 
     #[method(public)]
-    async fn set_string(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_string(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::setString({this:?}, {label:?})");
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "str", "Ljava/lang/String;", label)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "str", "Ljava/lang/String;", label)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
@@ -177,9 +177,9 @@ impl ButtonComponent {
     }
 
     #[method(public)]
-    async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::setImage({this:?}, {image:?})");
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ButtonComponent", "img", "Lorg/kwis/msp/lcdui/Image;", image)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ButtonComponent", "img", "Lorg/kwis/msp/lcdui/Image;", image)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
@@ -215,13 +215,13 @@ impl ButtonComponent {
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::calcPreferredSize({this:?}, {width})");
         let ((image_w, image_h), label_w, font_h) = Self::measure(jvm, &this).await?;
         let gap = if image_w > 0 && label_w > 0 { INSET } else { 0 };
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", image_w + gap + label_w + 2 * INSET)
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefW", "I", image_w + gap + label_w + 2 * INSET)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", image_h.max(font_h) + 2 * INSET)
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefH", "I", image_h.max(font_h) + 2 * INSET)
             .await
     }
 

@@ -1,4 +1,4 @@
-use alloc::boxed::Box;
+use alloc::sync::Arc;
 
 use jvm::ClassInstance;
 
@@ -19,12 +19,12 @@ impl JavaValueCodec {
 }
 
 impl NativeJavaValueCodec for JavaValueCodec {
-    fn object_from_raw(&self, raw: u32) -> Box<dyn ClassInstance> {
+    fn object_from_raw(&self, raw: u32) -> Arc<dyn ClassInstance> {
         let instance = JavaClassInstance::from_raw(raw, &self.core);
         if instance.class().unwrap().is_array().unwrap() {
-            Box::new(JavaArrayClassInstance::from_raw(raw, &self.core))
+            Arc::new(JavaArrayClassInstance::from_raw(raw, &self.core))
         } else {
-            Box::new(instance)
+            Arc::new(instance)
         }
     }
 

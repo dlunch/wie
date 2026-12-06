@@ -4,7 +4,7 @@ pub mod literals;
 pub mod loader;
 pub mod thread_context;
 
-use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use core::mem::{offset_of, size_of};
 
 use bytemuck::Zeroable;
@@ -361,12 +361,12 @@ async fn throw_negative_array_size(core: &mut ArmCore, jvm: &Jvm) -> Result<Java
 }
 
 #[async_recursion::async_recursion]
-async fn allocate_multi_array(jvm: &Jvm, element_type: &str, lengths: &[i32]) -> jvm::Result<Box<dyn ClassInstance>> {
-    let mut array = jvm.instantiate_array(element_type, lengths[0] as usize).await?;
+async fn allocate_multi_array(jvm: &Jvm, element_type: &str, lengths: &[i32]) -> jvm::Result<Arc<dyn ClassInstance>> {
+    let array = jvm.instantiate_array(element_type, lengths[0] as usize).await?;
     if lengths.len() > 1 {
         for index in 0..lengths[0] as usize {
             let child = allocate_multi_array(jvm, &element_type[1..], &lengths[1..]).await?;
-            jvm.store_array(&mut array, index, [child]).await?;
+            jvm.store_array(&array, index, [child]).await?;
         }
     }
     Ok(array)

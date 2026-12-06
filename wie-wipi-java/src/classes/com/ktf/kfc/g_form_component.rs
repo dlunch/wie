@@ -53,7 +53,7 @@ impl GFormComponent {
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormComponent::calcPreferredSize({this:?}, {width})");
         let (mut right, mut bottom) = (0, 0);
         for child in ContainerComponent::children(jvm, &this).await? {
@@ -64,7 +64,7 @@ impl GFormComponent {
             right = right.max(x + w);
             bottom = bottom.max(y + h);
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", right).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", bottom).await
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefW", "I", right).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefH", "I", bottom).await
     }
 }

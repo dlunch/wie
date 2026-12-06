@@ -20,10 +20,10 @@ impl GForm {
     }
 
     #[method(constructor, public)]
-    async fn init_with_id(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, id: i32) -> JvmResult<()> {
+    async fn init_with_id(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, id: i32) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GForm::<init>({this:?}, {id})");
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/ShellComponent", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GForm", "formID", "I", id).await
+        jvm.put_field(&this, "com/ktf/kfc/GForm", "formID", "I", id).await
     }
 
     #[method(public, final, name = "getFormID")]
@@ -33,8 +33,8 @@ impl GForm {
     }
 
     #[method(public, final, name = "setFormID")]
-    async fn set_form_id(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, id: i32) -> JvmResult<()> {
+    async fn set_form_id(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, id: i32) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GForm::setFormID({this:?}, {id})");
-        jvm.put_field(&mut this, "com/ktf/kfc/GForm", "formID", "I", id).await
+        jvm.put_field(&this, "com/ktf/kfc/GForm", "formID", "I", id).await
     }
 }

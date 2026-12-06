@@ -89,7 +89,7 @@ impl DialogComponent {
 
     async fn initialize(
         jvm: &Jvm,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         work: ClassInstanceRef<Component>,
         title: ClassInstanceRef<String>,
         kind: i32,
@@ -102,15 +102,15 @@ impl DialogComponent {
         } else {
             let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/ShellComponent", "<init>", "()V", ()).await?;
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "autoSize", "Z", bounds.is_none())
+        jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "autoSize", "Z", bounds.is_none())
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", PENDING)
+        jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", PENDING)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "title", "Ljava/lang/String;", title)
+        jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "title", "Ljava/lang/String;", title)
             .await?;
         for (field, label) in [("okLabel", "확인"), ("cancelLabel", "취소")] {
             let value = JavaLangString::from_rust_string(jvm, label).await?;
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", field, "Ljava/lang/String;", value)
+            jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", field, "Ljava/lang/String;", value)
                 .await?;
         }
         let _: () = jvm
@@ -130,14 +130,14 @@ impl DialogComponent {
     }
 
     #[method(public)]
-    async fn set_type(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, kind: i32) -> JvmResult<()> {
+    async fn set_type(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::setType({this:?}, {kind})");
         if !(0..=2).contains(&kind) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid dialog type").await);
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "type", "I", kind).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "type", "I", kind).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/DialogComponent",
             "timeout",
             "I",
@@ -149,15 +149,14 @@ impl DialogComponent {
     }
 
     #[method(public)]
-    async fn set_timeout(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, timeout: i32) -> JvmResult<()> {
+    async fn set_timeout(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, timeout: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::setTimeout({this:?}, {timeout})");
         if timeout == -1 && jvm.get_field::<i32>(&this, "org/kwis/msp/lwc/DialogComponent", "type", "I").await? == 0 {
             return jvm
                 .invoke_virtual(&this, "org/kwis/msp/lwc/DialogComponent", "setType", "(I)V", (1,))
                 .await;
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "timeout", "I", timeout)
-            .await
+        jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "timeout", "I", timeout).await
     }
 
     #[method(public)]
@@ -173,13 +172,13 @@ impl DialogComponent {
     }
 
     #[method(public)]
-    async fn do_modal(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+    async fn do_modal(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::doModal({this:?})");
         let queue: ClassInstanceRef<EventQueue> = jvm
             .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
             .await?;
         let mut event: ClassInstanceRef<Array<i32>> = jvm.instantiate_array("I", 4).await?.into();
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", PENDING)
+        jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", PENDING)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/ShellComponent", "show", "()V", ()).await?;
         let start = context.system().platform().now();
@@ -191,7 +190,7 @@ impl DialogComponent {
             let timeout: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/DialogComponent", "timeout", "I").await?;
             let deadline = (timeout >= 0).then(|| start + timeout as u64);
             if deadline.is_some_and(|deadline| context.system().platform().now() >= deadline) {
-                jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", DLG_TIMEOUT)
+                jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", DLG_TIMEOUT)
                     .await?;
                 break DLG_TIMEOUT;
             }
@@ -206,7 +205,7 @@ impl DialogComponent {
     }
 
     #[method(protected)]
-    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, event: i32, key: i32) -> JvmResult<bool> {
+    async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, event: i32, key: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::keyNotify({this:?}, {event}, {key})");
         let kind: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/DialogComponent", "type", "I").await?;
         let action = match WIPIKeyCode::from_raw(key) {
@@ -216,7 +215,7 @@ impl DialogComponent {
         };
         if let Some(action) = action {
             if event == KeyboardEventType::KeyPressed as i32 {
-                jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", action)
+                jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I", action)
                     .await?;
             }
         } else {
@@ -232,7 +231,7 @@ impl DialogComponent {
     async fn set_button_string(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         button: i32,
         label: ClassInstanceRef<String>,
     ) -> JvmResult<()> {
@@ -245,7 +244,7 @@ impl DialogComponent {
             21 => "cancelLabel",
             _ => return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid dialog button").await),
         };
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/DialogComponent", field, "Ljava/lang/String;", label)
+        jvm.put_field(&this, "org/kwis/msp/lwc/DialogComponent", field, "Ljava/lang/String;", label)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
@@ -267,7 +266,7 @@ impl DialogComponent {
     }
 
     #[method(public)]
-    async fn layout(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn layout(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::layout({this:?})");
         let (font, row, labels) = Self::captions(jvm, &this).await?;
         let top = INSET + if labels[0].is_null() { 0 } else { row };
@@ -310,7 +309,7 @@ impl DialogComponent {
             let _: () = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "move", "(II)V", (x, y)).await?;
             let _: () = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "resize", "(II)V", (w, h)).await?;
             for (field, value) in [("x", x), ("y", y), ("w", w), ("h", h)] {
-                jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", field, "I", value).await?;
+                jvm.put_field(&this, "org/kwis/msp/lwc/Component", field, "I", value).await?;
             }
             (w, h)
         } else {

@@ -20,14 +20,14 @@ impl ItemStateEvent {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         form: ClassInstanceRef<Form>,
         item: ClassInstanceRef<Item>,
     ) -> JvmResult<()> {
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "net/wie/ItemStateEvent", "form", "Ljavax/microedition/lcdui/Form;", form)
+        jvm.put_field(&this, "net/wie/ItemStateEvent", "form", "Ljavax/microedition/lcdui/Form;", form)
             .await?;
-        jvm.put_field(&mut this, "net/wie/ItemStateEvent", "item", "Ljavax/microedition/lcdui/Item;", item)
+        jvm.put_field(&this, "net/wie/ItemStateEvent", "item", "Ljavax/microedition/lcdui/Item;", item)
             .await
     }
 

@@ -27,7 +27,7 @@ impl Display {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         jlet: ClassInstanceRef<Jlet>,
         display_proxy: ClassInstanceRef<DisplayProxy>,
     ) -> JvmResult<()> {
@@ -45,7 +45,7 @@ impl Display {
             .await?;
 
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lcdui/Display",
             "midpDisplay",
             "Ljavax/microedition/lcdui/Display;",
@@ -55,7 +55,7 @@ impl Display {
 
         let card_canvas = jvm.new_class("net/wie/CardCanvas", "()V", ()).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lcdui/Display",
             "cardCanvas",
             "Lnet/wie/CardCanvas;",
@@ -538,8 +538,8 @@ mod test {
                 let event: ClassInstanceRef<Array<i32>> = jvm.instantiate_array("I", 4).await?.into();
                 for (id, timeout) in [(1, 80), (2, 20), (3, -1)] {
                     let frame = jvm.push_native_frame(&[]);
-                    let mut callback: ClassInstanceRef<DelayedCallback> = jvm.instantiate_class("test/DelayedCallback").await?.into();
-                    jvm.put_field(&mut callback, "test/DelayedCallback", "id", "I", id).await?;
+                    let callback: ClassInstanceRef<DelayedCallback> = jvm.instantiate_class("test/DelayedCallback").await?.into();
+                    jvm.put_field(&callback, "test/DelayedCallback", "id", "I", id).await?;
                     let _: () = jvm
                         .invoke_virtual(
                             &display,

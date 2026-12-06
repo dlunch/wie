@@ -58,7 +58,7 @@ impl Gauge {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         label: ClassInstanceRef<String>,
         interactive: bool,
         max_value: i32,
@@ -79,12 +79,11 @@ impl Gauge {
         let _: () = jvm
             .invoke_special(&this, "javax/microedition/lcdui/Item", "setLabel", "(Ljava/lang/String;)V", (label,))
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Gauge", "interactive", "Z", interactive)
+        jvm.put_field(&this, "javax/microedition/lcdui/Gauge", "interactive", "Z", interactive)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Gauge", "maxValue", "I", max_value)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Gauge", "maxValue", "I", max_value).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Gauge",
             "value",
             "I",
@@ -107,7 +106,7 @@ impl Gauge {
     }
 
     #[method(public)]
-    async fn set_max_value(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, max_value: i32) -> JvmResult<()> {
+    async fn set_max_value(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, max_value: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Gauge::setMaxValue({this:?}, {max_value})");
 
         let interactive: bool = jvm.get_field(&this, "javax/microedition/lcdui/Gauge", "interactive", "Z").await?;
@@ -123,9 +122,8 @@ impl Gauge {
             (_, -1) => 0,
             (_, _) => old_value.min(max_value),
         };
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Gauge", "maxValue", "I", max_value)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Gauge", "value", "I", value).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Gauge", "maxValue", "I", max_value).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Gauge", "value", "I", value).await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (false,))
             .await
     }
@@ -138,7 +136,7 @@ impl Gauge {
     }
 
     #[method(public)]
-    async fn set_value(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
+    async fn set_value(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Gauge::setValue({this:?}, {value})");
 
         let max_value: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Gauge", "maxValue", "I").await?;
@@ -149,7 +147,7 @@ impl Gauge {
         }
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Gauge",
             "value",
             "I",
@@ -370,7 +368,7 @@ impl Gauge {
     }
 
     #[method]
-    async fn handle_item_key(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, key: i32) -> JvmResult<i32> {
+    async fn handle_item_key(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.Gauge::handleItemKey({this:?}, {key})");
 
         let interactive: bool = jvm.get_field(&this, "javax/microedition/lcdui/Gauge", "interactive", "Z").await?;
@@ -389,8 +387,7 @@ impl Gauge {
             return Ok(Item::INPUT_HANDLED);
         }
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Gauge", "value", "I", new_value)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Gauge", "value", "I", new_value).await?;
         let _: () = jvm
             .invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (false,))
             .await?;

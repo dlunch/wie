@@ -1,11 +1,11 @@
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 use core::{
     fmt::{self, Debug, Formatter},
     hash::{Hash, Hasher},
     mem::size_of,
 };
 
-use jvm::{ArrayClassInstance, ArrayRawBuffer, ArrayRawBufferMut, ClassDefinition, ClassInstance, Field, JavaValue, Result as JvmResult};
+use jvm::{ArrayClassInstance, ClassDefinition, ClassInstance, Field, JavaValue, Result as JvmResult};
 use jvm_types::JavaType;
 
 use wie_core_arm::ArmCore;
@@ -31,7 +31,6 @@ fn array_data_offset(element_size: usize) -> usize {
     }
 }
 
-#[derive(Clone)]
 pub struct JavaArrayClassInstance {
     pub class_instance: JavaClassInstance,
     core: ArmCore,
@@ -70,43 +69,39 @@ impl JavaArrayClassInstance {
         JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core).element_size()
     }
 
-    fn element_type(&self) -> JavaType {
-        JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core).element_type()
-    }
-
     fn load_raw(&self, byte_offset: usize, buffer: &mut [u8]) -> Result<()> {
         self.core.read_bytes(self.base_address() + byte_offset as u32, buffer)?;
         Ok(())
     }
 
-    fn store_raw(&mut self, byte_offset: usize, buffer: &[u8]) -> Result<()> {
-        self.core.write_bytes(self.base_address() + byte_offset as u32, buffer)
+    fn store_raw(&self, byte_offset: usize, buffer: &[u8]) -> Result<()> {
+        self.core.clone().write_bytes(self.base_address() + byte_offset as u32, buffer)
     }
 }
 
 #[async_trait::async_trait]
 impl ClassInstance for JavaArrayClassInstance {
-    fn destroy(self: Box<Self>) {
+    fn destroy(&self) {
         let storage_size = self.storage_size();
-        self.class_instance.clone().destroy_with_storage(storage_size).unwrap();
+        self.class_instance.destroy_with_storage(storage_size).unwrap();
     }
 
     fn identity(&self) -> usize {
         self.class_instance.ptr_raw as usize
     }
 
-    fn shallow_clone(&self) -> JvmResult<Box<dyn ClassInstance>> {
+    fn shallow_clone(&self) -> JvmResult<Arc<dyn ClassInstance>> {
         let mut core = self.core.clone();
         let class = JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core);
-        let mut instance = Self::new(&mut core, &class, self.array_length()).unwrap();
+        let instance = Self::new(&mut core, &class, self.array_length()).unwrap();
         let mut data = vec![0; self.array_length() * self.element_size()];
         self.load_raw(0, &mut data).unwrap();
         instance.store_raw(0, &data).unwrap();
-        Ok(Box::new(instance))
+        Ok(Arc::new(instance))
     }
 
-    fn class_definition(&self) -> Box<dyn ClassDefinition> {
-        Box::new(JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core))
+    fn class_definition(&self) -> Arc<dyn ClassDefinition> {
+        Arc::new(JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core))
     }
 
     fn equals(&self, other: &dyn ClassInstance) -> JvmResult<bool> {
@@ -120,21 +115,17 @@ impl ClassInstance for JavaArrayClassInstance {
         Some(self)
     }
 
-    fn as_array_instance_mut(&mut self) -> Option<&mut dyn ArrayClassInstance> {
-        Some(self)
-    }
-
     fn get_field(&self, _field: &dyn Field) -> JvmResult<JavaValue> {
         unreachable!()
     }
 
-    fn put_field(&mut self, _field: &dyn Field, _value: JavaValue) -> JvmResult<()> {
+    fn put_field(&self, _field: &dyn Field, _value: JavaValue) -> JvmResult<()> {
         unreachable!()
     }
 }
 
 impl ArrayClassInstance for JavaArrayClassInstance {
-    fn store(&mut self, offset: usize, values: Box<[JavaValue]>) -> JvmResult<()> {
+    fn store(&self, offset: usize, values: Box<[JavaValue]>) -> JvmResult<()> {
         let element_size = self.element_size();
         let bytes = encode_array_values(&JavaValueCodec::new(&self.core), &self.element_type(), &values);
         self.store_raw(offset * element_size, &bytes).unwrap();
@@ -150,20 +141,18 @@ impl ArrayClassInstance for JavaArrayClassInstance {
         Ok(decode_array_values(&JavaValueCodec::new(&self.core), &element_type, &bytes))
     }
 
-    fn raw_buffer(&self) -> JvmResult<Box<dyn ArrayRawBuffer>> {
-        Ok(Box::new(ArrayRawBufferImpl {
-            core: self.core.clone(),
-            base_address: self.base_address(),
-            element_size: self.element_size(),
-        }))
+    fn element_type(&self) -> JavaType {
+        JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core).element_type()
     }
 
-    fn raw_buffer_mut(&mut self) -> JvmResult<Box<dyn ArrayRawBufferMut>> {
-        Ok(Box::new(ArrayRawBufferImpl {
-            core: self.core.clone(),
-            base_address: self.base_address(),
-            element_size: self.element_size(),
-        }))
+    fn read(&self, offset: usize, buffer: &mut [u8]) -> JvmResult<()> {
+        self.load_raw(offset * self.element_size(), buffer).unwrap();
+        Ok(())
+    }
+
+    fn write(&self, offset: usize, buffer: &[u8]) -> JvmResult<()> {
+        self.store_raw(offset * self.element_size(), buffer).unwrap();
+        Ok(())
     }
 
     fn length(&self) -> usize {
@@ -180,29 +169,5 @@ impl Debug for JavaArrayClassInstance {
 impl Hash for JavaArrayClassInstance {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.class_instance.hash(state);
-    }
-}
-
-struct ArrayRawBufferImpl {
-    core: ArmCore,
-    base_address: u32,
-    element_size: usize,
-}
-
-impl ArrayRawBuffer for ArrayRawBufferImpl {
-    fn read(&self, offset: usize, buffer: &mut [u8]) -> JvmResult<()> {
-        self.core
-            .read_bytes(self.base_address + (offset * self.element_size) as u32, buffer)
-            .unwrap();
-        Ok(())
-    }
-}
-
-impl ArrayRawBufferMut for ArrayRawBufferImpl {
-    fn write(&mut self, offset: usize, buffer: &[u8]) -> JvmResult<()> {
-        self.core
-            .write_bytes(self.base_address + (offset * self.element_size) as u32, buffer)
-            .unwrap();
-        Ok(())
     }
 }

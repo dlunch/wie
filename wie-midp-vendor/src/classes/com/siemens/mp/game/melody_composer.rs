@@ -326,28 +326,27 @@ impl MelodyComposer {
     }
 
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.MelodyComposer::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
         let notes = jvm.instantiate_array("I", (MAX_MELODY_LENGTH as usize) * 2).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/MelodyComposer", "notes", "[I", notes)
-            .await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/MelodyComposer", "bpm", "I", BPM).await
+        jvm.put_field(&this, "com/siemens/mp/game/MelodyComposer", "notes", "[I", notes).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/MelodyComposer", "bpm", "I", BPM).await
     }
 
     #[method(name = "setBPM", public)]
-    async fn set_bpm(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, bpm: i32) -> JvmResult<()> {
+    async fn set_bpm(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, bpm: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.MelodyComposer::setBPM({this:?}, {bpm})");
 
         if bpm <= 0 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "BPM must be positive").await);
         }
-        jvm.put_field(&mut this, "com/siemens/mp/game/MelodyComposer", "bpm", "I", bpm).await
+        jvm.put_field(&this, "com/siemens/mp/game/MelodyComposer", "bpm", "I", bpm).await
     }
 
     #[method(public)]
-    async fn append_note(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, note: i32, length: i32) -> JvmResult<()> {
+    async fn append_note(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, note: i32, length: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.MelodyComposer::appendNote({this:?}, {note}, {length})");
 
         let valid = match note {
@@ -365,10 +364,9 @@ impl MelodyComposer {
             return Err(jvm.exception("java/lang/Exception", "Melody is full").await);
         }
 
-        let mut notes: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, "com/siemens/mp/game/MelodyComposer", "notes", "[I").await?;
-        jvm.store_array(&mut notes, (count as usize) * 2, [note, length]).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/MelodyComposer", "length", "I", count + 1)
-            .await
+        let notes: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, "com/siemens/mp/game/MelodyComposer", "notes", "[I").await?;
+        jvm.store_array(&notes, (count as usize) * 2, [note, length]).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/MelodyComposer", "length", "I", count + 1).await
     }
 
     #[method(public)]
@@ -379,17 +377,17 @@ impl MelodyComposer {
         let notes: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, "com/siemens/mp/game/MelodyComposer", "notes", "[I").await?;
         let bpm: i32 = jvm.get_field(&this, "com/siemens/mp/game/MelodyComposer", "bpm", "I").await?;
         let notes = jvm.load_array::<i32>(&notes, 0, (count as usize) * 2).await?;
-        let mut snapshot = jvm.instantiate_array("I", notes.len()).await?;
-        jvm.store_array(&mut snapshot, 0, notes).await?;
+        let snapshot = jvm.instantiate_array("I", notes.len()).await?;
+        jvm.store_array(&snapshot, 0, notes).await?;
 
         Ok(jvm.new_class("com/siemens/mp/game/Melody", "([II)V", (snapshot, bpm)).await?.into())
     }
 
     #[method(public)]
-    async fn reset_melody(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn reset_melody(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.MelodyComposer::resetMelody({this:?})");
 
-        jvm.put_field(&mut this, "com/siemens/mp/game/MelodyComposer", "length", "I", 0).await
+        jvm.put_field(&this, "com/siemens/mp/game/MelodyComposer", "length", "I", 0).await
     }
 
     #[method(public, static)]

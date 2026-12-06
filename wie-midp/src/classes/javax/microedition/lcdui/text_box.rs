@@ -24,7 +24,7 @@ impl TextBox {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         title: ClassInstanceRef<String>,
         text: ClassInstanceRef<String>,
         max_size: i32,
@@ -51,7 +51,7 @@ impl TextBox {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/TextBox",
             "editor",
             "Ljavax/microedition/lcdui/TextField;",
@@ -347,7 +347,7 @@ impl TextBox {
     }
 
     #[method]
-    async fn handle_key_event(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, event_type: i32, key: i32) -> JvmResult<()> {
+    async fn handle_key_event(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, event_type: i32, key: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.TextBox::handleKeyEvent({this:?}, {event_type}, {key})");
         let field: ClassInstanceRef<TextField> = jvm
             .get_field(
@@ -381,8 +381,7 @@ impl TextBox {
         let scroll: i32 = jvm.get_field(&this, "javax/microedition/lcdui/TextBox", "scrollY", "I").await?;
         let delta = if key == MIDPKeyCode::UP as i32 { -Font::HEIGHT } else { Font::HEIGHT };
         let scroll = (scroll + delta).clamp(0, (content - height).max(0));
-        jvm.put_field(&mut this, "javax/microedition/lcdui/TextBox", "scrollY", "I", scroll)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/TextBox", "scrollY", "I", scroll).await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
             .await
     }
@@ -391,7 +390,7 @@ impl TextBox {
     async fn handle_paint_event(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         graphics: ClassInstanceRef<Graphics>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.TextBox::handlePaintEvent({this:?}, {graphics:?})");
@@ -423,8 +422,7 @@ impl TextBox {
             .await?;
         let scroll: i32 = jvm.get_field(&this, "javax/microedition/lcdui/TextBox", "scrollY", "I").await?;
         let scroll = scroll.min((content - height).max(0));
-        jvm.put_field(&mut this, "javax/microedition/lcdui/TextBox", "scrollY", "I", scroll)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/TextBox", "scrollY", "I", scroll).await?;
         jvm.invoke_virtual(
             &field,
             "javax/microedition/lcdui/TextField",

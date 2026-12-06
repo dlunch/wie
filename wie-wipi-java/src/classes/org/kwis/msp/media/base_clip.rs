@@ -45,8 +45,8 @@ impl BaseClip {
         tracing::debug!("org.kwis.msp.media.Clip::putData({this:?}, {buffer:?}, {offset}, {length})");
 
         let data = jvm.load_array::<i8>(&buffer, offset as usize, length as usize).await?;
-        let mut copied = jvm.instantiate_array("B", data.len()).await?;
-        jvm.store_array(&mut copied, 0, data).await?;
+        let copied = jvm.instantiate_array("B", data.len()).await?;
+        jvm.store_array(&copied, 0, data).await?;
         let _: bool = jvm
             .invoke_virtual(&this, "org/kwis/msp/media/BaseClip", "setBuffer", "([BI)Z", (copied, length))
             .await?;
@@ -55,10 +55,10 @@ impl BaseClip {
     }
 
     #[method(public)]
-    async fn clear_data(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn clear_data(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.media.BaseClip::clearData({this:?})");
 
-        jvm.put_field(&mut this, "org/kwis/msp/media/BaseClip", "stream", "Ljava/io/InputStream;", None)
+        jvm.put_field(&this, "org/kwis/msp/media/BaseClip", "stream", "Ljava/io/InputStream;", None)
             .await?;
 
         let player: ClassInstanceRef<Player> = jvm
@@ -70,14 +70,8 @@ impl BaseClip {
 
         let _: () = jvm.invoke_virtual(&player, "javax/microedition/media/Player", "close", "()V", ()).await?;
 
-        jvm.put_field(
-            &mut this,
-            "org/kwis/msp/media/BaseClip",
-            "player",
-            "Ljavax/microedition/media/Player;",
-            None,
-        )
-        .await?;
+        jvm.put_field(&this, "org/kwis/msp/media/BaseClip", "player", "Ljavax/microedition/media/Player;", None)
+            .await?;
 
         Ok(())
     }
@@ -86,7 +80,7 @@ impl BaseClip {
     async fn set_buffer(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         buffer: ClassInstanceRef<Array<i8>>,
         size: i32,
     ) -> JvmResult<bool> {
@@ -94,7 +88,7 @@ impl BaseClip {
 
         let stream = jvm.new_class("java/io/ByteArrayInputStream", "([BII)V", (buffer, 0, size)).await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/media/BaseClip", "clearData", "()V", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/media/BaseClip", "stream", "Ljava/io/InputStream;", stream)
+        jvm.put_field(&this, "org/kwis/msp/media/BaseClip", "stream", "Ljava/io/InputStream;", stream)
             .await?;
 
         Ok(true)

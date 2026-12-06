@@ -1,6 +1,6 @@
 use alloc::{
-    boxed::Box,
     string::{String as RustString, ToString},
+    sync::Arc,
 };
 use core::mem::size_of;
 
@@ -34,17 +34,17 @@ impl LgtClassLoader {
     async fn init(
         jvm: &Jvm,
         _: &mut ArmCore,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         parent: ClassInstanceRef<ClassLoader>,
         generated_classes: i32,
     ) -> JvmResult<()> {
         let _: () = jvm
             .invoke_special(&this, "java/lang/ClassLoader", "<init>", "(Ljava/lang/ClassLoader;)V", (parent,))
             .await?;
-        jvm.put_field(&mut this, "net/wie/LgtClassLoader", "generatedClasses", "I", generated_classes)
+        jvm.put_field(&this, "net/wie/LgtClassLoader", "generatedClasses", "I", generated_classes)
             .await?;
         let native_strings: ClassInstanceRef<Vector> = jvm.new_class("java/util/Vector", "()V", ()).await?.into();
-        jvm.put_field(&mut this, "net/wie/LgtClassLoader", "nativeStrings", "Ljava/util/Vector;", native_strings)
+        jvm.put_field(&this, "net/wie/LgtClassLoader", "nativeStrings", "Ljava/util/Vector;", native_strings)
             .await?;
         jvm.put_static_field("net/wie/LgtClassLoader", "instance", "Lnet/wie/LgtClassLoader;", this)
             .await
@@ -83,7 +83,7 @@ impl LgtClassLoader {
             Err(error) => return Err(jvm.exception("net/wie/WieError", &error.to_string()).await),
         };
 
-        let loader: Box<dyn ClassInstance> = this.clone().into();
+        let loader: Arc<dyn ClassInstance> = this.clone().into();
         match LgtJvmSupport::register_generated_class(core, jvm, ptr_class, generated_classes as u32, loader).await {
             Ok(class) => Ok(class.into()),
             Err(wie_util::WieError::JavaException(ptr_exception)) => {

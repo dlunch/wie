@@ -92,7 +92,7 @@ impl Alert {
     async fn init_with_contents(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         title: ClassInstanceRef<String>,
         text: ClassInstanceRef<String>,
         image: ClassInstanceRef<Image>,
@@ -102,10 +102,10 @@ impl Alert {
 
         let _: () = jvm.invoke_special(&this, "javax/microedition/lcdui/Screen", "<init>", "()V", ()).await?;
         let display_image = Self::snapshot(jvm, &image).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "javax/microedition/lcdui/Alert", "text", "Ljava/lang/String;", text)
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "type",
             "Ljavax/microedition/lcdui/AlertType;",
@@ -113,7 +113,7 @@ impl Alert {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "image",
             "Ljavax/microedition/lcdui/Image;",
@@ -121,15 +121,15 @@ impl Alert {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "displayImage",
             "Ljavax/microedition/lcdui/Image;",
             display_image,
         )
         .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "timeout", "I", 2000).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "scrollY", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Alert", "timeout", "I", 2000).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Alert", "scrollY", "I", 0).await?;
         jvm.invoke_virtual(
             &this,
             "javax/microedition/lcdui/Displayable",
@@ -232,7 +232,7 @@ impl Alert {
         })
     }
 
-    async fn effective_timeout(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+    async fn effective_timeout(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         let width: i32 = jvm
             .invoke_special(&this, "javax/microedition/lcdui/Displayable", "getWidth", "()I", ())
             .await?;
@@ -245,7 +245,7 @@ impl Alert {
         let scroll: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Alert", "scrollY", "I").await?;
         let clamped_scroll = scroll.clamp(0, maximum_scroll);
         if clamped_scroll != scroll {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "scrollY", "I", clamped_scroll)
+            jvm.put_field(&this, "javax/microedition/lcdui/Alert", "scrollY", "I", clamped_scroll)
                 .await?;
         }
 
@@ -300,14 +300,13 @@ impl Alert {
     }
 
     #[method(public)]
-    async fn set_timeout(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, timeout: i32) -> JvmResult<()> {
+    async fn set_timeout(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, timeout: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::setTimeout({this:?}, {timeout})");
 
         if timeout <= 0 && timeout != -2 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid Alert timeout").await);
         }
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "timeout", "I", timeout)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Alert", "timeout", "I", timeout).await?;
         Self::invalidate_current(jvm, context, this, true).await
     }
 
@@ -323,12 +322,12 @@ impl Alert {
     async fn set_type(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         alert_type: ClassInstanceRef<AlertType>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::setType({this:?}, {alert_type:?})");
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "type",
             "Ljavax/microedition/lcdui/AlertType;",
@@ -346,9 +345,9 @@ impl Alert {
     }
 
     #[method(public)]
-    async fn set_string(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_string(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::setString({this:?}, {text:?})");
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "javax/microedition/lcdui/Alert", "text", "Ljava/lang/String;", text)
             .await?;
         Self::invalidate_current(jvm, context, this, true).await
     }
@@ -362,12 +361,12 @@ impl Alert {
     }
 
     #[method(public)]
-    async fn set_image(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn set_image(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::setImage({this:?}, {image:?})");
 
         let display_image = Self::snapshot(jvm, &image).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "image",
             "Ljavax/microedition/lcdui/Image;",
@@ -375,7 +374,7 @@ impl Alert {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "displayImage",
             "Ljavax/microedition/lcdui/Image;",
@@ -397,7 +396,7 @@ impl Alert {
     async fn set_indicator(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         indicator: ClassInstanceRef<Gauge>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::setIndicator({this:?}, {indicator:?})");
@@ -443,7 +442,7 @@ impl Alert {
             .await?;
         }
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "indicator",
             "Ljavax/microedition/lcdui/Gauge;",
@@ -572,7 +571,7 @@ impl Alert {
     }
 
     #[method]
-    async fn dispatch_command_at(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, index: i32) -> JvmResult<()> {
+    async fn dispatch_command_at(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, index: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::dispatchCommandAt({this:?}, {index})");
 
         let command: ClassInstanceRef<Command> = jvm
@@ -606,7 +605,7 @@ impl Alert {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "nextDisplayable",
             "Ljavax/microedition/lcdui/Displayable;",
@@ -654,13 +653,13 @@ impl Alert {
     async fn set_next_displayable(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         next: ClassInstanceRef<Displayable>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::setNextDisplayable({this:?}, {next:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Alert",
             "nextDisplayable",
             "Ljavax/microedition/lcdui/Displayable;",
@@ -670,18 +669,13 @@ impl Alert {
     }
 
     #[method]
-    async fn set_display(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        display: ClassInstanceRef<Display>,
-    ) -> JvmResult<()> {
+    async fn set_display(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, display: ClassInstanceRef<Display>) -> JvmResult<()> {
         let log = format!("javax.microedition.lcdui.Alert::setDisplay({this:?}, {display:?})");
         tracing::debug!("{log}");
 
         if display.is_null() {
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/Alert",
                 "nextDisplayable",
                 "Ljavax/microedition/lcdui/Displayable;",
@@ -713,7 +707,7 @@ impl Alert {
     }
 
     #[method]
-    async fn handle_key_event(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
+    async fn handle_key_event(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::handleKeyEvent({this:?}, {event_type}, {code})");
 
         let pressed = event_type == KeyboardEventType::KeyPressed as i32;
@@ -737,7 +731,7 @@ impl Alert {
                 scroll.saturating_add(step).min(maximum_scroll)
             };
             if next_scroll != scroll {
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "scrollY", "I", next_scroll)
+                jvm.put_field(&this, "javax/microedition/lcdui/Alert", "scrollY", "I", next_scroll)
                     .await?;
                 return jvm
                     .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
@@ -759,7 +753,7 @@ impl Alert {
     async fn handle_paint_event(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         graphics: ClassInstanceRef<Graphics>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Alert::handlePaintEvent({this:?}, {graphics:?})");
@@ -785,7 +779,7 @@ impl Alert {
         let maximum_scroll = content.height.saturating_sub(viewport_height).max(0);
         let scroll: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Alert", "scrollY", "I").await?;
         let scroll = scroll.clamp(0, maximum_scroll);
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Alert", "scrollY", "I", scroll).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Alert", "scrollY", "I", scroll).await?;
 
         if !content.image.is_null() && content.image_width > 0 && content.image_height > 0 {
             let image_x = ((width - content.image_width) / 2).max(0);
@@ -915,17 +909,17 @@ mod test {
         async fn command_action(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             command: ClassInstanceRef<Command>,
             displayable: ClassInstanceRef<Displayable>,
         ) -> JvmResult<()> {
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestAlertCommandListener", "count", "I")
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestAlertCommandListener", "count", "I", count + 1)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestAlertCommandListener", "count", "I", count + 1)
                 .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestAlertCommandListener",
                 "lastCommand",
                 "Ljavax/microedition/lcdui/Command;",
@@ -933,7 +927,7 @@ mod test {
             )
             .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestAlertCommandListener",
                 "lastDisplayable",
                 "Ljavax/microedition/lcdui/Displayable;",
@@ -1059,9 +1053,9 @@ mod test {
     #[test]
     fn alert_renders_snapshots_indicator_updates_and_scrolls_overflow() -> Result<()> {
         run_jvm_test(test_protos(), |jvm| async move {
-            let mut display = test_midlet_display(&jvm).await?;
-            jvm.put_field(&mut display, "javax/microedition/lcdui/Display", "width", "I", 60).await?;
-            jvm.put_field(&mut display, "javax/microedition/lcdui/Display", "height", "I", 80).await?;
+            let display = test_midlet_display(&jvm).await?;
+            jvm.put_field(&display, "javax/microedition/lcdui/Display", "width", "I", 60).await?;
+            jvm.put_field(&display, "javax/microedition/lcdui/Display", "height", "I", 80).await?;
             let source: ClassInstanceRef<Image> = jvm
                 .invoke_static(
                     "javax/microedition/lcdui/Image",

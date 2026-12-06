@@ -36,26 +36,25 @@ pub struct ProgressComponent {
 #[java_methods]
 impl ProgressComponent {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, interactive: bool, max: i32) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, interactive: bool, max: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ProgressComponent::<init>({this:?}, {interactive}, {max})");
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/Component", "<init>", "()V", ()).await?;
         if max <= 0 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Maximum must be positive").await);
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_bInteractive", "Z", interactive)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_bInteractive", "Z", interactive)
             .await?;
         if interactive {
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "mask", "I", 4).await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/Component", "mask", "I", 4).await?;
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_step", "I", 1).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_maxValue", "I", max)
-            .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "DEFAULT_PROGRESS_HEIGHT", "I", 8)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_step", "I", 1).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_maxValue", "I", max).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "DEFAULT_PROGRESS_HEIGHT", "I", 8)
             .await
     }
 
     #[method(public)]
-    async fn set_step(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, step: i32) -> JvmResult<()> {
+    async fn set_step(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, step: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ProgressComponent::setStep({this:?}, {step})");
         let max: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_maxValue", "I").await?;
         if !(1..=max).contains(&step) {
@@ -63,8 +62,7 @@ impl ProgressComponent {
                 .exception("java/lang/IllegalArgumentException", "Step must be between one and the maximum")
                 .await);
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_step", "I", step)
-            .await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_step", "I", step).await?;
         let value: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_curValue", "I").await?;
         let _: i32 = jvm
             .invoke_virtual(&this, "org/kwis/msp/lwc/ProgressComponent", "setValue", "(I)I", (value,))
@@ -79,39 +77,37 @@ impl ProgressComponent {
     }
 
     #[method(public)]
-    async fn set_margin(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, top: i32, bottom: i32) -> JvmResult<()> {
+    async fn set_margin(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, top: i32, bottom: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ProgressComponent::setMargin({this:?}, {top}, {bottom})");
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_topMargin", "I", top.max(0))
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_topMargin", "I", top.max(0))
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_bottomMargin", "I", bottom.max(0))
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_bottomMargin", "I", bottom.max(0))
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
     #[method(public)]
-    async fn set_max_value(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, max: i32) -> JvmResult<()> {
+    async fn set_max_value(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, max: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ProgressComponent::setMaxValue({this:?}, {max})");
         if max <= 0 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Maximum must be positive").await);
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_maxValue", "I", max)
-            .await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_maxValue", "I", max).await?;
         let value: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_curValue", "I").await?;
         if value > max {
-            jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_curValue", "I", max)
-                .await?;
+            jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_curValue", "I", max).await?;
         }
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
     #[method(public)]
-    async fn set_value(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, value: i32) -> JvmResult<i32> {
+    async fn set_value(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: i32) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lwc.ProgressComponent::setValue({this:?}, {value})");
         let max: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_maxValue", "I").await?;
         let step: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_step", "I").await?;
         let value = if value > max { max } else { (value - value % step).max(0) };
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "m_curValue", "I", value)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "m_curValue", "I", value)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await?;
         Ok(value)
@@ -251,20 +247,20 @@ impl ProgressComponent {
     async fn set_change_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<ChangeListener>,
         object: ClassInstanceRef<Object>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ProgressComponent::setChangeListener({this:?}, {listener:?}, {object:?})");
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/ProgressComponent",
             "changeL",
             "Lorg/kwis/msp/lwc/ChangeListener;",
             listener,
         )
         .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ProgressComponent", "changeObj", "Ljava/lang/Object;", object)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ProgressComponent", "changeObj", "Ljava/lang/Object;", object)
             .await
     }
 }

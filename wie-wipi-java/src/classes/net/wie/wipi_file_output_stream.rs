@@ -18,13 +18,13 @@ pub struct WIPIFileOutputStream {
 #[java_methods]
 impl WIPIFileOutputStream {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, file: ClassInstanceRef<File>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, file: ClassInstanceRef<File>) -> JvmResult<()> {
         tracing::debug!("net.wie.WIPIFileOutputStream::<init>({this:?}, {file:?})");
 
         let _: () = jvm.invoke_special(&this, "java/io/OutputStream", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "net/wie/WIPIFileOutputStream", "file", "Lorg/kwis/msp/io/File;", file)
+        jvm.put_field(&this, "net/wie/WIPIFileOutputStream", "file", "Lorg/kwis/msp/io/File;", file)
             .await?;
-        jvm.put_field(&mut this, "net/wie/WIPIFileOutputStream", "closed", "Z", false).await?;
+        jvm.put_field(&this, "net/wie/WIPIFileOutputStream", "closed", "Z", false).await?;
 
         Ok(())
     }
@@ -42,8 +42,8 @@ impl WIPIFileOutputStream {
             return Err(jvm.exception("java/io/IOException", "Stream closed").await);
         }
 
-        let mut buffer = jvm.instantiate_array("B", 1).await?;
-        jvm.store_array(&mut buffer, 0, [byte as i8]).await?;
+        let buffer = jvm.instantiate_array("B", 1).await?;
+        jvm.store_array(&buffer, 0, [byte as i8]).await?;
 
         let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&file, "org/kwis/msp/io/File", "raf", "Ljava/io/RandomAccessFile;").await?;
         let _: () = jvm
@@ -54,7 +54,7 @@ impl WIPIFileOutputStream {
     }
 
     #[method(public)]
-    async fn close(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn close(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.WIPIFileOutputStream::close({this:?})");
 
         let closed: bool = jvm.get_field(&this, "net/wie/WIPIFileOutputStream", "closed", "Z").await?;
@@ -62,11 +62,11 @@ impl WIPIFileOutputStream {
             return Ok(());
         }
 
-        let mut file: ClassInstanceRef<File> = jvm
+        let file: ClassInstanceRef<File> = jvm
             .get_field(&this, "net/wie/WIPIFileOutputStream", "file", "Lorg/kwis/msp/io/File;")
             .await?;
-        jvm.put_field(&mut file, "org/kwis/msp/io/File", "outputStreamOpen", "Z", false).await?;
-        jvm.put_field(&mut this, "net/wie/WIPIFileOutputStream", "closed", "Z", true).await?;
+        jvm.put_field(&file, "org/kwis/msp/io/File", "outputStreamOpen", "Z", false).await?;
+        jvm.put_field(&this, "net/wie/WIPIFileOutputStream", "closed", "Z", true).await?;
 
         Ok(())
     }

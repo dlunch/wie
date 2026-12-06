@@ -20,7 +20,7 @@ pub struct Sound {
 impl Sound {
     // The url names a resource of the application's JAR.
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, url: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, url: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("com.vodafone.v10.sound.Sound::<init>({this:?}, {url:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -31,9 +31,9 @@ impl Sound {
         };
         let bytes = JavaIoInputStream::read_until_end(jvm, &stream).await?;
 
-        let mut data = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&mut data, 0, bytes.into_iter().map(|byte| byte as i8).collect::<Vec<_>>())
+        let data = jvm.instantiate_array("B", bytes.len()).await?;
+        jvm.store_array(&data, 0, bytes.into_iter().map(|byte| byte as i8).collect::<Vec<_>>())
             .await?;
-        jvm.put_field(&mut this, "com/vodafone/v10/sound/Sound", "data", "[B", data).await
+        jvm.put_field(&this, "com/vodafone/v10/sound/Sound", "data", "[B", data).await
     }
 }

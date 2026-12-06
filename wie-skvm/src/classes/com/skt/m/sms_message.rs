@@ -53,11 +53,11 @@ impl SMSMessage {
     }
 
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.skt.m.SMSMessage::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "type", "I", UNKNOWN).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "type", "I", UNKNOWN).await?;
 
         Ok(())
     }
@@ -66,16 +66,16 @@ impl SMSMessage {
     async fn init_short_message(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         data: ClassInstanceRef<Array<i8>>,
         sender: ClassInstanceRef<String>,
     ) -> JvmResult<()> {
         tracing::debug!("com.skt.m.SMSMessage::<init>({this:?}, {data:?}, {sender:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "type", "I", SHORT_MESSAGE).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "shortMessage", "[B", data).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "sender", "Ljava/lang/String;", sender)
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "type", "I", SHORT_MESSAGE).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "shortMessage", "[B", data).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "sender", "Ljava/lang/String;", sender)
             .await?;
 
         Ok(())
@@ -85,17 +85,16 @@ impl SMSMessage {
     async fn init_application_data(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         cname: ClassInstanceRef<String>,
         data: ClassInstanceRef<Array<i8>>,
     ) -> JvmResult<()> {
         tracing::debug!("com.skt.m.SMSMessage::<init>({this:?}, {cname:?}, {data:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "type", "I", APPLICATION_DATA).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "cname", "Ljava/lang/String;", cname)
-            .await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "appData", "[B", data).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "type", "I", APPLICATION_DATA).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "cname", "Ljava/lang/String;", cname).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "appData", "[B", data).await?;
 
         Ok(())
     }
@@ -104,7 +103,7 @@ impl SMSMessage {
     async fn init_download_notification(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         url: ClassInstanceRef<String>,
         name: ClassInstanceRef<String>,
         comment: ClassInstanceRef<String>,
@@ -112,12 +111,10 @@ impl SMSMessage {
         tracing::debug!("com.skt.m.SMSMessage::<init>({this:?}, {url:?}, {name:?}, {comment:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "type", "I", DOWNLOAD_NOTIFICATION)
-            .await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "url", "Ljava/lang/String;", url).await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "name", "Ljava/lang/String;", name)
-            .await?;
-        jvm.put_field(&mut this, "com/skt/m/SMSMessage", "comment", "Ljava/lang/String;", comment)
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "type", "I", DOWNLOAD_NOTIFICATION).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "url", "Ljava/lang/String;", url).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "name", "Ljava/lang/String;", name).await?;
+        jvm.put_field(&this, "com/skt/m/SMSMessage", "comment", "Ljava/lang/String;", comment)
             .await?;
 
         Ok(())

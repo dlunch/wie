@@ -76,22 +76,16 @@ pub struct Displayable {
 #[java_methods]
 impl Displayable {
     #[method(constructor)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
         let commands = jvm.new_class("java/util/Vector", "()V", ()).await?;
-        jvm.put_field(
-            &mut this,
-            "javax/microedition/lcdui/Displayable",
-            "commands",
-            "Ljava/util/Vector;",
-            commands,
-        )
-        .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commands", "Ljava/util/Vector;", commands)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
             .await?;
 
         Ok(())
@@ -106,10 +100,10 @@ impl Displayable {
     }
 
     #[method(public)]
-    async fn set_title(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_title(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::setTitle({this:?}, {title:?})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "title", "Ljava/lang/String;", title)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "title", "Ljava/lang/String;", title)
             .await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "decorationChanged", "()V", ())
             .await
@@ -129,7 +123,7 @@ impl Displayable {
     }
 
     #[method(public)]
-    async fn set_ticker(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, ticker: ClassInstanceRef<Ticker>) -> JvmResult<()> {
+    async fn set_ticker(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, ticker: ClassInstanceRef<Ticker>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::setTicker({this:?}, {ticker:?})");
 
         let previous: ClassInstanceRef<Ticker> = jvm
@@ -144,7 +138,7 @@ impl Displayable {
             return Ok(());
         }
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Displayable",
             "ticker",
             "Ljavax/microedition/lcdui/Ticker;",
@@ -269,13 +263,13 @@ impl Displayable {
     async fn set_command_listener(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<CommandListener>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::setCommandListener({this:?}, {listener:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Displayable",
             "commandListener",
             "Ljavax/microedition/lcdui/CommandListener;",
@@ -292,33 +286,28 @@ impl Displayable {
     }
 
     #[method]
-    async fn set_display(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        display: ClassInstanceRef<Display>,
-    ) -> JvmResult<()> {
+    async fn set_display(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, display: ClassInstanceRef<Display>) -> JvmResult<()> {
         let log = format!("javax.microedition.lcdui.Displayable::setDisplay({this:?}, {display:?})");
         tracing::debug!("{log}");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Displayable",
             "currentDisplay",
             "Ljavax/microedition/lcdui/Display;",
             display,
         )
         .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
             .await?;
         // Releases while another screen is current never arrive here, so every key starts unpressed when shown again.
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I", 0)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I", 0)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I", 0)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I", 0)
             .await?;
 
         Ok(())
@@ -346,7 +335,7 @@ impl Displayable {
     }
 
     #[method]
-    async fn set_full_screen(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, mode: bool) -> JvmResult<()> {
+    async fn set_full_screen(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, mode: bool) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::setFullScreen({this:?}, {mode})");
 
         let previous_mode: bool = jvm
@@ -356,7 +345,7 @@ impl Displayable {
             return Ok(());
         }
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "isInFullScreenMode", "Z", mode)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "isInFullScreenMode", "Z", mode)
             .await?;
 
         let display: ClassInstanceRef<Display> = jvm
@@ -398,14 +387,14 @@ impl Displayable {
     }
 
     #[method]
-    async fn decoration_changed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn decoration_changed(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::decorationChanged({this:?})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
+        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
             .await?;
 
         let display: ClassInstanceRef<Display> = jvm
@@ -620,7 +609,7 @@ impl Displayable {
     }
 
     #[method]
-    async fn notify_size_changed(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn notify_size_changed(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::notifySizeChanged({this:?})");
 
         if jvm
@@ -658,7 +647,7 @@ impl Displayable {
                 return Ok(());
             }
 
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", false)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", false)
                 .await?;
 
             let (width, height) = Self::live_viewport(jvm, context, &this).await?;
@@ -680,7 +669,7 @@ impl Displayable {
                 )
                 .await?;
             if callback_display.is_null() || callback_display.identity() != display.identity() {
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+                jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
                     .await?;
                 return Ok(());
             }
@@ -694,18 +683,18 @@ impl Displayable {
                 )
                 .await?;
             if callback_current.is_null() || callback_current.identity() != this.identity() {
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+                jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
                     .await?;
                 return Ok(());
             }
 
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "notifiedWidth", "I", width)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "notifiedWidth", "I", width)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "notifiedHeight", "I", height)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "notifiedHeight", "I", height)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeKnown", "Z", true)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeKnown", "Z", true)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeNotifying", "Z", true)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeNotifying", "Z", true)
                 .await?;
 
             let active_display: ClassInstanceRef<Display> = jvm
@@ -731,15 +720,15 @@ impl Displayable {
                 !active_current.is_null() && active_current.identity() == this.identity()
             };
             if !still_current {
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "notifiedWidth", "I", notified_width)
+                jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "notifiedWidth", "I", notified_width)
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "notifiedHeight", "I", notified_height)
+                jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "notifiedHeight", "I", notified_height)
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeKnown", "Z", size_known)
+                jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeKnown", "Z", size_known)
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeNotifying", "Z", false)
+                jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeNotifying", "Z", false)
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
+                jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeDirty", "Z", true)
                     .await?;
                 return Ok(());
             }
@@ -747,7 +736,7 @@ impl Displayable {
             let result: JvmResult<()> = jvm
                 .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "sizeChanged", "(II)V", (width, height))
                 .await;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "sizeNotifying", "Z", false)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "sizeNotifying", "Z", false)
                 .await?;
             result?;
         }
@@ -809,7 +798,7 @@ impl Displayable {
     }
 
     #[method]
-    async fn route_key_event(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
+    async fn route_key_event(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::routeKeyEvent({this:?}, {event_type}, {code})");
 
         let command_layout = Self::command_layout(jvm, &this).await?;
@@ -818,9 +807,9 @@ impl Displayable {
             .await?;
 
         if menu_open && command_layout.remaining.len() < 2 {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
                 .await?;
             menu_open = false;
         }
@@ -840,7 +829,7 @@ impl Displayable {
                         (index + 1).min(maximum)
                     };
                     if new_index != index {
-                        jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", new_index)
+                        jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", new_index)
                             .await?;
                         let _: () = jvm
                             .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
@@ -856,9 +845,9 @@ impl Displayable {
                         .get_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I")
                         .await?;
                     let command_index = command_layout.remaining[index.clamp(0, command_layout.remaining.len() as i32 - 1) as usize].effective_index;
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
                         .await?;
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
                         .await?;
                     let _: () = jvm
                         .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
@@ -878,9 +867,9 @@ impl Displayable {
 
             if code == MIDPKeyCode::RIGHT_SOFT_KEY as i32 {
                 if pressed {
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", false)
                         .await?;
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", -1)
                         .await?;
                     let _: () = jvm
                         .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
@@ -917,14 +906,14 @@ impl Displayable {
                             )
                             .await;
                     }
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", true)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z", true)
                         .await?;
                     // The open menu consumes key releases, so keys held at this point would otherwise stay reported.
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I", 0)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "heldGameKeys", "I", 0)
                         .await?;
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I", 0)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "pressedGameKeys", "I", 0)
                         .await?;
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", 0)
+                    jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", 0)
                         .await?;
                     let _: () = jvm
                         .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
@@ -948,7 +937,7 @@ impl Displayable {
     async fn paint_commands(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         graphics: ClassInstanceRef<Graphics>,
         width: i32,
         y: i32,
@@ -965,7 +954,7 @@ impl Displayable {
                 .get_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I")
                 .await?;
             let index = index.clamp(0, command_layout.remaining.len() as i32 - 1);
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", index)
+            jvm.put_field(&this, "javax/microedition/lcdui/Displayable", "commandMenuIndex", "I", index)
                 .await?;
 
             let menu_height = y.min((command_layout.remaining.len() as i32).saturating_mul(MENU_ROW_HEIGHT));

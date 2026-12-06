@@ -18,7 +18,7 @@ pub struct ResourceConnection {
 #[java_methods]
 impl ResourceConnection {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, target: ClassInstanceRef<String>) -> Result<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, target: ClassInstanceRef<String>) -> Result<()> {
         tracing::debug!("net.wie.ResourceConnection::<init>({this:?}, {target:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -33,12 +33,12 @@ impl ResourceConnection {
                 )
                 .await);
         };
-        jvm.put_field(&mut this, "net/wie/ResourceConnection", "stream", "Ljava/io/InputStream;", stream)
+        jvm.put_field(&this, "net/wie/ResourceConnection", "stream", "Ljava/io/InputStream;", stream)
             .await
     }
 
     #[method(public)]
-    async fn open_input_stream(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<InputStream>> {
+    async fn open_input_stream(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<InputStream>> {
         tracing::debug!("net.wie.ResourceConnection::openInputStream({this:?})");
 
         let stream: ClassInstanceRef<InputStream> = jvm
@@ -49,7 +49,7 @@ impl ResourceConnection {
         }
 
         // The caller owns the returned stream, which stays usable after Connection.close().
-        jvm.put_field(&mut this, "net/wie/ResourceConnection", "stream", "Ljava/io/InputStream;", None)
+        jvm.put_field(&this, "net/wie/ResourceConnection", "stream", "Ljava/io/InputStream;", None)
             .await?;
         Ok(stream)
     }
@@ -68,7 +68,7 @@ impl ResourceConnection {
     }
 
     #[method(public)]
-    async fn close(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> Result<()> {
+    async fn close(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<()> {
         tracing::debug!("net.wie.ResourceConnection::close({this:?})");
 
         let stream: ClassInstanceRef<InputStream> = jvm
@@ -78,7 +78,7 @@ impl ResourceConnection {
             return Ok(());
         }
 
-        jvm.put_field(&mut this, "net/wie/ResourceConnection", "stream", "Ljava/io/InputStream;", None)
+        jvm.put_field(&this, "net/wie/ResourceConnection", "stream", "Ljava/io/InputStream;", None)
             .await?;
         jvm.invoke_virtual(&stream, "java/io/InputStream", "close", "()V", ()).await
     }

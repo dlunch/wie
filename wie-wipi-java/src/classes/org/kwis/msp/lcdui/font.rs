@@ -73,20 +73,14 @@ impl Font {
     }
 
     #[method(constructor, private)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, midp_font: ClassInstanceRef<MidpFont>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, midp_font: ClassInstanceRef<MidpFont>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Font::<init>({this:?})");
 
-        jvm.put_field(
-            &mut this,
-            "org/kwis/msp/lcdui/Font",
-            "midpFont",
-            "Ljavax/microedition/lcdui/Font;",
-            midp_font,
-        )
-        .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Font", "face", "I", 0).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Font", "style", "I", 0).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Font", "size", "I", 0).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Font", "midpFont", "Ljavax/microedition/lcdui/Font;", midp_font)
+            .await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Font", "face", "I", 0).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Font", "style", "I", 0).await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Font", "size", "I", 0).await?;
 
         Ok(())
     }
@@ -189,13 +183,13 @@ impl Font {
             )
             .await?;
 
-        let mut instance: ClassInstanceRef<Font> = jvm
+        let instance: ClassInstanceRef<Font> = jvm
             .new_class("org/kwis/msp/lcdui/Font", "(Ljavax/microedition/lcdui/Font;)V", (midp_font,))
             .await?
             .into();
-        jvm.put_field(&mut instance, "org/kwis/msp/lcdui/Font", "face", "I", face).await?;
-        jvm.put_field(&mut instance, "org/kwis/msp/lcdui/Font", "style", "I", style).await?;
-        jvm.put_field(&mut instance, "org/kwis/msp/lcdui/Font", "size", "I", size).await?;
+        jvm.put_field(&instance, "org/kwis/msp/lcdui/Font", "face", "I", face).await?;
+        jvm.put_field(&instance, "org/kwis/msp/lcdui/Font", "style", "I", style).await?;
+        jvm.put_field(&instance, "org/kwis/msp/lcdui/Font", "size", "I", size).await?;
 
         Ok(instance)
     }

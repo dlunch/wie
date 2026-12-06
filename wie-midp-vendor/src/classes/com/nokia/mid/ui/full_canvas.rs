@@ -158,8 +158,8 @@ mod tests {
         }
 
         #[method(protected)]
-        async fn key_pressed(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<()>, code: i32) -> JvmResult<()> {
-            jvm.put_field(&mut this, "test/FullCanvas", "pressed", "I", code).await
+        async fn key_pressed(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<()>, code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "test/FullCanvas", "pressed", "I", code).await
         }
     }
 

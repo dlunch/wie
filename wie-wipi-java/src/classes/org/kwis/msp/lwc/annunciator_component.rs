@@ -21,7 +21,7 @@ pub struct AnnunciatorComponent {
 #[java_methods]
 impl AnnunciatorComponent {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<AnnunciatorComponent>, transparent: bool) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<AnnunciatorComponent>, transparent: bool) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.AnnunciatorComponent::<init>({this:?}, {transparent})");
 
         let display: ClassInstanceRef<Display> = jvm
@@ -38,7 +38,7 @@ impl AnnunciatorComponent {
             )
             .await?;
 
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/AnnunciatorComponent", "bTrans", "Z", transparent)
+        jvm.put_field(&this, "org/kwis/msp/lwc/AnnunciatorComponent", "bTrans", "Z", transparent)
             .await
     }
 

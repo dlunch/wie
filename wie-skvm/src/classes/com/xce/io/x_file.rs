@@ -104,7 +104,7 @@ impl XFile {
     }
 
     #[method(constructor, public)]
-    async fn init_with_fd(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, fd: i32) -> JvmResult<()> {
+    async fn init_with_fd(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, fd: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.io.XFile::<init>({this:?}, {fd})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -114,17 +114,16 @@ impl XFile {
                 .await);
         }
 
-        jvm.put_field(&mut this, "com/xce/io/XFile", "type", "I", STDSTREAM).await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "mode", "I", if fd == STDIN { READ } else { WRITE })
+        jvm.put_field(&this, "com/xce/io/XFile", "type", "I", STDSTREAM).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "mode", "I", if fd == STDIN { READ } else { WRITE })
             .await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "fd", "I", fd).await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", 0).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "fd", "I", fd).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", 0).await?;
 
         if fd == STDIN {
             let empty: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 0).await?.into();
             let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (empty,)).await?;
-            jvm.put_field(&mut this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", stream)
-                .await?;
+            jvm.put_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", stream).await?;
         } else {
             let field_name = if fd == STDOUT { "out" } else { "err" };
             let descriptor: ClassInstanceRef<FileDescriptor> = jvm
@@ -136,21 +135,14 @@ impl XFile {
             let stream = jvm
                 .new_class("java/io/FileOutputStream", "(Ljava/io/FileDescriptor;)V", (descriptor,))
                 .await?;
-            jvm.put_field(&mut this, "com/xce/io/XFile", "os", "Ljava/io/OutputStream;", stream)
-                .await?;
+            jvm.put_field(&this, "com/xce/io/XFile", "os", "Ljava/io/OutputStream;", stream).await?;
         }
 
         Ok(())
     }
 
     #[method(constructor, public)]
-    async fn init(
-        jvm: &Jvm,
-        context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        name: ClassInstanceRef<String>,
-        mode: i32,
-    ) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>, mode: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.io.XFile::<init>({this:?}, {name:?}, {mode:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -158,8 +150,8 @@ impl XFile {
             return Err(jvm.exception("java/lang/NullPointerException", "name is null").await);
         }
 
-        jvm.put_field(&mut this, "com/xce/io/XFile", "mode", "I", mode).await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", 0).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "mode", "I", mode).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", 0).await?;
 
         if mode == READ_RESOURCE {
             let resource_name = JavaLangString::to_rust_string(jvm, &name).await?;
@@ -167,9 +159,9 @@ impl XFile {
                 return Err(jvm.exception("java/io/IOException", "Resource not found").await);
             };
 
-            jvm.put_field(&mut this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", resource_stream)
+            jvm.put_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", resource_stream)
                 .await?;
-            jvm.put_field(&mut this, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
+            jvm.put_field(&this, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
         } else {
             if mode == READ_DIRECTORY {
                 return Err(jvm.exception("java/io/IOException", "Directory reads are not supported").await);
@@ -197,10 +189,9 @@ impl XFile {
                 .await?;
             let fd: i32 = jvm.get_field(&descriptor, "java/io/FileDescriptor", "fd", "I").await?;
 
-            jvm.put_field(&mut this, "com/xce/io/XFile", "type", "I", NORMAL).await?;
-            jvm.put_field(&mut this, "com/xce/io/XFile", "fd", "I", fd).await?;
-            jvm.put_field(&mut this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;", raf)
-                .await?;
+            jvm.put_field(&this, "com/xce/io/XFile", "type", "I", NORMAL).await?;
+            jvm.put_field(&this, "com/xce/io/XFile", "fd", "I", fd).await?;
+            jvm.put_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;", raf).await?;
         }
 
         Ok(())
@@ -211,7 +202,7 @@ impl XFile {
     async fn init_with_jar(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         jar_file: ClassInstanceRef<String>,
         name: ClassInstanceRef<String>,
     ) -> JvmResult<()> {
@@ -256,11 +247,10 @@ impl XFile {
             )
             .await?;
 
-        jvm.put_field(&mut this, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "mode", "I", READ_RESOURCE).await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", 0).await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", stream)
-            .await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "mode", "I", READ_RESOURCE).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", 0).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", stream).await?;
 
         Ok(())
     }
@@ -359,7 +349,7 @@ impl XFile {
     async fn read(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         data: ClassInstanceRef<Array<i8>>,
         offset: i32,
         length: i32,
@@ -399,7 +389,7 @@ impl XFile {
 
         if read > 0 {
             let old_offset: i32 = jvm.get_field(&this, "com/xce/io/XFile", "offset", "I").await?;
-            jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", old_offset.saturating_add(read))
+            jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", old_offset.saturating_add(read))
                 .await?;
         }
 
@@ -410,7 +400,7 @@ impl XFile {
     async fn write(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         data: ClassInstanceRef<Array<i8>>,
         offset: i32,
         length: i32,
@@ -449,7 +439,7 @@ impl XFile {
         }
 
         let old_offset: i32 = jvm.get_field(&this, "com/xce/io/XFile", "offset", "I").await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", old_offset.saturating_add(length))
+        jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", old_offset.saturating_add(length))
             .await?;
 
         Ok(length)
@@ -491,7 +481,7 @@ impl XFile {
     }
 
     #[method(public)]
-    async fn seek(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, n: i32, whence: i32) -> JvmResult<i32> {
+    async fn seek(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, n: i32, whence: i32) -> JvmResult<i32> {
         tracing::debug!("com.xce.io.XFile::seek({this:?}, {n}, {whence})");
 
         let file_type: i32 = jvm.get_field(&this, "com/xce/io/XFile", "type", "I").await?;
@@ -521,7 +511,7 @@ impl XFile {
         }
 
         let _: () = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "seek", "(J)V", (new_pos,)).await?;
-        jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", new_pos as i32).await?;
+        jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", new_pos as i32).await?;
 
         Ok(new_pos as i32)
     }
@@ -627,8 +617,8 @@ mod tests {
                     .await?
                     .into();
 
-                let mut source = jvm.instantiate_array("B", 4).await?;
-                jvm.store_array(&mut source, 0, [10_i8, 20, 30, 40]).await?;
+                let source = jvm.instantiate_array("B", 4).await?;
+                jvm.store_array(&source, 0, [10_i8, 20, 30, 40]).await?;
                 let written: i32 = jvm.invoke_virtual(&file, "com/xce/io/XFile", "write", "([BII)I", (source, 1, 2)).await?;
                 assert_eq!(written, 2);
                 assert_eq!(jvm.invoke_static::<_, i32>("com/xce/io/XFile", "fsused", "()I", ()).await?, 2);
@@ -723,8 +713,8 @@ mod tests {
                     .new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (jar.clone(), write))
                     .await?
                     .into();
-                let mut source = jvm.instantiate_array("B", JAR.len()).await?;
-                jvm.store_array(&mut source, 0, JAR.iter().map(|byte| *byte as i8)).await?;
+                let source = jvm.instantiate_array("B", JAR.len()).await?;
+                jvm.store_array(&source, 0, JAR.iter().map(|byte| *byte as i8)).await?;
                 let _: i32 = jvm
                     .invoke_virtual(&output, "com/xce/io/XFile", "write", "([BII)I", (source, 0, JAR.len() as i32))
                     .await?;
@@ -795,8 +785,8 @@ mod tests {
             };
             assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 
-            let mut one_byte = jvm.instantiate_array("B", 1).await?;
-            jvm.store_array(&mut one_byte, 0, [1_i8]).await?;
+            let one_byte = jvm.instantiate_array("B", 1).await?;
+            jvm.store_array(&one_byte, 0, [1_i8]).await?;
             let _: i32 = jvm
                 .invoke_virtual(&write_only, "com/xce/io/XFile", "write", "([BII)I", (one_byte, 0, 1))
                 .await?;

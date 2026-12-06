@@ -2,6 +2,7 @@ use alloc::{
     boxed::Box,
     format,
     string::{String, ToString},
+    sync::Arc,
     vec,
     vec::Vec,
 };
@@ -109,7 +110,7 @@ pub async fn java_throw(core: &mut ArmCore, jvm: &mut Jvm, ptr_error: KtfJvmWord
 pub async fn java_throw_instance(core: &mut ArmCore, jvm: &mut Jvm, ptr_exception: u32, a1: u32) -> Result<JavaMethodResult> {
     tracing::debug!("java_throw_instance({ptr_exception:#x}, {a1})");
 
-    let exception = Box::new(JavaClassInstance::from_raw(ptr_exception, core));
+    let exception = Arc::new(JavaClassInstance::from_raw(ptr_exception, core));
 
     JavaMethod::handle_exception(core, jvm, exception).await
 }
@@ -197,7 +198,7 @@ async fn register_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Re
     let class: JavaClassDefinition = KtfJvmSupport::class_from_raw(core, ptr_class);
     let class_name = class.name()?;
     let _frame = jvm.push_native_frame(&[]);
-    register_native_class(jvm, Box::new(class)).await?;
+    register_native_class(jvm, Arc::new(class)).await?;
 
     // KTF AOT also calls this entry point to initialize classes before static field access.
     let class = jvm.resolve_class(&class_name).await.unwrap();
@@ -211,7 +212,7 @@ async fn register_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> Re
     Ok(())
 }
 
-pub async fn register_native_class(jvm: &Jvm, class: Box<dyn ClassDefinition>) -> Result<()> {
+pub async fn register_native_class(jvm: &Jvm, class: Arc<dyn ClassDefinition>) -> Result<()> {
     if jvm.has_class(&class.name()) {
         return Ok(());
     }
@@ -290,7 +291,7 @@ pub async fn monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> R
     tracing::debug!("monitor_enter({ptr_raw:#x})");
 
     let object = monitor_object(core, jvm, ptr_raw).await?;
-    jvm.monitor_enter(&*object).await.unwrap();
+    jvm.monitor_enter(&object).await.unwrap();
 
     Ok(0)
 }
@@ -306,10 +307,10 @@ pub async fn monitor_exit(core: &mut ArmCore, jvm: &mut Jvm, ptr_raw: u32) -> Re
 
 // Static synchronized code locks the class record, which is told apart from an instance by its first word pointing just past itself.
 // The record stands for the class's java.lang.Class object.
-async fn monitor_object(core: &ArmCore, jvm: &Jvm, ptr_raw: u32) -> Result<Box<dyn ClassInstance>> {
+async fn monitor_object(core: &ArmCore, jvm: &Jvm, ptr_raw: u32) -> Result<Arc<dyn ClassInstance>> {
     let ptr_next: u32 = read_generic(core, ptr_raw)?;
     if ptr_next != ptr_raw + 4 {
-        return Ok(Box::new(JavaClassInstance::from_raw(ptr_raw, core)));
+        return Ok(Arc::new(JavaClassInstance::from_raw(ptr_raw, core)));
     }
 
     let name = JavaClassDefinition::from_raw(ptr_raw, core).name()?;
