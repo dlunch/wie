@@ -273,7 +273,7 @@ fn compile(request: CompileRequest, cache: bool) -> Result<Vec<(ModuleOwner, Vec
                     if !code.buffer.relocs().is_empty() {
                         return Err(WieError::FatalError("Native ARM AOT cache requires relocation-free code".into()));
                     }
-                    Some((code.buffer.alignment, code.code_buffer().to_vec()))
+                    Some((code.buffer.min_alignment, code.code_buffer().to_vec()))
                 } else {
                     None
                 };
