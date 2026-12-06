@@ -57,11 +57,41 @@ pub struct Color {
     pub b: u8,
 }
 
+impl Color {
+    fn blend_over(self, background: Color) -> Color {
+        let factor = self.a as f32 / 255.0;
+        Color {
+            a: 255,
+            r: (self.r as f32 * factor + background.r as f32 * (1.0 - factor)) as u8,
+            g: (self.g as f32 * factor + background.g as f32 * (1.0 - factor)) as u8,
+            b: (self.b as f32 * factor + background.b as f32 * (1.0 - factor)) as u8,
+        }
+    }
+
+    /// Weight a nontransparent XOR operand by its coverage before native pixel conversion.
+    pub fn xor_source(self) -> Color {
+        if self.a == 255 {
+            return self;
+        }
+        let scale = |channel: u8| ((channel as u16 * self.a as u16 + 127) / 255) as u8;
+        Color {
+            a: 255,
+            r: scale(self.r),
+            g: scale(self.g),
+            b: scale(self.b),
+        }
+    }
+}
+
 pub trait Image: Send {
     fn width(&self) -> u32;
     fn height(&self) -> u32;
     fn bytes_per_pixel(&self) -> u32;
     fn get_pixel(&self, x: i32, y: i32) -> Color;
+    /// Read a contiguous span within one image row.
+    fn get_pixels(&self, x: i32, y: i32, width: u32) -> Vec<Color> {
+        (0..width).map(|i| self.get_pixel(x + i as i32, y)).collect()
+    }
     fn raw(&self) -> Cow<'_, [u8]>;
     fn colors(&self) -> Vec<Color>;
 }
@@ -70,6 +100,13 @@ pub trait ImageBuffer: Send {
     fn put_pixel(&mut self, x: i32, y: i32, color: Color);
     fn put_pixels(&mut self, x: i32, y: i32, width: u32, colors: &[Color]);
     fn xor_pixel(&mut self, x: i32, y: i32, color: Color);
+    fn xor_pixels(&mut self, x: i32, y: i32, colors: &[Color]) {
+        for (i, color) in colors.iter().enumerate() {
+            if color.a != 0 {
+                self.xor_pixel(x + i as i32, y, color.xor_source());
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -269,6 +306,11 @@ where
         T::to_color(raw)
     }
 
+    fn get_pixels(&self, x: i32, y: i32, width: u32) -> Vec<Color> {
+        let start = (y as u32 * self.width + x as u32) as usize;
+        self.data[start..start + width as usize].iter().copied().map(T::to_color).collect()
+    }
+
     fn raw(&self) -> Cow<'_, [u8]> {
         cast_slice(&self.data).into()
     }
@@ -359,16 +401,7 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
                 return;
             }
 
-            let color = if blend && color.a < 255 {
-                Color {
-                    a: 255,
-                    r: ((color.r as u16 * color.a as u16 + 127) / 255) as u8,
-                    g: ((color.g as u16 * color.a as u16 + 127) / 255) as u8,
-                    b: ((color.b as u16 * color.a as u16 + 127) / 255) as u8,
-                }
-            } else {
-                color
-            };
+            let color = if blend { color.xor_source() } else { color };
             self.image_buffer.xor_pixel(x, y, color);
             return;
         }
@@ -378,17 +411,64 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
             return;
         }
 
-        let bg = self.image_buffer.get_pixel(x, y);
-        let factor = color.a as f32 / 255.0;
+        let background = self.image_buffer.get_pixel(x, y);
+        self.image_buffer.put_pixel(x, y, color.blend_over(background));
+    }
 
-        let computed_color = Color {
-            a: 0xff,
-            r: (color.r as f32 * factor + bg.r as f32 * (1.0 - factor)) as u8,
-            g: (color.g as f32 * factor + bg.g as f32 * (1.0 - factor)) as u8,
-            b: (color.b as f32 * factor + bg.b as f32 * (1.0 - factor)) as u8,
-        };
+    fn draw_row(&mut self, dx: i32, dy: i32, src: &dyn Image, sx: i32, sy: i32, width: u32) {
+        let mut colors = src.get_pixels(sx, sy, width);
+        if self.xor_mode {
+            self.image_buffer.xor_pixels(dx, dy, &colors);
+            return;
+        }
 
-        self.image_buffer.put_pixel(x, y, computed_color);
+        if colors.iter().any(|color| color.a != 255) {
+            let background = self.image_buffer.get_pixels(dx, dy, width);
+            for (color, bg) in colors.iter_mut().zip(background) {
+                if color.a != 255 {
+                    *color = color.blend_over(bg);
+                }
+            }
+        }
+        self.image_buffer.put_pixels(dx, dy, width, &colors);
+    }
+}
+
+fn blit_rows(
+    (dx, dy): (i32, i32),
+    (sx, sy): (i32, i32),
+    (w, h): (u32, u32),
+    (dst_width, dst_height): (u32, u32),
+    (src_width, src_height): (u32, u32),
+    clip: Clip,
+    mut visit: impl FnMut(i32, i32, i32, i32, u32),
+) {
+    // Intersect in i64 so even extreme guest coordinates only visit visible pixels.
+    let clip = clip.intersect(&Clip {
+        x: 0,
+        y: 0,
+        width: dst_width,
+        height: dst_height,
+    });
+    let x_start = 0i64.max(clip.x as i64 - dx as i64).max(-(sx as i64));
+    let x_end = (w as i64)
+        .min(clip.x as i64 + clip.width as i64 - dx as i64)
+        .min(src_width as i64 - sx as i64);
+    let y_start = 0i64.max(clip.y as i64 - dy as i64).max(-(sy as i64));
+    let y_end = (h as i64)
+        .min(clip.y as i64 + clip.height as i64 - dy as i64)
+        .min(src_height as i64 - sy as i64);
+    if x_start >= x_end || y_start >= y_end {
+        return;
+    }
+
+    let dst_x = (dx as i64 + x_start) as i32;
+    let src_x = (sx as i64 + x_start) as i32;
+    let width = (x_end - x_start) as u32;
+    // Drawing downwards into the same image must consume the bottom source row first.
+    for i in 0..y_end - y_start {
+        let y = if dy > sy { y_end - 1 - i } else { y_start + i };
+        visit(dst_x, (dy as i64 + y) as i32, src_x, (sy as i64 + y) as i32, width);
     }
 }
 
@@ -494,35 +574,14 @@ where
     }
 
     fn copy_area(&mut self, dx: i32, dy: i32, sx: i32, sy: i32, w: u32, h: u32, clip: Clip) {
-        let image_width = (self.image_buffer.width() as i64).min(i32::MAX as i64);
-        let image_height = (self.image_buffer.height() as i64).min(i32::MAX as i64);
-
-        let x_start = (dx as i64).max(clip.x as i64).max(0);
-        let y_start = (dy as i64).max(clip.y as i64).max(0);
-        let x_end = (dx as i64 + w as i64).min(clip.x as i64 + clip.width as i64).min(image_width);
-        let y_end = (dy as i64 + h as i64).min(clip.y as i64 + clip.height as i64).min(image_height);
-
-        if x_start >= x_end || y_start >= y_end {
-            return;
-        }
-
-        let mut pixels = Vec::with_capacity(((x_end - x_start) * (y_end - y_start)) as usize);
-        for y_dst in y_start..y_end {
-            for x_dst in x_start..x_end {
-                let x_src = sx as i64 + x_dst - dx as i64;
-                let y_src = sy as i64 + y_dst - dy as i64;
-
-                if x_src < 0 || y_src < 0 || x_src >= image_width || y_src >= image_height {
-                    continue;
-                }
-
-                pixels.push((x_dst as i32, y_dst as i32, self.image_buffer.get_pixel(x_src as i32, y_src as i32)));
-            }
-        }
-
-        for (x, y, color) in pixels {
-            self.image_buffer.put_pixel(x, y, color);
-        }
+        let size = (
+            self.image_buffer.width().min(i32::MAX as u32),
+            self.image_buffer.height().min(i32::MAX as u32),
+        );
+        blit_rows((dx, dy), (sx, sy), (w, h), size, size, clip, |dx, dy, sx, sy, width| {
+            let colors = self.image_buffer.get_pixels(sx, sy, width);
+            self.image_buffer.put_pixels(dx, dy, width, &colors);
+        });
     }
 
     fn invert_rect(&mut self, x: i32, y: i32, w: u32, h: u32, clip: Clip) {
@@ -836,6 +895,40 @@ mod tests {
     }
 
     #[test]
+    fn clipped_image_rows_match_scalar_alpha_and_native_xor() {
+        use super::{PixelType, Rgb8Pixel, Rgb565Pixel};
+
+        fn compare<T: PixelType + 'static>(background: T::DataType) {
+            let samples = [0x00abcdef, 0x80f53711, 0xff07abd3];
+            let mut pixels = vec![0xff772299; 12];
+            pixels[8..11].copy_from_slice(&samples);
+            let source = VecImageBuffer::<ArgbPixel>::from_raw(6, 2, pixels);
+            let clip = Clip {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 1,
+            };
+
+            for xor in [false, true] {
+                let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<T>::from_raw(5, 2, vec![background; 10]));
+                let mut scalar = ImageBufferCanvas::new(VecImageBuffer::<T>::from_raw(5, 2, vec![background; 10]));
+                canvas.set_xor_mode(xor);
+                scalar.set_xor_mode(xor);
+                canvas.draw(0, 1, 5, 1, &source, 1, 1, clip);
+                for (index, sample) in samples.into_iter().enumerate() {
+                    scalar.write_sample(1 + index as i32, 1, ArgbPixel::to_color(sample), true);
+                }
+                assert_eq!(canvas.image().raw(), scalar.image().raw());
+            }
+        }
+
+        compare::<ArgbPixel>(0x40123456);
+        compare::<Rgb8Pixel>(0xa5123456);
+        compare::<Rgb565Pixel>(0x6534);
+    }
+
+    #[test]
     fn test_copy_area_respects_clip() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 1));
         let red = Color { a: 255, r: 255, g: 0, b: 0 };
@@ -860,6 +953,11 @@ mod tests {
         assert_color(canvas.image(), 1, 0, green);
         assert_color(canvas.image(), 2, 0, green);
         assert_color(canvas.image(), 3, 0, black);
+
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(2, 3, vec![1, 2, 3, 4, 5, 6]));
+        canvas.set_xor_mode(true);
+        canvas.copy_area(0, 1, 0, 0, 2, 2, full_clip(3));
+        assert_eq!(canvas.into_inner().data, [1, 2, 1, 2, 3, 4]);
     }
 
     #[test]
