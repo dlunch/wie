@@ -22,7 +22,7 @@ impl ChoiceElement {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         text: ClassInstanceRef<String>,
         image: ClassInstanceRef<Image>,
         selected: bool,
@@ -41,21 +41,20 @@ impl ChoiceElement {
             .await?
         };
 
-        jvm.put_field(&mut this, "net/wie/ChoiceElement", "text", "Ljava/lang/String;", text)
-            .await?;
-        jvm.put_field(&mut this, "net/wie/ChoiceElement", "image", "Ljavax/microedition/lcdui/Image;", image)
+        jvm.put_field(&this, "net/wie/ChoiceElement", "text", "Ljava/lang/String;", text).await?;
+        jvm.put_field(&this, "net/wie/ChoiceElement", "image", "Ljavax/microedition/lcdui/Image;", image)
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/ChoiceElement",
             "displayImage",
             "Ljavax/microedition/lcdui/Image;",
             display_image,
         )
         .await?;
-        jvm.put_field(&mut this, "net/wie/ChoiceElement", "font", "Ljavax/microedition/lcdui/Font;", None)
+        jvm.put_field(&this, "net/wie/ChoiceElement", "font", "Ljavax/microedition/lcdui/Font;", None)
             .await?;
-        jvm.put_field(&mut this, "net/wie/ChoiceElement", "selected", "Z", selected).await?;
+        jvm.put_field(&this, "net/wie/ChoiceElement", "selected", "Z", selected).await?;
 
         Ok(())
     }

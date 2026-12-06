@@ -76,7 +76,7 @@ impl Command {
     async fn init_with_long_label(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         label: ClassInstanceRef<String>,
         long_label: ClassInstanceRef<String>,
         command_type: i32,
@@ -93,19 +93,13 @@ impl Command {
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Command", "label", "Ljava/lang/String;", label)
+        jvm.put_field(&this, "javax/microedition/lcdui/Command", "label", "Ljava/lang/String;", label)
             .await?;
-        jvm.put_field(
-            &mut this,
-            "javax/microedition/lcdui/Command",
-            "longLabel",
-            "Ljava/lang/String;",
-            long_label,
-        )
-        .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Command", "commandType", "I", command_type)
+        jvm.put_field(&this, "javax/microedition/lcdui/Command", "longLabel", "Ljava/lang/String;", long_label)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Command", "priority", "I", priority)
+        jvm.put_field(&this, "javax/microedition/lcdui/Command", "commandType", "I", command_type)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Command", "priority", "I", priority)
             .await?;
 
         Ok(())

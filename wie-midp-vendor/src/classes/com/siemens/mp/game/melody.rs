@@ -31,18 +31,12 @@ pub struct Melody {
 #[java_methods]
 impl Melody {
     #[method(constructor)]
-    async fn init(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        notes: ClassInstanceRef<Array<i32>>,
-        bpm: i32,
-    ) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, notes: ClassInstanceRef<Array<i32>>, bpm: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.Melody::<init>({this:?}, {notes:?}, {bpm})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Melody", "notes", "[I", notes).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/Melody", "bpm", "I", bpm).await
+        jvm.put_field(&this, "com/siemens/mp/game/Melody", "notes", "[I", notes).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/Melody", "bpm", "I", bpm).await
     }
 
     #[method(public)]

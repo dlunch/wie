@@ -62,11 +62,11 @@ impl Form {
 
         let _: () = jvm.invoke_special(&this, "javax/microedition/lcdui/Screen", "<init>", "()V", ()).await?;
         let items: ClassInstanceRef<Vector> = jvm.new_class("java/util/Vector", "()V", ()).await?.into();
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "items", "Ljava/util/Vector;", items.clone())
+        jvm.put_field(&this, "javax/microedition/lcdui/Form", "items", "Ljava/util/Vector;", items.clone())
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "focusIndex", "I", -1).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "scrollY", "I", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", false)
+        jvm.put_field(&this, "javax/microedition/lcdui/Form", "focusIndex", "I", -1).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Form", "scrollY", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", false)
             .await?;
         let _: () = jvm
             .invoke_virtual(
@@ -518,7 +518,7 @@ impl Form {
     }
 
     #[method(public)]
-    async fn delete_all(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn delete_all(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Form::deleteAll({this:?})");
 
         let items: ClassInstanceRef<Vector> = jvm
@@ -542,9 +542,9 @@ impl Form {
             .await?;
         }
         let _: () = jvm.invoke_virtual(&items, "java/util/Vector", "removeAllElements", "()V", ()).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "focusIndex", "I", -1).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "scrollY", "I", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", false)
+        jvm.put_field(&this, "javax/microedition/lcdui/Form", "focusIndex", "I", -1).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Form", "scrollY", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", false)
             .await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "decorationChanged", "()V", ())
             .await
@@ -564,13 +564,13 @@ impl Form {
     async fn set_item_state_listener(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<ItemStateListener>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Form::setItemStateListener({this:?}, {listener:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Form",
             "itemStateListener",
             "Ljavax/microedition/lcdui/ItemStateListener;",
@@ -800,7 +800,7 @@ impl Form {
             let maximum_scroll = content_height.saturating_sub(viewport_height).max(0);
             let mut scroll: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Form", "scrollY", "I").await?;
             scroll = scroll.clamp(0, maximum_scroll);
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "scrollY", "I", scroll).await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/Form", "scrollY", "I", scroll).await?;
 
             if jvm
                 .get_field::<bool>(&this, "javax/microedition/lcdui/Form", "contentScrolling", "Z")
@@ -819,8 +819,7 @@ impl Form {
                         scroll.saturating_add(step).min(maximum_scroll)
                     };
                     if new_scroll != scroll {
-                        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "scrollY", "I", new_scroll)
-                            .await?;
+                        jvm.put_field(&this, "javax/microedition/lcdui/Form", "scrollY", "I", new_scroll).await?;
                         let _: () = jvm
                             .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
                             .await?;
@@ -857,9 +856,8 @@ impl Form {
                     }
                     .clamp(0, maximum_scroll);
                     if new_scroll != scroll {
-                        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "scrollY", "I", new_scroll)
-                            .await?;
-                        jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", true)
+                        jvm.put_field(&this, "javax/microedition/lcdui/Form", "scrollY", "I", new_scroll).await?;
+                        jvm.put_field(&this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", true)
                             .await?;
                         return jvm
                             .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
@@ -948,9 +946,8 @@ impl Form {
             scroll.saturating_add(step).min(maximum_scroll)
         };
         if new_scroll != scroll {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "scrollY", "I", new_scroll)
-                .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", true)
+            jvm.put_field(&this, "javax/microedition/lcdui/Form", "scrollY", "I", new_scroll).await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/Form", "contentScrolling", "Z", true)
                 .await?;
             return jvm
                 .invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
@@ -1117,31 +1114,25 @@ mod test {
         async fn init(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             content_height: i32,
             paint_color: i32,
             focusable: bool,
         ) -> JvmResult<()> {
             let _: () = jvm.invoke_special(&this, "javax/microedition/lcdui/Item", "<init>", "()V", ()).await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormItem",
                 "contentHeight",
                 "I",
                 content_height,
             )
             .await?;
-            jvm.put_field(
-                &mut this,
-                "javax/microedition/lcdui/TestRecordingFormItem",
-                "paintColor",
-                "I",
-                paint_color,
-            )
-            .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingFormItem", "focusable", "Z", focusable)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingFormItem", "paintColor", "I", paint_color)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingFormItem", "lastPaintY", "I", -1)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingFormItem", "focusable", "Z", focusable)
+                .await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingFormItem", "lastPaintY", "I", -1)
                 .await
         }
 
@@ -1172,7 +1163,7 @@ mod test {
         async fn paint_content(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             graphics: ClassInstanceRef<Graphics>,
             x: i32,
             y: i32,
@@ -1187,16 +1178,16 @@ mod test {
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingFormItem", "paintColor", "I")
                 .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormItem",
                 "paintCount",
                 "I",
                 paint_count + 1,
             )
             .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingFormItem", "lastPaintY", "I", y)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingFormItem", "lastPaintY", "I", y)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TestRecordingFormItem", "lastFocused", "Z", focused)
+            jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingFormItem", "lastFocused", "Z", focused)
                 .await?;
             let _: () = jvm
                 .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (color,))
@@ -1234,14 +1225,14 @@ mod test {
         async fn item_state_changed(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             item: ClassInstanceRef<Item>,
         ) -> JvmResult<()> {
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingFormItemStateListener", "count", "I")
                 .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormItemStateListener",
                 "count",
                 "I",
@@ -1249,7 +1240,7 @@ mod test {
             )
             .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormItemStateListener",
                 "lastItem",
                 "Ljavax/microedition/lcdui/Item;",
@@ -1270,7 +1261,7 @@ mod test {
         async fn command_action(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             command: ClassInstanceRef<Command>,
             item: ClassInstanceRef<Item>,
         ) -> JvmResult<()> {
@@ -1278,7 +1269,7 @@ mod test {
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingFormItemCommandListener", "count", "I")
                 .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormItemCommandListener",
                 "count",
                 "I",
@@ -1286,7 +1277,7 @@ mod test {
             )
             .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormItemCommandListener",
                 "lastCommand",
                 "Ljavax/microedition/lcdui/Command;",
@@ -1294,7 +1285,7 @@ mod test {
             )
             .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormItemCommandListener",
                 "lastItem",
                 "Ljavax/microedition/lcdui/Item;",
@@ -1315,7 +1306,7 @@ mod test {
         async fn command_action(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             command: ClassInstanceRef<Command>,
             displayable: ClassInstanceRef<Displayable>,
         ) -> JvmResult<()> {
@@ -1337,7 +1328,7 @@ mod test {
                     )
                     .await?;
                 jvm.put_field(
-                    &mut this,
+                    &this,
                     "javax/microedition/lcdui/TestRecordingFormCommandListener",
                     "stateCountAtCommand",
                     "I",
@@ -1349,7 +1340,7 @@ mod test {
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingFormCommandListener", "count", "I")
                 .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormCommandListener",
                 "count",
                 "I",
@@ -1357,7 +1348,7 @@ mod test {
             )
             .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormCommandListener",
                 "lastCommand",
                 "Ljavax/microedition/lcdui/Command;",
@@ -1365,7 +1356,7 @@ mod test {
             )
             .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/TestRecordingFormCommandListener",
                 "lastDisplayable",
                 "Ljavax/microedition/lcdui/Displayable;",
@@ -1427,9 +1418,9 @@ mod test {
     }
 
     async fn form_with_items(jvm: &Jvm, items: Vec<ClassInstanceRef<Item>>) -> JvmResult<ClassInstanceRef<Form>> {
-        let mut array: ClassInstanceRef<Array<ClassInstanceRef<Item>>> =
+        let array: ClassInstanceRef<Array<ClassInstanceRef<Item>>> =
             jvm.instantiate_array("[Ljavax/microedition/lcdui/Item;", items.len()).await?.into();
-        jvm.store_array(&mut array, 0, items).await?;
+        jvm.store_array(&array, 0, items).await?;
         Ok(jvm
             .new_class(
                 "javax/microedition/lcdui/Form",
@@ -1452,11 +1443,9 @@ mod test {
     }
 
     async fn show_form(jvm: &Jvm, form: &ClassInstanceRef<Form>, width: i32, height: i32) -> JvmResult<ClassInstanceRef<Display>> {
-        let mut display: ClassInstanceRef<Display> = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?.into();
-        jvm.put_field(&mut display, "javax/microedition/lcdui/Display", "width", "I", width)
-            .await?;
-        jvm.put_field(&mut display, "javax/microedition/lcdui/Display", "height", "I", height)
-            .await?;
+        let display: ClassInstanceRef<Display> = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?.into();
+        jvm.put_field(&display, "javax/microedition/lcdui/Display", "width", "I", width).await?;
+        jvm.put_field(&display, "javax/microedition/lcdui/Display", "height", "I", height).await?;
         let _: () = jvm
             .invoke_virtual(
                 &display,

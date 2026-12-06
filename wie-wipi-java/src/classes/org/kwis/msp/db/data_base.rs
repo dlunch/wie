@@ -19,20 +19,20 @@ pub struct DataBase {
 #[java_methods]
 impl DataBase {
     #[method(constructor, private)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, record_store: ClassInstanceRef<RecordStore>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, record_store: ClassInstanceRef<RecordStore>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.db.DataBase::<init>({this:?}, {record_store:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
 
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/db/DataBase",
             "recordStore",
             "Ljavax/microedition/rms/RecordStore;",
             record_store,
         )
         .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/db/DataBase", "recordSize", "I", 0).await?;
+        jvm.put_field(&this, "org/kwis/msp/db/DataBase", "recordSize", "I", 0).await?;
 
         Ok(())
     }
@@ -85,11 +85,11 @@ impl DataBase {
             result => result?,
         };
 
-        let mut instance: ClassInstanceRef<DataBase> = jvm
+        let instance: ClassInstanceRef<DataBase> = jvm
             .new_class("org/kwis/msp/db/DataBase", "(Ljavax/microedition/rms/RecordStore;)V", (record_store,))
             .await?
             .into();
-        jvm.put_field(&mut instance, "org/kwis/msp/db/DataBase", "recordSize", "I", record_size)
+        jvm.put_field(&instance, "org/kwis/msp/db/DataBase", "recordSize", "I", record_size)
             .await?;
 
         Ok(instance)
@@ -459,14 +459,14 @@ mod test {
                 .await?;
             assert_eq!(record_size, 32);
 
-            let mut record = jvm.instantiate_array("B", 3).await?;
-            jvm.store_array(&mut record, 0, [1i8, 2, 3]).await?;
+            let record = jvm.instantiate_array("B", 3).await?;
+            jvm.store_array(&record, 0, [1i8, 2, 3]).await?;
             let record_id: i32 = jvm
                 .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "insertRecord", "([B)I", (record,))
                 .await?;
 
-            let mut buffer = jvm.instantiate_array("B", 5).await?;
-            jvm.store_array(&mut buffer, 0, [9i8; 5]).await?;
+            let buffer = jvm.instantiate_array("B", 5).await?;
+            jvm.store_array(&buffer, 0, [9i8; 5]).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &database,
@@ -518,14 +518,14 @@ mod test {
                 )
                 .await?;
 
-            let mut first = jvm.instantiate_array("B", 2).await?;
-            jvm.store_array(&mut first, 0, [1i8, 2]).await?;
+            let first = jvm.instantiate_array("B", 2).await?;
+            jvm.store_array(&first, 0, [1i8, 2]).await?;
             let first_id: i32 = jvm
                 .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "insertRecord", "([B)I", (first,))
                 .await?;
 
-            let mut second = jvm.instantiate_array("B", 2).await?;
-            jvm.store_array(&mut second, 0, [3i8, 4]).await?;
+            let second = jvm.instantiate_array("B", 2).await?;
+            jvm.store_array(&second, 0, [3i8, 4]).await?;
             let second_id: i32 = jvm
                 .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "insertRecord", "([B)I", (second,))
                 .await?;

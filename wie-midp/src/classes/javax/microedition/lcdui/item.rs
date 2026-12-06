@@ -110,17 +110,15 @@ impl Item {
     }
 
     #[method(constructor)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
         let commands = jvm.new_class("java/util/Vector", "()V", ()).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Item", "commands", "Ljava/util/Vector;", commands)
+        jvm.put_field(&this, "javax/microedition/lcdui/Item", "commands", "Ljava/util/Vector;", commands)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Item", "preferredWidth", "I", -1)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Item", "preferredHeight", "I", -1)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Item", "preferredWidth", "I", -1).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Item", "preferredHeight", "I", -1).await?;
 
         Ok(())
     }
@@ -134,16 +132,11 @@ impl Item {
     }
 
     #[method]
-    async fn set_owner(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        owner: ClassInstanceRef<Displayable>,
-    ) -> JvmResult<()> {
+    async fn set_owner(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, owner: ClassInstanceRef<Displayable>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::setOwner({this:?}, {owner:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Item",
             "owner",
             "Ljavax/microedition/lcdui/Displayable;",
@@ -322,7 +315,7 @@ impl Item {
     async fn remove_command(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         command: ClassInstanceRef<Command>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::removeCommand({this:?}, {command:?})");
@@ -357,7 +350,7 @@ impl Item {
                 .await?;
             if !default_command.is_null() && default_command.identity() == command.identity() {
                 jvm.put_field(
-                    &mut this,
+                    &this,
                     "javax/microedition/lcdui/Item",
                     "defaultCommand",
                     "Ljavax/microedition/lcdui/Command;",
@@ -382,11 +375,11 @@ impl Item {
     }
 
     #[method(public)]
-    async fn set_label(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_label(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::setLabel({this:?}, {label:?})");
 
         Self::check_owner_mutation(jvm, &this).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Item", "label", "Ljava/lang/String;", label)
+        jvm.put_field(&this, "javax/microedition/lcdui/Item", "label", "Ljava/lang/String;", label)
             .await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
             .await
@@ -400,7 +393,7 @@ impl Item {
     }
 
     #[method(public)]
-    async fn set_layout(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, layout: i32) -> JvmResult<()> {
+    async fn set_layout(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, layout: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::setLayout({this:?}, {layout})");
 
         Self::check_owner_mutation(jvm, &this).await?;
@@ -408,7 +401,7 @@ impl Item {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid Item layout").await);
         }
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Item", "layout", "I", layout).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Item", "layout", "I", layout).await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
             .await
     }
@@ -485,7 +478,7 @@ impl Item {
     }
 
     #[method(public)]
-    async fn set_preferred_size(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
+    async fn set_preferred_size(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::setPreferredSize({this:?}, {width}, {height})");
 
         Self::check_owner_mutation(jvm, &this).await?;
@@ -502,7 +495,7 @@ impl Item {
             .invoke_virtual(&this, "javax/microedition/lcdui/Item", "getMinimumHeight", "()I", ())
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Item",
             "preferredWidth",
             "I",
@@ -510,7 +503,7 @@ impl Item {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Item",
             "preferredHeight",
             "I",
@@ -525,7 +518,7 @@ impl Item {
     async fn set_default_command(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         command: ClassInstanceRef<Command>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::setDefaultCommand({this:?}, {command:?})");
@@ -555,7 +548,7 @@ impl Item {
         }
 
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Item",
             "defaultCommand",
             "Ljavax/microedition/lcdui/Command;",
@@ -570,14 +563,14 @@ impl Item {
     async fn set_item_command_listener(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<ItemCommandListener>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Item::setItemCommandListener({this:?}, {listener:?})");
 
         Self::check_owner_mutation(jvm, &this).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/Item",
             "itemCommandListener",
             "Ljavax/microedition/lcdui/ItemCommandListener;",
@@ -883,8 +876,8 @@ impl Item {
                 };
             [(content_y + bounds[0]).min(height), (content_y + bounds[1]).min(height)]
         };
-        let mut result = jvm.instantiate_array("I", 2).await?;
-        jvm.store_array(&mut result, 0, bounds).await?;
+        let result = jvm.instantiate_array("I", 2).await?;
+        jvm.store_array(&result, 0, bounds).await?;
         Ok(result.into())
     }
 

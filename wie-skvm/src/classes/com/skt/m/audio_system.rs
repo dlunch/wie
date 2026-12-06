@@ -35,9 +35,9 @@ impl AudioSystem {
     async fn get_clip_formats(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Array<String>>> {
         tracing::debug!("com.skt.m.AudioSystem::getClipFormats()");
 
-        let mut formats = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
+        let formats = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
         let format = JavaLangString::from_rust_string(jvm, "mmf").await?;
-        jvm.store_array(&mut formats, 0, [format]).await?;
+        jvm.store_array(&formats, 0, [format]).await?;
         Ok(formats.into())
     }
 

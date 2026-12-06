@@ -1,15 +1,14 @@
-use alloc::{boxed::Box, string::String, sync::Arc};
+use alloc::{boxed::Box, string::String};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use wie_backend::System;
 
 use rustjava_runtime::{File, FileOpenOptions, FileSize, FileStat, FileType, IOError, IOResult};
 
-#[derive(Clone)]
 pub struct FileImpl {
     path: String,
     options: FileOpenOptions,
-    cursor: Arc<AtomicU64>,
+    cursor: AtomicU64,
     system: System,
 }
 
@@ -34,7 +33,7 @@ impl FileImpl {
         Ok(Self {
             path: path.into(),
             options,
-            cursor: Arc::new(AtomicU64::new(cursor)),
+            cursor: AtomicU64::new(cursor),
             system,
         })
     }
@@ -42,7 +41,7 @@ impl FileImpl {
 
 #[async_trait::async_trait]
 impl File for FileImpl {
-    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, IOError> {
+    async fn read(&self, buf: &mut [u8]) -> Result<usize, IOError> {
         if !self.options.read {
             return Err(IOError::Unsupported);
         }
@@ -61,7 +60,7 @@ impl File for FileImpl {
         Ok(read)
     }
 
-    async fn write(&mut self, buf: &[u8]) -> Result<usize, IOError> {
+    async fn write(&self, buf: &[u8]) -> Result<usize, IOError> {
         if !self.options.write && !self.options.append {
             return Err(IOError::Unsupported);
         }
@@ -82,7 +81,7 @@ impl File for FileImpl {
         Ok(written)
     }
 
-    async fn seek(&mut self, pos: FileSize) -> IOResult<()> {
+    async fn seek(&self, pos: FileSize) -> IOResult<()> {
         self.cursor.store(pos, Ordering::SeqCst);
 
         Ok(())
@@ -92,7 +91,7 @@ impl File for FileImpl {
         Ok(self.cursor.load(Ordering::SeqCst))
     }
 
-    async fn set_len(&mut self, len: FileSize) -> IOResult<()> {
+    async fn set_len(&self, len: FileSize) -> IOResult<()> {
         if !self.options.write && !self.options.append {
             return Err(IOError::Unsupported);
         }
@@ -179,7 +178,7 @@ mod tests {
         let system = new_system();
         system.filesystem().add_virtual("res.png", vec![1, 2, 3]);
 
-        let mut file = FileImpl::new(system.clone(), "res.png", READ_ONLY).await.unwrap();
+        let file = FileImpl::new(system.clone(), "res.png", READ_ONLY).await.unwrap();
         assert_eq!(file.metadata().await.unwrap().size, 3);
         let mut buf = [0u8; 3];
         assert_eq!(file.read(&mut buf).await.unwrap(), 3);
@@ -196,14 +195,14 @@ mod tests {
         let system = new_system();
         system.filesystem().add_virtual("cfg.dat", vec![0xAA, 0xBB, 0xCC]);
 
-        let mut file = FileImpl::new(system.clone(), "cfg.dat", READ_WRITE).await.unwrap();
+        let file = FileImpl::new(system.clone(), "cfg.dat", READ_WRITE).await.unwrap();
         let mut buf = [0; 3];
         assert_eq!(file.read(&mut buf).await.unwrap(), 3);
         assert_eq!(buf, [0xAA, 0xBB, 0xCC]);
         file.seek(0).await.unwrap();
         assert_eq!(file.write(&[1, 2, 3, 4]).await.unwrap(), 4);
 
-        let mut reopened = FileImpl::new(system.clone(), "cfg.dat", READ_ONLY).await.unwrap();
+        let reopened = FileImpl::new(system.clone(), "cfg.dat", READ_ONLY).await.unwrap();
         let metadata = reopened.metadata().await.unwrap();
         assert_eq!(metadata.size, 4);
         assert!(matches!(metadata.r#type, FileType::File));
@@ -215,14 +214,14 @@ mod tests {
     #[futures_test::test]
     async fn writable_files_can_create_and_truncate() {
         let system = new_system();
-        let mut file = FileImpl::new(system.clone(), "writeable.bin", READ_WRITE_CREATE).await.unwrap();
+        let file = FileImpl::new(system.clone(), "writeable.bin", READ_WRITE_CREATE).await.unwrap();
 
         assert_eq!(file.write(&[1, 2, 3, 4]).await.unwrap(), 4);
         file.seek(2).await.unwrap();
         assert_eq!(file.write(&[9]).await.unwrap(), 1);
         file.set_len(3).await.unwrap();
 
-        let mut reopened = FileImpl::new(system.clone(), "writeable.bin", READ_ONLY).await.unwrap();
+        let reopened = FileImpl::new(system.clone(), "writeable.bin", READ_ONLY).await.unwrap();
         let mut buf = [0; 3];
         assert_eq!(reopened.read(&mut buf).await.unwrap(), 3);
         assert_eq!(buf, [1, 2, 9]);
@@ -233,20 +232,20 @@ mod tests {
         let system = new_system();
         system.filesystem().add_virtual("stream.bin", b"old".to_vec());
 
-        let mut writer = FileImpl::new(system.clone(), "stream.bin", WRITE_TRUNCATE_CREATE).await.unwrap();
+        let writer = FileImpl::new(system.clone(), "stream.bin", WRITE_TRUNCATE_CREATE).await.unwrap();
         assert_eq!(writer.metadata().await.unwrap().size, 0);
         assert!(matches!(writer.read(&mut [0]).await, Err(IOError::Unsupported)));
         writer.write(b"new").await.unwrap();
 
-        let mut first = FileImpl::new(system.clone(), "stream.bin", WRITE_APPEND_CREATE).await.unwrap();
-        let mut second = FileImpl::new(system.clone(), "stream.bin", WRITE_APPEND_CREATE).await.unwrap();
+        let first = FileImpl::new(system.clone(), "stream.bin", WRITE_APPEND_CREATE).await.unwrap();
+        let second = FileImpl::new(system.clone(), "stream.bin", WRITE_APPEND_CREATE).await.unwrap();
         first.seek(0).await.unwrap();
         second.seek(0).await.unwrap();
         first.write(b"-a").await.unwrap();
         second.write(b"-b").await.unwrap();
         first.write(b"-c").await.unwrap();
 
-        let mut reader = FileImpl::new(system, "stream.bin", READ_ONLY).await.unwrap();
+        let reader = FileImpl::new(system, "stream.bin", READ_ONLY).await.unwrap();
         let mut buf = [0; 9];
         assert_eq!(reader.read(&mut buf).await.unwrap(), buf.len());
         assert_eq!(&buf, b"new-a-b-c");
@@ -264,12 +263,12 @@ mod tests {
         let system = new_system();
         system.filesystem().add_virtual("/leading.bin", vec![1, 2, 3, 4]);
 
-        let mut f = FileImpl::new(system.clone(), "./leading.bin", READ_ONLY).await.unwrap();
+        let f = FileImpl::new(system.clone(), "./leading.bin", READ_ONLY).await.unwrap();
         let mut buf = [0u8; 4];
         assert_eq!(f.read(&mut buf).await.unwrap(), 4);
         assert_eq!(buf, [1, 2, 3, 4]);
 
-        let mut f2 = FileImpl::new(system, "/leading.bin", READ_ONLY).await.unwrap();
+        let f2 = FileImpl::new(system, "/leading.bin", READ_ONLY).await.unwrap();
         let mut buf2 = [0u8; 4];
         assert_eq!(f2.read(&mut buf2).await.unwrap(), 4);
         assert_eq!(buf2, [1, 2, 3, 4]);

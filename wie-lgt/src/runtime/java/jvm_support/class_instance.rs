@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, vec};
+use alloc::{sync::Arc, vec};
 use core::{
     fmt::{self, Debug, Formatter},
     hash::{Hash, Hasher},
@@ -16,7 +16,6 @@ use wie_util::{ByteRead, ByteWrite, Result, read_generic, write_generic};
 
 use super::{JavaClassDefinition, JavaField, JavaReferenceField, LgtJvmWord, value::JavaValueCodec};
 
-#[derive(Clone)]
 pub struct JavaClassInstance {
     pub ptr_raw: u32,
     core: ArmCore,
@@ -51,11 +50,12 @@ impl JavaClassInstance {
         Ok(Self::from_raw(ptr_raw, core))
     }
 
-    pub fn destroy_with_storage(mut self, storage_size: usize) -> Result<()> {
+    pub fn destroy_with_storage(&self, storage_size: usize) -> Result<()> {
+        let mut core = self.core.clone();
         let ptr_fields = self.ptr_fields()?;
         let allocated_storage_size = self.allocated_storage_size(storage_size)?;
-        Allocator::free(&mut self.core, ptr_fields, allocated_storage_size as u32)?;
-        Allocator::free(&mut self.core, self.ptr_raw, size_of::<RawJavaClassInstance>() as u32)
+        Allocator::free(&mut core, ptr_fields, allocated_storage_size as u32)?;
+        Allocator::free(&mut core, self.ptr_raw, size_of::<RawJavaClassInstance>() as u32)
     }
 
     pub fn guest_ranges(&self, storage_size: usize) -> Result<[Range<u32>; 2]> {
@@ -104,16 +104,16 @@ impl JavaClassInstance {
 
 #[async_trait::async_trait]
 impl ClassInstance for JavaClassInstance {
-    fn destroy(self: Box<Self>) {
+    fn destroy(&self) {
         let storage_size = self.storage_size().unwrap();
-        (*self).destroy_with_storage(storage_size).unwrap();
+        self.destroy_with_storage(storage_size).unwrap();
     }
 
     fn identity(&self) -> usize {
         self.ptr_raw as usize
     }
 
-    fn shallow_clone(&self) -> JvmResult<Box<dyn ClassInstance>> {
+    fn shallow_clone(&self) -> JvmResult<Arc<dyn ClassInstance>> {
         let class = self.class().unwrap();
         let storage_size = self.storage_size().unwrap();
         let mut core = self.core.clone();
@@ -122,11 +122,11 @@ impl ClassInstance for JavaClassInstance {
         let mut fields = vec![0; (storage_size + runtime_storage_size).max(size_of::<LgtJvmWord>())];
         core.read_bytes(self.ptr_fields().unwrap(), &mut fields).unwrap();
         core.write_bytes(instance.ptr_fields().unwrap(), &fields).unwrap();
-        Ok(Box::new(instance))
+        Ok(Arc::new(instance))
     }
 
-    fn class_definition(&self) -> Box<dyn ClassDefinition> {
-        Box::new(self.class().unwrap())
+    fn class_definition(&self) -> Arc<dyn ClassDefinition> {
+        Arc::new(self.class().unwrap())
     }
 
     fn equals(&self, other: &dyn ClassInstance) -> JvmResult<bool> {
@@ -156,7 +156,8 @@ impl ClassInstance for JavaClassInstance {
         })
     }
 
-    fn put_field(&mut self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
+    fn put_field(&self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
+        let mut core = self.core.clone();
         debug_assert!(!field.access_flags().contains(FieldAccessFlags::STATIC));
         let word_index = if let Some(field) = field.as_any().downcast_ref::<JavaField>() {
             field.word_index().unwrap()
@@ -168,10 +169,10 @@ impl ClassInstance for JavaClassInstance {
 
         if matches!(value, JavaValue::Long(_) | JavaValue::Double(_)) {
             let (low, high) = codec.encode_wide(&value);
-            write_generic(&mut self.core, address, low).unwrap();
-            write_generic(&mut self.core, address + 4, high).unwrap();
+            write_generic(&mut core, address, low).unwrap();
+            write_generic(&mut core, address + 4, high).unwrap();
         } else {
-            write_generic(&mut self.core, address, codec.encode_word(&value)).unwrap();
+            write_generic(&mut core, address, codec.encode_word(&value)).unwrap();
         }
         Ok(())
     }

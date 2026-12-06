@@ -45,13 +45,13 @@ impl GFormBase {
     async fn init_with_title_id(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         title: ClassInstanceRef<String>,
         id: i32,
     ) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormBase::<init>({this:?}, {title:?}, {id})");
         let _: () = jvm.invoke_special(&this, "com/ktf/kfc/GForm", "<init>", "(I)V", (id,)).await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GFormBase", "_isFirstPaint", "Z", true).await?;
+        jvm.put_field(&this, "com/ktf/kfc/GFormBase", "_isFirstPaint", "Z", true).await?;
         let _: () = jvm
             .invoke_virtual(&this, "org/kwis/msp/lwc/Component", "setBackground", "(I)V", (0xffffff,))
             .await?;
@@ -101,21 +101,10 @@ impl GFormBase {
     }
 
     #[method(public)]
-    async fn set_background_image(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        image: ClassInstanceRef<Image>,
-    ) -> JvmResult<()> {
+    async fn set_background_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormBase::setBackgroundImage({this:?}, {image:?})");
-        jvm.put_field(
-            &mut this,
-            "com/ktf/kfc/GFormBase",
-            "background_image",
-            "Lorg/kwis/msp/lcdui/Image;",
-            image,
-        )
-        .await?;
+        jvm.put_field(&this, "com/ktf/kfc/GFormBase", "background_image", "Lorg/kwis/msp/lcdui/Image;", image)
+            .await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
@@ -127,10 +116,10 @@ impl GFormBase {
     }
 
     #[method(public)]
-    async fn set_back_image_pos(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
+    async fn set_back_image_pos(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormBase::setBackImagePos({this:?}, {x}, {y})");
-        jvm.put_field(&mut this, "com/ktf/kfc/GFormBase", "imgX", "I", x).await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GFormBase", "imgY", "I", y).await?;
+        jvm.put_field(&this, "com/ktf/kfc/GFormBase", "imgX", "I", x).await?;
+        jvm.put_field(&this, "com/ktf/kfc/GFormBase", "imgY", "I", y).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
 
@@ -177,7 +166,7 @@ impl GFormBase {
     }
 
     #[method(protected)]
-    async fn paint(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, g: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+    async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, g: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormBase::paint({this:?}, {g:?})");
         let _: () = jvm
             .invoke_special(
@@ -189,7 +178,7 @@ impl GFormBase {
             )
             .await?;
         if jvm.get_field::<bool>(&this, "com/ktf/kfc/GFormBase", "_isFirstPaint", "Z").await? {
-            jvm.put_field(&mut this, "com/ktf/kfc/GFormBase", "_isFirstPaint", "Z", false).await?;
+            jvm.put_field(&this, "com/ktf/kfc/GFormBase", "_isFirstPaint", "Z", false).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &this,

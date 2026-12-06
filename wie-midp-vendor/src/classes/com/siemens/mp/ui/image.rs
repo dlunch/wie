@@ -135,8 +135,8 @@ async fn bitmap_image(jvm: &Jvm, data: ClassInstanceRef<Array<i8>>, width: i32, 
         }
     }
     let bytes_per_line = (colors.len() / height as usize) as i32;
-    let mut pixels = jvm.instantiate_array("B", colors.len()).await?;
-    jvm.array_raw_buffer_mut(&mut pixels).await?.write(0, &colors)?;
+    let pixels = jvm.instantiate_array("B", colors.len()).await?;
+    pixels.as_array_instance().unwrap().write(0, &colors)?;
     Ok(jvm
         .new_class("javax/microedition/lcdui/Image", "(II[BI)V", (width, height, pixels, bytes_per_line))
         .await?
@@ -173,8 +173,8 @@ mod tests {
     fn bitmap_factories_decode_row_padding_transparency_and_rgb332() {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
             const SIEMENS: &str = "com/siemens/mp/ui/Image";
-            let mut data = jvm.instantiate_array("B", 4).await?;
-            jvm.store_array(&mut data, 0, [0x80u8 as i8, 0x40]).await?;
+            let data = jvm.instantiate_array("B", 4).await?;
+            jvm.store_array(&data, 0, [0x80u8 as i8, 0x40]).await?;
             let mono: ClassInstanceRef<Image> = jvm
                 .invoke_static(
                     SIEMENS,
@@ -193,7 +193,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(colors, [u32::MAX, 0xff000000, 0xff000000, u32::MAX]);
 
-            jvm.store_array(&mut data, 0, [0x1bi8, 0x55]).await?;
+            jvm.store_array(&data, 0, [0x1bi8, 0x55]).await?;
             let transparent: ClassInstanceRef<Image> = jvm
                 .invoke_static(
                     SIEMENS,
@@ -214,7 +214,7 @@ mod tests {
                 colors[..4].iter().copied().map(ArgbPixel::from_color).collect::<Vec<_>>(),
                 [0, u32::MAX, 0xff000000, 0xff000000]
             );
-            jvm.store_array(&mut data, 0, [0x71i8, 0x0c]).await?;
+            jvm.store_array(&data, 0, [0x71i8, 0x0c]).await?;
             jvm.invoke_virtual::<_, ()>(
                 &extended,
                 "com/siemens/mp/game/ExtendedImage",
@@ -223,7 +223,7 @@ mod tests {
                 (data.clone(), 0, 0, 8, 1),
             )
             .await?;
-            let mut output = jvm.instantiate_array("B", 2).await?;
+            let output = jvm.instantiate_array("B", 2).await?;
             jvm.invoke_virtual::<_, ()>(
                 &extended,
                 "com/siemens/mp/game/ExtendedImage",
@@ -235,7 +235,7 @@ mod tests {
             assert_eq!(jvm.load_array::<i8>(&output, 0, 2).await?, [0x71, 0x0c]);
             assert_eq!(Image::image(&jvm, &transparent).await?.get_pixel(2, 0).a, 0);
 
-            jvm.store_array(&mut output, 0, [0xc0u8 as i8, 0x1c]).await?;
+            jvm.store_array(&output, 0, [0xc0u8 as i8, 0x1c]).await?;
             let rgb: ClassInstanceRef<Image> = jvm
                 .invoke_static(SIEMENS, "createRGBImage", "([BIII)Ljavax/microedition/lcdui/Image;", (output, 2, 1, 5))
                 .await?;

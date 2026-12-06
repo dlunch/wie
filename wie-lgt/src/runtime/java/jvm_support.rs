@@ -8,7 +8,7 @@ mod method;
 mod value;
 mod vtable;
 
-use alloc::{boxed::Box, format, string::String};
+use alloc::{boxed::Box, format, string::String, sync::Arc};
 
 use jvm::{ClassDefinition, ClassInstance, JavaError, Jvm, Method};
 
@@ -43,10 +43,7 @@ impl LgtJvmSupport {
         let implementation = LgtJvmImplementation::new(core)?;
         let jvm = JvmSupport::new_jvm(system, jar_name, Box::new(protos), properties, implementation.clone()).await?;
 
-        let class = match implementation
-            .define_class_rust(&jvm, LgtClassLoader::as_proto(), Box::new(core.clone()))
-            .await
-        {
+        let class = match implementation.define_class_rust(&jvm, LgtClassLoader::as_proto(), core.clone()).await {
             Ok(class) => class,
             Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
         };
@@ -56,7 +53,7 @@ impl LgtJvmSupport {
 
         let context = CletWrapperContext { core: core.clone() };
         for proto in [CletWrapper::as_proto(), CletWrapperCard::as_proto()] {
-            let class = match implementation.define_class_rust(&jvm, proto, Box::new(context.clone()) as Box<_>).await {
+            let class = match implementation.define_class_rust(&jvm, proto, context.clone()).await {
                 Ok(class) => class,
                 Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
             };
@@ -70,7 +67,7 @@ impl LgtJvmSupport {
         JavaClassDefinition::from_raw(ptr_class, core)
     }
 
-    pub fn class_instance_from_raw(core: &ArmCore, ptr_instance: u32) -> Box<dyn ClassInstance> {
+    pub fn class_instance_from_raw(core: &ArmCore, ptr_instance: u32) -> Arc<dyn ClassInstance> {
         JavaValueCodec::new(core).object_from_raw(ptr_instance)
     }
 
@@ -205,8 +202,8 @@ impl LgtJvmSupport {
         jvm: &Jvm,
         ptr_class: u32,
         generated_classes: u32,
-        loader: Box<dyn ClassInstance>,
-    ) -> Result<Box<dyn ClassInstance>> {
+        loader: Arc<dyn ClassInstance>,
+    ) -> Result<Arc<dyn ClassInstance>> {
         let mut definition = JavaClassDefinition::from_raw(ptr_class, core);
         let class_name = ClassDefinition::name(&definition);
         if let Some(existing) = jvm.get_class(&class_name) {
@@ -227,14 +224,14 @@ impl LgtJvmSupport {
         let previous_link_state = definition.descriptor()?.link_state;
         definition.prepare_generated(core, jvm, generated_classes).await?;
         let registered_definition = definition.clone();
-        let mut java_class = match jvm.register_class(Box::new(definition), Some(loader)).await {
+        let java_class = match jvm.register_class(Arc::new(definition), Some(loader)).await {
             Ok(Some(java_class)) => java_class,
             Ok(None) => unreachable!(),
             Err(JavaError::JavaException(instance)) => {
                 return Err(wie_util::WieError::JavaException(JavaValueCodec::new(core).object_to_raw(&*instance)));
             }
         };
-        registered_definition.bind_class_object_storage(jvm, &mut java_class).await?;
+        registered_definition.bind_class_object_storage(jvm, &java_class).await?;
         registered_definition.set_link_state(3)?;
 
         let fn_link_members = registered_definition.descriptor()?.fn_link_members;

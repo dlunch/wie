@@ -20,7 +20,7 @@ pub struct ExtendedImage {
 #[java_methods]
 impl ExtendedImage {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<MidpImage>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<MidpImage>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.ExtendedImage::<init>({this:?}, {image:?})");
 
         let _: () = jvm.invoke_special(&this, "com/siemens/mp/misc/NativeMem", "<init>", "()V", ()).await?;
@@ -35,9 +35,9 @@ impl ExtendedImage {
         } else {
             1
         };
-        jvm.put_field(&mut this, "com/siemens/mp/game/ExtendedImage", "bits", "I", bits).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/ExtendedImage", "bits", "I", bits).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/game/ExtendedImage",
             "image",
             "Ljavax/microedition/lcdui/Image;",
@@ -122,7 +122,7 @@ impl ExtendedImage {
         jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
-        mut pixels: ClassInstanceRef<Array<i8>>,
+        pixels: ClassInstanceRef<Array<i8>>,
         x: i32,
         y: i32,
         width: i32,
@@ -138,7 +138,7 @@ impl ExtendedImage {
                 let shift = 8 - bits as usize * (1 + i % per_byte);
                 packed[i / per_byte] |= (sample(canvas.image().get_pixel(col, row), bits) << shift) as i8;
             }
-            jvm.store_array(&mut pixels, offset, packed).await?;
+            jvm.store_array(&pixels, offset, packed).await?;
         }
         Ok(())
     }
@@ -253,8 +253,8 @@ mod tests {
                 )
                 .await?;
             let extended = jvm.new_class(EXTENDED, "(Ljavax/microedition/lcdui/Image;)V", (image,)).await?;
-            let mut bitmap = jvm.instantiate_array("B", 13 * 64).await?;
-            jvm.store_array(&mut bitmap, 13 * 64 - 1, [1i8]).await?;
+            let bitmap = jvm.instantiate_array("B", 13 * 64).await?;
+            jvm.store_array(&bitmap, 13 * 64 - 1, [1i8]).await?;
             jvm.invoke_virtual::<_, ()>(&extended, EXTENDED, "setPixels", "([BIIII)V", (bitmap, 0, 0, 104, 80))
                 .await?;
             assert_eq!(
@@ -262,8 +262,8 @@ mod tests {
                 1
             );
 
-            let mut output = jvm.instantiate_array("B", 6).await?;
-            jvm.store_array(&mut output, 0, [0x55i8; 6]).await?;
+            let output = jvm.instantiate_array("B", 6).await?;
+            jvm.store_array(&output, 0, [0x55i8; 6]).await?;
             jvm.invoke_virtual::<_, ()>(&extended, EXTENDED, "getPixelBytes", "([BIIII)V", (output.clone(), 96, 62, 16, 3))
                 .await?;
             assert_eq!(jvm.load_array::<i8>(&output, 0, 6).await?, [0, 0x55, 1, 0x55, 0x55, 0x55]);
@@ -295,8 +295,8 @@ mod tests {
                 let extended = jvm
                     .new_class("com/siemens/mp/game/ExtendedImage", "(Ljavax/microedition/lcdui/Image;)V", (image,))
                     .await?;
-                let mut data = jvm.instantiate_array("B", 1).await?;
-                jvm.store_array(&mut data, 0, [0x40i8]).await?;
+                let data = jvm.instantiate_array("B", 1).await?;
+                jvm.store_array(&data, 0, [0x40i8]).await?;
                 jvm.invoke_virtual::<_, ()>(
                     &extended,
                     "com/siemens/mp/game/ExtendedImage",

@@ -19,12 +19,12 @@ pub struct ByteToCharConverter {
 #[java_methods]
 impl ByteToCharConverter {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.xce.io.ByteToCharConverter::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
         let buffer = jvm.instantiate_array("B", 0).await?;
-        jvm.put_field(&mut this, "com/xce/io/ByteToCharConverter", "buf", "[B", buffer).await?;
+        jvm.put_field(&this, "com/xce/io/ByteToCharConverter", "buf", "[B", buffer).await?;
         Ok(())
     }
 
@@ -67,9 +67,9 @@ impl ByteToCharConverter {
 
     pub async fn decode(
         jvm: &Jvm,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         input: &[i8],
-        mut output: ClassInstanceRef<Array<u16>>,
+        output: ClassInstanceRef<Array<u16>>,
         offset: i32,
         capacity: i32,
         last: bool,
@@ -98,12 +98,12 @@ impl ByteToCharConverter {
         }
 
         let remaining = &bytes[read..];
-        let mut buffer = jvm.instantiate_array("B", remaining.len()).await?;
-        jvm.store_array(&mut buffer, 0, remaining.iter().copied()).await?;
-        jvm.put_field(&mut this, "com/xce/io/ByteToCharConverter", "buf", "[B", buffer).await?;
-        jvm.put_field(&mut this, "com/xce/io/ByteToCharConverter", "blen", "I", remaining.len() as i32)
+        let buffer = jvm.instantiate_array("B", remaining.len()).await?;
+        jvm.store_array(&buffer, 0, remaining.iter().copied()).await?;
+        jvm.put_field(&this, "com/xce/io/ByteToCharConverter", "buf", "[B", buffer).await?;
+        jvm.put_field(&this, "com/xce/io/ByteToCharConverter", "blen", "I", remaining.len() as i32)
             .await?;
-        jvm.store_array(&mut output, offset as usize, chars.into_iter().take(written)).await?;
+        jvm.store_array(&output, offset as usize, chars.into_iter().take(written)).await?;
         Ok(written as i32)
     }
 }

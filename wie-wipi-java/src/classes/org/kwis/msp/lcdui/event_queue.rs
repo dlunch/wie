@@ -16,7 +16,7 @@ pub struct EventQueue {
 #[java_methods]
 impl EventQueue {
     #[method(constructor)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<EventQueue>, jlet: ClassInstanceRef<Jlet>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<EventQueue>, jlet: ClassInstanceRef<Jlet>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.EventQueue::<init>({this:?}, {jlet:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -25,7 +25,7 @@ impl EventQueue {
             .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lcdui/EventQueue",
             "wieEventQueue",
             "Lnet/wie/EventQueue;",

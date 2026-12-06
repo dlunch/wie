@@ -1,4 +1,4 @@
-use alloc::{borrow::Cow, boxed::Box, format, string::String};
+use alloc::{borrow::Cow, boxed::Box, format, string::String, sync::Arc};
 use core::fmt::{self, Debug, Formatter};
 
 use jvm::{ArrayClassDefinition, ClassDefinition, ClassInstance, Jvm, Result as JvmResult};
@@ -12,7 +12,6 @@ use crate::runtime::java::JavaSvcFunctions;
 
 use super::{JavaArrayClassInstance, JavaClassDefinition};
 
-#[derive(Clone)]
 pub struct JavaArrayClassDefinition {
     pub class: JavaClassDefinition,
     core: ArmCore,
@@ -48,9 +47,9 @@ impl ArrayClassDefinition for JavaArrayClassDefinition {
         self.element_type_descriptor().into()
     }
 
-    async fn instantiate_array(&self, jvm: &Jvm, length: usize) -> JvmResult<Box<dyn ClassInstance>> {
-        match JavaArrayClassInstance::new(&mut self.core.clone(), self, length) {
-            Ok(instance) => Ok(Box::new(instance)),
+    async fn instantiate_array(self: Arc<Self>, jvm: &Jvm, length: usize) -> JvmResult<Arc<dyn ClassInstance>> {
+        match JavaArrayClassInstance::new(&mut self.core.clone(), &self, length) {
+            Ok(instance) => Ok(Arc::new(instance)),
             Err(error) => Err(jvm.exception("net/wie/WieError", &format!("Failed to instantiate array: {error}")).await),
         }
     }

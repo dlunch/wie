@@ -17,15 +17,15 @@ impl Command {
     async fn init(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         label: ClassInstanceRef<String>,
         object: ClassInstanceRef<Object>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.Command::<init>({this:?}, {label:?}, {object:?})");
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Command", "str", "Ljava/lang/String;", label)
+        jvm.put_field(&this, "org/kwis/msp/lwc/Command", "str", "Ljava/lang/String;", label)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Command", "obj", "Ljava/lang/Object;", object)
+        jvm.put_field(&this, "org/kwis/msp/lwc/Command", "obj", "Ljava/lang/Object;", object)
             .await
     }
 

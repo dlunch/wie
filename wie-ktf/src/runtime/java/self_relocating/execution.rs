@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{sync::Arc, vec, vec::Vec};
 use core::mem::offset_of;
 
 use jvm::{ClassInstance, Jvm};
@@ -46,7 +46,7 @@ pub async fn run_self_relocating_with_unwind(core: &mut ArmCore, mut pc: u32, mu
     }
 }
 
-pub fn handle_self_relocating_exception(core: &mut ArmCore, jvm: &Jvm, exception: Box<dyn ClassInstance>) -> Result<JavaMethodResult> {
+pub fn handle_self_relocating_exception(core: &mut ArmCore, jvm: &Jvm, exception: Arc<dyn ClassInstance>) -> Result<JavaMethodResult> {
     let current_java_exception_handler = current_java_exception_handler(core)?;
 
     if current_java_exception_handler == 0 {

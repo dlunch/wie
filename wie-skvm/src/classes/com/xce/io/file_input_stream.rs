@@ -20,7 +20,7 @@ pub struct FileInputStream {
 #[java_methods]
 impl FileInputStream {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("com.xce.io.FileInputStream::<init>({this:?}, {name:?})");
 
         let _: () = jvm.invoke_special(&this, "java/io/InputStream", "<init>", "()V", ()).await?;
@@ -29,14 +29,14 @@ impl FileInputStream {
         }
 
         let file = jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, READ)).await?;
-        jvm.put_field(&mut this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;", file)
+        jvm.put_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;", file)
             .await?;
 
         Ok(())
     }
 
     #[method(constructor, public)]
-    async fn init_with_fd(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, fd: i32) -> JvmResult<()> {
+    async fn init_with_fd(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, fd: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.io.FileInputStream::<init>({this:?}, {fd})");
 
         let _: () = jvm.invoke_special(&this, "java/io/InputStream", "<init>", "()V", ()).await?;
@@ -45,19 +45,14 @@ impl FileInputStream {
         }
 
         let file = jvm.new_class("com/xce/io/XFile", "(I)V", (fd,)).await?;
-        jvm.put_field(&mut this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;", file)
+        jvm.put_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;", file)
             .await?;
 
         Ok(())
     }
 
     #[method(constructor, public)]
-    async fn init_with_file(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        file: ClassInstanceRef<XFile>,
-    ) -> JvmResult<()> {
+    async fn init_with_file(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, file: ClassInstanceRef<XFile>) -> JvmResult<()> {
         tracing::debug!("com.xce.io.FileInputStream::<init>({this:?}, {file:?})");
 
         let _: () = jvm.invoke_special(&this, "java/io/InputStream", "<init>", "()V", ()).await?;
@@ -77,7 +72,7 @@ impl FileInputStream {
         if !readable {
             return Err(jvm.exception("java/io/IOException", "XFile is not open for reading").await);
         }
-        jvm.put_field(&mut this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;", file)
+        jvm.put_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;", file)
             .await?;
 
         Ok(())
@@ -104,7 +99,7 @@ impl FileInputStream {
     }
 
     #[method(public)]
-    async fn mark(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, read_limit: i32) -> JvmResult<()> {
+    async fn mark(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, read_limit: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.io.FileInputStream::mark({this:?}, {read_limit})");
 
         let file: ClassInstanceRef<XFile> = jvm.get_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;").await?;
@@ -114,14 +109,12 @@ impl FileInputStream {
             let stream: ClassInstanceRef<InputStream> = jvm.get_field(&file, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
             let _: () = jvm.invoke_virtual(&stream, "java/io/InputStream", "mark", "(I)V", (read_limit,)).await?;
             let position: i32 = jvm.get_field(&file, "com/xce/io/XFile", "offset", "I").await?;
-            jvm.put_field(&mut this, "com/xce/io/FileInputStream", "markPosition", "I", position)
-                .await?;
+            jvm.put_field(&this, "com/xce/io/FileInputStream", "markPosition", "I", position).await?;
         } else {
             let position: i32 = jvm.invoke_virtual(&file, "com/xce/io/XFile", "seek", "(II)I", (0, SEEK_CUR)).await?;
-            jvm.put_field(&mut this, "com/xce/io/FileInputStream", "markPosition", "I", position)
-                .await?;
+            jvm.put_field(&this, "com/xce/io/FileInputStream", "markPosition", "I", position).await?;
         }
-        jvm.put_field(&mut this, "com/xce/io/FileInputStream", "marked", "Z", true).await?;
+        jvm.put_field(&this, "com/xce/io/FileInputStream", "marked", "Z", true).await?;
 
         Ok(())
     }
@@ -205,14 +198,14 @@ impl FileInputStream {
             return Err(jvm.exception("java/io/IOException", "Stream has not been marked").await);
         }
 
-        let mut file: ClassInstanceRef<XFile> = jvm.get_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;").await?;
+        let file: ClassInstanceRef<XFile> = jvm.get_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;").await?;
         let file_type: i32 = jvm.get_field(&file, "com/xce/io/XFile", "type", "I").await?;
         let mode: i32 = jvm.get_field(&file, "com/xce/io/XFile", "mode", "I").await?;
         if file_type == STDSTREAM || mode == READ_RESOURCE {
             let stream: ClassInstanceRef<InputStream> = jvm.get_field(&file, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
             let _: () = jvm.invoke_virtual(&stream, "java/io/InputStream", "reset", "()V", ()).await?;
             let position: i32 = jvm.get_field(&this, "com/xce/io/FileInputStream", "markPosition", "I").await?;
-            jvm.put_field(&mut file, "com/xce/io/XFile", "offset", "I", position).await?;
+            jvm.put_field(&file, "com/xce/io/XFile", "offset", "I", position).await?;
         } else {
             let position: i32 = jvm.get_field(&this, "com/xce/io/FileInputStream", "markPosition", "I").await?;
             let _: i32 = jvm
@@ -269,8 +262,8 @@ mod tests {
                     .new_class("com/xce/io/FileOutputStream", "(Ljava/lang/String;Z)V", (name.clone(), true))
                     .await?
                     .into();
-                let mut source = jvm.instantiate_array("B", 4).await?;
-                jvm.store_array(&mut source, 0, [1_i8, 2, 3, 4]).await?;
+                let source = jvm.instantiate_array("B", 4).await?;
+                jvm.store_array(&source, 0, [1_i8, 2, 3, 4]).await?;
                 let _: () = jvm
                     .invoke_virtual(&output, "com/xce/io/FileOutputStream", "write", "([BII)V", (source, 1, 2))
                     .await?;

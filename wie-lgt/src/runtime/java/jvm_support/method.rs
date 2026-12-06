@@ -6,7 +6,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
-use core::{fmt, fmt::Debug, fmt::Formatter, ops::Deref, ops::DerefMut};
+use core::{fmt, fmt::Debug, fmt::Formatter};
 
 use jvm::{JavaError, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaMethodProto;
@@ -34,18 +34,17 @@ impl JavaMethod {
         Self { ptr_raw, core: core.clone() }
     }
 
-    pub fn new<C, Context>(
+    pub fn new<C>(
         core: &mut ArmCore,
         jvm: &Jvm,
         ptr_raw: u32,
         ptr_class: u32,
         proto: JavaMethodProto<C>,
-        context: Context,
+        context: C,
         functions: JavaSvcFunctions,
     ) -> Result<Self>
     where
-        C: ?Sized + 'static + Send,
-        Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+        C: Clone + Sync + Send + 'static,
     {
         let name = proto.name.clone();
         let descriptor = proto.descriptor.clone();
@@ -110,17 +109,16 @@ impl JavaMethod {
         Ok(self.raw()?.ptr_method)
     }
 
-    fn register_java_method<C, Context>(
+    fn register_java_method<C>(
         core: &mut ArmCore,
         jvm: &Jvm,
         ptr_method: u32,
         proto: JavaMethodProto<C>,
-        context: Context,
+        context: C,
         functions: JavaSvcFunctions,
     ) -> Result<u32>
     where
-        C: ?Sized + 'static + Send,
-        Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+        C: Clone + Sync + Send + 'static,
     {
         let method_type = JavaType::parse(&proto.descriptor);
         let (parameter_types, return_type) = method_type.as_method();
@@ -196,23 +194,21 @@ impl Debug for JavaMethod {
     }
 }
 
-struct JavaMethodProxy<C, Context>
+struct JavaMethodProxy<C>
 where
-    C: ?Sized + Send,
-    Context: Deref<Target = C> + DerefMut + Clone,
+    C: Clone + Send,
 {
     jvm: Jvm,
     proto: JavaMethodProto<C>,
-    context: Context,
+    context: C,
     parameter_types: Vec<JavaType>,
     return_type: JavaType,
 }
 
 #[async_trait::async_trait]
-impl<C, Context> EmulatedFunction<(), JavaMethodResult, ()> for JavaMethodProxy<C, Context>
+impl<C> EmulatedFunction<(), JavaMethodResult, ()> for JavaMethodProxy<C>
 where
-    C: ?Sized + Send,
-    Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+    C: Clone + Sync + Send + 'static,
 {
     async fn call(&self, core: &mut ArmCore, _: &mut ()) -> Result<JavaMethodResult> {
         let parameter_word_count = method_argument_word_count(&self.parameter_types);
@@ -222,7 +218,7 @@ where
 
         let codec = JavaValueCodec::new(core);
         let args = decode_method_arguments(&codec, &self.parameter_types, &raw_args);
-        let result = self.proto.body.call(&self.jvm, &mut self.context.clone(), args.into_boxed_slice()).await;
+        let result = self.proto.body.call(&self.jvm, self.context.clone(), args.into_boxed_slice()).await;
         let result = match result {
             Ok(value) => value,
             Err(JavaError::JavaException(instance)) => return Err(WieError::JavaException(codec.object_to_raw(&*instance))),
@@ -308,7 +304,7 @@ mod tests {
             let protos = [wie_midp::get_protos().into(), wie_wipi_java::get_protos().into()];
             let jvm = JvmSupport::new_jvm(&system_clone, None, Box::new(protos), &[], implementation).await?;
             let name = JavaLangString::from_rust_string(&jvm, "empty-records").await.unwrap();
-            let database: Box<dyn jvm::ClassInstance> = jvm
+            let database: Arc<dyn jvm::ClassInstance> = jvm
                 .invoke_static(
                     "org/kwis/msp/db/DataBase",
                     "openDataBase",
@@ -386,9 +382,9 @@ mod tests {
             )?;
             write_generic(&mut core, callback + 8, LgtJvmSupport::class_instance_raw(&*database))?;
             write_generic(&mut core, callback + 12, target)?;
-            let mut class_object = class.java_class();
+            let class_object = class.java_class();
             jvm.put_field(
-                &mut class_object,
+                &class_object,
                 "java/lang/Class",
                 CLASS_INITIALIZATION_STATE_FIELD,
                 WORD_FIELD_DESCRIPTOR,
@@ -464,12 +460,9 @@ mod tests {
                 implementation.clone(),
             )
             .await?;
-            let class = implementation
-                .define_class_rust(&jvm, AbstractMethod::as_proto(), Box::new(()))
-                .await
-                .unwrap();
+            let class = implementation.define_class_rust(&jvm, AbstractMethod::as_proto(), ()).await.unwrap();
             let method = class.method("call", "()V", false).unwrap();
-            let receiver = class.instantiate(&jvm).await.unwrap();
+            let receiver = class.clone().instantiate(&jvm).await.unwrap();
             jvm.register_class(class, None).await.unwrap();
             let caller = core.save_context();
             let result = method.run(&jvm, vec![JavaValue::Object(Some(receiver))].into_boxed_slice()).await;

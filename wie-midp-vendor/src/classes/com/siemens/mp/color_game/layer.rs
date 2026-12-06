@@ -34,7 +34,7 @@ impl Layer {
     }
 
     #[method(constructor, protected)]
-    async fn init_with_image(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn init_with_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.color_game.Layer::<init>({this:?}, {image:?})");
 
         let width: i32 = jvm
@@ -47,7 +47,7 @@ impl Layer {
             .invoke_special(&this, "com/siemens/mp/color_game/Layer", "<init>", "(II)V", (width, height))
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/color_game/Layer",
             "layerImage",
             "Ljavax/microedition/lcdui/Image;",
@@ -65,11 +65,11 @@ impl Layer {
     }
 
     #[method(protected)]
-    async fn set_layer_image(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
+    async fn set_layer_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.color_game.Layer::setLayerImage({this:?}, {image:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/color_game/Layer",
             "layerImage",
             "Ljavax/microedition/lcdui/Image;",
@@ -79,17 +79,16 @@ impl Layer {
     }
 
     #[method(public)]
-    async fn set_width(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn set_width(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.color_game.Layer::setWidth({this:?}, {width})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "width", "I", width).await
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "width", "I", width).await
     }
 
     #[method(public)]
-    async fn set_height(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, height: i32) -> JvmResult<()> {
+    async fn set_height(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, height: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.color_game.Layer::setHeight({this:?}, {height})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "height", "I", height)
-            .await
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "height", "I", height).await
     }
 }

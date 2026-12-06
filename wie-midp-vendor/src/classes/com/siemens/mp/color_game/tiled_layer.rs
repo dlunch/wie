@@ -19,7 +19,7 @@ impl TiledLayer {
     async fn init(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         columns: i32,
         rows: i32,
         image: ClassInstanceRef<Image>,
@@ -45,7 +45,7 @@ impl TiledLayer {
             .invoke_special(&this, "com/siemens/mp/color_game/Layer", "<init>", "(II)V", (width, height))
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/color_game/TiledLayer",
             "tiledLayer",
             "Ljavax/microedition/lcdui/game/TiledLayer;",

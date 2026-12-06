@@ -42,16 +42,10 @@ impl RecordEnumeration {
     ) -> JvmResult<()> {
         tracing::debug!("net.wie.RecordEnumeration::<init>({this:?}, {store:?}, {filter:?}, {comparator:?}, {keep_updated})");
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        jvm.put_field(&this, "net/wie/RecordEnumeration", "store", "Ljavax/microedition/rms/RecordStore;", store)
+            .await?;
         jvm.put_field(
-            &mut this,
-            "net/wie/RecordEnumeration",
-            "store",
-            "Ljavax/microedition/rms/RecordStore;",
-            store,
-        )
-        .await?;
-        jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/RecordEnumeration",
             "filter",
             "Ljavax/microedition/rms/RecordFilter;",
@@ -59,17 +53,17 @@ impl RecordEnumeration {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/RecordEnumeration",
             "comparator",
             "Ljavax/microedition/rms/RecordComparator;",
             comparator,
         )
         .await?;
-        jvm.put_field(&mut this, "net/wie/RecordEnumeration", "keepUpdated", "Z", keep_updated)
+        jvm.put_field(&this, "net/wie/RecordEnumeration", "keepUpdated", "Z", keep_updated)
             .await?;
         let ids = jvm.instantiate_array("I", 0).await?;
-        jvm.put_field(&mut this, "net/wie/RecordEnumeration", "ids", "[I", ids).await?;
+        jvm.put_field(&this, "net/wie/RecordEnumeration", "ids", "[I", ids).await?;
         Self::refresh(jvm, context, &mut this, true).await?;
         Ok(())
     }
@@ -163,8 +157,8 @@ impl RecordEnumeration {
             )
         };
         if ids != old_ids {
-            let mut array = jvm.instantiate_array("I", ids.len()).await?;
-            jvm.store_array(&mut array, 0, ids).await?;
+            let array = jvm.instantiate_array("I", ids.len()).await?;
+            jvm.store_array(&array, 0, ids).await?;
             jvm.put_field(this, "net/wie/RecordEnumeration", "ids", "[I", array).await?;
         }
         jvm.put_field(this, "net/wie/RecordEnumeration", "nextIndex", "I", next).await?;
@@ -259,10 +253,10 @@ impl RecordEnumeration {
         tracing::debug!("net.wie.RecordEnumeration::reset({this:?})");
         Self::refresh(jvm, context, &mut this, false).await?;
         let ids: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, "net/wie/RecordEnumeration", "ids", "[I").await?;
-        jvm.put_field(&mut this, "net/wie/RecordEnumeration", "currentId", "I", 0).await?;
-        jvm.put_field(&mut this, "net/wie/RecordEnumeration", "nextIndex", "I", 0).await?;
+        jvm.put_field(&this, "net/wie/RecordEnumeration", "currentId", "I", 0).await?;
+        jvm.put_field(&this, "net/wie/RecordEnumeration", "nextIndex", "I", 0).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/RecordEnumeration",
             "previousIndex",
             "I",
@@ -274,7 +268,7 @@ impl RecordEnumeration {
     #[method(public)]
     async fn rebuild(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.RecordEnumeration::rebuild({this:?})");
-        jvm.put_field(&mut this, "net/wie/RecordEnumeration", "currentId", "I", 0).await?;
+        jvm.put_field(&this, "net/wie/RecordEnumeration", "currentId", "I", 0).await?;
         Self::refresh(jvm, context, &mut this, true).await?;
         Ok(())
     }
@@ -287,8 +281,7 @@ impl RecordEnumeration {
         } else {
             Self::refresh(jvm, context, &mut this, false).await?;
         }
-        jvm.put_field(&mut this, "net/wie/RecordEnumeration", "keepUpdated", "Z", keep_updated)
-            .await
+        jvm.put_field(&this, "net/wie/RecordEnumeration", "keepUpdated", "Z", keep_updated).await
     }
 
     #[method(public)]
@@ -304,7 +297,7 @@ impl RecordEnumeration {
     }
 
     #[method(public)]
-    async fn destroy(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn destroy(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.RecordEnumeration::destroy({this:?})");
         let store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "net/wie/RecordEnumeration", "store", "Ljavax/microedition/rms/RecordStore;")
@@ -318,7 +311,7 @@ impl RecordEnumeration {
             ("comparator", "Ljavax/microedition/rms/RecordComparator;"),
             ("ids", "[I"),
         ] {
-            jvm.put_field(&mut this, "net/wie/RecordEnumeration", field, descriptor, None).await?;
+            jvm.put_field(&this, "net/wie/RecordEnumeration", field, descriptor, None).await?;
         }
         Ok(())
     }
@@ -406,9 +399,9 @@ mod tests {
                 let order = jvm.instantiate_class("test/PositiveRecordOrder").await?;
                 let filter: ClassInstanceRef<RecordFilter> = order.clone().into();
                 let comparator: ClassInstanceRef<RecordComparator> = order.into();
-                let mut data = jvm.instantiate_array("B", 1).await?;
+                let data = jvm.instantiate_array("B", 1).await?;
                 for value in [30i8, 10, 20] {
-                    jvm.store_array(&mut data, 0, [value]).await?;
+                    jvm.store_array(&data, 0, [value]).await?;
                     let _: i32 = jvm
                         .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "addRecord", "([BII)I", (data.clone(), 0, 1))
                         .await?;
@@ -515,7 +508,7 @@ mod tests {
                     2
                 );
 
-                jvm.store_array(&mut data, 0, [15i8]).await?;
+                jvm.store_array(&data, 0, [15i8]).await?;
                 let _: () = jvm
                     .invoke_virtual(
                         &other,
@@ -528,17 +521,17 @@ mod tests {
                 let _: () = jvm
                     .invoke_virtual(snapshot, "javax/microedition/rms/RecordEnumeration", "reset", "()V", ())
                     .await?;
-                let mut bytes: ClassInstanceRef<Array<i8>> = jvm
+                let bytes: ClassInstanceRef<Array<i8>> = jvm
                     .invoke_virtual(snapshot, "javax/microedition/rms/RecordEnumeration", "nextRecord", "()[B", ())
                     .await?;
                 assert_eq!(jvm.load_array::<i8>(&bytes, 0, 1).await?, [15]);
-                jvm.store_array(&mut bytes, 0, [99i8]).await?;
+                jvm.store_array(&bytes, 0, [99i8]).await?;
                 let stored: ClassInstanceRef<Array<i8>> = jvm
                     .invoke_virtual(&other, "javax/microedition/rms/RecordStore", "getRecord", "(I)[B", (2,))
                     .await?;
                 assert_eq!(jvm.load_array::<i8>(&stored, 0, 1).await?, [15]);
 
-                jvm.store_array(&mut data, 0, [25i8]).await?;
+                jvm.store_array(&data, 0, [25i8]).await?;
                 let fourth: i32 = jvm
                     .invoke_virtual(&other, "javax/microedition/rms/RecordStore", "addRecord", "([BII)I", (data.clone(), 0, 1))
                     .await?;
@@ -550,7 +543,7 @@ mod tests {
                         .await?,
                     3
                 );
-                jvm.store_array(&mut data, 0, [5i8]).await?;
+                jvm.store_array(&data, 0, [5i8]).await?;
                 let fifth: i32 = jvm
                     .invoke_virtual(&other, "javax/microedition/rms/RecordStore", "addRecord", "([BII)I", (data.clone(), 0, 1))
                     .await?;
@@ -571,7 +564,7 @@ mod tests {
                         .await?,
                     fifth
                 );
-                jvm.store_array(&mut data, 0, [-1i8]).await?;
+                jvm.store_array(&data, 0, [-1i8]).await?;
                 let _: () = jvm
                     .invoke_virtual(
                         &other,
@@ -591,7 +584,7 @@ mod tests {
                         .await?,
                     2
                 );
-                jvm.store_array(&mut data, 0, [1i8]).await?;
+                jvm.store_array(&data, 0, [1i8]).await?;
                 let _: () = jvm
                     .invoke_virtual(
                         &other,

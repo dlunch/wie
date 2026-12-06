@@ -2,6 +2,7 @@ use alloc::{
     boxed::Box,
     format,
     string::{String, ToString},
+    sync::Arc,
     vec,
     vec::Vec,
 };
@@ -117,7 +118,7 @@ impl WIPICContext for LgtWIPICContext {
 
     async fn java_property(&self, name: &str) -> Result<Option<String>> {
         let name = JavaLangString::from_rust_string(&self.jvm, name).await.unwrap();
-        let value: Option<Box<dyn ClassInstance>> = self
+        let value: Option<Arc<dyn ClassInstance>> = self
             .jvm
             .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (name,))
             .await
@@ -243,8 +244,8 @@ mod tests {
                             .await
                             .unwrap_err()
                     } else {
-                        let mut card = jvm.instantiate_class("net/wie/CletWrapperCard").await.unwrap();
-                        jvm.put_field(&mut card, "net/wie/CletWrapperCard", "handleCletEvent", "I", (callback + 1) as i32)
+                        let card = jvm.instantiate_class("net/wie/CletWrapperCard").await.unwrap();
+                        jvm.put_field(&card, "net/wie/CletWrapperCard", "handleCletEvent", "I", (callback + 1) as i32)
                             .await
                             .unwrap();
                         jvm.invoke_virtual::<_, ()>(&card, "net/wie/CletWrapperCard", "notifyEvent", "(III)V", (0, 0, 0))

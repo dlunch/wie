@@ -33,12 +33,12 @@ impl GMenubarForm {
     }
 
     #[method(constructor, public)]
-    async fn init_with_title(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init_with_title(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GMenubarForm::<init>({this:?}, {title:?})");
         let _: () = jvm
             .invoke_special(&this, "com/ktf/kfc/GFormBase", "<init>", "(Ljava/lang/String;)V", (title,))
             .await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GMenubarForm", "IME_Btn_Pos", "I", -1).await?;
+        jvm.put_field(&this, "com/ktf/kfc/GMenubarForm", "IME_Btn_Pos", "I", -1).await?;
         jvm.invoke_virtual(&this, "com/ktf/kfc/GMenubarForm", "initializeUI", "()V", ()).await
     }
 
@@ -82,7 +82,7 @@ impl GMenubarForm {
     async fn set_menu_bar_with_grab(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         bar: ClassInstanceRef<GMenuBar>,
         grab: bool,
     ) -> JvmResult<()> {
@@ -107,14 +107,14 @@ impl GMenubarForm {
                 )
                 .await?;
         }
-        jvm.put_field(&mut this, "com/ktf/kfc/GMenubarForm", "m_menubar", "Lcom/ktf/kfc/GMenuBar;", bar)
+        jvm.put_field(&this, "com/ktf/kfc/GMenubarForm", "m_menubar", "Lcom/ktf/kfc/GMenuBar;", bar)
             .await
     }
 
     #[method(public, name = "setIMEButtonPos")]
-    async fn set_ime_button_pos(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, pos: i32) -> JvmResult<()> {
+    async fn set_ime_button_pos(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, pos: i32) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GMenubarForm::setIMEButtonPos({this:?}, {pos})");
-        jvm.put_field(&mut this, "com/ktf/kfc/GMenubarForm", "IME_Btn_Pos", "I", pos).await
+        jvm.put_field(&this, "com/ktf/kfc/GMenubarForm", "IME_Btn_Pos", "I", pos).await
     }
 
     #[method(public, name = "getIMEButtonPos")]
@@ -213,7 +213,7 @@ mod test {
         async fn command_action(
             jvm: &Jvm,
             _: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             command: ClassInstanceRef<Command>,
             event: i32,
             _: ClassInstanceRef<Object>,
@@ -221,8 +221,8 @@ mod test {
             let label: ClassInstanceRef<String> = jvm
                 .invoke_virtual(&command, "org/kwis/msp/lwc/Command", "getString", "()Ljava/lang/String;", ())
                 .await?;
-            jvm.put_field(&mut this, "test/MenuForm", "chosen", "Ljava/lang/String;", label).await?;
-            jvm.put_field(&mut this, "test/MenuForm", "event", "I", event).await
+            jvm.put_field(&this, "test/MenuForm", "chosen", "Ljava/lang/String;", label).await?;
+            jvm.put_field(&this, "test/MenuForm", "event", "I", event).await
         }
     }
 

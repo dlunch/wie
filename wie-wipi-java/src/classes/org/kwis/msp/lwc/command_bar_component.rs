@@ -25,20 +25,20 @@ impl CommandBarComponent {
     async fn set_command_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<CommandListener>,
         object: ClassInstanceRef<Object>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.CommandBarComponent::setCommandListener({this:?}, {listener:?}, {object:?})");
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/CommandBarComponent",
             "cl",
             "Lorg/kwis/msp/lwc/CommandListener;",
             listener,
         )
         .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/CommandBarComponent", "clObj", "Ljava/lang/Object;", object)
+        jvm.put_field(&this, "org/kwis/msp/lwc/CommandBarComponent", "clObj", "Ljava/lang/Object;", object)
             .await
     }
 }

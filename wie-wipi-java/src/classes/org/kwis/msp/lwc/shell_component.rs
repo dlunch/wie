@@ -43,7 +43,7 @@ impl ShellComponent {
     async fn init_with_size(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
         width: i32,
@@ -55,10 +55,10 @@ impl ShellComponent {
             .invoke_special(&this, "org/kwis/msp/lwc/ContainerComponent", "<init>", "()V", ())
             .await?;
 
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "x", "I", x).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "y", "I", y).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "w", "I", width).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "h", "I", height).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "x", "I", x).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "y", "I", y).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "w", "I", width).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "h", "I", height).await?;
 
         let card = jvm
             .new_class(
@@ -67,7 +67,7 @@ impl ShellComponent {
                 (this.clone(), x, y, width, height),
             )
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ShellComponent", "cd", "Lorg/kwis/msp/lcdui/Card;", card)
+        jvm.put_field(&this, "org/kwis/msp/lwc/ShellComponent", "cd", "Lorg/kwis/msp/lcdui/Card;", card)
             .await
     }
 
@@ -75,7 +75,7 @@ impl ShellComponent {
     async fn add_component_index(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         index: i32,
         component: ClassInstanceRef<Component>,
     ) -> JvmResult<()> {
@@ -94,7 +94,7 @@ impl ShellComponent {
             .await?;
         if work.is_null() {
             jvm.put_field(
-                &mut this,
+                &this,
                 "org/kwis/msp/lwc/ShellComponent",
                 "cmpWork",
                 "Lorg/kwis/msp/lwc/Component;",
@@ -106,7 +106,7 @@ impl ShellComponent {
     }
 
     #[method(name = "removeComponent", public)]
-    async fn remove_component_index(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, index: i32) -> JvmResult<()> {
+    async fn remove_component_index(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, index: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::removeComponent({this:?}, {index})");
         let _: () = jvm
             .invoke_special(&this, "org/kwis/msp/lwc/ContainerComponent", "removeComponent", "(I)V", (index,))
@@ -123,7 +123,7 @@ impl ShellComponent {
                 .await?;
             if parent.is_null() {
                 jvm.put_field(
-                    &mut this,
+                    &this,
                     "org/kwis/msp/lwc/ShellComponent",
                     field,
                     "Lorg/kwis/msp/lwc/Component;",
@@ -156,8 +156,7 @@ impl ShellComponent {
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::setCommand({this:?}, {component:?}, {grab})");
         Self::replace_decoration(jvm, &mut this, "cmpCommand", component).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/ShellComponent", "m_grabCommand", "Z", grab)
-            .await
+        jvm.put_field(&this, "org/kwis/msp/lwc/ShellComponent", "m_grabCommand", "Z", grab).await
     }
 
     #[method(public)]
@@ -490,19 +489,19 @@ mod test {
     #[java_methods]
     impl TestShell {
         #[method(protected)]
-        async fn paint(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, _: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+        async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, _: ClassInstanceRef<Graphics>) -> JvmResult<()> {
             let count: i32 = jvm.get_field(&this, "test/TestShell", "paintCount", "I").await?;
-            jvm.put_field(&mut this, "test/TestShell", "paintCount", "I", count + 1).await
+            jvm.put_field(&this, "test/TestShell", "paintCount", "I", count + 1).await
         }
 
         #[method(protected)]
-        async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, r#type: i32, key: i32) -> JvmResult<bool> {
-            jvm.put_field(&mut this, "test/TestShell", "lastKey", "I", r#type * 1000 + key).await?;
+        async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, r#type: i32, key: i32) -> JvmResult<bool> {
+            jvm.put_field(&this, "test/TestShell", "lastKey", "I", r#type * 1000 + key).await?;
             Ok(false)
         }
 
         #[method(protected)]
-        async fn show_notify(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, show: bool) -> JvmResult<()> {
+        async fn show_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, show: bool) -> JvmResult<()> {
             assert_eq!(
                 jvm.invoke_virtual::<_, bool>(&this, "org/kwis/msp/lwc/Component", "isShown", "()Z", ())
                     .await?,
@@ -510,7 +509,7 @@ mod test {
             );
             let field = if show { "showCount" } else { "hideCount" };
             let count: i32 = jvm.get_field(&this, "test/TestShell", field, "I").await?;
-            jvm.put_field(&mut this, "test/TestShell", field, "I", count + 1).await
+            jvm.put_field(&this, "test/TestShell", field, "I", count + 1).await
         }
     }
 
@@ -528,13 +527,13 @@ mod test {
         async fn action(
             jvm: &Jvm,
             _: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             component: ClassInstanceRef<Component>,
             object: ClassInstanceRef<Object>,
         ) -> JvmResult<()> {
-            jvm.put_field(&mut this, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;", component)
+            jvm.put_field(&this, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;", component)
                 .await?;
-            jvm.put_field(&mut this, "test/TestAction", "object", "Ljava/lang/Object;", object).await
+            jvm.put_field(&this, "test/TestAction", "object", "Ljava/lang/Object;", object).await
         }
     }
 

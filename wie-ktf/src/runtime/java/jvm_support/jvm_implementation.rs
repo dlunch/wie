@@ -1,9 +1,5 @@
 use alloc::{boxed::Box, collections::BTreeMap, format, sync::Arc, vec::Vec};
-use core::{
-    mem::size_of,
-    ops::{Deref, DerefMut},
-    pin::Pin,
-};
+use core::{mem::size_of, pin::Pin};
 
 use jvm::{ClassDefinition, ClassInstance, ExternalRoots, Jvm, Result as JvmResult};
 use jvm_class_proto::JavaClassProto;
@@ -45,18 +41,17 @@ impl JvmImplementation for KtfJvmImplementation {
         Some(Box::new(self.clone()))
     }
 
-    fn define_class_rust<'a, C, Context>(
+    fn define_class_rust<'a, C>(
         &'a self,
         jvm: &'a Jvm,
         proto: JavaClassProto<C>,
-        context: Context,
-    ) -> Pin<Box<dyn Future<Output = JvmResult<Box<dyn ClassDefinition>>> + Send + 'a>>
+        context: C,
+    ) -> Pin<Box<dyn Future<Output = JvmResult<Arc<dyn ClassDefinition>>> + Send + 'a>>
     where
-        C: ?Sized + 'static + Send,
-        Context: Sync + Send + DerefMut + Deref<Target = C> + Clone + 'static,
+        C: Clone + Sync + Send + 'static,
     {
         Box::pin(async move {
-            Ok(Box::new(
+            Ok(Arc::new(
                 JavaClassDefinition::new(&mut self.core.clone(), jvm, proto, context, self.java_functions.clone())
                     .await
                     .unwrap(),
@@ -64,11 +59,11 @@ impl JvmImplementation for KtfJvmImplementation {
         })
     }
 
-    async fn define_array_class(&self, jvm: &Jvm, element_type_name: &str) -> JvmResult<Box<dyn ClassDefinition>> {
+    async fn define_array_class(&self, jvm: &Jvm, element_type_name: &str) -> JvmResult<Arc<dyn ClassDefinition>> {
         let class_name = format!("[{element_type_name}");
         let class = JavaArrayClassDefinition::new(&mut self.core.clone(), jvm, &class_name).await.unwrap();
 
-        Ok(Box::new(class) as Box<_>)
+        Ok(Arc::new(class) as Arc<_>)
     }
 }
 

@@ -152,21 +152,20 @@ impl ChoiceGroup {
         let _: () = jvm
             .invoke_special(&this, "javax/microedition/lcdui/Item", "setLabel", "(Ljava/lang/String;)V", (label,))
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "choiceType", "I", choice_type)
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "choiceType", "I", choice_type)
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/ChoiceGroup",
             "elements",
             "Ljava/util/Vector;",
             elements.clone(),
         )
         .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "fitPolicy", "I", 0)
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "fitPolicy", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", -1)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", -1)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
             .await?;
 
         for (index, (text, image)) in strings.into_iter().zip(images).enumerate() {
@@ -223,12 +222,11 @@ impl ChoiceGroup {
         let size: i32 = jvm.invoke_virtual(&elements, "java/util/Vector", "size", "()I", ()).await?;
         let mut changed = false;
         for index in 0..size {
-            let mut element = Self::element_at(jvm, this, index).await?;
+            let element = Self::element_at(jvm, this, index).await?;
             let selected: bool = jvm.get_field(&element, "net/wie/ChoiceElement", "selected", "Z").await?;
             let new_selected = index == selected_index;
             if selected != new_selected {
-                jvm.put_field(&mut element, "net/wie/ChoiceElement", "selected", "Z", new_selected)
-                    .await?;
+                jvm.put_field(&element, "net/wie/ChoiceElement", "selected", "Z", new_selected).await?;
                 changed = true;
             }
         }
@@ -676,7 +674,7 @@ impl ChoiceGroup {
             .get_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I")
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/ChoiceGroup",
             "highlightedIndex",
             "I",
@@ -709,8 +707,8 @@ impl ChoiceGroup {
         let size: i32 = jvm.invoke_virtual(&elements, "java/util/Vector", "size", "()I", ()).await?;
         let choice_type: i32 = jvm.get_field(&this, "javax/microedition/lcdui/ChoiceGroup", "choiceType", "I").await?;
         if was_selected && choice_type != 2 && size > 0 {
-            let mut replacement = Self::element_at(jvm, &this, index.min(size - 1)).await?;
-            jvm.put_field(&mut replacement, "net/wie/ChoiceElement", "selected", "Z", true).await?;
+            let replacement = Self::element_at(jvm, &this, index.min(size - 1)).await?;
+            jvm.put_field(&replacement, "net/wie/ChoiceElement", "selected", "Z", true).await?;
         }
 
         let highlighted_index: i32 = jvm
@@ -721,14 +719,8 @@ impl ChoiceGroup {
         } else {
             highlighted_index
         };
-        jvm.put_field(
-            &mut this,
-            "javax/microedition/lcdui/ChoiceGroup",
-            "highlightedIndex",
-            "I",
-            highlighted_index,
-        )
-        .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", highlighted_index)
+            .await?;
         Self::normalize_highlight(jvm, &mut this).await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
             .await
@@ -742,9 +734,9 @@ impl ChoiceGroup {
             .get_field(&this, "javax/microedition/lcdui/ChoiceGroup", "elements", "Ljava/util/Vector;")
             .await?;
         let _: () = jvm.invoke_virtual(&elements, "java/util/Vector", "removeAllElements", "()V", ()).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", -1)
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", -1)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
             .await?;
         Self::normalize_highlight(jvm, &mut this).await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
@@ -762,7 +754,7 @@ impl ChoiceGroup {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.ChoiceGroup::set({this:?}, {index}, {text:?}, {image:?})");
 
-        let mut element = Self::element_at(jvm, &this, index).await?;
+        let element = Self::element_at(jvm, &this, index).await?;
         if text.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "Choice string is null").await);
         }
@@ -777,12 +769,12 @@ impl ChoiceGroup {
             )
             .await?
         };
-        jvm.put_field(&mut element, "net/wie/ChoiceElement", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&element, "net/wie/ChoiceElement", "text", "Ljava/lang/String;", text)
             .await?;
-        jvm.put_field(&mut element, "net/wie/ChoiceElement", "image", "Ljavax/microedition/lcdui/Image;", image)
+        jvm.put_field(&element, "net/wie/ChoiceElement", "image", "Ljavax/microedition/lcdui/Image;", image)
             .await?;
         jvm.put_field(
-            &mut element,
+            &element,
             "net/wie/ChoiceElement",
             "displayImage",
             "Ljavax/microedition/lcdui/Image;",
@@ -818,7 +810,7 @@ impl ChoiceGroup {
         jvm: &Jvm,
         _context: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
-        mut selected_array: ClassInstanceRef<Array<bool>>,
+        selected_array: ClassInstanceRef<Array<bool>>,
     ) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.ChoiceGroup::getSelectedFlags({this:?}, {selected_array:?})");
 
@@ -842,7 +834,7 @@ impl ChoiceGroup {
             flags[index as usize] = selected;
             selected_count += i32::from(selected);
         }
-        jvm.store_array(&mut selected_array, 0, flags).await?;
+        jvm.store_array(&selected_array, 0, flags).await?;
         Ok(selected_count)
     }
 
@@ -856,12 +848,12 @@ impl ChoiceGroup {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.ChoiceGroup::setSelectedIndex({this:?}, {index}, {selected})");
 
-        let mut target = Self::element_at(jvm, &this, index).await?;
+        let target = Self::element_at(jvm, &this, index).await?;
         let choice_type: i32 = jvm.get_field(&this, "javax/microedition/lcdui/ChoiceGroup", "choiceType", "I").await?;
         let changed = if choice_type == 2 {
             let old_selected: bool = jvm.get_field(&target, "net/wie/ChoiceElement", "selected", "Z").await?;
             if old_selected != selected {
-                jvm.put_field(&mut target, "net/wie/ChoiceElement", "selected", "Z", selected).await?;
+                jvm.put_field(&target, "net/wie/ChoiceElement", "selected", "Z", selected).await?;
             }
             old_selected != selected
         } else if selected {
@@ -902,10 +894,10 @@ impl ChoiceGroup {
         let mut changed = false;
         if choice_type == 2 {
             for (index, selected) in flags.into_iter().enumerate() {
-                let mut element = Self::element_at(jvm, &this, index as i32).await?;
+                let element = Self::element_at(jvm, &this, index as i32).await?;
                 let old_selected: bool = jvm.get_field(&element, "net/wie/ChoiceElement", "selected", "Z").await?;
                 if old_selected != selected {
-                    jvm.put_field(&mut element, "net/wie/ChoiceElement", "selected", "Z", selected).await?;
+                    jvm.put_field(&element, "net/wie/ChoiceElement", "selected", "Z", selected).await?;
                     changed = true;
                 }
             }
@@ -929,7 +921,7 @@ impl ChoiceGroup {
         if !(0..=2).contains(&fit_policy) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid Choice fit policy").await);
         }
-        jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "fitPolicy", "I", fit_policy)
+        jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "fitPolicy", "I", fit_policy)
             .await?;
         Self::normalize_highlight(jvm, &mut this).await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
@@ -953,8 +945,8 @@ impl ChoiceGroup {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.ChoiceGroup::setFont({this:?}, {index}, {font:?})");
 
-        let mut element = Self::element_at(jvm, &this, index).await?;
-        jvm.put_field(&mut element, "net/wie/ChoiceElement", "font", "Ljavax/microedition/lcdui/Font;", font)
+        let element = Self::element_at(jvm, &this, index).await?;
+        jvm.put_field(&element, "net/wie/ChoiceElement", "font", "Ljavax/microedition/lcdui/Font;", font)
             .await?;
         Self::normalize_highlight(jvm, &mut this).await?;
         jvm.invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (true,))
@@ -1210,8 +1202,8 @@ impl ChoiceGroup {
             top = bottom;
             bottom += Self::element_row_height(jvm, &content, (width - inset * 2).max(0), fit_policy).await?;
         }
-        let mut bounds = jvm.instantiate_array("I", 2).await?;
-        jvm.store_array(&mut bounds, 0, [top, bottom]).await?;
+        let bounds = jvm.instantiate_array("I", 2).await?;
+        jvm.store_array(&bounds, 0, [top, bottom]).await?;
         Ok(bounds.into())
     }
 
@@ -1251,9 +1243,9 @@ impl ChoiceGroup {
                     return Ok(0);
                 }
                 let selected_index = Self::selected_index(jvm, &this).await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", selected_index)
+                jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", selected_index)
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", true)
+                jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", true)
                     .await?;
                 Self::normalize_highlight(jvm, &mut this).await?;
                 let _: () = jvm
@@ -1269,7 +1261,7 @@ impl ChoiceGroup {
                     highlighted_index.saturating_add(1).min(size - 1)
                 };
                 if new_highlight != highlighted_index {
-                    jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", new_highlight)
+                    jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", new_highlight)
                         .await?;
                     let _: () = jvm
                         .invoke_virtual(&this, "javax/microedition/lcdui/Item", "invalidate", "(Z)V", (false,))
@@ -1279,7 +1271,7 @@ impl ChoiceGroup {
             }
             if key == MIDPKeyCode::FIRE as i32 {
                 let changed = Self::select_only(jvm, &mut this, highlighted_index).await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
+                jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
                     .await?;
                 Self::normalize_highlight(jvm, &mut this).await?;
                 let _: () = jvm
@@ -1289,9 +1281,9 @@ impl ChoiceGroup {
             }
             if key == MIDPKeyCode::CLEAR as i32 {
                 let selected_index = Self::selected_index(jvm, &this).await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", selected_index)
+                jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", selected_index)
                     .await?;
-                jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
+                jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "popupOpen", "Z", false)
                     .await?;
                 Self::normalize_highlight(jvm, &mut this).await?;
                 let _: () = jvm
@@ -1314,7 +1306,7 @@ impl ChoiceGroup {
             if choice_type == 3 {
                 Self::select_only(jvm, &mut this, new_highlight).await?;
             } else {
-                jvm.put_field(&mut this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", new_highlight)
+                jvm.put_field(&this, "javax/microedition/lcdui/ChoiceGroup", "highlightedIndex", "I", new_highlight)
                     .await?;
             }
             let _: () = jvm
@@ -1326,10 +1318,10 @@ impl ChoiceGroup {
             return Ok(0);
         }
 
-        let mut element = Self::element_at(jvm, &this, highlighted_index).await?;
+        let element = Self::element_at(jvm, &this, highlighted_index).await?;
         let selected: bool = jvm.get_field(&element, "net/wie/ChoiceElement", "selected", "Z").await?;
         let changed = if choice_type == 2 {
-            jvm.put_field(&mut element, "net/wie/ChoiceElement", "selected", "Z", !selected).await?;
+            jvm.put_field(&element, "net/wie/ChoiceElement", "selected", "Z", !selected).await?;
             true
         } else if selected {
             false
@@ -1369,18 +1361,17 @@ mod test {
         texts: &[&str],
         images: Option<&[ClassInstanceRef<Image>]>,
     ) -> JvmResult<ClassInstanceRef<ChoiceGroup>> {
-        let mut string_array: ClassInstanceRef<Array<ClassInstanceRef<String>>> =
-            jvm.instantiate_array("Ljava/lang/String;", texts.len()).await?.into();
+        let string_array: ClassInstanceRef<Array<ClassInstanceRef<String>>> = jvm.instantiate_array("Ljava/lang/String;", texts.len()).await?.into();
         let mut strings = Vec::with_capacity(texts.len());
         for text in texts {
             strings.push(ClassInstanceRef::<String>::from(JavaLangString::from_rust_string(jvm, text).await?));
         }
-        jvm.store_array(&mut string_array, 0, strings).await?;
+        jvm.store_array(&string_array, 0, strings).await?;
 
         let image_array: ClassInstanceRef<Array<ClassInstanceRef<Image>>> = if let Some(images) = images {
-            let mut image_array: ClassInstanceRef<Array<ClassInstanceRef<Image>>> =
+            let image_array: ClassInstanceRef<Array<ClassInstanceRef<Image>>> =
                 jvm.instantiate_array("Ljavax/microedition/lcdui/Image;", images.len()).await?.into();
-            jvm.store_array(&mut image_array, 0, images.to_vec()).await?;
+            jvm.store_array(&image_array, 0, images.to_vec()).await?;
             image_array
         } else {
             None.into()
@@ -1512,8 +1503,8 @@ mod test {
             );
 
             let multiple = choice_with_elements(&jvm, 2, &["first", "second"], None).await?;
-            let mut flags: ClassInstanceRef<Array<bool>> = jvm.instantiate_array("Z", 3).await?.into();
-            jvm.store_array(&mut flags, 0, [true, true, true]).await?;
+            let flags: ClassInstanceRef<Array<bool>> = jvm.instantiate_array("Z", 3).await?.into();
+            jvm.store_array(&flags, 0, [true, true, true]).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &multiple,

@@ -37,7 +37,7 @@ impl XTextField {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         text: ClassInstanceRef<String>,
         max_size: i32,
         constraints: i32,
@@ -55,19 +55,12 @@ impl XTextField {
         }
 
         let text = Self::truncate_text(jvm, text, max_size).await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
             .await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "maxSize", "I", max_size).await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "constraints", "I", constraints)
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "maxSize", "I", max_size).await?;
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "constraints", "I", constraints).await?;
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "canvas", "Ljavax/microedition/lcdui/Canvas;", canvas)
             .await?;
-        jvm.put_field(
-            &mut this,
-            "com/xce/lcdui/XTextField",
-            "canvas",
-            "Ljavax/microedition/lcdui/Canvas;",
-            canvas,
-        )
-        .await?;
 
         Ok(())
     }
@@ -99,7 +92,7 @@ impl XTextField {
     }
 
     #[method(public)]
-    async fn input_char(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, key: JavaChar) -> JvmResult<()> {
+    async fn input_char(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: JavaChar) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::inputChar({this:?}, {key})");
 
         let text: ClassInstanceRef<String> = jvm.get_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;").await?;
@@ -119,15 +112,14 @@ impl XTextField {
                 (char_string,),
             )
             .await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
-            .await
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text).await
     }
 
     #[method(public)]
-    async fn set_focus(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, focus: bool) -> JvmResult<()> {
+    async fn set_focus(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, focus: bool) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::setFocus({this:?}, {focus})");
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "focus", "Z", focus).await?;
-        let mut handler: ClassInstanceRef<TextComponentHandler> = jvm
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "focus", "Z", focus).await?;
+        let handler: ClassInstanceRef<TextComponentHandler> = jvm
             .invoke_static(
                 "com/xce/lcdui/TextComponentHandler",
                 "getTextComponentHandler",
@@ -146,7 +138,7 @@ impl XTextField {
             }
             ClassInstanceRef::new(None)
         };
-        jvm.put_field(&mut handler, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;", target)
+        jvm.put_field(&handler, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;", target)
             .await
     }
 
@@ -154,7 +146,7 @@ impl XTextField {
     async fn set_bounds(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
         width: i32,
@@ -168,10 +160,10 @@ impl XTextField {
                 .await);
         }
 
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "x", "I", x).await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "y", "I", y).await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "width", "I", width).await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "height", "I", height).await
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "x", "I", x).await?;
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "y", "I", y).await?;
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "width", "I", width).await?;
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "height", "I", height).await
     }
 
     #[method(public)]
@@ -337,7 +329,7 @@ impl XTextField {
     }
 
     #[method(public)]
-    async fn set_max_size(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, max_size: i32) -> JvmResult<()> {
+    async fn set_max_size(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, max_size: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::setMaxSize({this:?}, {max_size})");
 
         if max_size < 0 {
@@ -346,13 +338,13 @@ impl XTextField {
 
         let text: ClassInstanceRef<String> = jvm.get_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;").await?;
         let text = Self::truncate_text(jvm, text, max_size).await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
             .await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "maxSize", "I", max_size).await
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "maxSize", "I", max_size).await
     }
 
     #[method(public)]
-    async fn set_text(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_text(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::setText({this:?}, {text:?})");
 
         if text.is_null() {
@@ -361,8 +353,7 @@ impl XTextField {
 
         let max_size: i32 = jvm.get_field(&this, "com/xce/lcdui/XTextField", "maxSize", "I").await?;
         let text = Self::truncate_text(jvm, text, max_size).await?;
-        jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
-            .await
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text).await
     }
 }
 
@@ -471,18 +462,18 @@ mod tests {
         async fn repaint(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             x: i32,
             y: i32,
             width: i32,
             height: i32,
         ) -> JvmResult<()> {
             let count: i32 = jvm.get_field(&this, "test/TrackingCanvas", "repaintCount", "I").await?;
-            jvm.put_field(&mut this, "test/TrackingCanvas", "repaintCount", "I", count + 1).await?;
-            jvm.put_field(&mut this, "test/TrackingCanvas", "repaintX", "I", x).await?;
-            jvm.put_field(&mut this, "test/TrackingCanvas", "repaintY", "I", y).await?;
-            jvm.put_field(&mut this, "test/TrackingCanvas", "repaintWidth", "I", width).await?;
-            jvm.put_field(&mut this, "test/TrackingCanvas", "repaintHeight", "I", height).await
+            jvm.put_field(&this, "test/TrackingCanvas", "repaintCount", "I", count + 1).await?;
+            jvm.put_field(&this, "test/TrackingCanvas", "repaintX", "I", x).await?;
+            jvm.put_field(&this, "test/TrackingCanvas", "repaintY", "I", y).await?;
+            jvm.put_field(&this, "test/TrackingCanvas", "repaintWidth", "I", width).await?;
+            jvm.put_field(&this, "test/TrackingCanvas", "repaintHeight", "I", height).await
         }
 
         #[method(public)]
@@ -522,7 +513,7 @@ mod tests {
         async fn draw_string(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             _string: ClassInstanceRef<String>,
             _x: i32,
             _y: i32,
@@ -540,26 +531,14 @@ mod tests {
             let clip_height: i32 = jvm
                 .invoke_virtual(&this, "javax/microedition/lcdui/Graphics", "getClipHeight", "()I", ())
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TrackingGraphics", "observedClipX", "I", clip_x)
+            jvm.put_field(&this, "javax/microedition/lcdui/TrackingGraphics", "observedClipX", "I", clip_x)
                 .await?;
-            jvm.put_field(&mut this, "javax/microedition/lcdui/TrackingGraphics", "observedClipY", "I", clip_y)
+            jvm.put_field(&this, "javax/microedition/lcdui/TrackingGraphics", "observedClipY", "I", clip_y)
                 .await?;
-            jvm.put_field(
-                &mut this,
-                "javax/microedition/lcdui/TrackingGraphics",
-                "observedClipWidth",
-                "I",
-                clip_width,
-            )
-            .await?;
-            jvm.put_field(
-                &mut this,
-                "javax/microedition/lcdui/TrackingGraphics",
-                "observedClipHeight",
-                "I",
-                clip_height,
-            )
-            .await
+            jvm.put_field(&this, "javax/microedition/lcdui/TrackingGraphics", "observedClipWidth", "I", clip_width)
+                .await?;
+            jvm.put_field(&this, "javax/microedition/lcdui/TrackingGraphics", "observedClipHeight", "I", clip_height)
+                .await
         }
     }
 
@@ -681,7 +660,7 @@ mod tests {
                 };
                 assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
 
-                let mut component = jvm.instantiate_class("test/TrackingComponent").await?;
+                let component = jvm.instantiate_class("test/TrackingComponent").await?;
                 let empty = JavaLangString::from_rust_string(&jvm, "").await?;
                 let _: () = jvm
                     .invoke_special(
@@ -722,8 +701,7 @@ mod tests {
                         .await?;
                     assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, expected);
                 }
-                jvm.put_field(&mut component, "com/xce/lcdui/XTextField", "constraints", "I", 0x20000)
-                    .await?;
+                jvm.put_field(&component, "com/xce/lcdui/XTextField", "constraints", "I", 0x20000).await?;
                 let _: bool = jvm
                     .invoke_virtual(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (57,))
                     .await?;
@@ -734,7 +712,7 @@ mod tests {
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 4);
 
                 // Any key on a free-text field asks the host for text and inserts what fits.
-                jvm.put_field(&mut component, "com/xce/lcdui/XTextField", "constraints", "I", 0).await?;
+                jvm.put_field(&component, "com/xce/lcdui/XTextField", "constraints", "I", 0).await?;
                 assert!(
                     jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (-5,))
                         .await?

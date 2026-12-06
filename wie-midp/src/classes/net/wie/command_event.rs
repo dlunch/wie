@@ -26,22 +26,16 @@ impl CommandEvent {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<CommandListener>,
         command: ClassInstanceRef<Command>,
         displayable: ClassInstanceRef<Displayable>,
     ) -> JvmResult<()> {
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        jvm.put_field(&this, "net/wie/CommandEvent", "command", "Ljavax/microedition/lcdui/Command;", command)
+            .await?;
         jvm.put_field(
-            &mut this,
-            "net/wie/CommandEvent",
-            "command",
-            "Ljavax/microedition/lcdui/Command;",
-            command,
-        )
-        .await?;
-        jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/CommandEvent",
             "listener",
             "Ljavax/microedition/lcdui/CommandListener;",
@@ -49,7 +43,7 @@ impl CommandEvent {
         )
         .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/CommandEvent",
             "displayable",
             "Ljavax/microedition/lcdui/Displayable;",
@@ -62,29 +56,23 @@ impl CommandEvent {
     async fn init_item(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<ItemCommandListener>,
         command: ClassInstanceRef<Command>,
         item: ClassInstanceRef<Item>,
     ) -> JvmResult<()> {
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        jvm.put_field(&this, "net/wie/CommandEvent", "command", "Ljavax/microedition/lcdui/Command;", command)
+            .await?;
         jvm.put_field(
-            &mut this,
-            "net/wie/CommandEvent",
-            "command",
-            "Ljavax/microedition/lcdui/Command;",
-            command,
-        )
-        .await?;
-        jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/CommandEvent",
             "itemListener",
             "Ljavax/microedition/lcdui/ItemCommandListener;",
             listener,
         )
         .await?;
-        jvm.put_field(&mut this, "net/wie/CommandEvent", "item", "Ljavax/microedition/lcdui/Item;", item)
+        jvm.put_field(&this, "net/wie/CommandEvent", "item", "Ljavax/microedition/lcdui/Item;", item)
             .await
     }
 

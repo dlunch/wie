@@ -1,10 +1,10 @@
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 use core::{
     fmt::{self, Debug, Formatter},
     hash::{Hash, Hasher},
 };
 
-use jvm::{ArrayClassInstance, ArrayRawBuffer, ArrayRawBufferMut, ClassDefinition, ClassInstance, Field, JavaValue, Result as JvmResult};
+use jvm::{ArrayClassInstance, ClassDefinition, ClassInstance, Field, JavaValue, Result as JvmResult};
 use jvm_types::JavaType;
 
 use wie_core_arm::ArmCore;
@@ -13,7 +13,6 @@ use wie_util::{ByteRead, ByteWrite, read_generic, write_generic};
 
 use super::{Result, array_class_definition::JavaArrayClassDefinition, class_instance::JavaClassInstance, value::JavaValueCodec};
 
-#[derive(Clone)]
 pub struct JavaArrayClassInstance {
     pub class_instance: JavaClassInstance,
     core: ArmCore,
@@ -45,10 +44,10 @@ impl JavaArrayClassInstance {
         Ok(())
     }
 
-    pub fn store_raw(&mut self, offset: usize, values_raw: Vec<u8>) -> Result<()> {
+    fn store_raw(&self, offset: usize, values_raw: &[u8]) -> Result<()> {
         let base_address = self.base_address()?;
 
-        self.core.write_bytes(base_address + offset as u32, &values_raw)
+        self.core.clone().write_bytes(base_address + offset as u32, values_raw)
     }
 
     pub fn array_length(&self) -> Result<usize> {
@@ -64,12 +63,6 @@ impl JavaArrayClassInstance {
         array_class.element_size()
     }
 
-    fn element_type(&self) -> Result<JavaType> {
-        let array_class = JavaArrayClassDefinition::from_raw(self.class_instance.class()?.ptr_raw, &self.core);
-
-        Ok(JavaType::parse(&array_class.element_type_descriptor()?))
-    }
-
     pub fn base_address(&self) -> Result<u32> {
         self.class_instance.field_address(4)
     }
@@ -77,7 +70,7 @@ impl JavaArrayClassInstance {
 
 #[async_trait::async_trait]
 impl ClassInstance for JavaArrayClassInstance {
-    fn destroy(self: Box<Self>) {
+    fn destroy(&self) {
         let field_size = self.element_size().unwrap() * self.array_length().unwrap() + 4;
 
         self.class_instance.destroy(field_size as _).unwrap()
@@ -87,22 +80,22 @@ impl ClassInstance for JavaArrayClassInstance {
         self.class_instance.ptr_raw as _
     }
 
-    fn shallow_clone(&self) -> JvmResult<Box<dyn ClassInstance>> {
+    fn shallow_clone(&self) -> JvmResult<Arc<dyn ClassInstance>> {
         let mut core = self.core.clone();
         let array_class = JavaArrayClassDefinition::from_raw(self.class_instance.class().unwrap().ptr_raw, &self.core);
         let length = self.array_length().unwrap();
 
-        let mut instance = Self::new(&mut core, &array_class, length).unwrap();
+        let instance = Self::new(&mut core, &array_class, length).unwrap();
 
         let mut buf = vec![0; length * self.element_size().unwrap()];
         self.load_raw(0, &mut buf).unwrap();
-        instance.store_raw(0, buf).unwrap();
+        instance.store_raw(0, &buf).unwrap();
 
-        Ok(Box::new(instance))
+        Ok(Arc::new(instance))
     }
 
-    fn class_definition(&self) -> Box<dyn ClassDefinition> {
-        Box::new(self.class_instance.class().unwrap())
+    fn class_definition(&self) -> Arc<dyn ClassDefinition> {
+        Arc::new(self.class_instance.class().unwrap())
     }
 
     fn equals(&self, other: &dyn ClassInstance) -> JvmResult<bool> {
@@ -118,27 +111,23 @@ impl ClassInstance for JavaArrayClassInstance {
         Some(self)
     }
 
-    fn as_array_instance_mut(&mut self) -> Option<&mut dyn ArrayClassInstance> {
-        Some(self)
-    }
-
     fn get_field(&self, _field: &dyn Field) -> JvmResult<JavaValue> {
         panic!("Array classes do not have fields")
     }
 
-    fn put_field(&mut self, _field: &dyn Field, _value: JavaValue) -> JvmResult<()> {
+    fn put_field(&self, _field: &dyn Field, _value: JavaValue) -> JvmResult<()> {
         panic!("Array classes do not have fields")
     }
 }
 
 impl ArrayClassInstance for JavaArrayClassInstance {
-    fn store(&mut self, offset: usize, values: Box<[JavaValue]>) -> JvmResult<()> {
+    fn store(&self, offset: usize, values: Box<[JavaValue]>) -> JvmResult<()> {
         let element_size = self.element_size().unwrap();
-        let element_type = self.element_type().unwrap();
+        let element_type = self.element_type();
         let raw_values = encode_array_values(&JavaValueCodec::new(&self.core), &element_type, &values);
 
         let offset = offset * element_size;
-        self.store_raw(offset as _, raw_values).unwrap();
+        self.store_raw(offset, &raw_values).unwrap();
 
         Ok(())
     }
@@ -150,25 +139,25 @@ impl ArrayClassInstance for JavaArrayClassInstance {
         let mut values_raw = vec![0; count * element_size];
         self.load_raw(offset as _, &mut values_raw).unwrap();
 
-        let element_type = self.element_type().unwrap();
+        let element_type = self.element_type();
 
         Ok(decode_array_values(&JavaValueCodec::new(&self.core), &element_type, &values_raw))
     }
 
-    fn raw_buffer(&self) -> JvmResult<Box<dyn ArrayRawBuffer>> {
-        Ok(Box::new(ArrayRawBufferImpl {
-            core: self.core.clone(),
-            base_address: self.base_address().unwrap() as _,
-            element_size: self.element_size().unwrap() as _,
-        }))
+    fn element_type(&self) -> JavaType {
+        let array_class = JavaArrayClassDefinition::from_raw(self.class_instance.class().unwrap().ptr_raw, &self.core);
+
+        JavaType::parse(&array_class.element_type_descriptor().unwrap())
     }
 
-    fn raw_buffer_mut(&mut self) -> JvmResult<Box<dyn ArrayRawBufferMut>> {
-        Ok(Box::new(ArrayRawBufferImpl {
-            core: self.core.clone(),
-            base_address: self.base_address().unwrap() as _,
-            element_size: self.element_size().unwrap() as _,
-        }))
+    fn read(&self, offset: usize, buffer: &mut [u8]) -> JvmResult<()> {
+        self.load_raw(offset * self.element_size().unwrap(), buffer).unwrap();
+        Ok(())
+    }
+
+    fn write(&self, offset: usize, buffer: &[u8]) -> JvmResult<()> {
+        self.store_raw(offset * self.element_size().unwrap(), buffer).unwrap();
+        Ok(())
     }
 
     fn length(&self) -> usize {
@@ -185,29 +174,5 @@ impl Debug for JavaArrayClassInstance {
 impl Hash for JavaArrayClassInstance {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.class_instance.hash(state);
-    }
-}
-
-struct ArrayRawBufferImpl {
-    core: ArmCore,
-    base_address: u32,
-    element_size: u32,
-}
-
-impl ArrayRawBuffer for ArrayRawBufferImpl {
-    fn read(&self, offset: usize, buffer: &mut [u8]) -> JvmResult<()> {
-        let address = self.base_address + (offset as u32) * self.element_size;
-        self.core.read_bytes(address, buffer).unwrap();
-
-        Ok(())
-    }
-}
-
-impl ArrayRawBufferMut for ArrayRawBufferImpl {
-    fn write(&mut self, offset: usize, buffer: &[u8]) -> JvmResult<()> {
-        let address = self.base_address + (offset as u32) * self.element_size;
-        self.core.write_bytes(address, buffer).unwrap();
-
-        Ok(())
     }
 }

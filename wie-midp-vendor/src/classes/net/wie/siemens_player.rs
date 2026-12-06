@@ -18,11 +18,11 @@ pub struct SiemensPlayer {
 #[java_methods]
 impl SiemensPlayer {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, player: ClassInstanceRef<MidpPlayer>) -> Result<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, player: ClassInstanceRef<MidpPlayer>) -> Result<()> {
         tracing::debug!("net.wie.SiemensPlayer::<init>({this:?}, {player:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "net/wie/SiemensPlayer", "player", "Ljavax/microedition/media/Player;", player)
+        jvm.put_field(&this, "net/wie/SiemensPlayer", "player", "Ljavax/microedition/media/Player;", player)
             .await
     }
 

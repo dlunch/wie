@@ -55,24 +55,24 @@ impl Sound {
     async fn new_data(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         data: ClassInstanceRef<Array<i8>>,
         format: i32,
     ) -> JvmResult<()> {
         tracing::debug!("com.nokia.mid.sound.Sound::<init>({this:?}, {data:?}, {format})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "gain", "I", MAX_GAIN).await?;
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "gain", "I", MAX_GAIN).await?;
         jvm.invoke_special(&this, "com/nokia/mid/sound/Sound", "init", "([BI)V", (data, format))
             .await
     }
 
     #[method(constructor, public)]
-    async fn new_tone(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, frequency: i32, duration: i64) -> JvmResult<()> {
+    async fn new_tone(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, frequency: i32, duration: i64) -> JvmResult<()> {
         tracing::debug!("com.nokia.mid.sound.Sound::<init>({this:?}, {frequency}, {duration})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "gain", "I", MAX_GAIN).await?;
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "gain", "I", MAX_GAIN).await?;
         jvm.invoke_special(&this, "com/nokia/mid/sound/Sound", "init", "(IJ)V", (frequency, duration))
             .await
     }
@@ -81,15 +81,15 @@ impl Sound {
     async fn init_data(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         data: ClassInstanceRef<Array<i8>>,
         format: i32,
     ) -> JvmResult<()> {
         tracing::warn!("stub com.nokia.mid.sound.Sound::init({this:?}, {data:?}, {format})");
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_UNINITIALIZED)
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_UNINITIALIZED)
             .await?;
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "started", "Z", false).await?;
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "started", "Z", false).await?;
         if data.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "Sound data is null").await);
         }
@@ -97,27 +97,27 @@ impl Sound {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Unknown sound format").await);
         }
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_STOPPED).await
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_STOPPED).await
     }
 
     #[method(name = "init", public, synchronized)]
-    async fn init_tone(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, frequency: i32, duration: i64) -> JvmResult<()> {
+    async fn init_tone(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, frequency: i32, duration: i64) -> JvmResult<()> {
         tracing::warn!("stub com.nokia.mid.sound.Sound::init({this:?}, {frequency}, {duration})");
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_UNINITIALIZED)
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_UNINITIALIZED)
             .await?;
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "started", "Z", false).await?;
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "started", "Z", false).await?;
         if frequency < 0 || duration <= 0 {
             return Err(jvm
                 .exception("java/lang/IllegalArgumentException", "Invalid tone frequency or duration")
                 .await);
         }
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_STOPPED).await
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_STOPPED).await
     }
 
     #[method(public, synchronized)]
-    async fn play(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, loops: i32) -> JvmResult<()> {
+    async fn play(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, loops: i32) -> JvmResult<()> {
         tracing::warn!("stub com.nokia.mid.sound.Sound::play({this:?}, {loops})");
 
         let state: i32 = jvm.get_field(&this, "com/nokia/mid/sound/Sound", "state", "I").await?;
@@ -128,12 +128,12 @@ impl Sound {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Negative sound loop count").await);
         }
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "started", "Z", true).await?;
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_PLAYING).await
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "started", "Z", true).await?;
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_PLAYING).await
     }
 
     #[method(public, synchronized)]
-    async fn stop(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn stop(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::warn!("stub com.nokia.mid.sound.Sound::stop({this:?})");
 
         let state: i32 = jvm.get_field(&this, "com/nokia/mid/sound/Sound", "state", "I").await?;
@@ -141,20 +141,19 @@ impl Sound {
             return Ok(());
         }
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_STOPPED).await
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_STOPPED).await
     }
 
     #[method(public, synchronized)]
-    async fn release(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn release(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::warn!("stub com.nokia.mid.sound.Sound::release({this:?})");
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "started", "Z", false).await?;
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_UNINITIALIZED)
-            .await
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "started", "Z", false).await?;
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_UNINITIALIZED).await
     }
 
     #[method(public, synchronized)]
-    async fn resume(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn resume(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::warn!("stub com.nokia.mid.sound.Sound::resume({this:?})");
 
         let started: bool = jvm.get_field(&this, "com/nokia/mid/sound/Sound", "started", "Z").await?;
@@ -162,7 +161,7 @@ impl Sound {
             return Ok(());
         }
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_PLAYING).await
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "state", "I", SOUND_PLAYING).await
     }
 
     #[method(public, synchronized)]
@@ -173,10 +172,10 @@ impl Sound {
     }
 
     #[method(public, synchronized)]
-    async fn set_gain(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, gain: i32) -> JvmResult<()> {
+    async fn set_gain(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, gain: i32) -> JvmResult<()> {
         tracing::debug!("com.nokia.mid.sound.Sound::setGain({this:?}, {gain})");
 
-        jvm.put_field(&mut this, "com/nokia/mid/sound/Sound", "gain", "I", gain.clamp(0, MAX_GAIN))
+        jvm.put_field(&this, "com/nokia/mid/sound/Sound", "gain", "I", gain.clamp(0, MAX_GAIN))
             .await
     }
 

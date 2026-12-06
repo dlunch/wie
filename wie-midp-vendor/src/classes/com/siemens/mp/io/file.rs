@@ -232,8 +232,8 @@ impl File {
         for name in names {
             entries.push(JavaLangString::from_rust_string(jvm, &name).await?);
         }
-        let mut array = jvm.instantiate_array("Ljava/lang/String;", entries.len()).await?;
-        jvm.store_array(&mut array, 0, entries).await?;
+        let array = jvm.instantiate_array("Ljava/lang/String;", entries.len()).await?;
+        jvm.store_array(&array, 0, entries).await?;
 
         Ok(array.into())
     }
@@ -303,8 +303,8 @@ mod tests {
             );
 
             let descriptor: i32 = jvm.invoke_virtual(&file, FILE, "open", "(Ljava/lang/String;)I", (name.clone(),)).await?;
-            let mut data = jvm.instantiate_array("B", 4).await?;
-            jvm.store_array(&mut data, 0, [1_i8, 2, 3, 4]).await?;
+            let data = jvm.instantiate_array("B", 4).await?;
+            jvm.store_array(&data, 0, [1_i8, 2, 3, 4]).await?;
             assert_eq!(
                 jvm.invoke_virtual::<_, i32>(&file, FILE, "write", "(I[BII)I", (descriptor, data, 0, 4))
                     .await?,

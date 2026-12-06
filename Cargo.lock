@@ -992,9 +992,9 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "classfile"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "070ca354d23d17b0b566ea5853eb27beade3ed6598e32f32dcf9c07fc721d97f"
+checksum = "01ab8aeb451ce9ec720bf1e2750714f33ef1a6feae1f829678d300264586def5"
 dependencies = [
  "jvm-types",
  "nom",
@@ -3345,15 +3345,14 @@ dependencies = [
 
 [[package]]
 name = "jvm"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb2aa7fc620abd0dcc2b04437ac9f0c370d171be8619e9a5a5b3399d03148a9b"
+checksum = "ee5c2e3f634070d86ea43f5b9336a680cf86eedcd603e351c97d42041ce5fcf1"
 dependencies = [
  "anyhow",
  "async-recursion",
  "async-trait",
  "bytemuck",
- "dyn-clone",
  "dyn-hash",
  "event-listener",
  "hashbrown 0.17.1",
@@ -3364,15 +3363,14 @@ dependencies = [
 
 [[package]]
 name = "jvm-bytecode"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a289cf9d9934789970529ec432b3635ff8296dbf4293c06fcee8016e9f2a86f"
+checksum = "889122e25ee281e53f2a9c38948a362d45af436271631e2ae55ad10265ed5d5e"
 dependencies = [
  "async-recursion",
  "async-trait",
  "bytemuck",
  "classfile",
- "dyn-clone",
  "jvm",
  "jvm-class-proto",
  "jvm-types",
@@ -3383,12 +3381,11 @@ dependencies = [
 
 [[package]]
 name = "jvm-class-proto"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10a080a50210669b059b6a870428b283806b4009669ae885ceaa57c2bb08b62d"
+checksum = "33f36d117d59328550ec31ea0e74c179c8af249ee32ac95f5ad19dba0b71cb9b"
 dependencies = [
  "async-trait",
- "dyn-clone",
  "jvm",
  "jvm-class-proto-macros",
  "jvm-types",
@@ -3396,9 +3393,9 @@ dependencies = [
 
 [[package]]
 name = "jvm-class-proto-macros"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1830573a026428df2459c16a7c4134880cc33a2619ae862d879e9c4b51c481f"
+checksum = "bfed658125f7f421bae5e82402925a96aab1c7e481824ce938a337c4fb7f5049"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3407,9 +3404,9 @@ dependencies = [
 
 [[package]]
 name = "jvm-types"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e57b3d7fdbbd4d561912591db2140fa33a535537b4d664b98a9f3b29a668231d"
+checksum = "1d101a29f0d1d51534a6180d47128fe0dbc770c2983c1cb98b02c5be1d34a0e9"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -5293,13 +5290,12 @@ dependencies = [
 
 [[package]]
 name = "rustjava-runtime"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "806a2ea1f30ed1e427565f45548356b4ada12021c154acefef3c552d36a162a8"
+checksum = "8c5591d1501a79801f3715d006071497157812084889cefd13fbe95c63454019"
 dependencies = [
  "async-trait",
  "bytemuck",
- "dyn-clone",
  "encoding_rs",
  "hashbrown 0.17.1",
  "jiff 1.0.2",
@@ -8092,7 +8088,6 @@ dependencies = [
  "async-trait",
  "bitflags 2.13.2",
  "bytemuck",
- "dyn-clone",
  "futures",
  "jvm",
  "jvm-bytecode",
@@ -8145,7 +8140,6 @@ dependencies = [
  "async-trait",
  "bitflags 2.13.2",
  "bytemuck",
- "dyn-clone",
  "encoding_rs",
  "jvm",
  "jvm-bytecode",

@@ -117,7 +117,7 @@ pub struct CardCanvas {
 #[java_methods]
 impl CardCanvas {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.CardCanvas::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "javax/microedition/lcdui/Canvas", "<init>", "()V", ()).await?;
@@ -127,8 +127,7 @@ impl CardCanvas {
             .await?;
 
         let cards = jvm.new_class("java/util/Vector", "()V", ()).await?;
-        jvm.put_field(&mut this, "net/wie/CardCanvas", "cards", "Ljava/util/Vector;", cards)
-            .await?;
+        jvm.put_field(&this, "net/wie/CardCanvas", "cards", "Ljava/util/Vector;", cards).await?;
 
         Ok(())
     }
@@ -440,7 +439,7 @@ impl CardCanvas {
     }
 
     #[method(public)]
-    async fn set_docked_card(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, card: ClassInstanceRef<Card>) -> JvmResult<()> {
+    async fn set_docked_card(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, card: ClassInstanceRef<Card>) -> JvmResult<()> {
         tracing::debug!("net.wie.CardCanvas::setDockedCard({this:?}, {card:?})");
 
         let previous: ClassInstanceRef<Card> = jvm
@@ -460,7 +459,7 @@ impl CardCanvas {
                 )
                 .await?;
         }
-        jvm.put_field(&mut this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;", card.clone())
+        jvm.put_field(&this, "net/wie/CardCanvas", "dockedCard", "Lorg/kwis/msp/lcdui/Card;", card.clone())
             .await?;
         if !card.is_null() {
             let _: () = jvm

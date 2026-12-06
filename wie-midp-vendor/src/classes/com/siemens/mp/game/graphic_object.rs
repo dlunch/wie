@@ -14,11 +14,11 @@ pub struct GraphicObject {
 #[java_methods]
 impl GraphicObject {
     #[method(constructor, protected)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.GraphicObject::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "com/siemens/mp/misc/NativeMem", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/GraphicObject", "visible", "Z", true).await
+        jvm.put_field(&this, "com/siemens/mp/game/GraphicObject", "visible", "Z", true).await
     }
 
     #[method(public)]
@@ -29,11 +29,10 @@ impl GraphicObject {
     }
 
     #[method(public)]
-    async fn set_visible(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, visible: bool) -> JvmResult<()> {
+    async fn set_visible(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, visible: bool) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.GraphicObject::setVisible({this:?}, {visible})");
 
-        jvm.put_field(&mut this, "com/siemens/mp/game/GraphicObject", "visible", "Z", visible)
-            .await
+        jvm.put_field(&this, "com/siemens/mp/game/GraphicObject", "visible", "Z", visible).await
     }
 
     #[method]

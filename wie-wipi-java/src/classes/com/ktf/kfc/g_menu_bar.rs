@@ -63,7 +63,7 @@ impl GMenuBar {
     async fn set_command_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<CommandListener>,
         object: ClassInstanceRef<Object>,
     ) -> JvmResult<()> {
@@ -77,10 +77,9 @@ impl GMenuBar {
                 (listener.clone(), object.clone()),
             )
             .await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GMenuBar", "cl", "Lorg/kwis/msp/lwc/CommandListener;", listener)
+        jvm.put_field(&this, "com/ktf/kfc/GMenuBar", "cl", "Lorg/kwis/msp/lwc/CommandListener;", listener)
             .await?;
-        jvm.put_field(&mut this, "com/ktf/kfc/GMenuBar", "clObj", "Ljava/lang/Object;", object)
-            .await
+        jvm.put_field(&this, "com/ktf/kfc/GMenuBar", "clObj", "Ljava/lang/Object;", object).await
     }
 
     #[method(public)]
@@ -111,16 +110,10 @@ impl GMenuBar {
     }
 
     #[method(public)]
-    async fn set_item(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        pos: i32,
-        command: ClassInstanceRef<Command>,
-    ) -> JvmResult<()> {
+    async fn set_item(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, pos: i32, command: ClassInstanceRef<Command>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GMenuBar::setItem({this:?}, {pos}, {command:?})");
         let Some(slot) = SLOTS.get(pos as usize) else { return Ok(()) };
-        jvm.put_field(&mut this, "com/ktf/kfc/GMenuBar", slot, "Lorg/kwis/msp/lwc/Command;", command)
+        jvm.put_field(&this, "com/ktf/kfc/GMenuBar", slot, "Lorg/kwis/msp/lwc/Command;", command)
             .await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }

@@ -1,4 +1,4 @@
-use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, vec, vec::Vec};
+use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
 
 use jvm::{ClassInstance, Result as JvmResult, runtime::JavaLangString};
 
@@ -172,7 +172,7 @@ impl KtfEmulator {
 
         let result: JvmResult<()> = async {
             let main_class_name_java = JavaLangString::from_rust_string(&jvm, &main_class_name).await?;
-            let _main_class: Box<dyn ClassInstance> = jvm
+            let _main_class: Arc<dyn ClassInstance> = jvm
                 .invoke_virtual(
                     &class_loader,
                     "net/wie/KtfClassLoader",
@@ -182,8 +182,8 @@ impl KtfEmulator {
                 )
                 .await?;
 
-            let mut args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
-            jvm.store_array(&mut args_array, 0, vec![main_class_name_java]).await?;
+            let args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
+            jvm.store_array(&args_array, 0, vec![main_class_name_java]).await?;
             let entry = if adf.mclass == "Clet" { "startClet" } else { "main" };
             jvm.invoke_static("org/kwis/msp/lcdui/Main", entry, "([Ljava/lang/String;)V", (args_array,))
                 .await

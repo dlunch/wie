@@ -287,8 +287,8 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
         .unwrap();
 
     let main_class_name = JavaLangString::from_rust_string(jvm, "net/wie/CletWrapper").await.unwrap();
-    let mut args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
-    jvm.store_array(&mut args_array, 0, vec![main_class_name]).await.unwrap();
+    let args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
+    jvm.store_array(&args_array, 0, vec![main_class_name]).await.unwrap();
 
     let result: JvmResult<()> = jvm
         .invoke_static("org/kwis/msp/lcdui/Main", "startClet", "([Ljava/lang/String;)V", (args_array,))
@@ -385,7 +385,7 @@ mod tests {
                 let copied = jvm.shallow_clone(&original).unwrap();
                 // Only the copy remains rooted, so its runtime fields must retain the name.
                 jvm.collect_garbage().unwrap();
-                let thread_name: Box<dyn ClassInstance> = jvm
+                let thread_name: Arc<dyn ClassInstance> = jvm
                     .invoke_virtual(&copied, "java/lang/Thread", "getName", "()Ljava/lang/String;", ())
                     .await
                     .unwrap();

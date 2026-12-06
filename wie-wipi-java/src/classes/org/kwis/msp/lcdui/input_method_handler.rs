@@ -24,7 +24,7 @@ pub struct InputMethodHandler {
 #[java_methods]
 impl InputMethodHandler {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, constraint: i32) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, constraint: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::<init>({this:?}, {constraint})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -36,9 +36,9 @@ impl InputMethodHandler {
             3 | 4 => (0b1011, 0),
             _ => return Err(jvm.exception("java/lang/IllegalArgumentException", "Unsupported input constraint").await),
         };
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/InputMethodHandler", "allowedModes", "I", allowed_modes)
+        jvm.put_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "allowedModes", "I", allowed_modes)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I", current_mode)
+        jvm.put_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I", current_mode)
             .await?;
 
         Ok(())
@@ -60,7 +60,7 @@ impl InputMethodHandler {
     }
 
     #[method(public)]
-    async fn set_current_mode(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, mode: i32) -> JvmResult<bool> {
+    async fn set_current_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, mode: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::setCurrentMode({this:?}, {mode})");
 
         if !(0..4).contains(&mode) {
@@ -70,7 +70,7 @@ impl InputMethodHandler {
         if allowed_modes & (1 << mode) == 0 {
             return Ok(false);
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I", mode)
+        jvm.put_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I", mode)
             .await?;
 
         Ok(true)
@@ -107,8 +107,8 @@ impl InputMethodHandler {
             return Ok(false);
         }
         let length = text.len();
-        let mut array = jvm.instantiate_array("C", length).await?;
-        jvm.store_array(&mut array, 0, text).await?;
+        let array = jvm.instantiate_array("C", length).await?;
+        jvm.store_array(&array, 0, text).await?;
         // The listener owns the text being edited, so the host input starts empty and -1 inserts its result at the cursor.
         let _: () = jvm
             .invoke_virtual(
@@ -134,13 +134,13 @@ impl InputMethodHandler {
     async fn set_input_method_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         listener: ClassInstanceRef<InputMethodListener>,
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::setInputMethodListener({this:?}, {listener:?})");
 
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lcdui/InputMethodHandler",
             "listener",
             "Lorg/kwis/msp/lcdui/InputMethodListener;",
@@ -185,14 +185,14 @@ mod tests {
         async fn notify_text_changed(
             jvm: &Jvm,
             _: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
+            this: ClassInstanceRef<Self>,
             _text: ClassInstanceRef<Array<JavaChar>>,
             _length: i32,
             _mode: i32,
         ) -> JvmResult<()> {
             const CLASS: &str = "org/kwis/msp/lcdui/TestRecordingInputMethodListener";
             let count: i32 = jvm.get_field(&this, CLASS, "count", "I").await?;
-            jvm.put_field(&mut this, CLASS, "count", "I", count + 1).await
+            jvm.put_field(&this, CLASS, "count", "I", count + 1).await
         }
     }
 

@@ -10,7 +10,6 @@ repository.workspace = true
 async-trait = { workspace = true }
 bitflags = { workspace = true }
 bytemuck = { workspace = true }
-dyn-clone = { workspace = true }
 futures = { workspace = true }
 tracing = { workspace = true }
 

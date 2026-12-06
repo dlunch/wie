@@ -3,7 +3,7 @@ use core::marker::PhantomData;
 
 use bytemuck::{Zeroable, cast_slice, cast_vec};
 use jvm::{
-    Array, ArrayRawBufferMut, ClassInstanceRef, Jvm, Result as JvmResult,
+    Array, ClassInstanceRef, Jvm, Result as JvmResult,
     runtime::{JavaIoInputStream, JavaLangString},
 };
 use jvm_class_proto::{java_class, java_methods};
@@ -52,7 +52,7 @@ impl Image {
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         width: i32,
         height: i32,
         img_data: ClassInstanceRef<Array<i8>>,
@@ -62,11 +62,10 @@ impl Image {
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "w", "I", width).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "h", "I", height).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "imgData", "[B", img_data)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "bpl", "I", bpl).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Image", "w", "I", width).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Image", "h", "I", height).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Image", "imgData", "[B", img_data).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Image", "bpl", "I", bpl).await?;
 
         Ok(())
     }
@@ -77,7 +76,7 @@ impl Image {
 
         let bytes_per_pixel = 4;
 
-        let mut image = Self::create_image_instance(
+        let image = Self::create_image_instance(
             jvm,
             width as _,
             height as _,
@@ -85,7 +84,7 @@ impl Image {
             bytes_per_pixel as _,
         )
         .await?;
-        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "mutable", "Z", true).await?;
+        jvm.put_field(&image, "javax/microedition/lcdui/Image", "mutable", "Z", true).await?;
 
         Ok(image)
     }
@@ -157,7 +156,7 @@ impl Image {
         tracing::debug!("javax.microedition.lcdui.Image::createImage({data:?}, {image_offset}, {image_length})");
 
         let mut image_data = vec![0; image_length as usize];
-        jvm.array_raw_buffer(&data).await?.read(image_offset as _, &mut image_data)?;
+        data.as_array_instance().unwrap().read(image_offset as _, &mut image_data)?;
 
         let image = {
             let result = decode_image(&cast_vec(image_data));
@@ -329,7 +328,7 @@ impl Image {
         jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
-        mut rgb_data: ClassInstanceRef<Array<i32>>,
+        rgb_data: ClassInstanceRef<Array<i32>>,
         offset: i32,
         scanlength: i32,
         x: i32,
@@ -370,7 +369,7 @@ impl Image {
                 .map(|column| ArgbPixel::from_color(image.get_pixel(x + column, y + row)) as i32)
                 .collect();
             let destination = first_row + i64::from(row) * i64::from(scanlength);
-            jvm.store_array(&mut rgb_data, destination as _, pixels).await?;
+            jvm.store_array(&rgb_data, destination as _, pixels).await?;
         }
         Ok(())
     }
@@ -413,8 +412,8 @@ impl Image {
     }
 
     async fn create_image_instance(jvm: &Jvm, width: u32, height: u32, data: &[u8], bytes_per_pixel: u32) -> JvmResult<ClassInstanceRef<Image>> {
-        let mut data_array = jvm.instantiate_array("B", data.len() as _).await?;
-        jvm.array_raw_buffer_mut(&mut data_array).await?.write(0, data)?;
+        let data_array = jvm.instantiate_array("B", data.len() as _).await?;
+        data_array.as_array_instance().unwrap().write(0, data)?;
 
         Ok(jvm
             .new_class(
@@ -433,7 +432,7 @@ where
 {
     width: i32,
     height: i32,
-    raw_buffer: Box<dyn ArrayRawBufferMut>,
+    pixels: ClassInstanceRef<Array<i8>>,
     _phantom: PhantomData<T>,
 }
 
@@ -442,8 +441,7 @@ where
     T: PixelType,
 {
     pub async fn new(jvm: &Jvm, this: &ClassInstanceRef<Image>) -> JvmResult<Self> {
-        let mut java_img_data = jvm.get_field(this, "javax/microedition/lcdui/Image", "imgData", "[B").await?;
-        let raw_buffer = jvm.array_raw_buffer_mut(&mut java_img_data).await?;
+        let pixels = jvm.get_field(this, "javax/microedition/lcdui/Image", "imgData", "[B").await?;
 
         let width: i32 = jvm.get_field(this, "javax/microedition/lcdui/Image", "w", "I").await?;
         let height: i32 = jvm.get_field(this, "javax/microedition/lcdui/Image", "h", "I").await?;
@@ -451,7 +449,7 @@ where
         Ok(Self {
             width,
             height,
-            raw_buffer,
+            pixels,
             _phantom: PhantomData,
         })
     }
@@ -477,7 +475,11 @@ where
         let offset = (((y as u32) * self.width() + (x as u32)) * self.bytes_per_pixel()) as usize;
 
         let mut raw = T::DataType::zeroed();
-        self.raw_buffer.read(offset, bytemuck::bytes_of_mut(&mut raw)).unwrap();
+        self.pixels
+            .as_array_instance()
+            .unwrap()
+            .read(offset, bytemuck::bytes_of_mut(&mut raw))
+            .unwrap();
 
         T::to_color(raw)
     }
@@ -485,14 +487,18 @@ where
     fn get_pixels(&self, x: i32, y: i32, width: u32) -> Vec<Color> {
         let offset = (y as usize * self.width as usize + x as usize) * size_of::<T::DataType>();
         let mut raw = vec![T::DataType::zeroed(); width as usize];
-        self.raw_buffer.read(offset, bytemuck::cast_slice_mut(&mut raw)).unwrap();
+        self.pixels
+            .as_array_instance()
+            .unwrap()
+            .read(offset, bytemuck::cast_slice_mut(&mut raw))
+            .unwrap();
         raw.into_iter().map(T::to_color).collect()
     }
 
     fn raw(&self) -> Cow<'_, [u8]> {
         let size = self.width() * self.height() * self.bytes_per_pixel();
         let mut buffer = vec![0; size as usize];
-        self.raw_buffer.read(0, &mut buffer).unwrap();
+        self.pixels.as_array_instance().unwrap().read(0, &mut buffer).unwrap();
 
         Cow::Owned(buffer)
     }
@@ -520,7 +526,7 @@ where
         let raw = T::from_color(color);
         let raw_bytes = bytemuck::bytes_of(&raw);
 
-        self.raw_buffer.write(offset as _, raw_bytes).unwrap();
+        self.pixels.as_array_instance().unwrap().write(offset as _, raw_bytes).unwrap();
     }
 
     fn put_pixels(&mut self, x: i32, y: i32, _width: u32, colors: &[Color]) {
@@ -531,7 +537,11 @@ where
         let offset = (((y as u32) * self.width() + (x as u32)) * self.bytes_per_pixel()) as usize;
 
         let raw = colors.iter().copied().map(T::from_color).collect::<Vec<_>>();
-        self.raw_buffer.write(offset, bytemuck::cast_slice(&raw)).unwrap();
+        self.pixels
+            .as_array_instance()
+            .unwrap()
+            .write(offset, bytemuck::cast_slice(&raw))
+            .unwrap();
     }
 
     fn xor_pixel(&mut self, x: i32, y: i32, color: Color) {
@@ -542,22 +552,38 @@ where
         let offset = (((y as u32) * self.width() + (x as u32)) * self.bytes_per_pixel()) as usize;
 
         let mut raw = T::DataType::zeroed();
-        self.raw_buffer.read(offset, bytemuck::bytes_of_mut(&mut raw)).unwrap();
+        self.pixels
+            .as_array_instance()
+            .unwrap()
+            .read(offset, bytemuck::bytes_of_mut(&mut raw))
+            .unwrap();
 
         let raw = T::xor_color(raw, color);
-        self.raw_buffer.write(offset as _, bytemuck::bytes_of(&raw)).unwrap();
+        self.pixels
+            .as_array_instance()
+            .unwrap()
+            .write(offset as _, bytemuck::bytes_of(&raw))
+            .unwrap();
     }
 
     fn xor_pixels(&mut self, x: i32, y: i32, colors: &[Color]) {
         let offset = (y as usize * self.width as usize + x as usize) * size_of::<T::DataType>();
         let mut raw = vec![T::DataType::zeroed(); colors.len()];
-        self.raw_buffer.read(offset, bytemuck::cast_slice_mut(&mut raw)).unwrap();
+        self.pixels
+            .as_array_instance()
+            .unwrap()
+            .read(offset, bytemuck::cast_slice_mut(&mut raw))
+            .unwrap();
         for (pixel, color) in raw.iter_mut().zip(colors) {
             if color.a != 0 {
                 *pixel = T::xor_color(*pixel, color.xor_source());
             }
         }
-        self.raw_buffer.write(offset, bytemuck::cast_slice(&raw)).unwrap();
+        self.pixels
+            .as_array_instance()
+            .unwrap()
+            .write(offset, bytemuck::cast_slice(&raw))
+            .unwrap();
     }
 }
 
@@ -594,8 +620,8 @@ mod tests {
                 .await?;
             assert_eq!(jvm.load_array::<i32>(&blank_pixels, 0, 2).await?, [-1, -1]);
             let source = [0x00112233, 0x80445566u32 as i32, 0xff778899u32 as i32, 0xffaabbccu32 as i32];
-            let mut pixels = jvm.instantiate_array("I", source.len()).await?;
-            jvm.store_array(&mut pixels, 0, source).await?;
+            let pixels = jvm.instantiate_array("I", source.len()).await?;
+            jvm.store_array(&pixels, 0, source).await?;
             for process_alpha in [true, false] {
                 let image: ClassInstanceRef<Image> = jvm
                     .invoke_static(
@@ -623,10 +649,10 @@ mod tests {
                 };
                 assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
 
-                jvm.store_array(&mut pixels, 0, [0i32; 4]).await?;
+                jvm.store_array(&pixels, 0, [0i32; 4]).await?;
                 for (offset, scanlength, positions) in [(1, 3, [1, 2, 4, 5]), (4, -3, [4, 5, 1, 2])] {
-                    let mut output = jvm.instantiate_array("I", 7).await?;
-                    jvm.store_array(&mut output, 0, [-1i32; 7]).await?;
+                    let output = jvm.instantiate_array("I", 7).await?;
+                    jvm.store_array(&output, 0, [-1i32; 7]).await?;
                     let _: () = jvm
                         .invoke_virtual(
                             &image,
@@ -643,7 +669,7 @@ mod tests {
                     assert_eq!(jvm.load_array::<i32>(&output, 0, 7).await?, expected);
                 }
 
-                let mut output = jvm.instantiate_array("I", 4).await?;
+                let output = jvm.instantiate_array("I", 4).await?;
                 let _: () = jvm
                     .invoke_virtual(
                         &image,
@@ -703,7 +729,7 @@ mod tests {
                     };
                     assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
                 }
-                jvm.store_array(&mut output, 0, [42i32; 4]).await?;
+                jvm.store_array(&output, 0, [42i32; 4]).await?;
                 for (offset, scanlength, x, y, width, height, error) in [
                     (0, 2, -1, 0, 1, 1, "java/lang/IllegalArgumentException"),
                     (0, 2, 2, 0, 1, 1, "java/lang/IllegalArgumentException"),
@@ -750,7 +776,7 @@ mod tests {
                     panic!("null read succeeded")
                 };
                 assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
-                jvm.store_array(&mut pixels, 0, source).await?;
+                jvm.store_array(&pixels, 0, source).await?;
             }
             let garbage = jvm.instantiate_array("B", 4).await?;
             let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (garbage,)).await?;
@@ -826,8 +852,8 @@ mod tests {
                     if masked != 0 {
                         data.extend_from_slice(&[1, 0, 0, 1]);
                     }
-                    let mut array = jvm.instantiate_array("B", data.len()).await?;
-                    jvm.array_raw_buffer_mut(&mut array).await?.write(0, &data)?;
+                    let array = jvm.instantiate_array("B", data.len()).await?;
+                    array.as_array_instance().unwrap().write(0, &data)?;
                     let image: ClassInstanceRef<Image> = jvm
                         .invoke_static(
                             "javax/microedition/lcdui/Image",

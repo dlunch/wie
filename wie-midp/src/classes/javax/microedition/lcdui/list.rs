@@ -63,7 +63,7 @@ impl List {
     async fn init_with_elements(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         title: ClassInstanceRef<String>,
         list_type: i32,
         strings: ClassInstanceRef<Array<ClassInstanceRef<String>>>,
@@ -82,7 +82,7 @@ impl List {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/List",
             "choices",
             "Ljavax/microedition/lcdui/ChoiceGroup;",
@@ -94,7 +94,7 @@ impl List {
                 .get_static_field("javax/microedition/lcdui/List", "SELECT_COMMAND", "Ljavax/microedition/lcdui/Command;")
                 .await?;
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/List",
                 "selectCommand",
                 "Ljavax/microedition/lcdui/Command;",
@@ -446,12 +446,7 @@ impl List {
     }
 
     #[method(public)]
-    async fn set_select_command(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        command: ClassInstanceRef<Command>,
-    ) -> JvmResult<()> {
+    async fn set_select_command(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, command: ClassInstanceRef<Command>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.List::setSelectCommand({this:?}, {command:?})");
         let group: ClassInstanceRef<ChoiceGroup> = jvm
             .get_field(
@@ -481,7 +476,7 @@ impl List {
                     .await?;
             }
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/List",
                 "selectCommand",
                 "Ljavax/microedition/lcdui/Command;",
@@ -493,7 +488,7 @@ impl List {
     }
 
     #[method(public)]
-    async fn remove_command(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, command: ClassInstanceRef<Command>) -> JvmResult<()> {
+    async fn remove_command(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, command: ClassInstanceRef<Command>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.List::removeCommand({this:?}, {command:?})");
         let select: ClassInstanceRef<Command> = jvm
             .get_field(
@@ -505,7 +500,7 @@ impl List {
             .await?;
         if !command.is_null() && !select.is_null() && command.identity() == select.identity() {
             jvm.put_field(
-                &mut this,
+                &this,
                 "javax/microedition/lcdui/List",
                 "selectCommand",
                 "Ljavax/microedition/lcdui/Command;",

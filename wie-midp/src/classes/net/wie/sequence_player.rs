@@ -24,7 +24,7 @@ impl SequencePlayer {
     async fn init(
         jvm: &Jvm,
         context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         stream: ClassInstanceRef<InputStream>,
         content_type: ClassInstanceRef<String>,
     ) -> Result<()> {
@@ -43,9 +43,9 @@ impl SequencePlayer {
             return Err(jvm.exception("javax/microedition/media/MediaException", "Invalid media data").await);
         };
 
-        jvm.put_field(&mut this, "net/wie/SequencePlayer", "audioHandle", "I", audio_handle as i32)
+        jvm.put_field(&this, "net/wie/SequencePlayer", "audioHandle", "I", audio_handle as i32)
             .await?;
-        jvm.put_field(&mut this, "net/wie/SequencePlayer", "contentType", "Ljava/lang/String;", content_type)
+        jvm.put_field(&this, "net/wie/SequencePlayer", "contentType", "Ljava/lang/String;", content_type)
             .await?;
 
         Ok(())

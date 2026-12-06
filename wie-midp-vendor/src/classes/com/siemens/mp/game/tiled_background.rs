@@ -33,7 +33,7 @@ impl TiledBackground {
     async fn init_images(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         pixels: ClassInstanceRef<MidpImage>,
         mask: ClassInstanceRef<MidpImage>,
         map: ClassInstanceRef<Array<i8>>,
@@ -61,13 +61,11 @@ impl TiledBackground {
         if cells.iter().any(|&v| u32::from(v as u8) >= count + 3) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid tile index").await);
         }
-        jvm.put_field(&mut this, "com/siemens/mp/game/TiledBackground", "width", "I", width)
-            .await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/TiledBackground", "height", "I", height)
-            .await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/TiledBackground", "map", "[B", map).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/TiledBackground", "width", "I", width).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/TiledBackground", "height", "I", height).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/TiledBackground", "map", "[B", map).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "com/siemens/mp/game/TiledBackground",
             "tiles",
             "Ljavax/microedition/lcdui/Image;",
@@ -106,11 +104,11 @@ impl TiledBackground {
     }
 
     #[method(public)]
-    async fn set_position_in_map(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
+    async fn set_position_in_map(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
         tracing::debug!("com.siemens.mp.game.TiledBackground::setPositionInMap({this:?}, {x}, {y})");
 
-        jvm.put_field(&mut this, "com/siemens/mp/game/TiledBackground", "x", "I", x).await?;
-        jvm.put_field(&mut this, "com/siemens/mp/game/TiledBackground", "y", "I", y).await
+        jvm.put_field(&this, "com/siemens/mp/game/TiledBackground", "x", "I", x).await?;
+        jvm.put_field(&this, "com/siemens/mp/game/TiledBackground", "y", "I", y).await
     }
 
     #[method]

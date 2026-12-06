@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, format, string::String, string::ToString, vec::Vec};
+use alloc::{format, string::String, string::ToString, sync::Arc, vec::Vec};
 use core::mem::size_of;
 
 use jvm::{
@@ -163,7 +163,7 @@ async fn java_unk55(_core: &mut ArmCore, _: &mut ()) -> Result<()> {
 
 async fn java_monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_instance: u32) -> Result<u32> {
     let instance = LgtJvmSupport::class_instance_from_raw(core, ptr_instance);
-    jvm.monitor_enter(&*instance)
+    jvm.monitor_enter(&instance)
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
     Ok(0)
@@ -190,7 +190,7 @@ async fn java_string_literal(core: &mut ArmCore, jvm: &mut Jvm, _runtime_context
     let value = JavaLangString::from_rust_string(jvm, &value)
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
-    let class_loader: Box<dyn ClassInstance> = jvm
+    let class_loader: Arc<dyn ClassInstance> = jvm
         .get_static_field("net/wie/LgtClassLoader", "instance", "Lnet/wie/LgtClassLoader;")
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
@@ -286,16 +286,16 @@ async fn java_store_long_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_array: u32
         let JavaError::JavaException(exception) = jvm.exception("java/lang/NullPointerException", "null array").await;
         return Err(WieError::JavaException(LgtJvmSupport::class_instance_raw(&*exception)));
     }
-    let mut array = LgtJvmSupport::class_instance_from_raw(core, ptr_array);
+    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array);
     // This compiler helper passes the high word before the low word.
     let value = ((high as u64) << 32 | low as u64) as i64;
-    jvm.store_array(&mut array, index as usize, [value])
+    jvm.store_array(&array, index as usize, [value])
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))
 }
 
 async fn java_store_reference_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_array: u32, index: u32, ptr_value: u32) -> Result<()> {
-    let mut array = LgtJvmSupport::class_instance_from_raw(core, ptr_array);
+    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array);
     let value = (ptr_value != 0).then(|| LgtJvmSupport::class_instance_from_raw(core, ptr_value));
     if let Some(value) = &value
         && !jvm.array_store_allowed(&*array, &**value)
@@ -303,7 +303,7 @@ async fn java_store_reference_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_array
         let JavaError::JavaException(exception) = jvm.exception("java/lang/ArrayStoreException", "incompatible array element").await;
         return Err(WieError::JavaException(LgtJvmSupport::class_instance_raw(&*exception)));
     }
-    jvm.store_array(&mut array, index as usize, [jvm::JavaValue::Object(value)])
+    jvm.store_array(&array, index as usize, [jvm::JavaValue::Object(value)])
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))
 }
@@ -341,11 +341,11 @@ async fn java_unk0(_core: &mut ArmCore, _: &mut (), a0: u32, a1: u32, a2: u32) -
 async fn java_create_runtime_context(_core: &mut ArmCore, jvm: &mut Jvm, generated_classes: u32, _runtime_metadata: u32) -> Result<u32> {
     tracing::debug!("java_create_runtime_context({generated_classes:#x})");
 
-    let parent: Box<dyn ClassInstance> = jvm
+    let parent: Arc<dyn ClassInstance> = jvm
         .invoke_static("java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", ())
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
-    let _: Box<dyn ClassInstance> = jvm
+    let _: Arc<dyn ClassInstance> = jvm
         .new_class(
             "net/wie/LgtClassLoader",
             "(Ljava/lang/ClassLoader;I)V",
@@ -363,7 +363,7 @@ async fn java_register_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) 
         return Ok(());
     }
 
-    let loader: Box<dyn ClassInstance> = jvm
+    let loader: Arc<dyn ClassInstance> = jvm
         .get_static_field("net/wie/LgtClassLoader", "instance", "Lnet/wie/LgtClassLoader;")
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
@@ -388,7 +388,7 @@ async fn java_resolve_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, _
 }
 
 async fn java_initialize_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class_object: u32, callback: u32) -> Result<()> {
-    let mut class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object);
+    let class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object);
     let ready: i32 = jvm
         .get_field(&class_object, "java/lang/Class", CLASS_INITIALIZATION_STATE_FIELD, WORD_FIELD_DESCRIPTOR)
         .await
@@ -398,7 +398,7 @@ async fn java_initialize_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class_obje
     }
 
     jvm.put_field(
-        &mut class_object,
+        &class_object,
         "java/lang/Class",
         CLASS_INITIALIZATION_STATE_FIELD,
         WORD_FIELD_DESCRIPTOR,
@@ -517,11 +517,11 @@ async fn java_instantiate_multi_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_cla
         let mut parents = Vec::with_capacity(parent_count);
         let mut children = arrays.into_iter();
         for _ in 0..parent_count {
-            let mut parent = jvm
+            let parent = jvm
                 .instantiate_array(&name[level + 1..], dimensions[level])
                 .await
                 .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
-            jvm.store_array(&mut parent, 0, children.by_ref().take(dimensions[level]).collect::<Vec<_>>())
+            jvm.store_array(&parent, 0, children.by_ref().take(dimensions[level]).collect::<Vec<_>>())
                 .await
                 .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
             parents.push(parent);
@@ -760,7 +760,7 @@ async fn java_start_application(
     }
 
     if let Some(application_class) = application_class {
-        let loader: Box<dyn ClassInstance> = jvm
+        let loader: Arc<dyn ClassInstance> = jvm
             .get_static_field("net/wie/LgtClassLoader", "instance", "Lnet/wie/LgtClassLoader;")
             .await
             .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
@@ -770,11 +770,11 @@ async fn java_start_application(
             .ok_or_else(|| WieError::FatalError(format!("LGT application class not found: {application_class}")))?;
     }
 
-    let mut argument_array = jvm
+    let argument_array = jvm
         .instantiate_array("Ljava/lang/String;", java_arguments.len())
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
-    jvm.store_array(&mut argument_array, 0, java_arguments)
+    jvm.store_array(&argument_array, 0, java_arguments)
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
     let _: () = jvm

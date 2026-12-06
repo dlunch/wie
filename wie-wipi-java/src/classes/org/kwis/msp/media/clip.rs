@@ -28,11 +28,11 @@ pub struct Clip {
 #[java_methods]
 impl Clip {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, r#type: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, r#type: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.media.Clip::<init>({this:?}, {type:?})");
 
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/media/BaseClip", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/media/Clip", "type", "Ljava/lang/String;", r#type)
+        jvm.put_field(&this, "org/kwis/msp/media/Clip", "type", "Ljava/lang/String;", r#type)
             .await?;
 
         Ok(())
@@ -52,8 +52,8 @@ impl Clip {
         let resource_stream: ClassInstanceRef<InputStream> = JvmSupport::open_resource(jvm, &name).await?.into();
         let data = JavaIoInputStream::read_until_end(jvm, &resource_stream).await?;
 
-        let mut data_array = jvm.instantiate_array("B", data.len()).await?;
-        jvm.store_array(&mut data_array, 0, cast_vec::<u8, i8>(data)).await?;
+        let data_array = jvm.instantiate_array("B", data.len()).await?;
+        jvm.store_array(&data_array, 0, cast_vec::<u8, i8>(data)).await?;
 
         let _: () = jvm
             .invoke_special(
@@ -110,14 +110,14 @@ impl Clip {
     }
 
     #[method(public)]
-    async fn set_volume(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Clip>, level: i32) -> JvmResult<bool> {
+    async fn set_volume(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Clip>, level: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Clip::setVolume({this:?}, {level})");
 
         if !(0..=100).contains(&level) {
             return Ok(false);
         }
 
-        jvm.put_field(&mut this, "org/kwis/msp/media/Clip", "volume", "I", level).await?;
+        jvm.put_field(&this, "org/kwis/msp/media/Clip", "volume", "I", level).await?;
 
         Ok(true)
     }
@@ -166,10 +166,10 @@ impl Clip {
     }
 
     #[method(public)]
-    async fn set_position(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, milliseconds: i32) -> JvmResult<bool> {
+    async fn set_position(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, milliseconds: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Clip::setPosition({this:?}, {milliseconds})");
 
-        jvm.put_field(&mut this, "org/kwis/msp/media/Clip", "position", "I", milliseconds).await?;
+        jvm.put_field(&this, "org/kwis/msp/media/Clip", "position", "I", milliseconds).await?;
 
         Ok(true)
     }
@@ -182,10 +182,10 @@ impl Clip {
     }
 
     #[method(public)]
-    async fn set_stop_time(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, milliseconds: i32) -> JvmResult<bool> {
+    async fn set_stop_time(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, milliseconds: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Clip::setStopTime({this:?}, {milliseconds})");
 
-        jvm.put_field(&mut this, "org/kwis/msp/media/Clip", "stopTime", "I", milliseconds).await?;
+        jvm.put_field(&this, "org/kwis/msp/media/Clip", "stopTime", "I", milliseconds).await?;
 
         Ok(true)
     }
@@ -205,7 +205,7 @@ impl Clip {
     }
 
     #[method]
-    async fn get_or_create_player(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Player>> {
+    async fn get_or_create_player(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Player>> {
         let player: ClassInstanceRef<Player> = jvm
             .get_field(&this, "org/kwis/msp/media/BaseClip", "player", "Ljavax/microedition/media/Player;")
             .await?;
@@ -230,7 +230,7 @@ impl Clip {
             )
             .await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/media/BaseClip",
             "player",
             "Ljavax/microedition/media/Player;",

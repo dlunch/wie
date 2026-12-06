@@ -25,23 +25,23 @@ pub struct LayerManager {
 #[java_methods]
 impl LayerManager {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.LayerManager::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
 
         let layers = jvm.new_class("java/util/Vector", "()V", ()).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "javax/microedition/lcdui/game/LayerManager",
             "layers",
             "Ljava/util/Vector;",
             layers,
         )
         .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/LayerManager", "viewWidth", "I", i32::MAX)
+        jvm.put_field(&this, "javax/microedition/lcdui/game/LayerManager", "viewWidth", "I", i32::MAX)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/LayerManager", "viewHeight", "I", i32::MAX)
+        jvm.put_field(&this, "javax/microedition/lcdui/game/LayerManager", "viewHeight", "I", i32::MAX)
             .await?;
 
         Ok(())
@@ -217,7 +217,7 @@ impl LayerManager {
     async fn set_view_window(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
         width: i32,
@@ -230,7 +230,7 @@ impl LayerManager {
         }
 
         for (field, value) in [("viewX", x), ("viewY", y), ("viewWidth", width), ("viewHeight", height)] {
-            jvm.put_field(&mut this, "javax/microedition/lcdui/game/LayerManager", field, "I", value)
+            jvm.put_field(&this, "javax/microedition/lcdui/game/LayerManager", field, "I", value)
                 .await?;
         }
 

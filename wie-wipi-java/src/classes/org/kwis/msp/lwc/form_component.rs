@@ -27,17 +27,16 @@ impl FormComponent {
     }
 
     #[method(constructor, public)]
-    async fn init_with_orientation(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, vertical: bool) -> JvmResult<()> {
+    async fn init_with_orientation(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, vertical: bool) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.FormComponent::<init>({this:?}, {vertical})");
         let _: () = jvm
             .invoke_special(&this, "org/kwis/msp/lwc/ContainerComponent", "<init>", "()V", ())
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/FormComponent", "vertical", "Z", vertical)
-            .await
+        jvm.put_field(&this, "org/kwis/msp/lwc/FormComponent", "vertical", "Z", vertical).await
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.FormComponent::calcPreferredSize({this:?}, {width})");
         let vertical: bool = jvm.get_field(&this, "org/kwis/msp/lwc/FormComponent", "vertical", "Z").await?;
         let (mut preferred_width, mut preferred_height) = (0, 0);
@@ -57,10 +56,8 @@ impl FormComponent {
                 preferred_height = preferred_height.max(h);
             }
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", preferred_width)
-            .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", preferred_height)
-            .await
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefW", "I", preferred_width).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefH", "I", preferred_height).await
     }
 
     #[method(public)]

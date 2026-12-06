@@ -2,7 +2,6 @@ use alloc::{borrow::Cow, boxed::Box, vec, vec::Vec};
 use core::{
     fmt::{self, Debug, Formatter},
     mem::{offset_of, size_of},
-    ops::{Deref, DerefMut},
 };
 use jvm::{ClassInstance, JavaError, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaMethodProto;
@@ -40,18 +39,17 @@ impl JavaMethod {
         Self { ptr_raw, core: core.clone() }
     }
 
-    pub fn new<C, Context>(
+    pub fn new<C>(
         core: &mut ArmCore,
         jvm: &Jvm,
         ptr_class: u32,
         class_name: &str,
         proto: JavaMethodProto<C>,
-        context: Context,
+        context: C,
         java_functions: JavaSvcFunctions,
     ) -> Result<Self>
     where
-        C: ?Sized + 'static + Send,
-        Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+        C: Clone + Sync + Send + 'static,
     {
         let full_name = JavaFullName::new(0, &proto.name, &proto.descriptor);
         let full_name_bytes = full_name.as_bytes();
@@ -192,7 +190,7 @@ impl JavaMethod {
         Ok(jvm.is_instance(exception, &class.name()?))
     }
 
-    pub async fn handle_exception(core: &mut ArmCore, jvm: &Jvm, exception: Box<dyn ClassInstance>) -> Result<JavaMethodResult> {
+    pub async fn handle_exception(core: &mut ArmCore, jvm: &Jvm, exception: Arc<dyn ClassInstance>) -> Result<JavaMethodResult> {
         tracing::warn!("Java exception thrown: {exception:?}");
 
         if KtfJvmSupport::is_mn(core)? {
@@ -202,18 +200,17 @@ impl JavaMethod {
         }
     }
 
-    fn register_java_method<C, Context>(
+    fn register_java_method<C>(
         core: &mut ArmCore,
         jvm: &Jvm,
         ptr_method: u32,
         class_name: &str,
         proto: JavaMethodProto<C>,
-        context: Context,
+        context: C,
         java_functions: JavaSvcFunctions,
     ) -> Result<(u32, u32)>
     where
-        C: ?Sized + 'static + Send,
-        Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+        C: Clone + Sync + Send + 'static,
     {
         let java_type = JavaType::parse(&proto.descriptor);
         let (parameter_types, return_type) = java_type.as_method();
@@ -282,24 +279,22 @@ impl Debug for JavaMethod {
     }
 }
 
-struct JavaMethodProxy<C, Context>
+struct JavaMethodProxy<C>
 where
-    C: ?Sized + Send,
-    Context: Deref<Target = C> + DerefMut + Clone,
+    C: Clone + Send,
 {
     ptr_method: u32,
     jvm: Jvm,
     proto: JavaMethodProto<C>,
-    context: Context,
+    context: C,
     parameter_types: Vec<JavaType>,
     return_type: JavaType,
 }
 
 #[async_trait::async_trait]
-impl<C, Context> EmulatedFunction<(), JavaMethodResult, ()> for JavaMethodProxy<C, Context>
+impl<C> EmulatedFunction<(), JavaMethodResult, ()> for JavaMethodProxy<C>
 where
-    C: ?Sized + Send,
-    Context: Deref<Target = C> + DerefMut + Clone + 'static + Sync + Send,
+    C: Clone + Sync + Send + 'static,
 {
     async fn call(&self, core: &mut ArmCore, _: &mut ()) -> Result<JavaMethodResult> {
         let param_count = method_argument_word_count(&self.parameter_types);
@@ -319,10 +314,10 @@ where
         let support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
         let _frame = (support.ptr_visit_gc_root != 0 || support.is_mn != 0).then(|| self.jvm.push_native_frame(&args));
 
-        let mut context = self.context.clone();
+        let context = self.context.clone();
         let (_, lr) = core.read_pc_lr()?;
 
-        let result = self.proto.body.call(&self.jvm, &mut context, args.into_boxed_slice()).await;
+        let result = self.proto.body.call(&self.jvm, context, args.into_boxed_slice()).await;
         if let Err(JavaError::JavaException(x)) = result {
             // if we executed this from rust code, we should propagate this down
             if lr == RUN_FUNCTION_LR {

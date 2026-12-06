@@ -141,7 +141,7 @@ mod tests {
             let interfaces: u32 = core.run_function(get_interfaces, &[]).await?;
             let interfaces: WIPICInterface = read_generic(&core, interfaces)?;
             let graphics: WIPICGraphicsInterface = read_generic(&core, interfaces.graphics_interface)?;
-            let midp: Box<dyn ClassInstance> = jvm
+            let midp: Arc<dyn ClassInstance> = jvm
                 .get_static_field(
                     "javax/microedition/lcdui/Display",
                     "screenGraphics",

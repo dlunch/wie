@@ -25,7 +25,7 @@ pub struct Ticker {
 #[java_methods]
 impl Ticker {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Ticker::<init>({this:?}, {text:?})");
 
         if text.is_null() {
@@ -33,16 +33,15 @@ impl Ticker {
         }
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Ticker", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "javax/microedition/lcdui/Ticker", "text", "Ljava/lang/String;", text)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Ticker", "scrollOffset", "I", 0)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Ticker", "scrollOffset", "I", 0).await?;
 
         Ok(())
     }
 
     #[method]
-    async fn advance(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<bool> {
+    async fn advance(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<bool> {
         tracing::debug!("javax.microedition.lcdui.Ticker::advance({this:?}, {width})");
 
         let text: ClassInstanceRef<String> = jvm
@@ -62,7 +61,7 @@ impl Ticker {
         } else {
             offset
         };
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Ticker", "scrollOffset", "I", offset)
+        jvm.put_field(&this, "javax/microedition/lcdui/Ticker", "scrollOffset", "I", offset)
             .await?;
         Ok(true)
     }
@@ -134,17 +133,16 @@ impl Ticker {
     }
 
     #[method(public)]
-    async fn set_string(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
+    async fn set_string(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Ticker::setString({this:?}, {text:?})");
 
         if text.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "Ticker text is null").await);
         }
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Ticker", "text", "Ljava/lang/String;", text)
+        jvm.put_field(&this, "javax/microedition/lcdui/Ticker", "text", "Ljava/lang/String;", text)
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Ticker", "scrollOffset", "I", 0)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Ticker", "scrollOffset", "I", 0).await?;
 
         let display: ClassInstanceRef<Display> = jvm
             .get_static_field("javax/microedition/lcdui/Display", "display", "Ljavax/microedition/lcdui/Display;")

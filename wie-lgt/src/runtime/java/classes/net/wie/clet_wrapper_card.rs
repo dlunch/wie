@@ -20,7 +20,7 @@ impl CletWrapperCard {
     async fn init(
         jvm: &Jvm,
         _context: &mut CletWrapperContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         paint_clet: i32,
         handle_clet_event: i32,
     ) -> JvmResult<()> {
@@ -28,8 +28,8 @@ impl CletWrapperCard {
 
         let _: () = jvm.invoke_special(&this, "org/kwis/msp/lcdui/Card", "<init>", "()V", ()).await?;
 
-        jvm.put_field(&mut this, "net/wie/CletWrapperCard", "paintClet", "I", paint_clet).await?;
-        jvm.put_field(&mut this, "net/wie/CletWrapperCard", "handleCletEvent", "I", handle_clet_event)
+        jvm.put_field(&this, "net/wie/CletWrapperCard", "paintClet", "I", paint_clet).await?;
+        jvm.put_field(&this, "net/wie/CletWrapperCard", "handleCletEvent", "I", handle_clet_event)
             .await?;
 
         Ok(())

@@ -50,11 +50,11 @@ impl TextComponentHandler {
     async fn set_component(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         component: ClassInstanceRef<TextComponent>,
     ) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::setTextComponent({this:?}, {component:?})");
-        jvm.put_field(&mut this, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;", component)
+        jvm.put_field(&this, "com/xce/lcdui/TextComponentHandler", "target", "Ljava/lang/Object;", component)
             .await
     }
 

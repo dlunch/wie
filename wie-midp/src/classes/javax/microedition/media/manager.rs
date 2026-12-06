@@ -74,10 +74,10 @@ impl Manager {
         }
 
         let content_types = ["application/vnd.smaf", "audio/midi", "audio/mid", "audio/x-midi", "audio/x-mid"];
-        let mut types = jvm.instantiate_array("Ljava/lang/String;", content_types.len()).await?;
+        let types = jvm.instantiate_array("Ljava/lang/String;", content_types.len()).await?;
         for (index, content_type) in content_types.into_iter().enumerate() {
             let content_type = JavaLangString::from_rust_string(jvm, content_type).await?;
-            jvm.store_array(&mut types, index, [content_type]).await?;
+            jvm.store_array(&types, index, [content_type]).await?;
         }
         Ok(types.into())
     }
@@ -134,8 +134,8 @@ mod test {
                 } else {
                     b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x04\0\xff\x2f\0"
                 };
-                let mut data = jvm.instantiate_array("B", bytes.len()).await?;
-                jvm.store_array(&mut data, 0, bytes.iter().map(|&byte| byte as i8)).await?;
+                let data = jvm.instantiate_array("B", bytes.len()).await?;
+                jvm.store_array(&data, 0, bytes.iter().map(|&byte| byte as i8)).await?;
                 let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (data,)).await?;
                 let player: ClassInstanceRef<Player> = jvm
                     .invoke_static(

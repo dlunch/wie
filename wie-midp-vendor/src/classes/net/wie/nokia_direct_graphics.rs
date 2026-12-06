@@ -21,12 +21,12 @@ pub struct NokiaDirectGraphics {
 #[java_methods]
 impl NokiaDirectGraphics {
     #[method(constructor)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("net.wie.NokiaDirectGraphics::<init>({this:?}, {graphics:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "net/wie/NokiaDirectGraphics",
             "graphics",
             "Ljavax/microedition/lcdui/Graphics;",
@@ -287,8 +287,8 @@ impl NokiaDirectGraphics {
             let start = (i64::from(offset) + i64::from(row) * i64::from(stride)) as usize;
             packed.extend(jvm.load_array::<i32>(&pixels, start, width as usize).await?);
         }
-        let mut rgb = jvm.instantiate_array("I", packed.len()).await?;
-        jvm.store_array(&mut rgb, 0, packed).await?;
+        let rgb = jvm.instantiate_array("I", packed.len()).await?;
+        jvm.store_array(&rgb, 0, packed).await?;
         let image: ClassInstanceRef<Image> = jvm
             .invoke_static(
                 "javax/microedition/lcdui/Image",
@@ -312,7 +312,7 @@ impl NokiaDirectGraphics {
         jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
-        mut pixels: ClassInstanceRef<Array<i32>>,
+        pixels: ClassInstanceRef<Array<i32>>,
         offset: i32,
         stride: i32,
         x: i32,
@@ -352,7 +352,7 @@ impl NokiaDirectGraphics {
                 for value in &mut values {
                     *value &= 0x00ff_ffff;
                 }
-                jvm.store_array(&mut pixels, start, values).await?;
+                jvm.store_array(&pixels, start, values).await?;
             }
         }
         Ok(())

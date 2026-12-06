@@ -138,7 +138,7 @@ mod test {
                 // A single SMAF note with a 20 ms gate time.
                 let mut smaf = *b"MMMD\0\0\0\x0dSEQU\0\0\0\x03\0\x21\x01\0\0";
                 let r#type: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "audio/test").await?.into();
-                let mut data = jvm.instantiate_array("B", smaf.len()).await?;
+                let data = jvm.instantiate_array("B", smaf.len()).await?;
                 let clip: ClassInstanceRef<Clip> = jvm
                     .new_class("org/kwis/msp/media/Clip", "(Ljava/lang/String;[B)V", (r#type, data.clone()))
                     .await?
@@ -149,7 +149,7 @@ mod test {
                     .await?;
                 assert!(!stopped_before_play);
 
-                jvm.store_array(&mut data, 0, cast_slice::<u8, i8>(&smaf).iter().copied()).await?;
+                jvm.store_array(&data, 0, cast_slice::<u8, i8>(&smaf).iter().copied()).await?;
                 let played: bool = jvm
                     .invoke_static("org/kwis/msp/media/Player", "play", "(Lorg/kwis/msp/media/Clip;Z)Z", (clip.clone(), true))
                     .await?;
@@ -171,7 +171,7 @@ mod test {
                 assert!(replayed);
 
                 smaf[17] = 0x22;
-                jvm.store_array(&mut data, 0, cast_slice::<u8, i8>(&smaf).iter().copied()).await?;
+                jvm.store_array(&data, 0, cast_slice::<u8, i8>(&smaf).iter().copied()).await?;
                 let _: () = jvm
                     .invoke_virtual(&clip, "org/kwis/msp/media/Clip", "setBuffer", "([BI)V", (data, smaf.len() as i32))
                     .await?;
@@ -186,8 +186,8 @@ mod test {
                 assert!(played_replacement);
 
                 smaf[17] = 0x23;
-                let mut source = jvm.instantiate_array("B", smaf.len() + 2).await?;
-                jvm.store_array(&mut source, 1, cast_slice::<u8, i8>(&smaf).iter().copied()).await?;
+                let source = jvm.instantiate_array("B", smaf.len() + 2).await?;
+                jvm.store_array(&source, 1, cast_slice::<u8, i8>(&smaf).iter().copied()).await?;
                 let written: i32 = jvm
                     .invoke_virtual(
                         &clip,
@@ -198,7 +198,7 @@ mod test {
                     )
                     .await?;
                 assert_eq!(written, smaf.len() as i32);
-                jvm.store_array(&mut source, 18, [0x24i8]).await?;
+                jvm.store_array(&source, 18, [0x24i8]).await?;
                 let played_copy: bool = jvm
                     .invoke_static(
                         "org/kwis/msp/media/Player",

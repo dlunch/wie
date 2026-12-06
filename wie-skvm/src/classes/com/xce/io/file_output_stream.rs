@@ -30,7 +30,7 @@ impl FileOutputStream {
     async fn init_with_truncate(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         name: ClassInstanceRef<String>,
         truncate: bool,
     ) -> JvmResult<()> {
@@ -56,14 +56,14 @@ impl FileOutputStream {
         }
         let whence = if !truncate && existed { SEEK_END } else { SEEK_SET };
         let _: i32 = jvm.invoke_virtual(&file, "com/xce/io/XFile", "seek", "(II)I", (0, whence)).await?;
-        jvm.put_field(&mut this, "com/xce/io/FileOutputStream", "file", "Lcom/xce/io/XFile;", file)
+        jvm.put_field(&this, "com/xce/io/FileOutputStream", "file", "Lcom/xce/io/XFile;", file)
             .await?;
 
         Ok(())
     }
 
     #[method(constructor, public)]
-    async fn init_with_fd(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, fd: i32) -> JvmResult<()> {
+    async fn init_with_fd(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, fd: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.io.FileOutputStream::<init>({this:?}, {fd})");
 
         let _: () = jvm.invoke_special(&this, "java/io/OutputStream", "<init>", "()V", ()).await?;
@@ -72,19 +72,14 @@ impl FileOutputStream {
         }
 
         let file = jvm.new_class("com/xce/io/XFile", "(I)V", (fd,)).await?;
-        jvm.put_field(&mut this, "com/xce/io/FileOutputStream", "file", "Lcom/xce/io/XFile;", file)
+        jvm.put_field(&this, "com/xce/io/FileOutputStream", "file", "Lcom/xce/io/XFile;", file)
             .await?;
 
         Ok(())
     }
 
     #[method(constructor, public)]
-    async fn init_with_file(
-        jvm: &Jvm,
-        _context: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
-        file: ClassInstanceRef<XFile>,
-    ) -> JvmResult<()> {
+    async fn init_with_file(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, file: ClassInstanceRef<XFile>) -> JvmResult<()> {
         tracing::debug!("com.xce.io.FileOutputStream::<init>({file:?})");
 
         let _: () = jvm.invoke_special(&this, "java/io/OutputStream", "<init>", "()V", ()).await?;
@@ -103,7 +98,7 @@ impl FileOutputStream {
         if !writable {
             return Err(jvm.exception("java/io/IOException", "XFile is not open for writing").await);
         }
-        jvm.put_field(&mut this, "com/xce/io/FileOutputStream", "file", "Lcom/xce/io/XFile;", file)
+        jvm.put_field(&this, "com/xce/io/FileOutputStream", "file", "Lcom/xce/io/XFile;", file)
             .await?;
 
         Ok(())
@@ -113,8 +108,8 @@ impl FileOutputStream {
     async fn write(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, byte: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.io.FileOutputStream::write({this:?}, {byte:?})");
 
-        let mut buffer = jvm.instantiate_array("B", 1).await?;
-        jvm.store_array(&mut buffer, 0, [byte as i8]).await?;
+        let buffer = jvm.instantiate_array("B", 1).await?;
+        jvm.store_array(&buffer, 0, [byte as i8]).await?;
         let file: ClassInstanceRef<XFile> = jvm.get_field(&this, "com/xce/io/FileOutputStream", "file", "Lcom/xce/io/XFile;").await?;
         let _: i32 = jvm.invoke_virtual(&file, "com/xce/io/XFile", "write", "([BII)I", (buffer, 0, 1)).await?;
 

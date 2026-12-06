@@ -26,7 +26,7 @@ pub struct Jlet {
 #[java_methods]
 impl Jlet {
     #[method(constructor, protected)]
-    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lcdui.Jlet::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
@@ -34,7 +34,7 @@ impl Jlet {
         let midlet: ClassInstanceRef<MIDlet> = jvm
             .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Jlet", "wipiMidlet", "Lnet/wie/WIPIMIDlet;", midlet.clone())
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Jlet", "wipiMidlet", "Lnet/wie/WIPIMIDlet;", midlet.clone())
             .await?;
         let _: () = jvm
             .invoke_virtual(
@@ -54,14 +54,14 @@ impl Jlet {
             )
             .await?;
 
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Jlet", "dis", "Lorg/kwis/msp/lcdui/Display;", display)
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Jlet", "dis", "Lorg/kwis/msp/lcdui/Display;", display)
             .await?;
 
         let event_queue = jvm
             .new_class("org/kwis/msp/lcdui/EventQueue", "(Lorg/kwis/msp/lcdui/Jlet;)V", (this.clone(),))
             .await?;
 
-        jvm.put_field(&mut this, "org/kwis/msp/lcdui/Jlet", "eq", "Lorg/kwis/msp/lcdui/EventQueue;", event_queue)
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Jlet", "eq", "Lorg/kwis/msp/lcdui/EventQueue;", event_queue)
             .await?;
 
         jvm.put_static_field("org/kwis/msp/lcdui/Jlet", "currentJlet", "Lorg/kwis/msp/lcdui/Jlet;", this.clone())
@@ -137,12 +137,12 @@ impl Jlet {
         jvm.invoke_virtual(&midlet, "net/wie/WIPIMIDlet", "notifyDestroyed", "()V", ()).await
     }
 
-    pub async fn destroy(jvm: &Jvm, mut midlet: ClassInstanceRef<WIPIMIDlet>, jlet: ClassInstanceRef<Self>, unconditional: bool) -> JvmResult<()> {
+    pub async fn destroy(jvm: &Jvm, midlet: ClassInstanceRef<WIPIMIDlet>, jlet: ClassInstanceRef<Self>, unconditional: bool) -> JvmResult<()> {
         if jvm.get_field::<bool>(&midlet, "net/wie/WIPIMIDlet", "destroyed", "Z").await? {
             return Ok(());
         }
         // WIPI enters Destroyed before calling the app, which may notify again during cleanup.
-        jvm.put_field(&mut midlet, "net/wie/WIPIMIDlet", "destroyed", "Z", true).await?;
+        jvm.put_field(&midlet, "net/wie/WIPIMIDlet", "destroyed", "Z", true).await?;
         jvm.invoke_virtual(&jlet, "org/kwis/msp/lcdui/Jlet", "destroyApp", "(Z)V", (unconditional,))
             .await
     }

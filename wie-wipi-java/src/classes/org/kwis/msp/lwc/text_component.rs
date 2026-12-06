@@ -52,7 +52,7 @@ impl TextComponent {
     async fn init_with_text(
         jvm: &Jvm,
         _: &mut WieJvmContext,
-        mut this: ClassInstanceRef<Self>,
+        this: ClassInstanceRef<Self>,
         data: ClassInstanceRef<String>,
         constraint: i32,
     ) -> JvmResult<()> {
@@ -62,14 +62,14 @@ impl TextComponent {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Unsupported text constraint").await);
         }
         let mask: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "mask", "I").await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "mask", "I", mask | 4).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "bg", "I", 0xffffff).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "maxLength", "I", -1).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "constraint", "I", constraint)
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "mask", "I", mask | 4).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "bg", "I", 0xffffff).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "maxLength", "I", -1).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "constraint", "I", constraint)
             .await?;
         let handler = jvm.new_class("org/kwis/msp/lcdui/InputMethodHandler", "(I)V", (constraint,)).await?;
         jvm.put_field(
-            &mut this,
+            &this,
             "org/kwis/msp/lwc/TextComponent",
             "imHandler",
             "Lorg/kwis/msp/lcdui/InputMethodHandler;",
@@ -79,7 +79,7 @@ impl TextComponent {
         let font: ClassInstanceRef<Font> = jvm
             .invoke_static("org/kwis/msp/lcdui/Font", "getDefaultFont", "()Lorg/kwis/msp/lcdui/Font;", ())
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "f", "Lorg/kwis/msp/lcdui/Font;", font)
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "f", "Lorg/kwis/msp/lcdui/Font;", font)
             .await?;
         jvm.invoke_special(&this, "org/kwis/msp/lwc/TextComponent", "setString", "(Ljava/lang/String;)V", (data,))
             .await
@@ -98,12 +98,12 @@ impl TextComponent {
     }
 
     #[method(public)]
-    async fn set_max_length(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, max: i32) -> JvmResult<()> {
+    async fn set_max_length(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, max: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.TextComponent::setMaxLength({this:?}, {max})");
         if max == 0 || max < -1 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid maximum length").await);
         }
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "maxLength", "I", max).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "maxLength", "I", max).await?;
         let count: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/TextComponent", "charCount", "I").await?;
         if max > 0 && count > max {
             let _: () = jvm
@@ -123,14 +123,14 @@ impl TextComponent {
         jvm.load_array(&data, 0, count as usize).await
     }
 
-    async fn store(jvm: &Jvm, mut this: ClassInstanceRef<Self>, chars: Vec<u16>, cursor: i32) -> JvmResult<()> {
+    async fn store(jvm: &Jvm, this: ClassInstanceRef<Self>, chars: Vec<u16>, cursor: i32) -> JvmResult<()> {
         let count = chars.len();
-        let mut data = jvm.instantiate_array("C", count).await?;
-        jvm.store_array(&mut data, 0, chars).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "m_td", "[C", data).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "charCount", "I", count as i32)
+        let data = jvm.instantiate_array("C", count).await?;
+        jvm.store_array(&data, 0, chars).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "m_td", "[C", data).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "charCount", "I", count as i32)
             .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "m_cPos", "I", cursor).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "m_cPos", "I", cursor).await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
     }
@@ -257,7 +257,7 @@ impl TextComponent {
     }
 
     #[method(public)]
-    async fn set_font(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
+    async fn set_font(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, font: ClassInstanceRef<Font>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.TextComponent::setFont({this:?}, {font:?})");
         let font = if font.is_null() {
             jvm.invoke_static("org/kwis/msp/lcdui/Font", "getDefaultFont", "()Lorg/kwis/msp/lcdui/Font;", ())
@@ -265,7 +265,7 @@ impl TextComponent {
         } else {
             font
         };
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/TextComponent", "f", "Lorg/kwis/msp/lcdui/Font;", font)
+        jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "f", "Lorg/kwis/msp/lcdui/Font;", font)
             .await?;
         let _: () = jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "invalidate", "()V", ()).await?;
         jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
@@ -327,13 +327,11 @@ impl TextComponent {
     }
 
     #[method(protected)]
-    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
+    async fn calc_preferred_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, width: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.TextComponent::calcPreferredSize({this:?}, {width})");
         let (preferred_width, preferred_height) = Self::measure_text(jvm, &this, None).await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefW", "I", preferred_width)
-            .await?;
-        jvm.put_field(&mut this, "org/kwis/msp/lwc/Component", "prefH", "I", preferred_height)
-            .await
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefW", "I", preferred_width).await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/Component", "prefH", "I", preferred_height).await
     }
 
     pub async fn measure_text<T: Sync>(jvm: &Jvm, this: &ClassInstanceRef<T>, wrap_width: Option<i32>) -> JvmResult<(i32, i32)> {

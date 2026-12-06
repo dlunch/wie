@@ -6,7 +6,7 @@ mod jvm_implementation;
 pub mod native;
 mod runtime;
 
-use alloc::{boxed::Box, format, string::ToString};
+use alloc::{boxed::Box, format, string::ToString, sync::Arc};
 
 use jvm::{
     ClassInstance, JavaError, JavaValue, Jvm, Result as JvmResult,
@@ -37,7 +37,7 @@ impl JvmSupport {
         T: JvmImplementation + Sync + Send + 'static,
     {
         let external_roots = implementation.external_roots();
-        let runtime = JvmRuntime::new(system.clone(), implementation, protos);
+        let runtime = Arc::new(JvmRuntime::new(system.clone(), implementation, protos));
 
         let class_path = if let Some(x) = jar_name {
             if cfg!(windows) {
@@ -60,7 +60,7 @@ impl JvmSupport {
         .copied()
         .collect();
         let jvm = Jvm::new(
-            rustjava_runtime::get_bootstrap_class_loader(Box::new(runtime.clone())),
+            rustjava_runtime::get_bootstrap_class_loader(runtime.clone()),
             move || runtime.current_task_id(),
             properties,
             external_roots,
@@ -72,7 +72,7 @@ impl JvmSupport {
     }
 
     // Platform APIs name app resources from the archive root, optionally with a leading '/'; class loader names carry none.
-    pub async fn open_resource(jvm: &Jvm, name: &str) -> JvmResult<Option<Box<dyn ClassInstance>>> {
+    pub async fn open_resource(jvm: &Jvm, name: &str) -> JvmResult<Option<Arc<dyn ClassInstance>>> {
         let class_loader = JavaLangClassLoader::get_system_class_loader(jvm).await?;
         JavaLangClassLoader::get_resource_as_stream(jvm, &class_loader, name.trim_start_matches('/')).await
     }
@@ -92,7 +92,7 @@ impl JvmSupport {
                     .await
                     .unwrap();
 
-                let trace: Box<dyn ClassInstance> = jvm
+                let trace: Arc<dyn ClassInstance> = jvm
                     .invoke_virtual(&string_writer, "java/io/StringWriter", "toString", "()Ljava/lang/String;", [])
                     .await
                     .unwrap();

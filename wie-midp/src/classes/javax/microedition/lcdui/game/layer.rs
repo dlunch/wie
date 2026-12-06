@@ -26,35 +26,34 @@ impl Layer {
     async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()>;
 
     #[method(constructor)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Layer::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "visible", "Z", true)
-            .await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "visible", "Z", true).await?;
 
         Ok(())
     }
 
     #[method(public)]
-    async fn set_position(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
+    async fn set_position(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Layer::setPosition({this:?}, {x}, {y})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "x", "I", x).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "y", "I", y).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "x", "I", x).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "y", "I", y).await?;
 
         Ok(())
     }
 
     #[method(public)]
-    async fn r#move(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, dx: i32, dy: i32) -> JvmResult<()> {
+    async fn r#move(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, dx: i32, dy: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Layer::move({this:?}, {dx}, {dy})");
 
         let x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/game/Layer", "x", "I").await?;
         let y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/game/Layer", "y", "I").await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "x", "I", x.wrapping_add(dx))
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "x", "I", x.wrapping_add(dx))
             .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "y", "I", y.wrapping_add(dy))
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "y", "I", y.wrapping_add(dy))
             .await?;
 
         Ok(())
@@ -89,11 +88,10 @@ impl Layer {
     }
 
     #[method(public)]
-    async fn set_visible(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, visible: bool) -> JvmResult<()> {
+    async fn set_visible(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, visible: bool) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.Layer::setVisible({this:?}, {visible})");
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/game/Layer", "visible", "Z", visible)
-            .await
+        jvm.put_field(&this, "javax/microedition/lcdui/game/Layer", "visible", "Z", visible).await
     }
 
     #[method(public, final)]
