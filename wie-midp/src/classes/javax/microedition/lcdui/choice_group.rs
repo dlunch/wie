@@ -309,6 +309,16 @@ impl ChoiceGroup {
             .await
     }
 
+    async fn font_character_width(jvm: &Jvm, font: &ClassInstanceRef<Font>, character: char) -> JvmResult<i32> {
+        // Java charWidth measures one UTF-16 code unit.
+        if let Ok(character) = u16::try_from(character as u32) {
+            return jvm
+                .invoke_virtual(font, "javax/microedition/lcdui/Font", "charWidth", "(C)I", (character,))
+                .await;
+        }
+        Self::font_text_width(jvm, font, &character.to_string()).await
+    }
+
     async fn preferred_text_width(jvm: &Jvm, content: &ElementContent) -> JvmResult<i32> {
         let mut width = 0;
         for line in content.text.split('\n') {
@@ -324,7 +334,7 @@ impl ChoiceGroup {
 
         let mut width = 0;
         for character in content.text.chars().filter(|character| *character != '\n') {
-            width = width.max(Self::font_text_width(jvm, &content.font, &character.to_string()).await?);
+            width = width.max(Self::font_character_width(jvm, &content.font, character).await?);
         }
         Ok(width)
     }
@@ -344,8 +354,8 @@ impl ChoiceGroup {
             };
             let maximum_width = maximum_width.max(1);
             let mut widths = Vec::with_capacity(characters.len());
-            for character in &characters {
-                widths.push(Self::font_text_width(jvm, &content.font, &character.to_string()).await?);
+            for &character in &characters {
+                widths.push(Self::font_character_width(jvm, &content.font, character).await?);
             }
 
             let mut start = 0;
