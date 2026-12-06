@@ -6,6 +6,7 @@ use core::{
 
 use crate::{executor::Executor, time::Instant};
 
+/// Preemption: lets other ready tasks run before this task continues within the same tick.
 #[derive(Default)]
 pub struct YieldFuture {
     polled: bool,

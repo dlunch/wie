@@ -19,7 +19,11 @@ class WasmPackPlugin {
     const dev = compiler.options.mode !== "production";
 
     const cargoBin = path.join(os.homedir(), ".cargo", "bin");
-    const env = { ...process.env, PATH: `${cargoBin}${path.delimiter}${process.env.PATH ?? ""}` };
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${cargoBin}${path.delimiter}${process.env.PATH ?? ""}` };
+    if (dev) {
+      // wasm-bindgen drops DWARF from the dev bundle.
+      env.CARGO_PROFILE_DEV_DEBUG ??= "line-tables-only";
+    }
 
     const rustDir = path.join(this.crateDir, "src/rust");
     const cargoToml = path.join(this.crateDir, "Cargo.toml");
@@ -29,7 +33,7 @@ class WasmPackPlugin {
     compiler.hooks.watchRun.tap("WasmPackPlugin", () => {
       const modified = compiler.modifiedFiles;
       if (!modified) return;
-      needsBuild = [...modified].some(f => f === cargoToml || f.startsWith(rustDir + path.sep));
+      needsBuild = [...modified].some(f => f === cargoToml || f === rustDir || f.startsWith(rustDir + path.sep));
     });
 
     compiler.hooks.beforeCompile.tapPromise("WasmPackPlugin", async () => {

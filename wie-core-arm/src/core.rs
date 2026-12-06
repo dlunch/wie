@@ -737,6 +737,7 @@ impl ArmCore {
 }
 
 impl ByteRead for ArmCore {
+    #[inline]
     fn read_bytes(&self, address: u32, result: &mut [u8]) -> wie_util::Result<usize> {
         let mut inner = self.inner.lock();
 

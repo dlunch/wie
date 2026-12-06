@@ -302,9 +302,10 @@ impl EventQueue {
                 let callbacks_pending = jvm.invoke_virtual::<_, i32>(&events, "java/util/Vector", "size", "()I", ()).await? > 0;
                 let next_due = [timer_due, callbacks_pending.then_some(now + 16), deadline].into_iter().flatten().min();
                 match next_due {
+                    // A zero-length sleep would continue only on the next tick.
+                    Some(due) if due <= now => {}
                     Some(due) => {
-                        let timeout = due.raw().saturating_sub(now.raw());
-                        select(pin!(work), pin!(context.system().sleep(timeout))).await;
+                        select(pin!(work), pin!(context.system().sleep(due.raw() - now.raw()))).await;
                     }
                     None => work.await,
                 }
