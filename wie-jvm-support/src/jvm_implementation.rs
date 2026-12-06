@@ -1,5 +1,4 @@
-use alloc::boxed::Box;
-use alloc::sync::Arc;
+use alloc::{boxed::Box, sync::Arc};
 use core::{future, pin::Pin};
 
 use jvm::{ClassDefinition, ExternalRoots, Jvm, Result as JvmResult};
