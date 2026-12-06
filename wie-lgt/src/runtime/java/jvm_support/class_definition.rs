@@ -357,19 +357,15 @@ impl JavaClassDefinition {
     }
 
     fn fields(&self) -> Result<Vec<JavaField>> {
-        let ptr_fields = self.descriptor()?.ptr_fields;
-        if ptr_fields == 0 {
-            return Ok(Vec::new());
-        }
-        let count: u32 = read_generic(&self.core, ptr_fields)?;
-        Ok((0..count as usize)
-            .map(|index| {
-                JavaField::from_raw(
-                    ptr_fields + size_of::<u32>() as u32 + (index * size_of::<RawJavaField>()) as u32,
-                    &self.core,
-                )
-            })
+        Ok(self
+            .field_addresses(self.descriptor()?.ptr_fields)?
+            .map(|address| JavaField::from_raw(address, &self.core))
             .collect())
+    }
+
+    fn field_addresses(&self, ptr_fields: u32) -> Result<impl Iterator<Item = u32>> {
+        let count: u32 = if ptr_fields == 0 { 0 } else { read_generic(&self.core, ptr_fields)? };
+        Ok((0..count).map(move |index| ptr_fields + size_of::<u32>() as u32 + index * size_of::<RawJavaField>() as u32))
     }
 
     pub fn ptr_vtable(&self) -> Result<u32> {
@@ -426,16 +422,18 @@ impl JavaClassDefinition {
         let mut class = self.clone();
         let mut count = 0;
         loop {
-            for field in class.fields()? {
-                if !field.access_flags().contains(FieldAccessFlags::STATIC) {
-                    let index = field.word_index()? as i32;
-                    if index < 0 {
-                        let width = if field.descriptor() == "J" || field.descriptor() == "D" { 2 } else { 1 };
-                        count = count.max(index.unsigned_abs() as usize - 1 + width);
-                    }
+            let descriptor = class.descriptor()?;
+            for address in class.field_addresses(descriptor.ptr_fields)? {
+                let field: RawJavaField = read_generic(&self.core, address)?;
+                let index = field.word_index as i32;
+                if index >= 0 || FieldAccessFlags::from_bits_truncate(field.flags).contains(FieldAccessFlags::STATIC) {
+                    continue;
                 }
+                let tag = read_generic::<u8, _>(&self.core, field.ptr_descriptor)?;
+                let width = if matches!(tag, b'J' | b'D') { 2 } else { 1 };
+                count = count.max(index.unsigned_abs() as usize - 1 + width);
             }
-            let parent = class.descriptor()?.ptr_super_class;
+            let parent = descriptor.ptr_super_class;
             if parent == 0 {
                 return Ok(count);
             }
