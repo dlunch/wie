@@ -56,20 +56,6 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Restore Cargo cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cargo
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
-
-      - name: Restore WASM build cache
-        uses: actions/cache/restore@v6
-        with:
-          path: target
-          key: ${{ runner.os }}-stable-build-wasm-target-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-stable-build-wasm-target-
-
       - name: Restore npm cache
         uses: actions/cache/restore@v6
         with:
@@ -84,6 +70,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install wasm-pack
         uses: taiki-e/install-action@v2
@@ -108,20 +99,6 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
         run: npx sentry debug-files upload --include-sources --wait target/sentry/wie_web.debug.wasm
-
-      - name: Save Cargo cache
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cargo
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Save WASM build cache
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: target
-          key: ${{ runner.os }}-stable-build-wasm-target-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Save npm cache
         if: github.ref == 'refs/heads/main'

@@ -30,20 +30,6 @@ jobs:
           submodules: "recursive"
           persist-credentials: false
 
-      - name: Restore cache cargo
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cargo
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo
-
-      - name: Restore cache cargo build
-        uses: actions/cache/restore@v6
-        with:
-          path: target
-          key: ${{ runner.os }}-${{ matrix.rust }}-build-wasm-target-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ matrix.rust }}-build-wasm-target-
-
       - name: Restore cache .npm
         uses: actions/cache/restore@v6
         with:
@@ -55,6 +41,10 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
           targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install wasm-pack
         uses: taiki-e/install-action@v2
@@ -70,8 +60,8 @@ jobs:
 
       - name: Build
         env:
-          ENVIRONMENT: ${{ github.event_name == 'pull_request' && 'preview' || 'development' }}
-        run: npm run build:${{ github.event_name == 'pull_request' && 'prod' || 'dev' }}
+          ENVIRONMENT: preview
+        run: npm run build:prod
 
       - name: Upload preview
         if: >-
@@ -82,20 +72,6 @@ jobs:
           name: web-preview
           path: wie-web/dist
           if-no-files-found: error
-
-      - name: Save cache cargo
-        uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main'
-        with:
-          path: ~/.cargo
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Save cache cargo build
-        uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main'
-        with:
-          path: target
-          key: ${{ runner.os }}-${{ matrix.rust }}-build-wasm-target-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Save cache .npm
         uses: actions/cache/save@v6
