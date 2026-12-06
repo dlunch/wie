@@ -11,11 +11,10 @@ use core::{
 };
 
 use jvm::{ArrayClassDefinition, ClassInstance, Jvm, Result as JvmResult};
-use jvm_types::JavaType;
 use wipi_types::ktf::java::{JavaClass as RawJavaClass, JavaClassDescriptor as RawJavaClassDescriptor};
 
 use wie_core_arm::{Allocator, ArmCore};
-use wie_jvm_support::native::array_element_size;
+use wie_jvm_support::native::array_element_size_from_tag;
 use wie_util::{read_generic, write_generic, write_null_terminated_string_bytes};
 
 use super::{KtfJvmSupport, Result, array_class_instance::JavaArrayClassInstance, class_definition::JavaClassDefinition};
@@ -102,8 +101,10 @@ impl JavaArrayClassDefinition {
     }
 
     pub fn element_size(&self) -> Result<usize> {
-        let r#type = JavaType::parse(&self.element_type_descriptor()?);
-        Ok(array_element_size(&r#type))
+        let raw: RawJavaClass = read_generic(&self.core, self.class.ptr_raw)?;
+        let descriptor: RawJavaClassDescriptor = read_generic(&self.core, raw.ptr_descriptor)?;
+        let tag = read_generic(&self.core, descriptor.ptr_name + 1)?;
+        Ok(array_element_size_from_tag(tag))
     }
 }
 

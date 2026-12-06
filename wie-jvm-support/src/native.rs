@@ -94,7 +94,17 @@ pub fn decode_method_arguments(codec: &impl NativeJavaValueCodec, types: &[JavaT
         .collect()
 }
 
-pub fn array_element_size(r#type: &JavaType) -> usize {
+pub fn array_element_size_from_tag(tag: u8) -> usize {
+    match tag {
+        b'Z' | b'B' => 1,
+        b'C' | b'S' => 2,
+        b'I' | b'F' | b'L' | b'[' => 4,
+        b'J' | b'D' => 8,
+        _ => unreachable!(),
+    }
+}
+
+fn array_element_size(r#type: &JavaType) -> usize {
     match r#type {
         JavaType::Boolean | JavaType::Byte => 1,
         JavaType::Char | JavaType::Short => 2,

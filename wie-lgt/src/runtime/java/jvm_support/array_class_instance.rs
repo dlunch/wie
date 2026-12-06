@@ -69,13 +69,15 @@ impl JavaArrayClassInstance {
         JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core).element_size()
     }
 
-    fn load_raw(&self, byte_offset: usize, buffer: &mut [u8]) -> Result<()> {
-        self.core.read_bytes(self.base_address() + byte_offset as u32, buffer)?;
+    fn load_raw(&self, element_size: usize, byte_offset: usize, buffer: &mut [u8]) -> Result<()> {
+        let address = self.class_instance.storage_address(array_data_offset(element_size) + byte_offset)?;
+        self.core.read_bytes(address, buffer)?;
         Ok(())
     }
 
-    fn store_raw(&self, byte_offset: usize, buffer: &[u8]) -> Result<()> {
-        self.core.clone().write_bytes(self.base_address() + byte_offset as u32, buffer)
+    fn store_raw(&self, element_size: usize, byte_offset: usize, buffer: &[u8]) -> Result<()> {
+        let address = self.class_instance.storage_address(array_data_offset(element_size) + byte_offset)?;
+        self.core.clone().write_bytes(address, buffer)
     }
 }
 
@@ -94,9 +96,10 @@ impl ClassInstance for JavaArrayClassInstance {
         let mut core = self.core.clone();
         let class = JavaArrayClassDefinition::from_class(self.class_instance.class().unwrap(), &self.core);
         let instance = Self::new(&mut core, &class, self.array_length()).unwrap();
-        let mut data = vec![0; self.array_length() * self.element_size()];
-        self.load_raw(0, &mut data).unwrap();
-        instance.store_raw(0, &data).unwrap();
+        let element_size = class.element_size();
+        let mut data = vec![0; self.array_length() * element_size];
+        self.load_raw(element_size, 0, &mut data).unwrap();
+        instance.store_raw(element_size, 0, &data).unwrap();
         Ok(Arc::new(instance))
     }
 
@@ -128,14 +131,14 @@ impl ArrayClassInstance for JavaArrayClassInstance {
     fn store(&self, offset: usize, values: Box<[JavaValue]>) -> JvmResult<()> {
         let element_size = self.element_size();
         let bytes = encode_array_values(&JavaValueCodec::new(&self.core), &self.element_type(), &values);
-        self.store_raw(offset * element_size, &bytes).unwrap();
+        self.store_raw(element_size, offset * element_size, &bytes).unwrap();
         Ok(())
     }
 
     fn load(&self, offset: usize, count: usize) -> JvmResult<Vec<JavaValue>> {
         let element_size = self.element_size();
         let mut bytes = vec![0; count * element_size];
-        self.load_raw(offset * element_size, &mut bytes).unwrap();
+        self.load_raw(element_size, offset * element_size, &mut bytes).unwrap();
         let element_type = self.element_type();
 
         Ok(decode_array_values(&JavaValueCodec::new(&self.core), &element_type, &bytes))
@@ -146,12 +149,14 @@ impl ArrayClassInstance for JavaArrayClassInstance {
     }
 
     fn read(&self, offset: usize, buffer: &mut [u8]) -> JvmResult<()> {
-        self.load_raw(offset * self.element_size(), buffer).unwrap();
+        let element_size = self.element_size();
+        self.load_raw(element_size, offset * element_size, buffer).unwrap();
         Ok(())
     }
 
     fn write(&self, offset: usize, buffer: &[u8]) -> JvmResult<()> {
-        self.store_raw(offset * self.element_size(), buffer).unwrap();
+        let element_size = self.element_size();
+        self.store_raw(element_size, offset * element_size, buffer).unwrap();
         Ok(())
     }
 

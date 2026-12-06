@@ -5,8 +5,8 @@ use jvm::{ArrayClassDefinition, ClassDefinition, ClassInstance, Jvm, Result as J
 use jvm_types::JavaType;
 
 use wie_core_arm::ArmCore;
-use wie_jvm_support::native::array_element_size;
-use wie_util::Result;
+use wie_jvm_support::native::array_element_size_from_tag;
+use wie_util::{Result, read_generic};
 
 use crate::runtime::java::JavaSvcFunctions;
 
@@ -33,7 +33,9 @@ impl JavaArrayClassDefinition {
     }
 
     pub fn element_size(&self) -> usize {
-        array_element_size(&self.element_type())
+        let descriptor = self.class.descriptor().unwrap();
+        let tag = read_generic(&self.core, descriptor.ptr_name + 1).unwrap();
+        array_element_size_from_tag(tag)
     }
 
     pub fn element_type(&self) -> JavaType {
