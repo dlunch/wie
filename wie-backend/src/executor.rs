@@ -141,8 +141,19 @@ impl Executor {
     where
         T: Fn() -> Instant,
     {
-        let end = now() + 8; // TODO hardcoded
-        self.inner.lock().ticking = true;
+        let start = now();
+        let end = start + 8; // TODO hardcoded
+        let mut inner = self.inner.lock();
+        inner.ticking = true;
+        // Sleepers wake only here, so a sleep that ends during this tick, including a zero-length one, continues on the next tick.
+        while inner.sleeping.last().is_some_and(|(until, _, _)| *until <= start) {
+            let (_, _, waker) = inner.sleeping.pop().unwrap();
+            drop(inner);
+            waker.wake();
+            inner = self.inner.lock();
+        }
+        drop(inner);
+
         let result = loop {
             let now = now();
             if now > end {
@@ -181,12 +192,6 @@ impl Executor {
     fn step(&self, now: Instant) -> Result<bool> {
         let mut inner = self.inner.lock();
         inner.now = now;
-        while inner.sleeping.last().is_some_and(|(until, _, _)| *until <= now) {
-            let (_, _, waker) = inner.sleeping.pop().unwrap();
-            drop(inner);
-            waker.wake();
-            inner = self.inner.lock();
-        }
 
         let count = inner.ready.len();
         for _ in 0..count {
@@ -277,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_duration_sleeps_and_newly_spawned_tasks_resume_in_the_same_tick() {
+    fn zero_duration_sleeps_resume_on_the_next_tick_and_spawned_tasks_in_the_same_tick() {
         let executor = Executor::new(|| {});
         let completed = Arc::new(AtomicBool::new(false));
         let observed = completed.clone();
@@ -289,6 +294,8 @@ mod tests {
             });
         });
         executor.tick(advancing_clock(0)).unwrap();
+        assert!(!completed.load(Ordering::Relaxed));
+        executor.tick(advancing_clock(10)).unwrap();
         assert!(completed.load(Ordering::Relaxed));
     }
 
