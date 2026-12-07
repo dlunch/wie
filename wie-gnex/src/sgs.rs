@@ -4,6 +4,7 @@ use core::mem::size_of;
 use bytemuck::{Pod, Zeroable, try_pod_read_unaligned};
 use encoding_rs::EUC_KR;
 
+use crate::vm::{Media, MediaPool};
 use wie_util::{Result, WieError};
 
 #[repr(C)]
@@ -101,11 +102,6 @@ fn read<T: Pod>(input: &mut &[u8]) -> Result<T> {
     try_pod_read_unaligned(take(input, size_of::<T>())?).map_err(|_| WieError::FatalError("Invalid SGS record".into()))
 }
 
-pub struct Media {
-    pub bytes: Vec<u8>,
-    pub writable: bool,
-}
-
 pub struct Sgs<'a> {
     pub gnex: bool,
     pub lcd_class: u8,
@@ -118,7 +114,7 @@ pub struct Sgs<'a> {
     pub sym_pool: usize,
     pub cells: Vec<i32>,
     pub symbols: Vec<usize>,
-    pub media: Vec<Media>,
+    pub media: MediaPool,
     pub files: Vec<(String, Vec<u8>)>,
 }
 
@@ -201,6 +197,7 @@ impl<'a> Sgs<'a> {
         let mut values = &data[sym_pool..media_table];
         let mut media_records = &data[media_table..media_pool];
         let mut bodies = &data[media_pool..end];
+        let pool = bodies;
         // Cell zero is the guest null reference. Every static and allocated address uses this same arena.
         let mut cells = vec![0];
         let mut symbols = Vec::new();
@@ -230,7 +227,7 @@ impl<'a> Sgs<'a> {
         {
             return Err(WieError::FatalError("SGS system symbols are missing".into()));
         }
-        let mut media = Vec::new();
+        let mut media_entries = Vec::new();
         while !media_records.is_empty() {
             let (variable, size) = if gnex {
                 let record: GnexMedia = read(&mut media_records)?;
@@ -239,9 +236,11 @@ impl<'a> Sgs<'a> {
                 let record: GvmMedia = read(&mut media_records)?;
                 (record.variable, usize::from(u16::from_le_bytes(record.size)))
             };
-            media.push(Media {
-                bytes: take(&mut bodies, size)?.to_vec(),
-                writable: variable != 0,
+            let start = pool.len() - bodies.len();
+            take(&mut bodies, size)?;
+            media_entries.push(Media {
+                extent: start..start + size,
+                variable: variable != 0,
             });
         }
         if !values.is_empty() || !bodies.is_empty() {
@@ -285,14 +284,41 @@ impl<'a> Sgs<'a> {
             sym_pool,
             cells,
             symbols,
-            media,
+            media: MediaPool {
+                entries: media_entries,
+                bytes: pool.to_vec(),
+            },
             files,
         })
     }
-}
 
-pub fn sgs_title(data: &[u8]) -> Result<String> {
-    let header = Header::parse(data)?.common;
-    let name = header.name.split(|&b| b == 0).next().unwrap_or_default();
-    Ok(EUC_KR.decode_without_bom_handling(name).0.trim().into())
+    pub fn screen(&self, size: Option<(u32, u32)>) -> Result<(i32, (u32, u32))> {
+        // Each LCDCLASS bit denotes a range. Use one handset drawable per class,
+        // preferring the SDK default (class 2) for multi-class packages.
+        const DRAWABLES: [(u32, u32); 7] = [(96, 64), (120, 80), (128, 128), (176, 178), (176, 220), (240, 297), (320, 240)];
+        if let Some((w, h)) = size {
+            let class = match (w, h) {
+                (_, ..80) => 0,
+                (_, ..128) => 1,
+                (_, ..176) => 2,
+                (_, ..210) => 3,
+                (..256, ..256) => 4,
+                (..256, ..320) => 5,
+                _ => 6,
+            };
+            Ok((class, (w, h)))
+        } else {
+            let class = [2, 0, 1, 3, 4, 5, 6]
+                .into_iter()
+                .find(|class| self.lcd_class & (1 << class) != 0)
+                .ok_or_else(|| WieError::FatalError("Empty SGS LCD class mask".into()))?;
+            Ok((class, DRAWABLES[class as usize]))
+        }
+    }
+
+    pub fn title(data: &[u8]) -> Result<String> {
+        let header = Header::parse(data)?.common;
+        let name = header.name.split(|&b| b == 0).next().unwrap_or_default();
+        Ok(EUC_KR.decode_without_bom_handling(name).0.trim().into())
+    }
 }

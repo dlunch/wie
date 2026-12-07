@@ -7,4 +7,4 @@ mod media;
 mod sgs;
 mod vm;
 
-pub use self::{emulator::GnexEmulator, sgs::sgs_title};
+pub use self::emulator::GnexEmulator;

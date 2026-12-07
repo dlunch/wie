@@ -168,5 +168,4 @@ winit = { version = "^0.30", features = ["x11", "wayland"], optional = true }
 wie-core-arm-native = { workspace = true, optional = true }
 
 [dev-dependencies]
-test-utils = { workspace = true }
 futures-test = { workspace = true }

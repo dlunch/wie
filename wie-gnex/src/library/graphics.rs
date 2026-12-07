@@ -8,7 +8,8 @@ use wie_backend::{
 };
 use wie_util::{Result, WieError};
 
-use super::memory::{cells, media, string};
+use super::abi::GraphicsFn;
+use super::memory::{cells, string};
 use crate::{
     media::{Vdi, master_color, nearest_index, rgb_entry},
     vm::Vm,
@@ -68,53 +69,55 @@ impl Graphics {
         system.platform().screen().paint(self.presented.image());
     }
 
-    pub fn call(&mut self, name: &str, args: &[i32], vm: &mut Vm, system: &System) -> Result<i32> {
+    pub fn call(&mut self, op: GraphicsFn, args: &[i32], vm: &mut Vm, system: &System) -> Result<i32> {
+        use GraphicsFn::*;
+
         let canvas = &mut self.buffers[self.active];
-        match name {
-            "SetColor" => self.color = master_color(args[0])?,
-            "SetColorRGB" => self.color = rgb(args),
-            "SetGamma" => self.gamma = args[0].clamp(0, 6),
-            "SetImageAlpha" => self.alpha = args[0],
-            "SetImageZoom" => self.zoom = args[0],
-            "SetImageMirror" => self.mirror = args[0],
-            "GetImageAlpha" => return Ok(self.alpha),
-            "SetClip" => self.clip = rectangle(args[0], args[1], args[2], args[3]).intersect(&self.bounds),
-            "ResetClip" => self.clip = self.bounds,
-            "GetClip" => {
+        match op {
+            SetColor => self.color = master_color(args[0])?,
+            SetColorRGB => self.color = rgb(args),
+            SetGamma => self.gamma = args[0].clamp(0, 6),
+            SetImageAlpha => self.alpha = args[0],
+            SetImageZoom => self.zoom = args[0],
+            SetImageMirror => self.mirror = args[0],
+            GetImageAlpha => return Ok(self.alpha),
+            SetClip => self.clip = rectangle(args[0], args[1], args[2], args[3]).intersect(&self.bounds),
+            ResetClip => self.clip = self.bounds,
+            GetClip => {
                 let c = self.clip;
                 let area = cells(vm, args[0], 4)?;
                 vm.cells[area].copy_from_slice(&[c.x, c.y, c.x + c.width as i32 - 1, c.y + c.height as i32 - 1]);
             }
-            "ClearWhite" | "ClearBlack" | "ClearRGB" | "Clear" => {
-                let color = match name {
-                    "ClearWhite" => Rgb8Pixel::to_color(0xffffff),
-                    "ClearBlack" => Rgb8Pixel::to_color(0),
-                    "ClearRGB" => rgb(args),
+            ClearWhite | ClearBlack | ClearRGB | Clear => {
+                let color = match op {
+                    ClearWhite => Rgb8Pixel::to_color(0xffffff),
+                    ClearBlack => Rgb8Pixel::to_color(0),
+                    ClearRGB => rgb(args),
                     _ => master_color(args[0])?,
                 };
                 canvas.fill_rect(0, 0, self.bounds.width, self.bounds.height, color, self.bounds);
             }
-            "PutPixel" | "PutPixelRGB" | "PutPixelDev" => {
-                let color = match name {
-                    "PutPixelRGB" => rgb(&args[2..]),
-                    "PutPixelDev" => Rgb565Pixel::to_color(args[2] as u16),
+            PutPixel | PutPixelRGB | PutPixelDev => {
+                let color = match op {
+                    PutPixelRGB => rgb(&args[2..]),
+                    PutPixelDev => Rgb565Pixel::to_color(args[2] as u16),
                     _ => master_color(args[2])?,
                 };
                 canvas.put_pixel(args[0], args[1], color, self.clip);
             }
-            "GetPixel" => {
+            GetPixel => {
                 return Ok(canvas.get_pixel(args[0], args[1]).map_or(0, |c| i32::from(Rgb565Pixel::from_color(c))));
             }
-            "RGBToIndex" => return Ok(nearest_index(rgb(args))),
-            "DrawLine" => canvas.draw_line(args[0], args[1], args[2], args[3], self.color, self.clip),
-            "DrawHLine" => canvas.draw_line(args[0], args[2], args[1], args[2], self.color, self.clip),
-            "DrawVLine" => canvas.draw_line(args[0], args[1], args[0], args[2], self.color, self.clip),
-            "DrawRect" | "FillRect" | "FillRectEx" | "DrawRectRound" | "FillRectRound" | "InvertRect" => {
+            RGBToIndex => return Ok(nearest_index(rgb(args))),
+            DrawLine => canvas.draw_line(args[0], args[1], args[2], args[3], self.color, self.clip),
+            DrawHLine => canvas.draw_line(args[0], args[2], args[1], args[2], self.color, self.clip),
+            DrawVLine => canvas.draw_line(args[0], args[1], args[0], args[2], self.color, self.clip),
+            DrawRect | FillRect | FillRectEx | DrawRectRound | FillRectRound | InvertRect => {
                 let Clip { x, y, width, height } = rectangle(args[0], args[1], args[2], args[3]);
-                match name {
-                    "DrawRect" => canvas.draw_rect(x, y, width, height, self.color, self.clip),
-                    "FillRect" => canvas.fill_rect(x, y, width, height, self.color, self.clip),
-                    "FillRectEx" => {
+                match op {
+                    DrawRect => canvas.draw_rect(x, y, width, height, self.color, self.clip),
+                    FillRect => canvas.fill_rect(x, y, width, height, self.color, self.clip),
+                    FillRectEx => {
                         let area = rectangle(args[0], args[1], args[2], args[3]).intersect(&self.clip);
                         for py in area.y..area.y + area.height as i32 {
                             for px in area.x..area.x + area.width as i32 {
@@ -122,9 +125,9 @@ impl Graphics {
                             }
                         }
                     }
-                    "DrawRectRound" | "FillRectRound" => {
+                    DrawRectRound | FillRectRound => {
                         let diameter = args[4].max(0) as u32 * 2;
-                        if name == "DrawRectRound" {
+                        if op == DrawRectRound {
                             canvas.draw_round_rect(x, y, width, height, diameter, diameter, self.color, self.clip);
                         } else {
                             canvas.fill_round_rect(x, y, width, height, diameter, diameter, self.color, self.clip);
@@ -133,7 +136,7 @@ impl Graphics {
                     _ => canvas.invert_rect(x, y, width, height, self.clip),
                 }
             }
-            "FillPoly" => {
+            FillPoly => {
                 let count = args[2].max(0) as usize;
                 if count < 3 {
                     return Ok(0);
@@ -157,41 +160,41 @@ impl Graphics {
                 }
                 canvas.draw_polygon(&points, self.color, self.clip);
             }
-            "DrawEllipse" | "FillEllipse" => {
+            DrawEllipse | FillEllipse => {
                 let x = args[0].saturating_sub(args[2]);
                 let y = args[1].saturating_sub(args[3]);
                 let w = args[2].max(0) as u32 * 2 + 1;
                 let h = args[3].max(0) as u32 * 2 + 1;
-                if name == "FillEllipse" {
+                if op == FillEllipse {
                     canvas.fill_arc(x, y, w, h, 0, 360, self.color, self.clip)
                 } else {
                     canvas.draw_arc(x, y, w, h, 0, 360, self.color, self.clip)
                 }
             }
-            "SetFontType" | "SetStrType" => {
+            SetFontType | SetStrType => {
                 self.font.size = args[0];
                 self.font.fore = args[1];
                 self.font.back = args[2];
                 self.font.align = args[3];
             }
-            "SetFont" | "SetStrFont" => self.font.size = args[0],
-            "SetFontColor" | "SetStrColor" => {
+            SetFont | SetStrFont => self.font.size = args[0],
+            SetFontColor | SetStrColor => {
                 self.font.fore = args[0];
                 self.font.back = args[1];
             }
-            "SetFontAlign" | "SetStrAlign" => self.font.align = args[0],
-            "SetFontStyle" => self.font.style = args[0],
-            "GetFontWidth" | "GetFontHeight" => {
+            SetFontAlign | SetStrAlign => self.font.align = args[0],
+            SetFontStyle => self.font.style = args[0],
+            GetFontWidth | GetFontHeight => {
                 let (width, height) = font_metrics(self.font.size);
-                return Ok(if name == "GetFontWidth" { width } else { height });
+                return Ok(if op == GetFontWidth { width } else { height });
             }
-            "DrawText" | "DrawTextSolid" | "DrawStr" | "DrawStrSolid" | "DrawStr2" | "DrawStrEx" | "GetStrWidth" => {
+            DrawText | DrawTextSolid | DrawStr | DrawStrSolid | DrawStr2 | DrawStrEx | GetStrWidth => {
                 let mut style = self.font;
-                let media = if name == "GetStrWidth" { args[0] } else { args[2] };
+                let media = if op == GetStrWidth { args[0] } else { args[2] };
                 let text = EUC_KR.decode_without_bom_handling(string(vm, media)?).0;
-                let mut solid = name.ends_with("Solid");
-                match name {
-                    "DrawStrEx" => {
+                let mut solid = matches!(op, DrawTextSolid | DrawStrSolid);
+                match op {
+                    DrawStrEx => {
                         solid = args[3] != 0;
                         style = TextStyle {
                             size: args[4],
@@ -201,15 +204,15 @@ impl Graphics {
                             style: args[8],
                         };
                     }
-                    "DrawText" | "DrawTextSolid" => style.size = 2,
-                    "DrawStr2" => style.style = args[3],
+                    DrawText | DrawTextSolid => style.size = 2,
+                    DrawStr2 => style.style = args[3],
                     _ => {}
                 }
                 let (_, height) = font_metrics(style.size);
                 let pt = height as f32 * 0.75;
                 let font = system.platform().font();
                 let width = string_width(font, &text, pt).ceil() as i32;
-                if name == "GetStrWidth" {
+                if op == GetStrWidth {
                     return Ok(width);
                 }
                 let x = args[0].saturating_sub(match style.align {
@@ -237,7 +240,7 @@ impl Graphics {
                     }
                 }
             }
-            "SetPalette" => {
+            SetPalette => {
                 let kind = vm.cells[cells(vm, args[1], 1)?.start];
                 let count = match kind {
                     2 | 5 => 2,
@@ -250,51 +253,36 @@ impl Graphics {
                 let dst = cells(vm, args[0], src.len())?;
                 vm.cells.copy_within(src, dst.start);
             }
-            "GetPaletteColorRGB" | "SetPaletteColorRGB" => {
-                let output = if name == "GetPaletteColorRGB" {
-                    Some(cells(vm, args[2], 3)?)
-                } else {
-                    None
-                };
-                let Some(image) = vm.media.get_mut(args[0] as usize) else {
+            GetPaletteColorRGB | SetPaletteColorRGB => {
+                let output = if op == GetPaletteColorRGB { Some(cells(vm, args[2], 3)?) } else { None };
+                let Some(image) = vm.media.entries.get(args[0] as usize) else {
                     return Ok(-1);
                 };
-                let offset = rgb_entry(&image.bytes, args[1]);
+                let bytes = &mut vm.media.bytes[image.extent.clone()];
+                let offset = rgb_entry(bytes, args[1]);
                 if let Some(output) = output {
                     let output = &mut vm.cells[output];
                     let Some(o) = offset else {
                         output.fill(0);
                         return Ok(-1);
                     };
-                    for (dst, &byte) in output.iter_mut().zip(&image.bytes[o..o + 3]) {
+                    for (dst, &byte) in output.iter_mut().zip(&bytes[o..o + 3]) {
                         *dst = i32::from(byte);
                     }
                 } else {
                     let Some(o) = offset else {
                         return Ok(-1);
                     };
-                    if !image.writable {
-                        return Ok(-1);
-                    }
-                    for (dst, &value) in image.bytes[o..o + 3].iter_mut().zip(&args[2..5]) {
+                    for (dst, &value) in bytes[o..o + 3].iter_mut().zip(&args[2..5]) {
                         *dst = value as u8;
                     }
                 }
                 return Ok(0);
             }
-            "CopyImage"
-            | "CopyImageDir"
-            | "CopyImagePal"
-            | "CopyImageDirPal"
-            | "CopyImageEx"
-            | "CopyImagePalEx"
-            | "CopyImageTile"
-            | "StretchCopyImage"
-            | "StretchCopyImageDir"
-            | "StretchCopyImageEx"
-            | "StretchCopyImageHSEx" => {
-                let tile = name == "CopyImageTile";
-                let stretch = name.starts_with("Stretch");
+            CopyImage | CopyImageDir | CopyImagePal | CopyImageDirPal | CopyImageEx | CopyImagePalEx | CopyImageTile | StretchCopyImage
+            | StretchCopyImageDir | StretchCopyImageEx | StretchCopyImageHSEx => {
+                let tile = op == CopyImageTile;
+                let stretch = matches!(op, StretchCopyImage | StretchCopyImageDir | StretchCopyImageEx | StretchCopyImageHSEx);
                 let index = if tile {
                     args[0]
                 } else if stretch {
@@ -302,30 +290,30 @@ impl Graphics {
                 } else {
                     args[2]
                 };
-                let bytes = media(vm, index)?;
+                let bytes = vm.media.body(index)?;
                 let mut alpha = self.alpha;
                 let mut zoom = self.zoom;
                 let mut mirror = self.mirror;
                 let mut rotate = 0;
                 let mut palette = None;
-                match name {
-                    "CopyImageDir" | "CopyImageDirPal" => mirror = args[3],
-                    "CopyImageEx" | "CopyImagePalEx" | "CopyImageTile" => {
-                        let offset = match name {
-                            "CopyImageEx" => 3,
-                            "CopyImagePalEx" => 4,
+                match op {
+                    CopyImageDir | CopyImageDirPal => mirror = args[3],
+                    CopyImageEx | CopyImagePalEx | CopyImageTile => {
+                        let offset = match op {
+                            CopyImageEx => 3,
+                            CopyImagePalEx => 4,
                             _ => 5,
                         };
                         (alpha, zoom, mirror, rotate) = (args[offset], args[offset + 1], args[offset + 2], args[offset + 3]);
                     }
-                    "StretchCopyImageDir" => mirror = args[5],
-                    "StretchCopyImageEx" | "StretchCopyImageHSEx" => {
+                    StretchCopyImageDir => mirror = args[5],
+                    StretchCopyImageEx | StretchCopyImageHSEx => {
                         (alpha, mirror, rotate) = (args[5], args[6], args[7]);
                     }
                     _ => {}
                 }
-                if name.contains("Pal") {
-                    let addr = if name == "CopyImageDirPal" { args[4] } else { args[3] };
+                if matches!(op, CopyImagePal | CopyImageDirPal | CopyImagePalEx) {
+                    let addr = if op == CopyImageDirPal { args[4] } else { args[3] };
                     palette = Some(&vm.cells[cells(vm, addr, 1)?.start..]);
                 }
                 let Some(vdi) = Vdi::parse(bytes, palette, self.gamma)? else {
@@ -336,16 +324,12 @@ impl Graphics {
                 } else {
                     self.clip
                 };
-                let dest = if stretch && name != "StretchCopyImageHSEx" {
+                let dest = if stretch && op != StretchCopyImageHSEx {
                     Some(rectangle(args[0], args[1], args[2], args[3]))
                 } else {
                     None
                 };
-                let size = if name == "StretchCopyImageHSEx" {
-                    Some((args[2], args[3]))
-                } else {
-                    None
-                };
+                let size = if op == StretchCopyImageHSEx { Some((args[2], args[3])) } else { None };
                 let anchor = if tile { (args[1], args[2]) } else { (args[0], args[1]) };
                 let transform = Blit {
                     alpha,
@@ -359,16 +343,16 @@ impl Graphics {
                 };
                 transform.draw(canvas, &vdi, self.clip.intersect(&region))?;
             }
-            "SaveLCD" | "RestoreLCD" | "CopyLCD" => {
+            SaveLCD | RestoreLCD | CopyLCD => {
                 let (fore, back) = self.buffers.split_at_mut(1);
-                let (src, dst) = if name == "SaveLCD" || (name == "CopyLCD" && args[0] == 0) {
+                let (src, dst) = if op == SaveLCD || (op == CopyLCD && args[0] == 0) {
                     (&fore[0], &mut back[0])
                 } else {
                     (&back[0], &mut fore[0])
                 };
                 dst.draw(0, 0, self.bounds.width, self.bounds.height, src.image(), 0, 0, self.bounds);
             }
-            "ScrollLCD" => {
+            ScrollLCD => {
                 let canvas = &mut self.buffers[usize::from(args[0] == 1)];
                 let w = self.bounds.width as i64;
                 let h = self.bounds.height as i64;
@@ -388,9 +372,9 @@ impl Graphics {
                     }
                 }
             }
-            "SetActiveBuffer" => self.active = usize::from(args[0] == 1),
-            "Flush" | "FlushPartial" => {
-                let area = if name == "Flush" {
+            SetActiveBuffer => self.active = usize::from(args[0] == 1),
+            Flush | FlushPartial => {
+                let area = if op == Flush {
                     self.bounds
                 } else {
                     rectangle(args[0], args[1], args[2], args[3]).intersect(&self.bounds)
@@ -407,7 +391,6 @@ impl Graphics {
                 );
                 self.redraw(system);
             }
-            _ => return Err(WieError::Unimplemented(format!("graphics {name}"))),
         }
         Ok(0)
     }

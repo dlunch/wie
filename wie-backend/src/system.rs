@@ -10,7 +10,7 @@ use wie_util::Result;
 
 use crate::{
     AsyncCallable,
-    executor::{Executor, NextTick, ScopedTask},
+    executor::{Executor, NextTick},
     platform::Platform,
     task::SleepFuture,
     task_runner::TaskRunner,
@@ -82,16 +82,6 @@ impl System {
     {
         let runner_clone = self.inner.task_runner.clone();
         self.inner.executor.spawn(async move || runner_clone.run(Box::pin(callable.call())).await);
-    }
-
-    pub fn spawn_scoped<C>(&self, callable: C) -> ScopedTask
-    where
-        C: AsyncCallable<Result<()>> + 'static + Send,
-    {
-        let runner = self.inner.task_runner.clone();
-        self.inner
-            .executor
-            .spawn_scoped(async move || runner.run(Box::pin(callable.call())).await)
     }
 
     pub fn sleep(&self, timeout: u64) -> SleepFuture {

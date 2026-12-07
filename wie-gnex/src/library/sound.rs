@@ -1,28 +1,31 @@
-use alloc::vec;
+use alloc::{sync::Arc, vec};
 
-use wie_backend::{AudioHandle, AudioSequence, ScopedTask, System, TimedAudioEvent, midi};
+use spin::Mutex;
+
+use wie_backend::{AudioHandle, AudioSequence, System, TimedAudioEvent, midi};
 use wie_util::Result;
 
-use super::memory::media;
+use super::abi::SoundFn;
 use crate::{emulator::Events, vm::Vm};
-
-struct Playing {
-    audio: AudioHandle,
-    _completion: Option<ScopedTask>,
-}
 
 #[derive(Default)]
 pub struct Sound {
-    channels: [Option<Playing>; 5],
+    channels: Arc<Mutex<[Option<AudioHandle>; 5]>>,
 }
 
 impl Sound {
-    pub fn call(&mut self, name: &str, a: &[i32], vm: &Vm, system: &System, events: &Events) -> Result<()> {
-        let explicit = name.ends_with("Ex");
-        let play = name.starts_with("Play");
+    pub fn call(&mut self, op: SoundFn, a: &[i32], vm: &Vm, system: &System, events: &Events) -> Result<()> {
+        use SoundFn::*;
+
+        let (explicit, play) = match op {
+            PlaySound => (false, true),
+            PlaySoundEx => (true, true),
+            StopSound => (false, false),
+            StopSoundEx => (true, false),
+        };
         let mut channel = if explicit { a[0] } else { 0xff };
         let body = if play {
-            let body = media(vm, a[usize::from(explicit)])?;
+            let body = vm.media.body(a[usize::from(explicit)])?;
             if !explicit
                 && matches!(body.first(), Some(5 | 6))
                 && let Some(c @ 1..=4) = body.get(1).map(|b| b & 0x7f)
@@ -39,8 +42,8 @@ impl Sound {
             _ => return Ok(()),
         };
         let mut audio = system.audio();
-        if let Some(old) = self.channels[index].take() {
-            let _ = audio.close(old.audio);
+        if let Some(old) = self.channels.lock()[index].take() {
+            let _ = audio.close(old);
         }
         if !play {
             return Ok(());
@@ -102,21 +105,19 @@ impl Sound {
             let _ = audio.close(handle);
             return Ok(());
         };
-        let completion = if vm.gnex {
+        self.channels.lock()[index] = Some(handle);
+        if vm.gnex {
+            let channels = self.channels.clone();
             let events = events.clone();
             let sleep = system.sleep(duration);
-            Some(system.spawn_scoped(move || async move {
+            system.spawn(move || async move {
                 sleep.await;
-                events.result(23, index as i32);
+                if channels.lock()[index] == Some(handle) {
+                    events.result(23, index as i32);
+                }
                 Ok(())
-            }))
-        } else {
-            None
-        };
-        self.channels[index] = Some(Playing {
-            audio: handle,
-            _completion: completion,
-        });
+            });
+        }
         Ok(())
     }
 }

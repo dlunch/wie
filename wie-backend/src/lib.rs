@@ -19,14 +19,14 @@ pub use self::{
     audio_sink::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink, TimedAudioEvent},
     canvas::Font,
     database::{Database, DatabaseRepository, RecordId},
-    executor::{AsyncCallable, AsyncCallableResult, NextTick, ScopedTask},
+    executor::{AsyncCallable, AsyncCallableResult, NextTick},
     platform::{Filesystem, Platform},
     screen::Screen,
     storage_request::StorageRequest,
     system::{Event, FilesystemOverlay, KeyCode, System, normalize_guest_path},
     task::YieldFuture,
     task_runner::{DefaultTaskRunner, TaskRunner},
-    time::Instant,
+    time::{Instant, unix_seconds_to_utc},
 };
 
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
@@ -57,6 +57,10 @@ pub const DEFAULT_PHONE_NUMBER: &str = "01000000000";
 pub struct Options {
     /// `None` reports `DEFAULT_PHONE_NUMBER`.
     pub phone_number: Option<String>,
+    /// Internal mobile identification number when it differs from the dialable number.
+    pub mobile_identification_number: Option<String>,
+    /// User ID assigned to the application at installation.
+    pub user_id: Option<String>,
     pub screen_size: Option<(u32, u32)>,
     pub enable_gdbserver: bool,
     pub aot: Option<Box<dyn CompiledExecutor>>,

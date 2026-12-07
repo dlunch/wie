@@ -1,8 +1,8 @@
 use alloc::{
     boxed::Box,
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     format,
-    string::{String, ToString},
+    string::String,
     sync::Arc,
     vec::Vec,
 };
@@ -11,7 +11,7 @@ use event_listener::Event as Wake;
 use futures::future::select;
 use spin::Mutex;
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, Instant, KeyCode, NextTick, Options, Platform, ScopedTask, System};
+use wie_backend::{DefaultTaskRunner, Emulator, Event, Instant, KeyCode, NextTick, Options, Platform, System};
 use wie_util::{Result, WieError};
 
 use crate::{
@@ -114,42 +114,87 @@ impl Events {
 }
 
 pub struct GnexEmulator {
-    _runtime: ScopedTask,
     system: System,
     events: Events,
     gnex: bool,
 }
 
 impl GnexEmulator {
-    pub fn new(
+    pub fn from_archive(
         platform: Box<dyn Platform>,
-        pid: &str,
-        bytes: &[u8],
-        files: impl Iterator<Item = (String, Vec<u8>)>,
+        mut files: BTreeMap<String, Vec<u8>>,
+        additional_archives: Vec<BTreeMap<String, Vec<u8>>>,
         options: Options,
     ) -> Result<Self> {
+        let name = Self::member(&files)?.0.clone();
+        let bytes = files.remove(&name).ok_or_else(|| WieError::FatalError("Missing SGS program".into()))?;
+        let directory = name.rfind('/').map_or("", |end| &name[..=end]);
+        let companions = files
+            .into_iter()
+            .filter_map(|(path, data)| Some((path.strip_prefix(directory)?.into(), data)));
+        Self::load(
+            platform,
+            Self::sgs_id(&name),
+            &bytes,
+            companions.chain(additional_archives.into_iter().flatten()),
+            options,
+        )
+    }
+
+    pub fn from_sgs(
+        platform: Box<dyn Platform>,
+        filename: &str,
+        bytes: &[u8],
+        additional_archives: Vec<BTreeMap<String, Vec<u8>>>,
+        options: Options,
+    ) -> Result<Self> {
+        Self::load(
+            platform,
+            Self::sgs_id(filename),
+            bytes,
+            additional_archives.into_iter().flatten(),
+            options,
+        )
+    }
+
+    fn member(files: &BTreeMap<String, Vec<u8>>) -> Result<(&String, &Vec<u8>)> {
+        let mut members = files
+            .iter()
+            .filter(|(name, _)| name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("sgs")));
+        let member = members.next().ok_or_else(|| WieError::FatalError("Missing SGS program".into()))?;
+        if members.next().is_some() {
+            return Err(WieError::FatalError("Archive contains multiple SGS programs".into()));
+        }
+        Ok(member)
+    }
+
+    pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
+        Self::member(files).is_ok_and(|(_, data)| Sgs::title(data).is_ok())
+    }
+
+    pub fn archive_id(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
+        let (name, _) = Self::member(files).ok()?;
+        Some(Self::sgs_id(name).into())
+    }
+
+    pub fn archive_title(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
+        let (name, data) = Self::member(files).ok()?;
+        Self::sgs_title(name, data).ok()
+    }
+
+    pub fn sgs_id(filename: &str) -> &str {
+        let name = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+        name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map_or(name, |(stem, _)| stem)
+    }
+
+    pub fn sgs_title(filename: &str, bytes: &[u8]) -> Result<String> {
+        let title = Sgs::title(bytes)?;
+        Ok(if title.is_empty() { Self::sgs_id(filename).into() } else { title })
+    }
+
+    fn load(platform: Box<dyn Platform>, pid: &str, bytes: &[u8], files: impl Iterator<Item = (String, Vec<u8>)>, options: Options) -> Result<Self> {
         let mut sgs = Sgs::parse(bytes)?;
-        // Each LCDCLASS bit denotes a range. Use one handset drawable per class,
-        // preferring the SDK default (class 2) for multi-class packages.
-        const DRAWABLES: [(u32, u32); 7] = [(96, 64), (120, 80), (128, 128), (176, 178), (176, 220), (240, 297), (320, 240)];
-        let (class, (width, height)) = if let Some((w, h)) = options.screen_size {
-            let class = match (w, h) {
-                (_, ..80) => 0,
-                (_, ..128) => 1,
-                (_, ..176) => 2,
-                (_, ..210) => 3,
-                (..256, ..256) => 4,
-                (..256, ..320) => 5,
-                _ => 6,
-            };
-            (class, (w, h))
-        } else {
-            let class = [2, 0, 1, 3, 4, 5, 6]
-                .into_iter()
-                .find(|class| sgs.lcd_class & (1 << class) != 0)
-                .ok_or_else(|| WieError::FatalError("Empty SGS LCD class mask".into()))?;
-            (class, DRAWABLES[class as usize])
-        };
+        let (class, (width, height)) = sgs.screen(options.screen_size)?;
         platform.screen().resize(width, height)?;
         let system = System::new(platform, pid, pid, DefaultTaskRunner);
         for (name, bytes) in sgs.files.drain(..).chain(files) {
@@ -179,19 +224,9 @@ impl GnexEmulator {
         events.queue.lock().pending.push_back(GuestEvent::Start);
         let runtime_events = events.clone();
         let runtime_system = system.clone();
-        let library = Library::new(
-            width,
-            height,
-            options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.to_string()),
-            class,
-        );
-        let runtime = system.spawn_scoped(move || run(vm, library, runtime_system, runtime_events));
-        Ok(Self {
-            _runtime: runtime,
-            system,
-            events,
-            gnex,
-        })
+        let library = Library::new(width, height, options, class);
+        system.spawn(move || run(vm, library, runtime_system, runtime_events));
+        Ok(Self { system, events, gnex })
     }
 }
 

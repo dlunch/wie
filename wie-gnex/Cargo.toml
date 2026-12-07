@@ -15,7 +15,9 @@ tracing = { workspace = true }
 
 event-listener = { version = "^5.4", default-features = false }
 libm = { version = "^0.2" }
-time = { version = "^0.3", default-features = false }
 
 wie-backend = { workspace = true }
 wie-util = { workspace = true }
+
+[dev-dependencies]
+test-utils = { workspace = true }

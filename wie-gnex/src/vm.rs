@@ -2,9 +2,12 @@ use alloc::{format, vec::Vec};
 
 use wie_util::{Result, WieError};
 
-use crate::sgs::{Media, Sgs};
+use crate::sgs::Sgs;
+
+pub use self::media::{Media, MediaPool};
 
 mod decode;
+mod media;
 
 #[derive(Clone, Copy)]
 enum Address {
@@ -101,7 +104,7 @@ pub struct Vm {
     pub gnex: bool,
     pub cells: Vec<i32>,
     pub symbols: Vec<usize>,
-    pub media: Vec<Media>,
+    pub media: MediaPool,
     pub stack: Vec<i32>,
     instructions: Vec<(usize, Op)>,
     entries: [Option<usize>; 11],
