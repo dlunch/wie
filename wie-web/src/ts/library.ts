@@ -430,7 +430,7 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
               throw new Error(t("jadWithoutJar"));
             }
             archive = new File([await backend.packJ2meSuite(file, jar)], `${jar.name.slice(0, jar.name.lastIndexOf("."))}.zip`);
-          } else if (extension(file) !== ".zip" && extension(file) !== ".jar") {
+          } else if (![".zip", ".jar", ".sgs"].includes(extension(file))) {
             throw new Error(t("invalidArchive"));
           }
 
