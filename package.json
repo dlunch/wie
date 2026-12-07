@@ -14,7 +14,7 @@
     "@sentry/wasm": "^11.21.0",
     "@tauri-apps/api": "^2.13.0",
     "lucide": "^1.85.0",
-    "spessasynth_lib": "^4.4.11",
+    "spessasynth_lib": "^4.4.12",
     "ts-loader": "^9.6.2",
     "tsconfig-paths-webpack-plugin": "^4.2.0",
     "typescript": "6.0.3",
