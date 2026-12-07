@@ -1,9 +1,14 @@
-use std::io::{Cursor, Write};
+use std::{
+    collections::BTreeMap,
+    io::{Cursor, Write},
+    path::Path,
+};
 
 use serde::Deserialize;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 use wie_backend::{Emulator, Options, Platform, extract_zip};
+use wie_gnex::{GnexEmulator, sgs_title};
 use wie_j2me::{J2MEEmulator, J2MESuite};
 use wie_ktf::KtfEmulator;
 use wie_lgt::LgtEmulator;
@@ -16,6 +21,7 @@ pub struct AppMetadata {
 }
 
 pub enum FileType {
+    Gnex,
     Ktf,
     Lgt,
     Skt,
@@ -25,6 +31,7 @@ pub enum FileType {
 impl FileType {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Gnex => "gnex",
             Self::Ktf => "ktf",
             Self::Lgt => "lgt",
             Self::Skt => "skt",
@@ -33,12 +40,30 @@ impl FileType {
     }
 }
 
+fn sgs_member(files: &BTreeMap<String, Vec<u8>>) -> anyhow::Result<&str> {
+    let mut members = files.keys().filter(|name| name.to_ascii_lowercase().ends_with(".sgs"));
+    let name = members
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("Archive does not contain a JAR or SGS file"))?;
+    anyhow::ensure!(members.next().is_none(), "Archive contains multiple SGS programs");
+    Ok(name)
+}
+
+fn sgs_stem(filename: &str) -> anyhow::Result<&str> {
+    Path::new(filename)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| anyhow::anyhow!("Missing SGS filename"))
+}
+
 pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileType> {
     let filename = filename.to_ascii_lowercase();
     if filename.ends_with(".zip") {
         let files = extract_zip(bytes)?;
         if !files.keys().any(|name| name.to_ascii_lowercase().ends_with(".jar")) {
-            anyhow::bail!("Archive does not contain a JAR file");
+            let member = sgs_member(&files)?;
+            sgs_title(&files[member])?;
+            return Ok(FileType::Gnex);
         }
         if KtfEmulator::loadable_archive(&files) {
             KtfEmulator::validate_archive(&files)?;
@@ -52,6 +77,9 @@ pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileT
         } else {
             anyhow::bail!("Unknown archive format");
         }
+    } else if filename.ends_with(".sgs") {
+        sgs_title(bytes)?;
+        Ok(FileType::Gnex)
     } else if filename.ends_with(".jar") {
         if KtfEmulator::loadable_jar(bytes) {
             KtfEmulator::validate_jar(bytes)?;
@@ -73,6 +101,19 @@ pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -
     let filename = filename.rsplit(['/', '\\']).next().unwrap();
     let lowercase_filename = filename.to_ascii_lowercase();
     let metadata = match file_type {
+        FileType::Gnex => {
+            let files;
+            let (name, bytes) = if lowercase_filename.ends_with(".zip") {
+                files = extract_zip(bytes)?;
+                let member = sgs_member(&files)?;
+                (member, files[member].as_slice())
+            } else {
+                (filename, bytes)
+            };
+            let id = sgs_stem(name)?.to_owned();
+            let title = sgs_title(bytes)?;
+            Some((id.clone(), if title.is_empty() { id } else { title }, None))
+        }
         FileType::Ktf if lowercase_filename.ends_with(".zip") => {
             let files = extract_zip(bytes)?;
             KtfEmulator::archive_id(&files)
@@ -193,12 +234,28 @@ pub fn load_emulator(
         FileType::Ktf => KtfEmulator::archive_id(files),
         FileType::Lgt => LgtEmulator::archive_id(files),
         FileType::Skt => SktEmulator::archive_id(files),
-        FileType::J2me => None,
+        FileType::Gnex | FileType::J2me => None,
     });
     if let Some(pid) = pid {
         options = app_options(&pid, options);
     }
     Ok(match (file_type, files) {
+        (FileType::Gnex, files) => {
+            let (name, bytes, companions) = if let Some(mut files) = files {
+                let name = sgs_member(&files)?.to_owned();
+                let bytes = files.remove(&name).unwrap();
+                let directory = name.rsplit_once('/').map_or("", |(parent, _)| &name[..parent.len() + 1]);
+                let companions = files
+                    .into_iter()
+                    .filter_map(|(name, bytes)| Some((name.strip_prefix(directory)?.to_owned(), bytes)))
+                    .collect();
+                (name, bytes, companions)
+            } else {
+                (filename.to_owned(), bytes, BTreeMap::new())
+            };
+            let files = companions.into_iter().chain(additional_archives.into_iter().flatten());
+            Box::new(GnexEmulator::new(platform, sgs_stem(&name)?, &bytes, files, options)?)
+        }
         (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, additional_archives, options)?),
         (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, additional_archives, options)?),
         (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, additional_archives, options)?),

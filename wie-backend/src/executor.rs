@@ -1,7 +1,7 @@
 use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
 use core::{future::Future, task::Waker};
 
-use async_task::{Builder, Runnable};
+use async_task::{Builder, Runnable, Task};
 use spin::Mutex;
 
 use wie_util::{Result, WieError};
@@ -77,6 +77,29 @@ pub struct Executor {
     inner: Arc<Mutex<ExecutorInner>>,
 }
 
+/// Cancels the task and releases its future when the owner drops the handle.
+#[must_use = "dropping the handle cancels the task"]
+pub struct ScopedTask {
+    task: Option<Task<(), usize>>,
+    executor: Executor,
+}
+
+impl Drop for ScopedTask {
+    fn drop(&mut self) {
+        let task = self.task.take().unwrap();
+        let id = *task.metadata();
+        // async-task schedules a final runnable on cancellation. Drop it here
+        // because the host may never tick this executor again.
+        drop(task);
+        let runnable = {
+            let mut inner = self.executor.inner.lock();
+            inner.sleeping.retain(|(_, sleeper, _)| *sleeper != id);
+            inner.ready.iter().position(|r| *r.metadata() == id).and_then(|i| inner.ready.remove(i))
+        };
+        drop(runnable);
+    }
+}
+
 impl Executor {
     pub fn new<P>(external_waker: P) -> Self
     where
@@ -101,6 +124,31 @@ impl Executor {
         C: AsyncCallable<R> + 'static,
         R: AsyncCallableResult,
     {
+        let (runnable, task) = self.new_task(callable);
+        let id = *task.metadata();
+        task.detach();
+        runnable.schedule();
+        id
+    }
+
+    pub fn spawn_scoped<C, R>(&self, callable: C) -> ScopedTask
+    where
+        C: AsyncCallable<R> + 'static,
+        R: AsyncCallableResult,
+    {
+        let (runnable, task) = self.new_task(callable);
+        runnable.schedule();
+        ScopedTask {
+            task: Some(task),
+            executor: self.clone(),
+        }
+    }
+
+    fn new_task<C, R>(&self, callable: C) -> (Runnable<usize>, Task<(), usize>)
+    where
+        C: AsyncCallable<R> + 'static,
+        R: AsyncCallableResult,
+    {
         let task_id = {
             let mut inner = self.inner.lock();
             inner.last_task_id += 1;
@@ -109,7 +157,7 @@ impl Executor {
 
         let executor = Arc::downgrade(&self.inner);
         let scheduler = executor.clone();
-        let (runnable, task) = Builder::new().metadata(task_id).spawn(
+        Builder::new().metadata(task_id).spawn(
             move |_| async move {
                 let error = callable.call().await.err();
                 let executor = executor.upgrade().unwrap();
@@ -130,10 +178,7 @@ impl Executor {
                     wake();
                 }
             },
-        );
-        task.detach();
-        runnable.schedule();
-        task_id
+        )
     }
 
     // TODO we need to remove error handling from here. we need to JoinHandle like on spawn..
@@ -195,7 +240,7 @@ impl Executor {
 
         let count = inner.ready.len();
         for _ in 0..count {
-            let runnable = inner.ready.pop_front().unwrap();
+            let Some(runnable) = inner.ready.pop_front() else { break };
             let id = *runnable.metadata();
             // An early wake cancels the old deadline. The task may register it again.
             inner.sleeping.retain(|(_, sleeper, _)| *sleeper != id);
