@@ -105,13 +105,16 @@ impl ExtendedImage {
 
         let (mut canvas, bits) = image_buffer(jvm, &this).await?;
         let per_byte = 8 / bits as usize;
+        let mut colors = Vec::new();
         for (row, columns, offset) in packed_rows(jvm, (canvas.width(), canvas.height()), x, y, width, height, per_byte).await? {
             let packed: Vec<i8> = jvm.load_array(&pixels, offset, columns.len() / per_byte).await?;
-            for (i, col) in columns.enumerate() {
+            colors.clear();
+            colors.extend((0..columns.len()).map(|i| {
                 let shift = 8 - bits as usize * (1 + i % per_byte);
                 let value = (packed[i / per_byte] as u8 >> shift) & ((1 << bits) - 1);
-                canvas.write_sample(col, row, pixel(value, bits), false);
-            }
+                pixel(value, bits)
+            }));
+            canvas.replace_row(columns.start, row, &colors);
         }
         Ok(())
     }
@@ -267,6 +270,36 @@ mod tests {
             jvm.invoke_virtual::<_, ()>(&extended, EXTENDED, "getPixelBytes", "([BIIII)V", (output.clone(), 96, 62, 16, 3))
                 .await?;
             assert_eq!(jvm.load_array::<i8>(&output, 0, 6).await?, [0, 0x55, 1, 0x55, 0x55, 0x55]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn packed_pixels_replace_existing_alpha() {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
+            const EXTENDED: &str = "com/siemens/mp/game/ExtendedImage";
+            let rgb = jvm.instantiate_array("I", 8).await?;
+            jvm.store_array(&rgb, 0, [0xff000000u32 as i32; 7]).await?;
+            let image: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Image",
+                    "createRGBImage",
+                    "([IIIZ)Ljavax/microedition/lcdui/Image;",
+                    (rgb, 8, 1, true),
+                )
+                .await?;
+            let extended = jvm.new_class(EXTENDED, "(Ljavax/microedition/lcdui/Image;)V", (image,)).await?;
+            let data = jvm.instantiate_array("B", 2).await?;
+            jvm.store_array(&data, 0, [0b00_01_11_00i8, 0]).await?;
+            jvm.invoke_virtual::<_, ()>(&extended, EXTENDED, "setPixels", "([BIIII)V", (data, 0, 0, 8, 1))
+                .await?;
+
+            let mut pixels = [0; 3];
+            for (x, pixel) in pixels.iter_mut().enumerate() {
+                *pixel = jvm.invoke_virtual(&extended, EXTENDED, "getPixel", "(II)I", (x as i32, 0)).await?;
+            }
+            assert_eq!(pixels, [0, 1, 3]);
             Ok(())
         })
         .unwrap();
