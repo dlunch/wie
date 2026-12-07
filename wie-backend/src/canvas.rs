@@ -1,6 +1,7 @@
 mod lbmp;
 mod raster;
 mod res;
+mod saf;
 
 use alloc::{borrow::Cow, boxed::Box, format, string::ToString, vec, vec::Vec};
 use core::mem::size_of;
@@ -712,6 +713,9 @@ pub fn decode_image(data: &[u8]) -> Result<Box<dyn Image>> {
 
     use std::io::Cursor;
 
+    if data.starts_with(b"SAF\0") {
+        return saf::decode_saf(data);
+    }
     if data.starts_with(b"LBMP") {
         return decode_lbmp(data);
     }

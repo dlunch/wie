@@ -7989,6 +7989,7 @@ name = "wie-backend"
 version = "0.3.1"
 dependencies = [
  "ab_glyph",
+ "adler2",
  "async-task",
  "async-trait",
  "bytemuck",

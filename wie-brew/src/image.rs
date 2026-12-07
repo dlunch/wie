@@ -35,7 +35,7 @@ struct ResourceImage {
 }
 
 pub fn new(core: &mut ArmCore, vtable: u32, display: u32, mime: &str, body: &[u8]) -> Result<u32> {
-    if !mime.starts_with("image/") || mime == "image/sis" {
+    if !mime.starts_with("image/") {
         return Ok(0);
     }
     let Ok(image) = decode_image(body) else { return Ok(0) };

@@ -202,10 +202,7 @@ impl BrewEmulator {
         let manifest = Manifest::parse(files).ok()?;
         // MIFs can supply just the thumbnail and the larger app image.
         [1, 3, 2].iter().find_map(|offset| {
-            let (mime, body) = manifest.resources.media(u16::from_le(manifest.info.id_base).checked_add(*offset)?)?;
-            if mime == "image/sis" {
-                return None;
-            }
+            let (_, body) = manifest.resources.media(u16::from_le(manifest.info.id_base).checked_add(*offset)?)?;
             let image = decode_image(body).ok()?;
             encode_png(&*image).ok()
         })
