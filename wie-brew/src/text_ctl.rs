@@ -63,12 +63,12 @@ pub const METHODS: &[Method] = methods![
 ];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ITextCtl.AddRef({this:#x})");
+    tracing::debug!("ITEXTCTL_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ITextCtl.Release({this:#x})");
+    tracing::debug!("ITEXTCTL_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         let ctl: TextCtl = read_generic(core, this)?;
@@ -79,7 +79,7 @@ async fn release(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32
 }
 
 async fn handle_event(core: &mut ArmCore, ctx: &mut Context, this: u32, event: u32, key: u32, data: u32) -> Result<u32> {
-    tracing::debug!("ITextCtl.HandleEvent({this:#x}, {event:#x}, {key:#x}, {data:#x})");
+    tracing::debug!("ITEXTCTL_HandleEvent({this:#x}, {event:#x}, {key:#x}, {data:#x})");
     let mut ctl: TextCtl = read_generic(core, this)?;
     if ctl.active == 0 || event != EVT_KEY || !(AVK_0..=AVK_POUND).contains(&key) {
         return Ok(0);
@@ -103,7 +103,7 @@ async fn handle_event(core: &mut ArmCore, ctx: &mut Context, this: u32, event: u
 }
 
 async fn redraw(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ITextCtl.Redraw({this:#x})");
+    tracing::debug!("ITEXTCTL_Redraw({this:#x})");
     let state: Shell = read_generic(core, ctx.shell)?;
     let ctl: TextCtl = read_generic(core, this)?;
     let text = helpers::wide_string(core, ctl.text)?;
@@ -112,47 +112,47 @@ async fn redraw(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32>
 }
 
 async fn set_active(core: &mut ArmCore, _: &mut Context, this: u32, active: u32) -> Result<()> {
-    tracing::debug!("ITextCtl.SetActive({this:#x}, {active:#x})");
+    tracing::debug!("ITEXTCTL_SetActive({this:#x}, {active:#x})");
     let mut ctl: TextCtl = read_generic(core, this)?;
     ctl.active = u32::from(active != 0);
     write_generic(core, this, ctl)
 }
 
 async fn is_active(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ITextCtl.IsActive({this:#x})");
+    tracing::debug!("ITEXTCTL_IsActive({this:#x})");
     Ok(read_generic::<TextCtl, _>(core, this)?.active)
 }
 
 async fn set_rect(core: &mut ArmCore, _: &mut Context, this: u32, rect: u32) -> Result<()> {
-    tracing::debug!("ITextCtl.SetRect({this:#x}, {rect:#x})");
+    tracing::debug!("ITEXTCTL_SetRect({this:#x}, {rect:#x})");
     let mut ctl: TextCtl = read_generic(core, this)?;
     ctl.rect = read_generic(core, rect)?;
     write_generic(core, this, ctl)
 }
 
-stub!(get_rect, "ITextCtl.GetRect", (this, rect));
+stub!(get_rect, "ITEXTCTL_GetRect", (this, rect));
 
-stub!(set_properties, "ITextCtl.SetProperties", (this, properties));
+stub!(set_properties, "ITEXTCTL_SetProperties", (this, properties));
 
-stub!(get_properties, "ITextCtl.GetProperties", (this), 0);
+stub!(get_properties, "ITEXTCTL_GetProperties", (this), 0);
 
-stub!(reset, "ITextCtl.Reset", (this));
+stub!(reset, "ITEXTCTL_Reset", (this));
 
-stub!(set_title, "ITextCtl.SetTitle", (this, resource, id, title), 0);
+stub!(set_title, "ITEXTCTL_SetTitle", (this, resource, id, title), 0);
 
-stub!(set_text, "ITextCtl.SetText", (this, text, len), 0);
+stub!(set_text, "ITEXTCTL_SetText", (this, text, len), 0);
 
-stub!(get_text, "ITextCtl.GetText", (this, buffer, len), 0);
+stub!(get_text, "ITEXTCTL_GetText", (this, buffer, len), 0);
 
 async fn get_text_ptr(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ITextCtl.GetTextPtr({this:#x})");
+    tracing::debug!("ITEXTCTL_GetTextPtr({this:#x})");
     Ok(read_generic::<TextCtl, _>(core, this)?.text)
 }
 
-stub!(enable_command, "ITextCtl.EnableCommand", (this, enable, command));
+stub!(enable_command, "ITEXTCTL_EnableCommand", (this, enable, command));
 
 async fn set_max_size(core: &mut ArmCore, _: &mut Context, this: u32, max_chars: u32) -> Result<()> {
-    tracing::debug!("ITextCtl.SetMaxSize({this:#x}, {max_chars:#x})");
+    tracing::debug!("ITEXTCTL_SetMaxSize({this:#x}, {max_chars:#x})");
     if max_chars == 0 {
         return Ok(());
     }
@@ -164,10 +164,10 @@ async fn set_max_size(core: &mut ArmCore, _: &mut Context, this: u32, max_chars:
     write_generic(core, this, ctl)
 }
 
-stub!(set_soft_key_menu, "ITextCtl.SetSoftKeyMenu", (this, menu));
+stub!(set_soft_key_menu, "ITEXTCTL_SetSoftKeyMenu", (this, menu));
 
 async fn set_input_mode(core: &mut ArmCore, _: &mut Context, this: u32, mode: u32) -> Result<u32> {
-    tracing::debug!("ITextCtl.SetInputMode({this:#x}, {mode:#x})");
+    tracing::debug!("ITEXTCTL_SetInputMode({this:#x}, {mode:#x})");
     let mut ctl: TextCtl = read_generic(core, this)?;
     if mode != AEE_TM_CURRENT {
         ctl.mode = mode;

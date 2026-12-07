@@ -66,12 +66,12 @@ pub const METHODS: &[Method] = methods![
 ];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ISocket.AddRef({this:#x})");
+    tracing::debug!("ISOCKET_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ISocket.Release({this:#x})");
+    tracing::debug!("ISOCKET_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         cancel_owner(core, ctx.shell, this)?;
@@ -83,18 +83,18 @@ async fn release(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32
 }
 
 async fn readable(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32, user: u32) -> Result<()> {
-    tracing::debug!("ISocket.Readable({this:#x}, {callback:#x}, {user:#x})");
+    tracing::debug!("ISOCKET_Readable({this:#x}, {callback:#x}, {user:#x})");
     register_notify(core, ctx, this + offset_of!(Socket, readable) as u32, callback, user)
 }
 
 async fn read(core: &mut ArmCore, _: &mut Context, this: u32, buffer: u32, size: u32) -> Result<u32> {
-    tracing::debug!("ISocket.Read({this:#x}, {buffer:#x}, {size:#x})");
+    tracing::debug!("ISOCKET_Read({this:#x}, {buffer:#x}, {size:#x})");
     write_generic(core, this + offset_of!(Socket, error) as u32, AEE_NET_ENOTCONN)?;
     Ok(AEE_NET_ERROR)
 }
 
 async fn cancel(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32, user: u32) -> Result<()> {
-    tracing::debug!("ISocket.Cancel({this:#x}, {callback:#x}, {user:#x})");
+    tracing::debug!("ISOCKET_Cancel({this:#x}, {callback:#x}, {user:#x})");
     for offset in [offset_of!(Socket, readable), offset_of!(Socket, writeable)] {
         let field = this + offset as u32;
         let pending: Notify = read_generic(core, field)?;
@@ -107,18 +107,18 @@ async fn cancel(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32,
 }
 
 async fn get_peer_name(core: &mut ArmCore, _: &mut Context, this: u32, address: u32, port: u32) -> Result<u32> {
-    tracing::debug!("ISocket.GetPeerName({this:#x}, {address:#x}, {port:#x})");
+    tracing::debug!("ISOCKET_GetPeerName({this:#x}, {address:#x}, {port:#x})");
     write_generic(core, this + offset_of!(Socket, error) as u32, AEE_NET_ENOTCONN)?;
     Ok(AEE_NET_ERROR)
 }
 
 async fn get_last_error(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ISocket.GetLastError({this:#x})");
+    tracing::debug!("ISOCKET_GetLastError({this:#x})");
     read_generic(core, this + offset_of!(Socket, error) as u32)
 }
 
 async fn connect(core: &mut ArmCore, ctx: &mut Context, this: u32, address: u32, port: u32, callback: u32, user: u32) -> Result<u32> {
-    tracing::debug!("ISocket.Connect({this:#x}, {address:#x}, {port:#x}, {callback:#x}, {user:#x})");
+    tracing::debug!("ISOCKET_Connect({this:#x}, {address:#x}, {port:#x}, {callback:#x}, {user:#x})");
     let error = if callback == 0 { AEE_NET_EFAULT } else { AEE_NET_ENETDOWN };
     write_generic(core, this + offset_of!(Socket, error) as u32, error)?;
     if callback == 0 {
@@ -128,21 +128,21 @@ async fn connect(core: &mut ArmCore, ctx: &mut Context, this: u32, address: u32,
     Ok(SUCCESS)
 }
 
-stub!(bind, "ISocket.Bind", (this, address, port), AEE_NET_ERROR);
+stub!(bind, "ISOCKET_Bind", (this, address, port), AEE_NET_ERROR);
 
-stub!(write, "ISocket.Write", (this, buffer, size), AEE_NET_ERROR);
+stub!(write, "ISOCKET_Write", (this, buffer, size), AEE_NET_ERROR);
 
-stub!(write_v, "ISocket.WriteV", (this, vectors, count), AEE_NET_ERROR);
+stub!(write_v, "ISOCKET_WriteV", (this, vectors, count), AEE_NET_ERROR);
 
-stub!(read_v, "ISocket.ReadV", (this, vectors, count), AEE_NET_ERROR);
+stub!(read_v, "ISOCKET_ReadV", (this, vectors, count), AEE_NET_ERROR);
 
-stub!(send_to, "ISocket.SendTo", (this, buffer, size, flags, address, port), AEE_NET_ERROR);
+stub!(send_to, "ISOCKET_SendTo", (this, buffer, size, flags, address, port), AEE_NET_ERROR);
 
-stub!(recv_from, "ISocket.RecvFrom", (this, buffer, size, flags, address, port), AEE_NET_ERROR);
+stub!(recv_from, "ISOCKET_RecvFrom", (this, buffer, size, flags, address, port), AEE_NET_ERROR);
 
 async fn writeable(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32, user: u32) -> Result<()> {
-    tracing::debug!("ISocket.Writeable({this:#x}, {callback:#x}, {user:#x})");
+    tracing::debug!("ISOCKET_Writeable({this:#x}, {callback:#x}, {user:#x})");
     register_notify(core, ctx, this + offset_of!(Socket, writeable) as u32, callback, user)
 }
 
-stub!(io_ctl, "ISocket.IOCtl", (this, request, argument), AEE_NET_ERROR);
+stub!(io_ctl, "ISOCKET_IOCtl", (this, request, argument), AEE_NET_ERROR);

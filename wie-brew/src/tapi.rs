@@ -27,12 +27,12 @@ pub fn new(core: &mut ArmCore, vt: u32) -> Result<u32> {
 pub const METHODS: &[Method] = methods![add_ref, release, set_mask, get_status, make_voice_call, extract_sms_text, get_caller_id];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ITAPI.AddRef({this:#x})");
+    tracing::debug!("ITAPI_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("ITAPI.Release({this:#x})");
+    tracing::debug!("ITAPI_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         Allocator::free(core, this, size_of::<Object>() as u32)?;
@@ -40,10 +40,10 @@ async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> 
     Ok(refs)
 }
 
-stub!(set_mask, "ITAPI.SetMask", (this, mask));
+stub!(set_mask, "INOTIFIER_SetMask", (this, mask));
 
 async fn get_status(core: &mut ArmCore, ctx: &mut Context, this: u32, status: u32) -> Result<u32> {
-    tracing::debug!("ITAPI.GetStatus({this:#x}, {status:#x})");
+    tracing::debug!("ITAPI_GetStatus({this:#x}, {status:#x})");
     let shell: Shell = read_generic(core, ctx.shell)?;
     write_generic(
         core,
@@ -58,8 +58,8 @@ async fn get_status(core: &mut ArmCore, ctx: &mut Context, this: u32, status: u3
     Ok(SUCCESS)
 }
 
-stub!(make_voice_call, "ITAPI.MakeVoiceCall", (this, number, return_class), 0);
+stub!(make_voice_call, "ITAPI_MakeVoiceCall", (this, number, return_class), 0);
 
-stub!(extract_sms_text, "ITAPI.ExtractSMSText", (this, message), 0);
+stub!(extract_sms_text, "ITAPI_ExtractSMSText", (this, message), 0);
 
-stub!(get_caller_id, "ITAPI.GetCallerID", (this, buffer, size), 0);
+stub!(get_caller_id, "ITAPI_GetCallerID", (this, buffer, size), 0);

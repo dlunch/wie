@@ -16,6 +16,16 @@ use crate::{Context, Method, display, shell::Shell};
 
 const GAV_LATIN1: u32 = 1;
 
+const FO_ADD: u32 = 0;
+const FO_SUB: u32 = 1;
+const FO_MUL: u32 = 2;
+const FO_DIV: u32 = 3;
+const FO_CMP_L: u32 = 4;
+const FO_CMP_LE: u32 = 5;
+const FO_CMP_E: u32 = 6;
+const FO_CMP_G: u32 = 7;
+const FO_CMP_GE: u32 = 8;
+
 pub const METHODS: &[Method] = methods![
     memmove,
     memset,
@@ -98,36 +108,58 @@ pub const METHODS: &[Method] = methods![
     get_ram_free,
 ];
 
-// The SDK's device MALLOC clears the allocation. Its size travels with it for FREE.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Allocation {
+    next: u32,
+    size: u32,
+}
+
 pub fn malloc(core: &mut ArmCore, shell: u32, size: u32) -> Result<u32> {
-    let Some(total) = size.checked_add(size_of::<u32>() as u32) else {
+    let Some(total) = size.checked_add(size_of::<Allocation>() as u32) else {
         return Ok(0);
     };
     let base = match Allocator::alloc_list(core, total) {
         Err(WieError::AllocationFailure) => return Ok(0),
         result => result?,
     };
-    write_generic(core, base, total)?;
-    let ptr = base + size_of::<u32>() as u32;
+    let head = shell + offset_of!(Shell, allocations) as u32;
+    let next = read_generic(core, head)?;
+    write_generic(core, base, Allocation { next, size })?;
+    let ptr = base + size_of::<Allocation>() as u32;
     core.fill_bytes(ptr, 0, size)?;
     let counter = shell + offset_of!(Shell, allocated_bytes) as u32;
     let used: u32 = read_generic(core, counter)?;
     write_generic(core, counter, used + size)?;
+    write_generic(core, head, base)?;
     Ok(ptr)
 }
 
 pub fn free(core: &mut ArmCore, shell: u32, ptr: u32) -> Result<()> {
-    if ptr == 0 {
-        return Ok(());
+    // The list arena also holds emulator records. Follow only blocks issued by the BREW heap.
+    let mut link = shell + offset_of!(Shell, allocations) as u32;
+    loop {
+        let base: u32 = read_generic(core, link)?;
+        if base == 0 {
+            break;
+        }
+        if base + size_of::<Allocation>() as u32 != ptr {
+            link = base + offset_of!(Allocation, next) as u32;
+            continue;
+        }
+        let block: Allocation = read_generic(core, base)?;
+        let total = block.size + size_of::<Allocation>() as u32;
+        if !Allocator::is_allocated(core, base, total)? {
+            break;
+        }
+        let counter = shell + offset_of!(Shell, allocated_bytes) as u32;
+        let used: u32 = read_generic(core, counter)?;
+        Allocator::free(core, base, total)?;
+        write_generic(core, link, block.next)?;
+        return write_generic(core, counter, used - block.size);
     }
-    let base = ptr.checked_sub(size_of::<u32>() as u32).ok_or(WieError::InvalidMemoryAccess(ptr))?;
-    let total: u32 = read_generic(core, base)?;
-    let counter = shell + offset_of!(Shell, allocated_bytes) as u32;
-    let used: u32 = read_generic(core, counter)?;
-    let size = total.checked_sub(size_of::<u32>() as u32).ok_or(WieError::InvalidMemoryAccess(ptr))?;
-    let remaining = used.checked_sub(size).ok_or(WieError::InvalidMemoryAccess(ptr))?;
-    Allocator::free(core, base, total)?;
-    write_generic(core, counter, remaining)
+    tracing::warn!("FREE ignored pointer {ptr:#x} outside the live BREW allocations");
+    Ok(())
 }
 
 pub fn wide_length(core: &ArmCore, ptr: u32) -> Result<u32> {
@@ -234,26 +266,26 @@ fn local_time_ms(system: &System) -> u32 {
 }
 
 async fn memmove(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, len: u32) -> Result<u32> {
-    tracing::debug!("memmove({dst:#x}, {src:#x}, {len:#x})");
+    tracing::debug!("MEMMOVE({dst:#x}, {src:#x}, {len:#x})");
     core.copy_bytes(dst, src, len)?;
     Ok(dst)
 }
 
 async fn memset(core: &mut ArmCore, _: &mut Context, dst: u32, value: u32, len: u32) -> Result<u32> {
-    tracing::debug!("memset({dst:#x}, {value:#x}, {len:#x})");
+    tracing::debug!("MEMSET({dst:#x}, {value:#x}, {len:#x})");
     core.fill_bytes(dst, value as u8, len)?;
     Ok(dst)
 }
 
 async fn strcpy(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32) -> Result<u32> {
-    tracing::debug!("strcpy({dst:#x}, {src:#x})");
+    tracing::debug!("STRCPY({dst:#x}, {src:#x})");
     let value = read_null_terminated_string_bytes(core, src)?;
     write_null_terminated_string_bytes(core, dst, &value)?;
     Ok(dst)
 }
 
 async fn strcat(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32) -> Result<u32> {
-    tracing::debug!("strcat({dst:#x}, {src:#x})");
+    tracing::debug!("STRCAT({dst:#x}, {src:#x})");
     let value = read_null_terminated_string_bytes(core, src)?;
     let offset = read_null_terminated_string_bytes(core, dst)?.len() as u32;
     write_null_terminated_string_bytes(core, dst + offset, &value)?;
@@ -261,21 +293,21 @@ async fn strcat(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32) -> Resu
 }
 
 async fn strcmp(core: &mut ArmCore, _: &mut Context, first: u32, second: u32) -> Result<u32> {
-    tracing::debug!("strcmp({first:#x}, {second:#x})");
+    tracing::debug!("STRCMP({first:#x}, {second:#x})");
     compare_bytes(core, first, second, u32::MAX, true, false)
 }
 
 async fn strlen(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
-    tracing::debug!("strlen({src:#x})");
+    tracing::debug!("STRLEN({src:#x})");
     Ok(read_null_terminated_string_bytes(core, src)?.len() as u32)
 }
 
-stub!(strchr, "strchr", (src, ch), 0);
+stub!(strchr, "STRCHR", (src, ch), 0);
 
-stub!(strrchr, "strrchr", (src, ch), 0);
+stub!(strrchr, "STRRCHR", (src, ch), 0);
 
 async fn aee_sprintf(core: &mut ArmCore, _: &mut Context, dst: u32, format: u32) -> Result<u32> {
-    tracing::debug!("sprintf({dst:#x}, {format:#x})");
+    tracing::debug!("SPRINTF({dst:#x}, {format:#x})");
     let fmt = read_null_terminated_string_bytes(core, format)?;
     // AEEStdLib.h specifies that SPRINTF returns zero without writing if the format contains %f.
     if fmt.windows(2).any(|part| part == b"%f") {
@@ -287,33 +319,33 @@ async fn aee_sprintf(core: &mut ArmCore, _: &mut Context, dst: u32, format: u32)
 }
 
 async fn wstrcpy(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32) -> Result<u32> {
-    tracing::debug!("wstrcpy({dst:#x}, {src:#x})");
+    tracing::debug!("WSTRCPY({dst:#x}, {src:#x})");
     let length = wide_length(core, src)?;
     core.copy_bytes(dst, src, (length + 1) * 2)?;
     Ok(dst)
 }
 
 async fn wstrcat(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32) -> Result<u32> {
-    tracing::debug!("wstrcat({dst:#x}, {src:#x})");
+    tracing::debug!("WSTRCAT({dst:#x}, {src:#x})");
     let length = wide_length(core, src)?;
     let offset = wide_length(core, dst)? * 2;
     core.copy_bytes(dst + offset, src, (length + 1) * 2)?;
     Ok(dst)
 }
 
-stub!(wstrcmp, "wstrcmp", (first, second), 0);
+stub!(wstrcmp, "WSTRCMP", (first, second), 0);
 
 async fn wstrlen(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
-    tracing::debug!("wstrlen({src:#x})");
+    tracing::debug!("WSTRLEN({src:#x})");
     wide_length(core, src)
 }
 
-stub!(wstrchr, "wstrchr", (src, ch), 0);
+stub!(wstrchr, "WSTRCHR", (src, ch), 0);
 
-stub!(wstrrchr, "wstrrchr", (src, ch), 0);
+stub!(wstrrchr, "WSTRRCHR", (src, ch), 0);
 
 async fn wsprintf(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, format: u32) -> Result<()> {
-    tracing::debug!("wsprintf({dst:#x}, {capacity:#x}, {format:#x})");
+    tracing::debug!("WSPRINTF({dst:#x}, {capacity:#x}, {format:#x})");
     let format = wide_string(core, format)?;
     let text = if format.contains("%f") {
         String::new()
@@ -325,7 +357,7 @@ async fn wsprintf(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, 
 }
 
 async fn strtowstr(core: &mut ArmCore, _: &mut Context, src: u32, dst: u32, capacity: u32) -> Result<u32> {
-    tracing::debug!("strtowstr({src:#x}, {dst:#x}, {capacity:#x})");
+    tracing::debug!("STRTOWSTR({src:#x}, {dst:#x}, {capacity:#x})");
     if (capacity as i32) > 0 {
         let bytes = read_null_terminated_string_bytes(core, src)?;
         write_wide(core, dst, capacity, expanded_units(&bytes))?;
@@ -334,7 +366,7 @@ async fn strtowstr(core: &mut ArmCore, _: &mut Context, src: u32, dst: u32, capa
 }
 
 async fn wstrtostr(core: &mut ArmCore, _: &mut Context, src: u32, dst: u32, capacity: u32) -> Result<u32> {
-    tracing::debug!("wstrtostr({src:#x}, {dst:#x}, {capacity:#x})");
+    tracing::debug!("WSTRTOSTR({src:#x}, {dst:#x}, {capacity:#x})");
     if (capacity as i32) <= 0 {
         return Ok(dst);
     }
@@ -358,55 +390,55 @@ async fn wstrtostr(core: &mut ArmCore, _: &mut Context, src: u32, dst: u32, capa
     Ok(dst)
 }
 
-stub!(wstrtofloat, "wstrtofloat", (src), f64, 0.0);
+stub!(wstrtofloat, "WSTRTOFLOAT", (src), f64, 0.0);
 
-stub!(floattowstr, "floattowstr", (value_low, value_high, dst, capacity), 0);
+stub!(floattowstr, "FLOATTOWSTR", (value_low, value_high, dst, capacity), 0);
 
-stub!(utf8towstr, "utf8towstr", (src, len, dst, capacity), 0);
+stub!(utf8towstr, "UTF8TOWSTR", (src, len, dst, capacity), 0);
 
-stub!(wstrtoutf8, "wstrtoutf8", (src, len, dst, capacity), 0);
+stub!(wstrtoutf8, "WSTRTOUTF8", (src, len, dst, capacity), 0);
 
 async fn wstrlower(core: &mut ArmCore, _: &mut Context, dst: u32) -> Result<()> {
-    tracing::debug!("wstrlower({dst:#x})");
+    tracing::debug!("WSTRLOWER({dst:#x})");
     ascii_case(core, dst, u8::to_ascii_lowercase)
 }
 
 async fn wstrupper(core: &mut ArmCore, _: &mut Context, dst: u32) -> Result<()> {
-    tracing::debug!("wstrupper({dst:#x})");
+    tracing::debug!("WSTRUPPER({dst:#x})");
     ascii_case(core, dst, u8::to_ascii_uppercase)
 }
 
-stub!(chartype, "chartype", (ch), 0);
+stub!(chartype, "GETCHTYPE", (ch), 0);
 
 async fn setup_native_image(core: &mut ArmCore, ctx: &mut Context, class_id: u32, src: u32, info: u32, realloc: u32) -> Result<u32> {
-    tracing::debug!("SetupNativeImage({class_id:#x}, {src:#x}, {info:#x}, {realloc:#x})");
+    tracing::debug!("CONVERTBMP({class_id:#x}, {src:#x}, {info:#x}, {realloc:#x})");
     display::convert_bmp(core, ctx.shell, class_id, src, info, realloc)
 }
 
 async fn aee_malloc(core: &mut ArmCore, ctx: &mut Context, size: u32) -> Result<u32> {
-    tracing::debug!("malloc({size:#x})");
+    tracing::debug!("MALLOC({size:#x})");
     malloc(core, ctx.shell, size)
 }
 
 async fn aee_free(core: &mut ArmCore, ctx: &mut Context, ptr: u32) -> Result<()> {
-    tracing::debug!("free({ptr:#x})");
+    tracing::debug!("FREE({ptr:#x})");
     free(core, ctx.shell, ptr)
 }
 
-stub!(wstrdup, "wstrdup", (src), 0);
+stub!(wstrdup, "WSTRDUP", (src), 0);
 
-stub!(realloc, "realloc", (src, size), 0);
+stub!(realloc, "REALLOC", (src, size), 0);
 
-stub!(wwritelongex, "wwritelongex", (dst, value, pad, remaining), 0);
+stub!(wwritelongex, "WWRITELONGEX", (dst, value, pad, remaining), 0);
 
 async fn wstrsize(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
-    tracing::debug!("wstrsize({src:#x})");
+    tracing::debug!("WSTRSIZE({src:#x})");
     let length = wide_length(core, src)?;
     Ok(if length == 0 { 0 } else { (length + 1) * 2 })
 }
 
 async fn wstrncopyn(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, src: u32, count: u32) -> Result<u32> {
-    tracing::debug!("wstrncopyn({dst:#x}, {capacity:#x}, {src:#x}, {count:#x})");
+    tracing::debug!("WSTRNCOPYN({dst:#x}, {capacity:#x}, {src:#x}, {count:#x})");
     if (capacity as i32) > 0 {
         let mut i = 0;
         while i < capacity - 1 && i < count {
@@ -422,12 +454,12 @@ async fn wstrncopyn(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32
     Ok(dst)
 }
 
-stub!(oemstr_len, "OEMStrLen", (src), 0);
+stub!(oemstr_len, "OEMSTRLEN", (src), 0);
 
-stub!(oemstr_size, "OEMStrSize", (src), 0);
+stub!(oemstr_size, "OEMSTRSIZE", (src), 0);
 
 async fn get_aee_version(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, flags: u32) -> Result<u32> {
-    tracing::debug!("GetAEEVersion({dst:#x}, {capacity:#x}, {flags:#x})");
+    tracing::debug!("GETAEEVERSION({dst:#x}, {capacity:#x}, {flags:#x})");
     let version = "1.1.0.0";
     if dst != 0 && (capacity as i32) > 0 {
         if flags & GAV_LATIN1 != 0 {
@@ -441,7 +473,7 @@ async fn get_aee_version(core: &mut ArmCore, _: &mut Context, dst: u32, capacity
 }
 
 async fn atoi(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
-    tracing::debug!("atoi({src:#x})");
+    tracing::debug!("ATOI({src:#x})");
     let bytes = read_null_terminated_string_bytes(core, src)?;
     let trimmed = bytes.trim_ascii_start();
     let (digits, negative) = match trimmed.split_first() {
@@ -456,24 +488,48 @@ async fn atoi(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
     Ok(if negative { value.wrapping_neg() } else { value })
 }
 
-stub!(f_op, "f_op", (lhs_low, lhs_high, rhs_low, rhs_high, operation), f64, 0.0);
+stub!(
+    f_op,
+    match operation {
+        FO_ADD => "FADD",
+        FO_SUB => "FSUB",
+        FO_MUL => "FMUL",
+        FO_DIV => "FDIV",
+        _ => "f_op",
+    },
+    (lhs_low, lhs_high, rhs_low, rhs_high, operation),
+    f64,
+    0.0
+);
 
-stub!(f_cmp, "f_cmp", (lhs_low, lhs_high, rhs_low, rhs_high, operation), 0);
+stub!(
+    f_cmp,
+    match operation {
+        FO_CMP_L => "FCMP_L",
+        FO_CMP_LE => "FCMP_LE",
+        FO_CMP_E => "FCMP_E",
+        FO_CMP_G => "FCMP_G",
+        FO_CMP_GE => "FCMP_GE",
+        _ => "f_cmp",
+    },
+    (lhs_low, lhs_high, rhs_low, rhs_high, operation),
+    0
+);
 
 async fn dbgprintf(core: &mut ArmCore, ctx: &mut Context, format: u32) -> Result<()> {
-    tracing::debug!("dbgprintf({format:#x})");
+    tracing::debug!("DBGPRINTF({format:#x})");
     let fmt = read_null_terminated_string_bytes(core, format)?;
     let text = sprintf(core, &fmt, (1..).map(|i| core.read_param(i)))?;
     ctx.system.platform().write_stdout(EUC_KR.decode(&text).0.as_bytes());
     Ok(())
 }
 
-stub!(wstrcompress, "wstrcompress", (src, len, dst, capacity));
+stub!(wstrcompress, "WSTRCOMPRESS", (src, len, dst, capacity));
 
-stub!(local_time_offset, "LocalTimeOffset", (daylight), 0);
+stub!(local_time_offset, "LOCALTIMEOFFSET", (daylight), 0);
 
 async fn get_rand(core: &mut ArmCore, ctx: &mut Context, dst: u32, len: u32) -> Result<()> {
-    tracing::debug!("GetRand({dst:#x}, {len:#x})");
+    tracing::debug!("GETRAND({dst:#x}, {len:#x})");
     let state_ptr = ctx.shell + offset_of!(Shell, random_state) as u32;
     let mut state: u32 = read_generic(core, state_ptr)?;
     for i in 0..(len as i32).max(0) as u32 {
@@ -485,23 +541,23 @@ async fn get_rand(core: &mut ArmCore, ctx: &mut Context, dst: u32, len: u32) -> 
 }
 
 async fn get_time_ms(_: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
-    tracing::debug!("GetTimeMS()");
+    tracing::debug!("GETTIMEMS()");
     Ok(local_time_ms(&ctx.system))
 }
 
 async fn get_up_time_ms(core: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
-    tracing::debug!("GetUpTimeMS()");
+    tracing::debug!("GETUPTIMEMS()");
     let boot: u64 = read_generic(core, ctx.shell + offset_of!(Shell, boot_ms) as u32)?;
     Ok(ctx.system.platform().now().raw().saturating_sub(boot) as u32)
 }
 
 async fn get_time_seconds(_: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
-    tracing::debug!("GetTimeSeconds()");
+    tracing::debug!("GETTIMESECONDS()");
     Ok(local_time_ms(&ctx.system) / 1_000)
 }
 
 async fn get_julian_date(core: &mut ArmCore, ctx: &mut Context, seconds: u32, dst: u32) -> Result<()> {
-    tracing::debug!("GetJulianDate({seconds:#x}, {dst:#x})");
+    tracing::debug!("GETJULIANDATE({seconds:#x}, {dst:#x})");
     let seconds = if seconds == 0 {
         ctx.system.platform().now().raw() as i64 / 1000 + 9 * 3600
     } else {
@@ -526,19 +582,19 @@ async fn get_julian_date(core: &mut ArmCore, ctx: &mut Context, seconds: u32, ds
 }
 
 async fn sysfree(core: &mut ArmCore, ctx: &mut Context, ptr: u32) -> Result<()> {
-    tracing::debug!("sysfree({ptr:#x})");
+    tracing::debug!("SYSFREE({ptr:#x})");
     free(core, ctx.shell, ptr)
 }
 
 async fn get_app_instance(core: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
-    tracing::debug!("GetAppInstance()");
+    tracing::debug!("GETAPPINSTANCE()");
     read_generic(core, ctx.shell + offset_of!(Shell, applet) as u32)
 }
 
-stub!(strtoul, "strtoul", (src, end, base), 0);
+stub!(strtoul, "STRTOUL", (src, end, base), 0);
 
 async fn strncpy(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, len: u32) -> Result<u32> {
-    tracing::debug!("strncpy({dst:#x}, {src:#x}, {len:#x})");
+    tracing::debug!("STRNCPY({dst:#x}, {src:#x}, {len:#x})");
     let mut length = 0;
     while length < len {
         let value: u8 = read_generic(core, src + length)?;
@@ -553,28 +609,28 @@ async fn strncpy(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, len: u
 }
 
 async fn strncmp(core: &mut ArmCore, _: &mut Context, first: u32, second: u32, len: u32) -> Result<u32> {
-    tracing::debug!("strncmp({first:#x}, {second:#x}, {len:#x})");
+    tracing::debug!("STRNCMP({first:#x}, {second:#x}, {len:#x})");
     compare_bytes(core, first, second, len, true, false)
 }
 
 async fn stricmp(core: &mut ArmCore, _: &mut Context, first: u32, second: u32) -> Result<u32> {
-    tracing::debug!("stricmp({first:#x}, {second:#x})");
+    tracing::debug!("STRICMP({first:#x}, {second:#x})");
     compare_bytes(core, first, second, u32::MAX, true, true)
 }
 
-stub!(strnicmp, "strnicmp", (first, second, len), 0);
+stub!(strnicmp, "STRNICMP", (first, second, len), 0);
 
-stub!(strstr, "strstr", (text, needle), 0);
+stub!(strstr, "STRSTR", (text, needle), 0);
 
 async fn memcmp(core: &mut ArmCore, _: &mut Context, first: u32, second: u32, len: u32) -> Result<u32> {
-    tracing::debug!("memcmp({first:#x}, {second:#x}, {len:#x})");
+    tracing::debug!("MEMCMP({first:#x}, {second:#x}, {len:#x})");
     compare_bytes(core, first, second, len, false, false)
 }
 
-stub!(memchr, "memchr", (src, value, len), 0);
+stub!(memchr, "MEMCHR", (src, value, len), 0);
 
 async fn strexpand(core: &mut ArmCore, _: &mut Context, src: u32, count: u32, dst: u32, capacity: u32) -> Result<()> {
-    tracing::debug!("strexpand({src:#x}, {count:#x}, {dst:#x}, {capacity:#x})");
+    tracing::debug!("STREXPAND({src:#x}, {count:#x}, {dst:#x}, {capacity:#x})");
     if (capacity as i32) < 2 {
         return Ok(());
     }
@@ -606,44 +662,79 @@ async fn strexpand(core: &mut ArmCore, _: &mut Context, src: u32, count: u32, ds
     Ok(())
 }
 
-stub!(stristr, "stristr", (text, needle), 0);
+stub!(stristr, "STRISTR", (text, needle), 0);
 
-stub!(memstr, "memstr", (text, needle, len), 0);
+stub!(memstr, "MEMSTR", (text, needle, len), 0);
 
-stub!(wstrncmp, "wstrncmp", (first, second, len), 0);
+stub!(wstrncmp, "WSTRNCMP", (first, second, len), 0);
 
-stub!(strdup, "strdup", (src), 0);
+stub!(strdup, "STRDUP", (src), 0);
 
-stub!(strbegins, "strbegins", (prefix, text), 0);
+stub!(strbegins, "STRBEGINS", (prefix, text), 0);
 
-stub!(strends, "strends", (suffix, text), 0);
+stub!(strends, "STRENDS", (suffix, text), 0);
 
-stub!(strchrend, "strchrend", (text, ch), 0);
+stub!(strchrend, "STRCHREND", (text, ch), 0);
 
-stub!(strchrsend, "strchrsend", (text, chars), 0);
+stub!(strchrsend, "STRCHRSEND", (text, chars), 0);
 
-stub!(memrchr, "memrchr", (src, value, len), 0);
+stub!(memrchr, "MEMRCHR", (src, value, len), 0);
 
-stub!(memchrend, "memchrend", (src, value, len), 0);
+stub!(memchrend, "MEMCHREND", (src, value, len), 0);
 
-stub!(memrchrbegin, "memrchrbegin", (src, value, len), 0);
+stub!(memrchrbegin, "MEMRCHRBEGIN", (src, value, len), 0);
 
-stub!(strlower, "strlower", (src), 0);
+stub!(strlower, "STRLOWER", (src), 0);
 
-stub!(strupper, "strupper", (src), 0);
+stub!(strupper, "STRUPPER", (src), 0);
 
-stub!(wstricmp, "wstricmp", (first, second), 0);
+stub!(wstricmp, "WSTRICMP", (first, second), 0);
 
-stub!(wstrnicmp, "wstrnicmp", (first, second, len), 0);
+stub!(wstrnicmp, "WSTRNICMP", (first, second, len), 0);
 
-stub!(inet_aton, "inet_aton", (src, address), 0);
+stub!(inet_aton, "INET_ATON", (src, address), 0);
 
-stub!(inet_ntoa, "inet_ntoa", (address, dst, len));
+stub!(inet_ntoa, "INET_NTOA", (address, dst, len));
 
-stub!(swapl, "swapl", (value), 0);
+stub!(swapl, "SWAPL", (value), 0);
 
-stub!(swaps, "swaps", (value), 0);
+stub!(swaps, "SWAPS", (value), 0);
 
-stub!(get_fs_free, "GetFSFree", (total), 0);
+stub!(get_fs_free, "GETFSFREE", (total), 0);
 
-stub!(get_ram_free, "GetRAMFree", (total, largest), 0);
+stub!(get_ram_free, "GETRAMFREE", (total, largest), 0);
+
+#[cfg(test)]
+mod tests {
+    use core::mem::size_of;
+
+    use bytemuck::Zeroable;
+
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::{Result, read_generic};
+
+    use crate::{allocate, shell::Shell};
+
+    use super::{Allocation, free, malloc};
+
+    #[test]
+    fn free_releases_only_live_brew_blocks() -> Result<()> {
+        let mut core = ArmCore::new(Default::default())?;
+        Allocator::init(&mut core)?;
+        let shell = allocate(&mut core, Shell::zeroed())?;
+        let first = malloc(&mut core, shell, 16)?;
+        let second = malloc(&mut core, shell, 4)?;
+        let foreign = Allocator::alloc_list(&mut core, 16)?;
+        for ptr in [0x5a, first + 4, foreign + size_of::<Allocation>() as u32] {
+            free(&mut core, shell, ptr)?;
+        }
+        assert_eq!(read_generic::<Shell, _>(&core, shell)?.allocated_bytes, 20);
+        assert!(Allocator::is_allocated(&core, foreign, 16)?);
+        free(&mut core, shell, first)?;
+        free(&mut core, shell, first)?;
+        assert_eq!(read_generic::<Shell, _>(&core, shell)?.allocated_bytes, 4);
+        free(&mut core, shell, second)?;
+        assert_eq!(read_generic::<Shell, _>(&core, shell)?.allocated_bytes, 0);
+        Ok(())
+    }
+}

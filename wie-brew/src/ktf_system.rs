@@ -23,12 +23,12 @@ struct SystemInfo {
 pub const METHODS: &[Method] = methods![add_ref, release, get_sys_info];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IEB_KTF_System.AddRef({this:#x})");
+    tracing::debug!("IEB_KTF_SYSTEM_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IEB_KTF_System.Release({this:#x})");
+    tracing::debug!("IEB_KTF_SYSTEM_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         Allocator::free(core, this, size_of::<Object>() as u32)?;
@@ -37,7 +37,7 @@ async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> 
 }
 
 async fn get_sys_info(core: &mut ArmCore, ctx: &mut Context, this: u32, info: u32) -> Result<u32> {
-    tracing::debug!("IEB_KTF_System.GetSysInfo({this:#x}, {info:#x})");
+    tracing::debug!("IEB_KTF_SYSTEM_GetSysInfo({this:#x}, {info:#x})");
     if info == 0 {
         return Ok(0);
     }

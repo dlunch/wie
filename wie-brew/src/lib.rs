@@ -16,12 +16,12 @@ macro_rules! methods {
 }
 
 macro_rules! stub {
-    ($function:ident, $name:literal, $args:tt) => { stub!($function, $name, $args, (), ()); };
-    ($function:ident, $name:literal, $args:tt, $result:expr) => { stub!($function, $name, $args, u32, $result); };
-    ($function:ident, $name:literal, ($($arg:ident),*), $ty:ty, $result:expr) => {
+    ($function:ident, $name:expr, $args:tt) => { stub!($function, $name, $args, (), ()); };
+    ($function:ident, $name:expr, $args:tt, $result:expr) => { stub!($function, $name, $args, u32, $result); };
+    ($function:ident, $name:expr, ($($arg:ident),*), $ty:ty, $result:expr) => {
         #[allow(clippy::too_many_arguments)]
         async fn $function(_: &mut wie_core_arm::ArmCore, _: &mut crate::Context, $($arg: u32),*) -> wie_util::Result<$ty> {
-            tracing::warn!(concat!("stub ", $name, "({:x?})"), &[$($arg),*] as &[u32]);
+            tracing::warn!("stub {}({:x?})", $name, &[$($arg),*] as &[u32]);
             Ok($result)
         }
     };
@@ -278,13 +278,13 @@ async fn run(core: &mut ArmCore, system: &System, shell: u32, class_id: u32) -> 
     let out = shell + offset_of!(Shell, applet) as u32;
     let status = invoke(
         core,
-        "IModule.CreateInstance",
+        "IMODULE_CreateInstance",
         offset_of!(ModuleVtable, create_instance),
         &[module, shell, class_id, out],
     )
     .await?;
     if status != 0 {
-        return Err(WieError::FatalError(format!("IModule.CreateInstance({class_id:#x}) returned {status}")));
+        return Err(WieError::FatalError(format!("IMODULE_CreateInstance({class_id:#x}) returned {status}")));
     }
     let applet = read_generic(core, out)?;
     let screen = system.platform().screen();
@@ -302,7 +302,7 @@ async fn run(core: &mut ArmCore, system: &System, shell: u32, class_id: u32) -> 
     )?;
     invoke(
         core,
-        "IApplet.HandleEvent",
+        "IAPPLET_HandleEvent",
         offset_of!(AppletVtable, handle_event),
         &[applet, EVT_APP_START, 0, start],
     )
@@ -326,7 +326,7 @@ async fn run(core: &mut ArmCore, system: &System, shell: u32, class_id: u32) -> 
             for &event in events {
                 invoke(
                     core,
-                    "IApplet.HandleEvent",
+                    "IAPPLET_HandleEvent",
                     offset_of!(AppletVtable, handle_event),
                     &[applet, event, key_code(key), 0],
                 )
@@ -347,7 +347,7 @@ async fn run(core: &mut ArmCore, system: &System, shell: u32, class_id: u32) -> 
         write_generic(core, shell + offset_of!(Shell, timers) as u32, timer.next)?;
         Allocator::free(core, state.timers, size_of::<shell::Timer>() as u32)?;
         if timer.callback == 0 {
-            invoke(core, "IApplet.HandleEvent", offset_of!(AppletVtable, handle_event), &timer.args).await?;
+            invoke(core, "IAPPLET_HandleEvent", offset_of!(AppletVtable, handle_event), &timer.args).await?;
         } else {
             let args = timer
                 .args
@@ -358,13 +358,13 @@ async fn run(core: &mut ArmCore, system: &System, shell: u32, class_id: u32) -> 
     }
     invoke(
         core,
-        "IApplet.HandleEvent",
+        "IAPPLET_HandleEvent",
         offset_of!(AppletVtable, handle_event),
         &[applet, EVT_APP_STOP, 0, 0],
     )
     .await?;
-    invoke(core, "IApplet.Release", offset_of!(BaseVtable, release), &[applet]).await?;
-    invoke(core, "IModule.Release", offset_of!(BaseVtable, release), &[module]).await?;
+    invoke(core, "IAPPLET_Release", offset_of!(BaseVtable, release), &[applet]).await?;
+    invoke(core, "IMODULE_Release", offset_of!(BaseVtable, release), &[module]).await?;
     system.platform().exit();
     Ok(())
 }

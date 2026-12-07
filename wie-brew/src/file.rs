@@ -91,12 +91,12 @@ pub fn path(bytes: &[u8]) -> String {
 pub const METHODS: &[Method] = methods![add_ref, release, readable, read, cancel, write, get_info, seek, truncate];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IFile.AddRef({this:#x})");
+    tracing::debug!("IFILE_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IFile.Release({this:#x})");
+    tracing::debug!("IFILE_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         Allocator::free(core, this, size_of::<File>() as u32)?;
@@ -104,10 +104,10 @@ async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> 
     Ok(refs)
 }
 
-stub!(readable, "IFile.Readable", (this, callback, user));
+stub!(readable, "IFILE_Readable", (this, callback, user));
 
 async fn read(core: &mut ArmCore, ctx: &mut Context, this: u32, data: u32, size: u32) -> Result<u32> {
-    tracing::debug!("IFile.Read({this:#x}, {data:#x}, {size:#x})");
+    tracing::debug!("IFILE_Read({this:#x}, {data:#x}, {size:#x})");
     let mut file: File = read_generic(core, this)?;
     let fs = ctx.system.filesystem();
     let path = path(file.name());
@@ -133,10 +133,10 @@ async fn read(core: &mut ArmCore, ctx: &mut Context, this: u32, data: u32, size:
     Ok(transferred as u32)
 }
 
-stub!(cancel, "IFile.Cancel", (this, callback, user));
+stub!(cancel, "IFILE_Cancel", (this, callback, user));
 
 async fn write(core: &mut ArmCore, ctx: &mut Context, this: u32, data: u32, size: u32) -> Result<u32> {
-    tracing::debug!("IFile.Write({this:#x}, {data:#x}, {size:#x})");
+    tracing::debug!("IFILE_Write({this:#x}, {data:#x}, {size:#x})");
     let mut file: File = read_generic(core, this)?;
     let fs = ctx.system.filesystem();
     let path = path(file.name());
@@ -163,13 +163,13 @@ async fn write(core: &mut ArmCore, ctx: &mut Context, this: u32, data: u32, size
 }
 
 async fn get_info(core: &mut ArmCore, ctx: &mut Context, this: u32, info: u32) -> Result<u32> {
-    tracing::debug!("IFile.GetInfo({this:#x}, {info:#x})");
+    tracing::debug!("IFILE_GetInfo({this:#x}, {info:#x})");
     let file: File = read_generic(core, this)?;
     write_info(core, ctx.system.filesystem(), &path(file.name()), file.name(), info).await
 }
 
 async fn seek(core: &mut ArmCore, ctx: &mut Context, this: u32, origin: u32, offset: u32) -> Result<u32> {
-    tracing::debug!("IFile.Seek({this:#x}, {origin:#x}, {offset:#x})");
+    tracing::debug!("IFILE_Seek({this:#x}, {origin:#x}, {offset:#x})");
     let mut file: File = read_generic(core, this)?;
     let fs = ctx.system.filesystem();
     let path = path(file.name());
@@ -195,7 +195,7 @@ async fn seek(core: &mut ArmCore, ctx: &mut Context, this: u32, origin: u32, off
 }
 
 async fn truncate(core: &mut ArmCore, ctx: &mut Context, this: u32, length: u32) -> Result<u32> {
-    tracing::debug!("IFile.Truncate({this:#x}, {length:#x})");
+    tracing::debug!("IFILE_Truncate({this:#x}, {length:#x})");
     let mut file: File = read_generic(core, this)?;
     let fs = ctx.system.filesystem();
     let path = path(file.name());

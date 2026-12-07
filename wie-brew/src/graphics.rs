@@ -68,12 +68,12 @@ pub const METHODS: &[Method] = methods![
 ];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IGraphics.AddRef({this:#x})");
+    tracing::debug!("IGRAPHICS_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IGraphics.Release({this:#x})");
+    tracing::debug!("IGRAPHICS_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         Allocator::free(core, this, size_of::<Graphics>() as u32)?;
@@ -81,12 +81,12 @@ async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> 
     Ok(refs)
 }
 
-stub!(set_background, "IGraphics.SetBackground", (this, red, green, blue), 0);
+stub!(set_background, "IGRAPHICS_SetBackground", (this, red, green, blue), 0);
 
-stub!(get_background, "IGraphics.GetBackground", (this, red, green, blue));
+stub!(get_background, "IGRAPHICS_GetBackground", (this, red, green, blue));
 
 async fn set_color(core: &mut ArmCore, _: &mut Context, this: u32, red: u32, green: u32, blue: u32, alpha: u32) -> Result<u32> {
-    tracing::debug!("IGraphics.SetColor({this:#x}, {red:#x}, {green:#x}, {blue:#x}, {alpha:#x})");
+    tracing::debug!("IGRAPHICS_SetColor({this:#x}, {red:#x}, {green:#x}, {blue:#x}, {alpha:#x})");
     let mut graphics: Graphics = read_generic(core, this)?;
     let value = u32::from_le_bytes([alpha as u8, red as u8, green as u8, blue as u8]);
     let old = replace(&mut graphics.color, value);
@@ -94,14 +94,14 @@ async fn set_color(core: &mut ArmCore, _: &mut Context, this: u32, red: u32, gre
     Ok(old)
 }
 
-stub!(get_color, "IGraphics.GetColor", (this, red, green, blue, alpha));
+stub!(get_color, "IGRAPHICS_GetColor", (this, red, green, blue, alpha));
 
-stub!(set_fill_mode, "IGraphics.SetFillMode", (this, enabled), 0);
+stub!(set_fill_mode, "IGRAPHICS_SetFillMode", (this, enabled), 0);
 
-stub!(get_fill_mode, "IGraphics.GetFillMode", (this), 0);
+stub!(get_fill_mode, "IGRAPHICS_GetFillMode", (this), 0);
 
 async fn set_fill_color(core: &mut ArmCore, _: &mut Context, this: u32, red: u32, green: u32, blue: u32, alpha: u32) -> Result<u32> {
-    tracing::debug!("IGraphics.SetFillColor({this:#x}, {red:#x}, {green:#x}, {blue:#x}, {alpha:#x})");
+    tracing::debug!("IGRAPHICS_SetFillColor({this:#x}, {red:#x}, {green:#x}, {blue:#x}, {alpha:#x})");
     let mut graphics: Graphics = read_generic(core, this)?;
     let value = u32::from_le_bytes([alpha as u8, red as u8, green as u8, blue as u8]);
     let old = replace(&mut graphics.fill_color, value);
@@ -109,60 +109,60 @@ async fn set_fill_color(core: &mut ArmCore, _: &mut Context, this: u32, red: u32
     Ok(old)
 }
 
-stub!(get_fill_color, "IGraphics.GetFillColor", (this, red, green, blue, alpha));
+stub!(get_fill_color, "IGRAPHICS_GetFillColor", (this, red, green, blue, alpha));
 
-stub!(set_point_size, "IGraphics.SetPointSize", (this, size), 0);
+stub!(set_point_size, "IGRAPHICS_SetPointSize", (this, size), 0);
 
-stub!(get_point_size, "IGraphics.GetPointSize", (this), 0);
+stub!(get_point_size, "IGRAPHICS_GetPointSize", (this), 0);
 
-stub!(set_clip, "IGraphics.SetClip", (this, shape, flags), 0);
+stub!(set_clip, "IGRAPHICS_SetClip", (this, shape, flags), 0);
 
-stub!(get_clip, "IGraphics.GetClip", (this, shape), 0);
+stub!(get_clip, "IGRAPHICS_GetClip", (this, shape), 0);
 
-stub!(set_viewport, "IGraphics.SetViewport", (this, rect, flags), 0);
+stub!(set_viewport, "IGRAPHICS_SetViewport", (this, rect, flags), 0);
 
-stub!(get_viewport, "IGraphics.GetViewport", (this, rect, framed), 0);
+stub!(get_viewport, "IGRAPHICS_GetViewport", (this, rect, framed), 0);
 
-stub!(clear_viewport, "IGraphics.ClearViewport", (this));
+stub!(clear_viewport, "IGRAPHICS_ClearViewport", (this));
 
-stub!(set_paint_mode, "IGraphics.SetPaintMode", (this, mode), 0);
+stub!(set_paint_mode, "IGRAPHICS_SetPaintMode", (this, mode), 0);
 
-stub!(get_paint_mode, "IGraphics.GetPaintMode", (this), 0);
+stub!(get_paint_mode, "IGRAPHICS_GetPaintMode", (this), 0);
 
-stub!(get_color_depth, "IGraphics.GetColorDepth", (this), 0);
+stub!(get_color_depth, "IGRAPHICS_GetColorDepth", (this), 0);
 
-stub!(draw_point, "IGraphics.DrawPoint", (this, point), 0);
+stub!(draw_point, "IGRAPHICS_DrawPoint", (this, point), 0);
 
-stub!(draw_line, "IGraphics.DrawLine", (this, line), 0);
+stub!(draw_line, "IGRAPHICS_DrawLine", (this, line), 0);
 
-stub!(draw_rect, "IGraphics.DrawRect", (this, rect), 0);
+stub!(draw_rect, "IGRAPHICS_DrawRect", (this, rect), 0);
 
-stub!(draw_circle, "IGraphics.DrawCircle", (this, circle), 0);
+stub!(draw_circle, "IGRAPHICS_DrawCircle", (this, circle), 0);
 
-stub!(draw_arc, "IGraphics.DrawArc", (this, arc), 0);
+stub!(draw_arc, "IGRAPHICS_DrawArc", (this, arc), 0);
 
-stub!(draw_pie, "IGraphics.DrawPie", (this, pie), 0);
+stub!(draw_pie, "IGRAPHICS_DrawPie", (this, pie), 0);
 
-stub!(draw_ellipse, "IGraphics.DrawEllipse", (this, ellipse), 0);
+stub!(draw_ellipse, "IGRAPHICS_DrawEllipse", (this, ellipse), 0);
 
-stub!(draw_triangle, "IGraphics.DrawTriangle", (this, triangle), 0);
+stub!(draw_triangle, "IGRAPHICS_DrawTriangle", (this, triangle), 0);
 
-stub!(draw_polygon, "IGraphics.DrawPolygon", (this, polygon), 0);
+stub!(draw_polygon, "IGRAPHICS_DrawPolygon", (this, polygon), 0);
 
-stub!(draw_polyline, "IGraphics.DrawPolyline", (this, polyline), 0);
+stub!(draw_polyline, "IGRAPHICS_DrawPolyline", (this, polyline), 0);
 
-stub!(clear_rect, "IGraphics.ClearRect", (this, rect), 0);
+stub!(clear_rect, "IGRAPHICS_ClearRect", (this, rect), 0);
 
-stub!(enable_double_buffer, "IGraphics.EnableDoubleBuffer", (this, enabled), 0);
+stub!(enable_double_buffer, "IGRAPHICS_EnableDoubleBuffer", (this, enabled), 0);
 
-stub!(update, "IGraphics.Update", (this));
+stub!(update, "IGRAPHICS_Update", (this));
 
-stub!(translate, "IGraphics.Translate", (this, x, y));
+stub!(translate, "IGRAPHICS_Translate", (this, x, y));
 
-stub!(pan, "IGraphics.Pan", (this, x, y));
+stub!(pan, "IGRAPHICS_Pan", (this, x, y));
 
-stub!(stretch_blt, "IGraphics.StretchBlt", (this, x, y, width, height, bitmap, operation));
+stub!(stretch_blt, "IGRAPHICS_StretchBlt", (this, x, y, width, height, bitmap, operation));
 
-stub!(set_algorithm_hint, "IGraphics.SetAlgorithmHint", (this, hint));
+stub!(set_algorithm_hint, "IGRAPHICS_SetAlgorithmHint", (this, hint));
 
-stub!(get_algorithm_hint, "IGraphics.GetAlgorithmHint", (this), 0);
+stub!(get_algorithm_hint, "IGRAPHICS_GetAlgorithmHint", (this), 0);

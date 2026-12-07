@@ -49,12 +49,12 @@ pub const METHODS: &[Method] = methods![
 ];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IFileMgr.AddRef({this:#x})");
+    tracing::debug!("IFILEMGR_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IFileMgr.Release({this:#x})");
+    tracing::debug!("IFILEMGR_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         Allocator::free(core, this, size_of::<FileMgr>() as u32)?;
@@ -63,7 +63,7 @@ async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> 
 }
 
 async fn open_file(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32, mode: u32) -> Result<u32> {
-    tracing::debug!("IFileMgr.OpenFile({this:#x}, {name:#x}, {mode:#x})");
+    tracing::debug!("IFILEMGR_OpenFile({this:#x}, {name:#x}, {mode:#x})");
     let bytes = read_null_terminated_string_bytes(core, name)?;
     let path = path(&bytes);
     let fs = ctx.system.filesystem();
@@ -83,7 +83,7 @@ async fn open_file(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32, 
 }
 
 async fn get_info(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32, info: u32) -> Result<u32> {
-    tracing::debug!("IFileMgr.GetInfo({this:#x}, {name:#x}, {info:#x})");
+    tracing::debug!("IFILEMGR_GetInfo({this:#x}, {name:#x}, {info:#x})");
     let bytes = read_null_terminated_string_bytes(core, name)?;
     let path = path(&bytes);
     let fs = ctx.system.filesystem();
@@ -91,19 +91,19 @@ async fn get_info(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32, i
 }
 
 async fn remove(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32) -> Result<u32> {
-    tracing::debug!("IFileMgr.Remove({this:#x}, {name:#x})");
+    tracing::debug!("IFILEMGR_Remove({this:#x}, {name:#x})");
     let bytes = read_null_terminated_string_bytes(core, name)?;
     let path = path(&bytes);
     let fs = ctx.system.filesystem();
     Ok(if fs.remove(&path).await? { SUCCESS } else { EFILENOEXISTS })
 }
 
-stub!(mk_dir, "IFileMgr.MkDir", (this, name), EFAILED);
+stub!(mk_dir, "IFILEMGR_MkDir", (this, name), EFAILED);
 
-stub!(rm_dir, "IFileMgr.RmDir", (this, name), EFAILED);
+stub!(rm_dir, "IFILEMGR_RmDir", (this, name), EFAILED);
 
 async fn test(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32) -> Result<u32> {
-    tracing::debug!("IFileMgr.Test({this:#x}, {name:#x})");
+    tracing::debug!("IFILEMGR_Test({this:#x}, {name:#x})");
     let bytes = read_null_terminated_string_bytes(core, name)?;
     let path = path(&bytes);
     let fs = ctx.system.filesystem();
@@ -115,17 +115,17 @@ async fn test(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32) -> Re
 }
 
 async fn get_free_space(core: &mut ArmCore, ctx: &mut Context, this: u32, total: u32) -> Result<u32> {
-    tracing::debug!("IFileMgr.GetFreeSpace({this:#x}, {total:#x})");
+    tracing::debug!("IFILEMGR_GetFreeSpace({this:#x}, {total:#x})");
     if total != 0 {
         write_generic(core, total, FilesystemOverlay::CAPACITY as u32)?;
     }
     Ok(FilesystemOverlay::CAPACITY.saturating_sub(ctx.system.filesystem().usage().await?) as u32)
 }
 
-stub!(get_last_error, "IFileMgr.GetLastError", (this), EFAILED);
+stub!(get_last_error, "IFILEMGR_GetLastError", (this), EFAILED);
 
-stub!(enum_init, "IFileMgr.EnumInit", (this, directory, directories), EFAILED);
+stub!(enum_init, "IFILEMGR_EnumInit", (this, directory, directories), EFAILED);
 
-stub!(enum_next, "IFileMgr.EnumNext", (this, info), EFAILED);
+stub!(enum_next, "IFILEMGR_EnumNext", (this, info), EFAILED);
 
-stub!(rename, "IFileMgr.Rename", (this, old_name, new_name), EFAILED);
+stub!(rename, "IFILEMGR_Rename", (this, old_name, new_name), EFAILED);

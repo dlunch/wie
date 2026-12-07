@@ -109,12 +109,12 @@ pub const METHODS: &[Method] = methods![
 ];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("INetMgr.AddRef({this:#x})");
+    tracing::debug!("INETMGR_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("INetMgr.Release({this:#x})");
+    tracing::debug!("INETMGR_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         Allocator::free(core, this, size_of::<Manager>() as u32)?;
@@ -123,12 +123,12 @@ async fn release(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> 
 }
 
 async fn set_mask(_: &mut ArmCore, _: &mut Context, this: u32, mask: u32) -> Result<()> {
-    tracing::debug!("INetMgr.SetMask({this:#x}, {mask:#x})");
+    tracing::debug!("INOTIFIER_SetMask({this:#x}, {mask:#x})");
     Ok(())
 }
 
 async fn get_host_by_name(core: &mut ArmCore, ctx: &mut Context, this: u32, result: u32, hostname: u32, callback: u32) -> Result<()> {
-    tracing::debug!("INetMgr.GetHostByName({this:#x}, {result:#x}, {hostname:#x}, {callback:#x})");
+    tracing::debug!("INETMGR_GetHostByName({this:#x}, {result:#x}, {hostname:#x}, {callback:#x})");
     let cb: Callback = read_generic(core, callback)?;
     if cb.cancel != 0 {
         core.run_function::<()>(cb.cancel, &[callback]).await?;
@@ -142,12 +142,12 @@ async fn get_host_by_name(core: &mut ArmCore, ctx: &mut Context, this: u32, resu
 }
 
 async fn get_last_error(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("INetMgr.GetLastError({this:#x})");
+    tracing::debug!("INETMGR_GetLastError({this:#x})");
     read_generic(core, this + offset_of!(Manager, error) as u32)
 }
 
 async fn open_socket(core: &mut ArmCore, _: &mut Context, this: u32, socket_type: u32) -> Result<u32> {
-    tracing::debug!("INetMgr.OpenSocket({this:#x}, {socket_type:#x})");
+    tracing::debug!("INETMGR_OpenSocket({this:#x}, {socket_type:#x})");
     if socket_type > AEE_SOCK_DGRAM {
         write_generic(core, this + offset_of!(Manager, error) as u32, AEE_NET_ESOCKNOSUPPORT)?;
         return Ok(0);
@@ -156,19 +156,19 @@ async fn open_socket(core: &mut ArmCore, _: &mut Context, this: u32, socket_type
     socket::new(core, vt)
 }
 
-stub!(net_status, "INetMgr.NetStatus", (this, status), AEE_NET_ERROR);
+stub!(net_status, "INETMGR_NetStatus", (this, status), AEE_NET_ERROR);
 
 async fn get_my_ip_addr(_: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("INetMgr.GetMyIPAddr({this:#x})");
+    tracing::debug!("INETMGR_GetMyIPAddr({this:#x})");
     Ok(0)
 }
 
 async fn set_linger(core: &mut ArmCore, _: &mut Context, this: u32, seconds: u32) -> Result<u32> {
-    tracing::debug!("INetMgr.SetLinger({this:#x}, {seconds:#x})");
+    tracing::debug!("INETMGR_SetLinger({this:#x}, {seconds:#x})");
     let field = this + offset_of!(Manager, linger) as u32;
     let previous = read_generic(core, field)?;
     write_generic(core, field, u32::from(seconds as u16))?;
     Ok(previous)
 }
 
-stub!(on_event, "INetMgr.OnEvent", (this, callback, user, register));
+stub!(on_event, "INETMGR_OnEvent", (this, callback, user, register));

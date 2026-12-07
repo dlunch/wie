@@ -3,7 +3,11 @@ use core::mem::{offset_of, size_of};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic};
 
-use crate::{Context, Method, Object, allocate, helpers, shell::Shell};
+use crate::{
+    Context, Method, Object, allocate,
+    helpers::{self, Allocation},
+    shell::Shell,
+};
 
 pub const METHODS: &[Method] = methods![add_ref, release, malloc, realloc, free, str_dup, check_avail, get_mem_stats];
 
@@ -41,7 +45,7 @@ stub!(str_dup, "IHEAP_StrDup", (this, src), 0);
 
 async fn check_avail(core: &mut ArmCore, _: &mut Context, this: u32, size: u32) -> Result<u32> {
     tracing::debug!("IHEAP_CheckAvail({this:#x}, {size:#x})");
-    let Some(total) = size.checked_add(size_of::<u32>() as u32) else {
+    let Some(total) = size.checked_add(size_of::<Allocation>() as u32) else {
         return Ok(0);
     };
     match Allocator::alloc_list(core, total) {

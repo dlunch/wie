@@ -32,12 +32,12 @@ pub fn new(core: &mut ArmCore, vt: u32) -> Result<u32> {
 pub const METHODS: &[Method] = methods![add_ref, release, set_net_mgr, connect, set_reserved_header_data, write];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IEB_KTF_Com.AddRef({this:#x})");
+    tracing::debug!("IEB_KTF_COM_AddRef({this:#x})");
     Object::retain(core, this)
 }
 
 async fn release(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32> {
-    tracing::debug!("IEB_KTF_Com.Release({this:#x})");
+    tracing::debug!("IEB_KTF_COM_Release({this:#x})");
     let refs = Object::release(core, this)?;
     if refs == 0 {
         cancel_owner(core, ctx.shell, this)?;
@@ -47,7 +47,7 @@ async fn release(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32
 }
 
 async fn set_net_mgr(core: &mut ArmCore, _: &mut Context, this: u32, manager: u32, socket: u32) -> Result<()> {
-    tracing::debug!("IEB_KTF_Com.SetNetMgr({this:#x}, {manager:#x}, {socket:#x})");
+    tracing::debug!("IEB_KTF_COM_SetNetMgr({this:#x}, {manager:#x}, {socket:#x})");
     let mut billing: Billing = read_generic(core, this)?;
     billing.manager = manager;
     billing.socket = socket;
@@ -55,7 +55,7 @@ async fn set_net_mgr(core: &mut ArmCore, _: &mut Context, this: u32, manager: u3
 }
 
 async fn connect(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32, user: u32, options: u32) -> Result<u32> {
-    tracing::debug!("IEB_KTF_Com.Connect({this:#x}, {callback:#x}, {user:#x}, {options:#x})");
+    tracing::debug!("IEB_KTF_COM_Connect({this:#x}, {callback:#x}, {user:#x}, {options:#x})");
     if callback == 0 {
         return Ok(AEE_NET_ERROR);
     }
@@ -69,9 +69,9 @@ async fn connect(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32
     Ok(SUCCESS)
 }
 
-stub!(set_reserved_header_data, "IEB_KTF_Com.SetReservedHeaderData", (this, header));
+stub!(set_reserved_header_data, "IEB_KTF_COM_SetReservedHeaderData", (this, header));
 
 async fn write(_: &mut ArmCore, _: &mut Context, this: u32, data: u32, length: u32, address: u32, port: u32) -> Result<u32> {
-    tracing::debug!("IEB_KTF_Com.Write({this:#x}, {data:#x}, {length:#x}, {address:#x}, {port:#x})");
+    tracing::debug!("IEB_KTF_COM_Write({this:#x}, {data:#x}, {length:#x}, {address:#x}, {port:#x})");
     Ok(AEE_NET_ERROR)
 }
