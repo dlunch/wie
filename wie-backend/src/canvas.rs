@@ -116,6 +116,8 @@ pub trait ImageBuffer: Send {
 pub trait Canvas: Rasterizer + Send {
     fn image(&self) -> &dyn Image;
     fn get_pixel(&self, x: i32, y: i32) -> Option<Color>;
+    /// Replace an in-bounds span without blending or applying XOR.
+    fn replace_row(&mut self, x: i32, y: i32, colors: &[Color]);
     fn set_xor_mode(&mut self, xor_mode: bool);
     fn copy_area(&mut self, dx: i32, dy: i32, sx: i32, sy: i32, w: u32, h: u32, clip: Clip);
     fn invert_rect(&mut self, x: i32, y: i32, w: u32, h: u32, clip: Clip);
@@ -630,6 +632,10 @@ where
         }
 
         Some(self.image_buffer.get_pixel(x, y))
+    }
+
+    fn replace_row(&mut self, x: i32, y: i32, colors: &[Color]) {
+        self.image_buffer.put_pixels(x, y, colors.len() as u32, colors);
     }
 
     fn set_xor_mode(&mut self, xor_mode: bool) {
