@@ -484,9 +484,9 @@ where
         T::to_color(raw)
     }
 
-    fn get_pixels(&self, x: i32, y: i32, width: u32) -> Vec<Color> {
+    fn get_pixels(&self, x: i32, y: i32, count: u32) -> Vec<Color> {
         let offset = (y as usize * self.width as usize + x as usize) * size_of::<T::DataType>();
-        let mut raw = vec![T::DataType::zeroed(); width as usize];
+        let mut raw = vec![T::DataType::zeroed(); count as usize];
         self.pixels
             .as_array_instance()
             .unwrap()
@@ -951,6 +951,14 @@ mod tests {
         assert_eq!(
             buffer.get_pixels(0, 0, 2).into_iter().map(ArgbPixel::from_color).collect::<Vec<_>>(),
             expected.map(|raw| ArgbPixel::from_color(T::to_color(raw)))
+        );
+
+        let rows = [pixels[0], pixels[1], pixels[1], pixels[0]];
+        let image = Image::create_image_instance(jvm, 2, 2, bytemuck::cast_slice(&rows), size as u32).await?;
+        let buffer = JavaImageBuffer::<T>::new(jvm, &image).await?;
+        assert_eq!(
+            buffer.get_pixels(0, 0, 4).into_iter().map(ArgbPixel::from_color).collect::<Vec<_>>(),
+            rows.map(|raw| ArgbPixel::from_color(T::to_color(raw)))
         );
         Ok(())
     }

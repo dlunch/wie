@@ -88,9 +88,12 @@ pub trait Image: Send {
     fn height(&self) -> u32;
     fn bytes_per_pixel(&self) -> u32;
     fn get_pixel(&self, x: i32, y: i32) -> Color;
-    /// Read a contiguous span within one image row.
-    fn get_pixels(&self, x: i32, y: i32, width: u32) -> Vec<Color> {
-        (0..width).map(|i| self.get_pixel(x + i as i32, y)).collect()
+    /// Read a contiguous span in row-major order, starting at an in-bounds pixel.
+    fn get_pixels(&self, x: i32, y: i32, count: u32) -> Vec<Color> {
+        let width = self.width();
+        (x as u32..x as u32 + count)
+            .map(|index| self.get_pixel((index % width) as i32, y + (index / width) as i32))
+            .collect()
     }
     fn raw(&self) -> Cow<'_, [u8]>;
     fn colors(&self) -> Vec<Color>;
@@ -306,9 +309,9 @@ where
         T::to_color(raw)
     }
 
-    fn get_pixels(&self, x: i32, y: i32, width: u32) -> Vec<Color> {
+    fn get_pixels(&self, x: i32, y: i32, count: u32) -> Vec<Color> {
         let start = (y as u32 * self.width + x as u32) as usize;
-        self.data[start..start + width as usize].iter().copied().map(T::to_color).collect()
+        self.data[start..start + count as usize].iter().copied().map(T::to_color).collect()
     }
 
     fn raw(&self) -> Cow<'_, [u8]> {
@@ -415,22 +418,45 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
         self.image_buffer.put_pixel(x, y, color.blend_over(background));
     }
 
-    fn draw_row(&mut self, dx: i32, dy: i32, src: &dyn Image, sx: i32, sy: i32, width: u32) {
-        let mut colors = src.get_pixels(sx, sy, width);
-        if self.xor_mode {
-            self.image_buffer.xor_pixels(dx, dy, &colors);
+    fn draw(&mut self, dx: i32, dy: i32, w: u32, h: u32, src: &dyn Image, sx: i32, sy: i32, clip: Clip) {
+        let Some((destination, source)) = clip_blit(
+            (dx, dy),
+            (sx, sy),
+            (w, h),
+            (self.width(), self.height()),
+            (src.width(), src.height()),
+            clip,
+        ) else {
             return;
-        }
+        };
+        let width = source.width;
+        let mut contiguous = (width == src.width() && source.height > 1).then(|| src.get_pixels(source.x, source.y, width * source.height));
 
-        if colors.iter().any(|color| color.a != 255) {
-            let background = self.image_buffer.get_pixels(dx, dy, width);
-            for (color, bg) in colors.iter_mut().zip(background) {
-                if color.a != 255 {
-                    *color = color.blend_over(bg);
+        for index in 0..source.height {
+            let row = if dy > sy { source.height - 1 - index } else { index };
+            let y = (destination.y as i64 + i64::from(row)) as i32;
+            let mut row_colors;
+            let colors = if let Some(pixels) = &mut contiguous {
+                let start = (row * width) as usize;
+                &mut pixels[start..start + width as usize]
+            } else {
+                row_colors = src.get_pixels(source.x, (source.y as i64 + i64::from(row)) as i32, width);
+                &mut row_colors
+            };
+            if self.xor_mode {
+                self.image_buffer.xor_pixels(destination.x, y, colors);
+                continue;
+            }
+            if colors.iter().any(|color| color.a != 255) {
+                let background = self.image_buffer.get_pixels(destination.x, y, width);
+                for (color, bg) in colors.iter_mut().zip(background) {
+                    if color.a != 255 {
+                        *color = color.blend_over(bg);
+                    }
                 }
             }
+            self.image_buffer.put_pixels(destination.x, y, width, colors);
         }
-        self.image_buffer.put_pixels(dx, dy, width, &colors);
     }
 
     fn fill_row(&mut self, x: i32, y: i32, width: u32, color: Color) {
@@ -446,14 +472,32 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
 }
 
 fn blit_rows(
+    destination: (i32, i32),
+    source: (i32, i32),
+    size: (u32, u32),
+    destination_size: (u32, u32),
+    source_size: (u32, u32),
+    clip: Clip,
+    mut visit: impl FnMut(i32, i32, i32, i32, u32),
+) {
+    let Some((dst, src)) = clip_blit(destination, source, size, destination_size, source_size, clip) else {
+        return;
+    };
+    // Drawing downwards into the same image must consume the bottom source row first.
+    for i in 0..dst.height {
+        let y = i64::from(if destination.1 > source.1 { dst.height - 1 - i } else { i });
+        visit(dst.x, (dst.y as i64 + y) as i32, src.x, (src.y as i64 + y) as i32, dst.width);
+    }
+}
+
+fn clip_blit(
     (dx, dy): (i32, i32),
     (sx, sy): (i32, i32),
     (w, h): (u32, u32),
     (dst_width, dst_height): (u32, u32),
     (src_width, src_height): (u32, u32),
     clip: Clip,
-    mut visit: impl FnMut(i32, i32, i32, i32, u32),
-) {
+) -> Option<(Clip, Clip)> {
     // Intersect in i64 so even extreme guest coordinates only visit visible pixels.
     let clip = clip.intersect(&Clip {
         x: 0,
@@ -470,17 +514,25 @@ fn blit_rows(
         .min(clip.y as i64 + clip.height as i64 - dy as i64)
         .min(src_height as i64 - sy as i64);
     if x_start >= x_end || y_start >= y_end {
-        return;
+        return None;
     }
 
-    let dst_x = (dx as i64 + x_start) as i32;
-    let src_x = (sx as i64 + x_start) as i32;
     let width = (x_end - x_start) as u32;
-    // Drawing downwards into the same image must consume the bottom source row first.
-    for i in 0..y_end - y_start {
-        let y = if dy > sy { y_end - 1 - i } else { y_start + i };
-        visit(dst_x, (dy as i64 + y) as i32, src_x, (sy as i64 + y) as i32, width);
-    }
+    let height = (y_end - y_start) as u32;
+    Some((
+        Clip {
+            x: (dx as i64 + x_start) as i32,
+            y: (dy as i64 + y_start) as i32,
+            width,
+            height,
+        },
+        Clip {
+            x: (sx as i64 + x_start) as i32,
+            y: (sy as i64 + y_start) as i32,
+            width,
+            height,
+        },
+    ))
 }
 
 /// Liang-Barsky clip of a segment to the image bounds (expanded by one pixel so
