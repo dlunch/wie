@@ -8,8 +8,9 @@ mod sound;
 use alloc::{collections::BTreeMap, format, string::String};
 
 use encoding_rs::EUC_KR;
+use jiff::{Timestamp, tz::Offset};
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, Instant, Options, System, unix_seconds_to_utc};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Instant, Options, System};
 use wie_util::{Result, WieError};
 
 use self::{
@@ -24,11 +25,12 @@ use crate::{emulator::Events, vm::Vm};
 // FreeMemSize is identical across the SDK handset profiles.
 const HEAP_BYTES: usize = 0x0f0000;
 
+// The SDK controller supplies this script login in its default Emulator.ini.
+const SCRIPT_LOGIN: &[u8] = b"Sinji";
+
 pub struct Library {
     pub graphics: Graphics,
     phone_number: String,
-    mobile_identification_number: String,
-    user_id: String,
     lcd_class: i32,
     ticks: [Option<Instant>; 10],
     files: Files,
@@ -39,13 +41,9 @@ pub struct Library {
 
 impl Library {
     pub fn new(width: u32, height: u32, options: Options, lcd_class: i32) -> Self {
-        let phone_number = options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         Self {
             graphics: Graphics::new(width, height),
-            mobile_identification_number: options.mobile_identification_number.unwrap_or_else(|| phone_number.clone()),
-            phone_number,
-            // The SDK controller supplies this script login in its default Emulator.ini.
-            user_id: options.user_id.unwrap_or_else(|| "Sinji".into()),
+            phone_number: options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into()),
             lcd_class,
             ticks: [None; 10],
             files: Files::default(),
@@ -139,11 +137,7 @@ impl Library {
         match op {
             Exit => events.exit(),
             GetSysUserID => {
-                let (bytes, _, unmappable) = EUC_KR.encode(&self.user_id);
-                if unmappable {
-                    return Err(WieError::FatalError("Script user ID cannot be encoded as CP949".into()));
-                }
-                self.set_string(vm, a[0], &bytes)?;
+                self.set_string(vm, a[0], SCRIPT_LOGIN)?;
                 // GNEX always reports zero. In GVM the receiver role only applies to an incoming PTP session.
                 return Ok(0);
             }
@@ -153,15 +147,19 @@ impl Library {
                 vm.cells[slots].copy_from_slice(&[1 << self.lcd_class, 8, 1 | 4 | 16 | 32 | 64, 1]);
             }
             GetDate | GetTime => {
-                let instant = system.platform().now().raw();
+                let timestamp = Timestamp::from_millisecond(system.platform().now().raw() as i64)
+                    .map_err(|e| WieError::FatalError(format!("Invalid handset timestamp: {e}")))?;
                 // The emulated SK Telecom handset uses Korean standard time.
-                let seconds = (instant / 1000) as i64 + 9 * 3600;
-                let (year, month, day, hour, minute, second) = unix_seconds_to_utc(seconds);
+                let date = Offset::constant(9).to_datetime(timestamp);
                 let values = if op == GetDate {
-                    // The Unix epoch was a Thursday and the API counts weekdays from Sunday.
-                    [year, month, day, ((seconds / 86_400 + 4) % 7) as i32]
+                    [
+                        date.year().into(),
+                        date.month().into(),
+                        date.day().into(),
+                        date.weekday().to_sunday_zero_offset().into(),
+                    ]
                 } else {
-                    [hour, minute, second, (instant % 1000) as i32]
+                    [date.hour().into(), date.minute().into(), date.second().into(), date.millisecond().into()]
                 };
                 let slots = cells(vm, a[0], values.len())?;
                 vm.cells[slots].copy_from_slice(&values);
@@ -175,8 +173,7 @@ impl Library {
                     return Ok(tick.map_or(0, |origin| (now - origin) as i32));
                 }
             }
-            GetSysMin => self.set_string(vm, a[0], self.mobile_identification_number.as_bytes())?,
-            GetSysMdn => self.set_string(vm, a[0], self.phone_number.as_bytes())?,
+            GetSysMin | GetSysMdn => self.set_string(vm, a[0], self.phone_number.as_bytes())?,
             GetSysInfo => {
                 let value = match string(vm, a[0])? {
                     b"PLATFORM" => b"EMUL".as_slice(),

@@ -135,8 +135,6 @@ struct Apps {
 struct App {
     pid: String,
     phone_number: Option<String>,
-    mobile_identification_number: Option<String>,
-    user_id: Option<String>,
     screen_size: Option<(u32, u32)>,
 }
 
@@ -151,8 +149,6 @@ fn app_options(pid: &str, mut options: Options) -> Options {
     let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
     if let Some(app) = apps.app.into_iter().find(|app| app.pid == pid) {
         options.phone_number = options.phone_number.or(app.phone_number);
-        options.mobile_identification_number = options.mobile_identification_number.or(app.mobile_identification_number);
-        options.user_id = options.user_id.or(app.user_id);
         options.screen_size = options.screen_size.or(app.screen_size);
     }
     options

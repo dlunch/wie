@@ -8074,6 +8074,7 @@ dependencies = [
  "encoding_rs",
  "event-listener",
  "futures",
+ "jiff 1.0.2",
  "libm",
  "spin",
  "test-utils",
