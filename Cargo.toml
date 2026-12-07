@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "wie-app",
     "wie-backend",
+    "wie-brew",
     "wie-util",
     "wie-core-arm",
     "wie-core-arm-aot",
@@ -97,6 +98,7 @@ zip = { version = "^9.0", features = ["deflate"], default-features = false }
 
 wie = { version = "0.3.1", path = ".", default-features = false }
 wie-backend = { version = "0.3.1", path = "wie-backend" }
+wie-brew = { version = "0.3.1", path = "wie-brew" }
 wie-j2me = { version = "0.3.1", path = "wie-j2me" }
 wie-ktf = { version = "0.3.1", path = "wie-ktf" }
 wie-lgt = { version = "0.3.1", path = "wie-lgt" }
@@ -139,6 +141,7 @@ cli = ["dep:clap", "dep:data-encoding", "dep:directories", "dep:fast_image_resiz
 [dependencies]
 anyhow = { workspace = true, features = ["backtrace"] }
 wie-backend = { workspace = true }
+wie-brew = { workspace = true }
 wie-j2me = { workspace = true }
 wie-ktf = { workspace = true }
 wie-lgt = { workspace = true }

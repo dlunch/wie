@@ -27,14 +27,19 @@ impl Allocator {
 
     pub fn alloc(core: &mut ArmCore, size: u32) -> Result<u32> {
         if size > BUCKET_MAX as u32 {
-            ListAllocator::alloc(core, HEAP_BASE, HEAP_SIZE / 2, size)
+            Self::alloc_list(core, size)
         } else {
             BucketAllocator::alloc(core, HEAP_BASE + HEAP_SIZE / 2, size)
         }
     }
 
+    /// Allocate from the variable-size heap when differently sized records must share an address region.
+    pub fn alloc_list(core: &mut ArmCore, size: u32) -> Result<u32> {
+        ListAllocator::alloc(core, HEAP_BASE, HEAP_SIZE / 2, size)
+    }
+
     pub fn free(core: &mut ArmCore, address: u32, size: u32) -> Result<()> {
-        if size > BUCKET_MAX as u32 {
+        if (HEAP_BASE..HEAP_BASE + HEAP_SIZE / 2).contains(&address) {
             ListAllocator::free(core, address)
         } else {
             BucketAllocator::free(core, HEAP_BASE + HEAP_SIZE / 2, address, size)
@@ -42,7 +47,7 @@ impl Allocator {
     }
 
     pub fn is_allocated(core: &ArmCore, address: u32, size: u32) -> Result<bool> {
-        if size > BUCKET_MAX as u32 {
+        if (HEAP_BASE..HEAP_BASE + HEAP_SIZE / 2).contains(&address) {
             ListAllocator::is_allocated(core, HEAP_BASE, HEAP_SIZE / 2, address, size)
         } else {
             BucketAllocator::is_allocated(core, HEAP_BASE + HEAP_SIZE / 2, address, size)

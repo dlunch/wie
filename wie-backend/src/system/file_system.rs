@@ -56,6 +56,8 @@ pub struct FilesystemOverlay {
 }
 
 impl FilesystemOverlay {
+    pub const CAPACITY: u64 = 16 * 1024 * 1024;
+
     pub fn new(platform: Arc<Box<dyn Platform>>, pid: &str) -> Self {
         Self {
             platform,

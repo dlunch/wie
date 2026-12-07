@@ -8,9 +8,9 @@ use jiff::{Timestamp, tz::Offset};
 use wie_backend::System;
 use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
 use wie_util::{
-    ByteRead, ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes,
+    ByteRead, ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, sprintf as format_sprintf, write_generic,
+    write_null_terminated_string_bytes,
 };
-use wie_wipi_c::api::kernel;
 
 use crate::runtime::{SVC_CATEGORY_STDLIB, globals::STRTOK_STATE, svc_ids::StdlibSvcId};
 
@@ -110,7 +110,7 @@ async fn sprintf(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_format: u32, 
     tracing::debug!("sprintf({ptr_dst:#x}, {ptr_format:#x}, {a0:#x}, {a1:#x}, {a2:#x}, {a3:#x}, {a4:#x}, {a5:#x})");
 
     let format = read_null_terminated_string_bytes(core, ptr_format)?;
-    let result = kernel::sprintf(core, &format, [a0, a1, a2, a3, a4, a5].into_iter().map(Ok))?;
+    let result = format_sprintf(core, &format, [a0, a1, a2, a3, a4, a5].into_iter().map(Ok))?;
     write_null_terminated_string_bytes(core, ptr_dst, &result)?;
 
     Ok(result.len() as u32)
@@ -125,7 +125,7 @@ async fn vsprintf(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_format: u32,
         ptr_args = ptr_args.wrapping_add(4);
         Some(value)
     });
-    let result = kernel::sprintf(core, &format, args)?;
+    let result = format_sprintf(core, &format, args)?;
     write_null_terminated_string_bytes(core, ptr_dst, &result)?;
 
     Ok(result.len() as u32)
@@ -160,15 +160,7 @@ async fn memcpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, len:
 }
 
 async fn memmove(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, len: u32) -> Result<u32> {
-    let mut buf = [0; COPY_CHUNK];
-    let mut copied = 0;
-    while copied < len {
-        let chunk = ((len - copied) as usize).min(COPY_CHUNK);
-        let offset = if ptr_dst > ptr_src { len - copied - chunk as u32 } else { copied };
-        core.read_bytes(ptr_src.wrapping_add(offset), &mut buf[..chunk])?;
-        core.write_bytes(ptr_dst.wrapping_add(offset), &buf[..chunk])?;
-        copied += chunk as u32;
-    }
+    core.copy_bytes(ptr_dst, ptr_src, len)?;
     Ok(ptr_dst)
 }
 
@@ -190,14 +182,7 @@ async fn memcmp(core: &mut ArmCore, _: &mut (), ptr_first: u32, ptr_second: u32,
 }
 
 async fn memset(core: &mut ArmCore, _: &mut (), ptr_dst: u32, value: u32, len: u32) -> Result<()> {
-    let buf = [value as u8; COPY_CHUNK];
-    let mut offset: u32 = 0;
-    while offset < len {
-        let chunk = ((len - offset) as usize).min(COPY_CHUNK);
-        core.write_bytes(ptr_dst.wrapping_add(offset), &buf[..chunk])?;
-        offset = offset.wrapping_add(chunk as u32);
-    }
-    Ok(())
+    core.fill_bytes(ptr_dst, value as u8, len)
 }
 
 async fn memchr(core: &mut ArmCore, _: &mut (), ptr: u32, value: u32, len: u32) -> Result<u32> {

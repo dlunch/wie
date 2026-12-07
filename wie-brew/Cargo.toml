@@ -1,0 +1,21 @@
+[package]
+name = "wie-brew"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+encoding_rs.workspace = true
+futures.workspace = true
+jiff = { version = "^1.0", default-features = false }
+tracing.workspace = true
+
+wie-backend.workspace = true
+wie-core-arm.workspace = true
+wie-util.workspace = true
+
+[dev-dependencies]
+test-utils.workspace = true

@@ -1,12 +1,12 @@
 use alloc::{format, string::String, vec::Vec};
 
-use wie_util::{ByteRead, Result, read_null_terminated_string_bytes};
+use crate::{ByteRead, Result, read_null_terminated_string_bytes};
 
 const MAX_WIDTH: usize = 4096;
 
 pub fn sprintf(context: &(impl ByteRead + ?Sized), format_bytes: &[u8], args: impl Iterator<Item = Result<u32>>) -> Result<Vec<u8>> {
     let format_string = encoding_rs::EUC_KR.decode(format_bytes).0;
-    let result = self::format(&format_string, args, &mut |ptr, precision| {
+    let result = format_guest(&format_string, args, &mut |ptr, precision| {
         // precision counts guest bytes, not decoded characters
         let mut bytes = read_null_terminated_string_bytes(context, ptr)?;
         bytes.truncate(precision);
@@ -17,7 +17,11 @@ pub fn sprintf(context: &(impl ByteRead + ?Sized), format_bytes: &[u8], args: im
     Ok(encoding_rs::EUC_KR.encode(&result).0.into_owned())
 }
 
-fn format(format: &str, args: impl Iterator<Item = Result<u32>>, read_string: &mut dyn FnMut(u32, usize) -> Result<String>) -> Result<String> {
+pub fn format_guest(
+    format: &str,
+    args: impl Iterator<Item = Result<u32>>,
+    read_string: &mut dyn FnMut(u32, usize) -> Result<String>,
+) -> Result<String> {
     let mut result = String::with_capacity(format.len());
     let mut chars = format.chars();
     let mut arg_iter = args;
@@ -148,7 +152,7 @@ mod test {
         vec::Vec,
     };
 
-    use wie_util::{ByteRead, Result, WieError};
+    use crate::{ByteRead, Result, WieError};
 
     struct GuestMemory {
         bytes: Vec<u8>,
@@ -168,7 +172,7 @@ mod test {
     }
 
     fn format(format_string: &str, args: &[u32]) -> Result<String> {
-        super::format(format_string, args.iter().copied().map(Ok), &mut |_, _| Ok("stub".to_string()))
+        super::format_guest(format_string, args.iter().copied().map(Ok), &mut |_, _| Ok("stub".to_string()))
     }
 
     #[test]

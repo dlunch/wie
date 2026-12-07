@@ -1,6 +1,10 @@
 #![no_std]
 extern crate alloc;
 
+mod sprintf;
+
+pub use self::sprintf::{format_guest, sprintf};
+
 use alloc::{format, string::String, vec::Vec};
 use core::{
     any::Any,
