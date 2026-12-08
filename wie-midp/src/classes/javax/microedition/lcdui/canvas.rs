@@ -1,6 +1,6 @@
-use alloc::string::String as RustString;
+use alloc::{string::String as RustString, vec::Vec};
 
-use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
+use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
@@ -18,7 +18,10 @@ use crate::classes::{
     public,
     abstract
 )]
-pub struct Canvas;
+pub struct Canvas {
+    #[field(private, static)]
+    keyCodes: ClassInstanceRef<Array<i32>>,
+}
 
 #[java_methods]
 impl Canvas {
@@ -118,10 +121,10 @@ impl Canvas {
     }
 
     #[method(public)]
-    async fn get_game_action(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<i32> {
+    async fn get_game_action(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.Canvas::getGameAction({this:?}, {key})");
 
-        let action = match MIDPKeyCode::from_raw(key) {
+        let action = match Self::key_from_code(jvm, key).await? {
             Some(MIDPKeyCode::UP) => 1,        // UP
             Some(MIDPKeyCode::DOWN) => 6,      // DOWN
             Some(MIDPKeyCode::LEFT) => 2,      // LEFT
@@ -154,7 +157,7 @@ impl Canvas {
             _ => return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid game action").await),
         };
 
-        Ok(key as i32)
+        Self::device_key_code(jvm, key as i32).await
     }
 
     #[method(protected)]
@@ -218,7 +221,7 @@ impl Canvas {
     async fn get_key_name(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32) -> JvmResult<ClassInstanceRef<String>> {
         tracing::debug!("javax.microedition.lcdui.Canvas::getKeyName({this:?}, {key_code})");
 
-        let name = match MIDPKeyCode::from_raw(key_code) {
+        let name = match Self::key_from_code(jvm, key_code).await? {
             Some(MIDPKeyCode::UP) => "UP".into(),
             Some(MIDPKeyCode::DOWN) => "DOWN".into(),
             Some(MIDPKeyCode::LEFT) => "LEFT".into(),
@@ -232,7 +235,7 @@ impl Canvas {
             Some(MIDPKeyCode::VOLUME_UP) => "VOLUME UP".into(),
             Some(MIDPKeyCode::VOLUME_DOWN) => "VOLUME DOWN".into(),
             // The remaining key codes are the ASCII codes of the keypad characters.
-            Some(_) => RustString::from(key_code as u8 as char),
+            Some(key) => RustString::from(key as u8 as char),
             None => return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid key code").await),
         };
 
@@ -285,6 +288,7 @@ impl Canvas {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "Invalid keyboard event type").await);
         };
 
+        let code = Self::device_key_code(jvm, code).await?;
         // Polled game keys follow the device mapping even when the application overrides getGameAction.
         let action: i32 = jvm
             .invoke_special(&this, "javax/microedition/lcdui/Canvas", "getGameAction", "(I)I", (code,))
@@ -354,6 +358,46 @@ impl Canvas {
             .await?;
 
         Ok(())
+    }
+}
+
+impl Canvas {
+    pub async fn set_key_codes(jvm: &Jvm, codes: impl IntoIterator<Item = (MIDPKeyCode, i32)>) -> JvmResult<()> {
+        let codes: Vec<_> = codes.into_iter().flat_map(|(key, device)| [key as i32, device]).collect();
+        let table = jvm.instantiate_array("I", codes.len()).await?;
+        jvm.store_array(&table, 0, codes).await?;
+        jvm.put_static_field("javax/microedition/lcdui/Canvas", "keyCodes", "[I", table).await
+    }
+
+    async fn key_from_code(jvm: &Jvm, code: i32) -> JvmResult<Option<MIDPKeyCode>> {
+        let mut key = MIDPKeyCode::from_raw(code);
+        for &[original, device] in Self::key_codes(jvm).await?.as_chunks::<2>().0 {
+            if code == device {
+                return Ok(MIDPKeyCode::from_raw(original));
+            }
+            if code == original {
+                // A remapped key is visible to the app only under its device code.
+                key = None;
+            }
+        }
+        Ok(key)
+    }
+
+    async fn device_key_code(jvm: &Jvm, code: i32) -> JvmResult<i32> {
+        for &[original, device] in Self::key_codes(jvm).await?.as_chunks::<2>().0 {
+            if code == original {
+                return Ok(device);
+            }
+        }
+        Ok(code)
+    }
+
+    async fn key_codes(jvm: &Jvm) -> JvmResult<Vec<i32>> {
+        let table: ClassInstanceRef<Array<i32>> = jvm.get_static_field("javax/microedition/lcdui/Canvas", "keyCodes", "[I").await?;
+        if table.is_null() {
+            return Ok(Vec::new());
+        }
+        jvm.load_array(&table, 0, jvm.array_length(&table).await?).await
     }
 }
 
@@ -607,6 +651,36 @@ mod test {
             jvm.put_field(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "released", "I", code)
                 .await
         }
+    }
+
+    #[test]
+    fn canvas_delivers_the_device_key_code_it_reports_for_a_game_action() -> Result<()> {
+        run_jvm_test(Box::new([get_protos().into(), [RecordingCanvas::as_proto()].into()]), |jvm| async move {
+            Canvas::set_key_codes(&jvm, [(MIDPKeyCode::FIRE, -5)]).await?;
+            let canvas = jvm.new_class("javax/microedition/lcdui/TestRecordingCanvas", "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &canvas,
+                    "javax/microedition/lcdui/Canvas",
+                    "handleKeyEvent",
+                    "(II)V",
+                    (KeyboardEventType::KeyPressed as i32, MIDPKeyCode::FIRE as i32),
+                )
+                .await?;
+            let pressed: i32 = jvm
+                .get_field(&canvas, "javax/microedition/lcdui/TestRecordingCanvas", "pressed", "I")
+                .await?;
+            assert_eq!(pressed, -5);
+            let action: i32 = jvm
+                .invoke_virtual(&canvas, "javax/microedition/lcdui/Canvas", "getGameAction", "(I)I", (pressed,))
+                .await?;
+            assert_eq!(action, 8);
+            let code: i32 = jvm
+                .invoke_virtual(&canvas, "javax/microedition/lcdui/Canvas", "getKeyCode", "(I)I", (action,))
+                .await?;
+            assert_eq!(code, pressed);
+            Ok(())
+        })
     }
 
     #[test]
