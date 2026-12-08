@@ -1376,7 +1376,7 @@ dependencies = [
  "libc",
  "log",
  "memmap2",
- "region",
+ "region 3.0.2",
  "target-lexicon 0.13.5",
  "wasmtime-internal-jit-icache-coherence",
  "windows-sys 0.61.2",
@@ -5229,6 +5229,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "region"
+version = "4.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b10e978c1a7aa9afdb6335ae83434a3fc887728389816733488623e4c63f1c5"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "mach2 0.6.0",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8049,7 +8061,7 @@ dependencies = [
  "futures",
  "nom",
  "rayon",
- "region",
+ "region 4.0.2",
  "sha2 0.11.3",
  "spin",
  "tracing",
