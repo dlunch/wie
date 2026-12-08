@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use hashbrown::HashSet;
 
 use super::{Clip, Color, FONT_SIZE, Font, GlyphFont, Image, ScaleFont, TextAlignment, blit_rows, clamp_span, clip_segment, point_in_sweep};
@@ -68,20 +70,43 @@ pub trait Rasterizer {
         rasterize_line((x1, y1), (x2, y2), (self.width(), self.height()), |x, y| self.plot(x, y, color, &clip));
     }
 
+    fn draw_polyline(&mut self, points: &[(i32, i32)], color: Color, clip: Clip) {
+        stroke_edges(self, points.iter().zip(points.iter().skip(1)), color, clip);
+    }
+
     fn draw_polygon(&mut self, points: &[(i32, i32)], color: Color, clip: Clip) {
         if let &[(x1, y1), (x2, y2)] = points {
             return self.draw_line(x1, y1, x2, y2, color, clip);
         }
+        stroke_edges(self, points.iter().zip(points.iter().cycle().skip(1)), color, clip);
+    }
 
-        let bounds = (self.width(), self.height());
-        let mut covered = HashSet::new();
-        for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
-            rasterize_line(start, end, bounds, |x, y| {
-                // Apply the pixel operation once where the polygon edges meet or overlap.
-                if covered.insert((x, y)) {
-                    self.plot(x, y, color, &clip);
+    fn fill_polygon(&mut self, points: &[(i32, i32)], color: Color, clip: Clip) {
+        let clip = clip.intersect(&Clip {
+            x: 0,
+            y: 0,
+            width: self.width(),
+            height: self.height(),
+        });
+        let mut intersections = Vec::new();
+        for y in clip.y..clip.y + clip.height as i32 {
+            let scan = f64::from(y) + 0.5;
+            intersections.clear();
+            for (&(x1, y1), &(x2, y2)) in points.iter().zip(points.iter().cycle().skip(1)) {
+                // Half-open edges count a vertex shared by two scanline crossings only once.
+                if scan >= f64::from(y1.min(y2)) && scan < f64::from(y1.max(y2)) {
+                    let fraction = (scan - f64::from(y1)) / (f64::from(y2) - f64::from(y1));
+                    intersections.push(f64::from(x1) + fraction * (f64::from(x2) - f64::from(x1)));
                 }
-            });
+            }
+            intersections.sort_unstable_by(f64::total_cmp);
+            for &[left, right] in intersections.as_chunks::<2>().0 {
+                let left = ((left - 0.5).ceil() as i32).max(clip.x);
+                let right = ((right - 0.5).ceil() as i32).min(clip.x + clip.width as i32);
+                if right > left {
+                    self.fill_row(left, y, (right - left) as u32, color);
+                }
+            }
         }
     }
 
@@ -305,6 +330,24 @@ pub trait Rasterizer {
                 }
             }
         }
+    }
+}
+
+fn stroke_edges<'a>(
+    target: &mut (impl Rasterizer + ?Sized),
+    edges: impl Iterator<Item = (&'a (i32, i32), &'a (i32, i32))>,
+    color: Color,
+    clip: Clip,
+) {
+    let bounds = (target.width(), target.height());
+    let mut covered = HashSet::new();
+    for (&start, &end) in edges {
+        rasterize_line(start, end, bounds, |x, y| {
+            // Apply the pixel operation once where edges meet or overlap.
+            if covered.insert((x, y)) {
+                target.plot(x, y, color, &clip);
+            }
+        });
     }
 }
 

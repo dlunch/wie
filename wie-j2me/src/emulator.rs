@@ -10,7 +10,10 @@ use jvm::{Result as JvmResult, runtime::JavaLangString};
 
 use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
-use wie_midp::classes::{javax::microedition::lcdui::Canvas, net::wie::MIDPKeyCode};
+use wie_midp::classes::{
+    javax::microedition::lcdui::{Canvas, Image},
+    net::wie::MIDPKeyCode,
+};
 use wie_util::{Result, WieError};
 
 pub struct J2MESuite {
@@ -197,6 +200,9 @@ impl J2MEEmulator {
         )
         .await
         {
+            return Err(JvmSupport::to_wie_err(&jvm, error).await);
+        }
+        if let Err(error) = Image::set_graphics_class(&jvm, "mmpp/microedition/lcdui/GraphicsX").await {
             return Err(JvmSupport::to_wie_err(&jvm, error).await);
         }
 

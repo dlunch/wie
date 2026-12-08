@@ -79,6 +79,10 @@ pub struct Graphics {
     #[field(private)]
     xorMode: bool,
     #[field(private)]
+    xorColor: i32,
+    #[field(private)]
+    alpha: i32,
+    #[field(private)]
     font: ClassInstanceRef<Font>,
 }
 
@@ -115,7 +119,7 @@ impl Graphics {
         Ok(())
     }
 
-    #[method]
+    #[method(protected)]
     async fn reset(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::reset({this:?})");
 
@@ -130,6 +134,7 @@ impl Graphics {
         jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I", 0).await?;
         jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I", 0).await?;
         jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "color", "I", 0).await?;
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "alpha", "I", 256).await?;
         jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "xorMode", "Z", false).await?;
         let font: ClassInstanceRef<Font> = jvm
             .invoke_static("javax/microedition/lcdui/Font", "getDefaultFont", "()Ljavax/microedition/lcdui/Font;", ())
@@ -179,6 +184,7 @@ impl Graphics {
     async fn set_xor_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, xor_mode: bool) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::setXORMode({this:?}, {xor_mode})");
 
+        jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "xorColor", "I", 0).await?;
         jvm.put_field(&this, "javax/microedition/lcdui/Graphics", "xorMode", "Z", xor_mode)
             .await?;
 
@@ -1020,12 +1026,18 @@ impl Graphics {
         Ok(())
     }
 
-    async fn canvas(jvm: &Jvm, this: &mut ClassInstanceRef<Graphics>) -> JvmResult<Box<dyn BackendCanvas>> {
+    pub async fn canvas(jvm: &Jvm, this: &mut ClassInstanceRef<Graphics>) -> JvmResult<Box<dyn BackendCanvas>> {
         let image = Self::image(jvm, this).await?;
         let mut canvas = Image::canvas(jvm, &image).await?;
         let xor_mode: bool = jvm.get_field(this, "javax/microedition/lcdui/Graphics", "xorMode", "Z").await?;
 
-        canvas.set_xor_mode(xor_mode);
+        let xor_color = if xor_mode {
+            Some(jvm.get_field::<i32>(this, "javax/microedition/lcdui/Graphics", "xorColor", "I").await? as u32)
+        } else {
+            None
+        };
+        let alpha: i32 = jvm.get_field(this, "javax/microedition/lcdui/Graphics", "alpha", "I").await?;
+        canvas.set_composite(alpha as u16, xor_color);
 
         Ok(canvas)
     }

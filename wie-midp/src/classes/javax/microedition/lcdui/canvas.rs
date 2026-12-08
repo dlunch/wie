@@ -367,7 +367,7 @@ impl Canvas {
         jvm.put_static_field("javax/microedition/lcdui/Canvas", "keyCodes", "[I", table).await
     }
 
-    async fn key_from_code(jvm: &Jvm, code: i32) -> JvmResult<Option<MIDPKeyCode>> {
+    pub async fn key_from_code(jvm: &Jvm, code: i32) -> JvmResult<Option<MIDPKeyCode>> {
         let mut key = MIDPKeyCode::from_raw(code);
         for &[original, device] in Self::key_codes(jvm).await?.as_chunks::<2>().0 {
             if code == device {

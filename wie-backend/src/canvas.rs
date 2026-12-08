@@ -58,8 +58,8 @@ pub struct Color {
 }
 
 impl Color {
-    fn blend_over(self, background: Color) -> Color {
-        let factor = self.a as f32 / 255.0;
+    fn blend_over(self, background: Color, alpha: u16) -> Color {
+        let factor = self.a as f32 / 255.0 * (alpha as f32 / 256.0);
         Color {
             a: 255,
             r: (self.r as f32 * factor + background.r as f32 * (1.0 - factor)) as u8,
@@ -118,7 +118,8 @@ pub trait Canvas: Rasterizer + Send {
     fn get_pixel(&self, x: i32, y: i32) -> Option<Color>;
     /// Replace an in-bounds span without blending or applying XOR.
     fn replace_row(&mut self, x: i32, y: i32, colors: &[Color]);
-    fn set_xor_mode(&mut self, xor_mode: bool);
+    /// Alpha is a fraction in units of 1/256. An XOR color selects reversible drawing.
+    fn set_composite(&mut self, alpha: u16, xor_color: Option<u32>);
     fn copy_area(&mut self, dx: i32, dy: i32, sx: i32, sy: i32, w: u32, h: u32, clip: Clip);
     fn invert_rect(&mut self, x: i32, y: i32, w: u32, h: u32, clip: Clip);
 }
@@ -369,7 +370,8 @@ where
     T: ImageBuffer + Image,
 {
     image_buffer: T,
-    xor_mode: bool,
+    alpha: u16,
+    xor_color: Option<u32>,
 }
 
 impl<T> ImageBufferCanvas<T>
@@ -379,8 +381,17 @@ where
     pub fn new(image_buffer: T) -> Self {
         Self {
             image_buffer,
-            xor_mode: false,
+            alpha: 256,
+            xor_color: None,
         }
+    }
+
+    fn xor_operand(&self, mut color: Color, xor_color: u32) -> Color {
+        color.r ^= (xor_color >> 16) as u8;
+        color.g ^= (xor_color >> 8) as u8;
+        color.b ^= xor_color as u8;
+        color.a = ((u16::from(color.a) * self.alpha + 128) >> 8) as u8;
+        color
     }
 
     pub fn into_inner(self) -> T {
@@ -401,26 +412,33 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
             return;
         }
 
-        if self.xor_mode {
+        if self.alpha == 0 {
+            return;
+        }
+        if let Some(xor_color) = self.xor_color {
+            let color = self.xor_operand(color, xor_color);
             if color.a == 0 {
                 return;
             }
 
-            let color = if blend { color.xor_source() } else { color };
+            let color = if blend || self.alpha < 256 { color.xor_source() } else { color };
             self.image_buffer.xor_pixel(x, y, color);
             return;
         }
 
-        if !blend || color.a == 255 {
+        if self.alpha == 256 && (!blend || color.a == 255) {
             self.image_buffer.put_pixel(x, y, color);
             return;
         }
 
         let background = self.image_buffer.get_pixel(x, y);
-        self.image_buffer.put_pixel(x, y, color.blend_over(background));
+        self.image_buffer.put_pixel(x, y, color.blend_over(background, self.alpha));
     }
 
     fn draw(&mut self, dx: i32, dy: i32, w: u32, h: u32, src: &dyn Image, sx: i32, sy: i32, clip: Clip) {
+        if self.alpha == 0 {
+            return;
+        }
         let Some((destination, source)) = clip_blit(
             (dx, dy),
             (sx, sy),
@@ -445,15 +463,20 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
                 row_colors = src.get_pixels(source.x, (source.y as i64 + i64::from(row)) as i32, width);
                 &mut row_colors
             };
-            if self.xor_mode {
+            if let Some(xor_color) = self.xor_color {
+                if xor_color != 0 || self.alpha < 256 {
+                    for color in colors.iter_mut() {
+                        *color = self.xor_operand(*color, xor_color);
+                    }
+                }
                 self.image_buffer.xor_pixels(destination.x, y, colors);
                 continue;
             }
-            if colors.iter().any(|color| color.a != 255) {
+            if self.alpha < 256 || colors.iter().any(|color| color.a != 255) {
                 let background = self.image_buffer.get_pixels(destination.x, y, width);
                 for (color, bg) in colors.iter_mut().zip(background) {
-                    if color.a != 255 {
-                        *color = color.blend_over(bg);
+                    if self.alpha < 256 || color.a != 255 {
+                        *color = color.blend_over(bg, self.alpha);
                     }
                 }
             }
@@ -462,14 +485,26 @@ impl<T: ImageBuffer + Image> Rasterizer for ImageBufferCanvas<T> {
     }
 
     fn fill_row(&mut self, x: i32, y: i32, width: u32, color: Color) {
-        if self.xor_mode {
+        if self.alpha == 0 {
+            return;
+        }
+        if self.xor_color.is_some() {
             for i in 0..width {
                 self.write_sample(x + i as i32, y, color, false);
             }
             return;
         }
 
-        self.image_buffer.put_pixels(x, y, width, &vec![color; width as usize]);
+        let colors = if self.alpha == 256 {
+            vec![color; width as usize]
+        } else {
+            let mut colors = self.image_buffer.get_pixels(x, y, width);
+            for bg in &mut colors {
+                *bg = color.blend_over(*bg, self.alpha);
+            }
+            colors
+        };
+        self.image_buffer.put_pixels(x, y, width, &colors);
     }
 }
 
@@ -638,8 +673,9 @@ where
         self.image_buffer.put_pixels(x, y, colors.len() as u32, colors);
     }
 
-    fn set_xor_mode(&mut self, xor_mode: bool) {
-        self.xor_mode = xor_mode;
+    fn set_composite(&mut self, alpha: u16, xor_color: Option<u32>) {
+        self.alpha = alpha;
+        self.xor_color = xor_color;
     }
 
     fn copy_area(&mut self, dx: i32, dy: i32, sx: i32, sy: i32, w: u32, h: u32, clip: Clip) {
@@ -916,7 +952,7 @@ mod tests {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
 
         canvas.fill_rect(0, 0, 4, 4, BACKGROUND, full_clip(4));
-        canvas.set_xor_mode(true);
+        canvas.set_composite(256, Some(0));
         canvas.fill_rect(1, 1, 2, 2, XOR_COLOR, full_clip(4));
 
         assert_color(
@@ -941,7 +977,7 @@ mod tests {
     fn test_xor_mode_transparent_source_is_noop() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(1, 1));
         canvas.fill_rect(0, 0, 1, 1, BACKGROUND, full_clip(1));
-        canvas.set_xor_mode(true);
+        canvas.set_composite(256, Some(0));
 
         let src = VecImageBuffer::<ArgbPixel>::from_raw(1, 1, vec![0x00ff0000]);
         canvas.draw(0, 0, 1, 1, &src, 0, 0, full_clip(1));
@@ -956,7 +992,7 @@ mod tests {
         let source = Color { a: 255, r: 19, g: 0, b: 0 };
 
         canvas.fill_rect(0, 0, 1, 1, background, full_clip(1));
-        canvas.set_xor_mode(true);
+        canvas.set_composite(256, Some(0));
         canvas.fill_rect(0, 0, 1, 1, source, full_clip(1));
         canvas.fill_rect(0, 0, 1, 1, source, full_clip(1));
 
@@ -982,8 +1018,8 @@ mod tests {
             for xor in [false, true] {
                 let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<T>::from_raw(5, 2, vec![background; 10]));
                 let mut scalar = ImageBufferCanvas::new(VecImageBuffer::<T>::from_raw(5, 2, vec![background; 10]));
-                canvas.set_xor_mode(xor);
-                scalar.set_xor_mode(xor);
+                canvas.set_composite(256, xor.then_some(0));
+                scalar.set_composite(256, xor.then_some(0));
                 canvas.draw(0, 1, 5, 1, &source, 1, 1, clip);
                 for (index, sample) in samples.into_iter().enumerate() {
                     scalar.write_sample(1 + index as i32, 1, ArgbPixel::to_color(sample), true);
@@ -1024,7 +1060,7 @@ mod tests {
         assert_color(canvas.image(), 3, 0, black);
 
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(2, 3, vec![1, 2, 3, 4, 5, 6]));
-        canvas.set_xor_mode(true);
+        canvas.set_composite(256, Some(0));
         canvas.copy_area(0, 1, 0, 0, 2, 2, full_clip(3));
         assert_eq!(canvas.into_inner().data, [1, 2, 1, 2, 3, 4]);
     }
@@ -1049,7 +1085,7 @@ mod tests {
         let shared = SharedImageBuffer::new(4, vec![red, green, blue, black]);
         let source = shared.clone();
         let mut canvas = ImageBufferCanvas::new(shared);
-        canvas.set_xor_mode(true);
+        canvas.set_composite(256, Some(0));
         canvas.draw(1, 0, 3, 1, &source, 0, 0, full_clip(4));
 
         assert_color(canvas.image(), 0, 0, red);
@@ -1245,6 +1281,27 @@ mod tests {
     }
 
     #[test]
+    fn filled_concave_polygon_respects_clip() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
+        let points = [(0, 0), (4, 0), (4, 2), (2, 2), (2, 4), (0, 4)];
+        canvas.fill_polygon(
+            &points,
+            WHITE,
+            Clip {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 3,
+            },
+        );
+        let image = canvas.into_inner();
+        assert_eq!(
+            image.data,
+            [0, 0, 0, 0, 0, u32::MAX, u32::MAX, u32::MAX, 0, u32::MAX, 0, 0, 0, u32::MAX, 0, 0]
+        );
+    }
+
+    #[test]
     fn test_fill_round_rect_corners_empty() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(32, 32));
         canvas.fill_round_rect(0, 0, 32, 32, 16, 16, WHITE, full_clip(32));
@@ -1387,7 +1444,7 @@ mod tests {
     fn test_draw_rect_xor_toggles_corners_once() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(8, 8));
         canvas.fill_rect(0, 0, 8, 8, BACKGROUND, full_clip(8));
-        canvas.set_xor_mode(true);
+        canvas.set_composite(256, Some(0));
         canvas.draw_rect(1, 1, 4, 4, XOR_COLOR, full_clip(8));
 
         let toggled = Color {
