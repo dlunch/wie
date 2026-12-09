@@ -1282,9 +1282,9 @@ mod tests {
             (7, 8),
             (8, 1),
         ] {
-            set.call(&mut context, Box::new([ptr_context, op, value])).await?;
+            set.call(&mut context, &[ptr_context, op, value]).await?;
             write_generic(&mut context, output, [0xccccccccu32; 5])?;
-            get.call(&mut context, Box::new([ptr_context, op, output])).await?;
+            get.call(&mut context, &[ptr_context, op, output]).await?;
             assert_eq!(
                 read_generic::<[u32; 5], _>(&context, output)?,
                 [value, 0xcccccccc, 0xcccccccc, 0xcccccccc, 0xcccccccc]
@@ -1292,30 +1292,30 @@ mod tests {
         }
 
         write_generic(&mut context, input, [-70000i32, -8, 176, 220])?;
-        set.call(&mut context, Box::new([ptr_context, 0, input])).await?;
+        set.call(&mut context, &[ptr_context, 0, input]).await?;
         write_generic(&mut context, output, [999i32; 5])?;
-        get.call(&mut context, Box::new([ptr_context, 0, output])).await?;
+        get.call(&mut context, &[ptr_context, 0, output]).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-70000, -8, 176, 220, 999]);
 
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.mask & 1, 1);
-        set.call(&mut context, Box::new([ptr_context, 0, 0])).await?;
+        set.call(&mut context, &[ptr_context, 0, 0]).await?;
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.mask & 1, 0);
         assert_eq!(graphics.fgpxl, 0x12345678);
 
         write_generic(&mut context, input, [-12i32, 70000])?;
-        set.call(&mut context, Box::new([ptr_context, 10, input])).await?;
+        set.call(&mut context, &[ptr_context, 10, input]).await?;
         write_generic(&mut context, output, [999i32; 5])?;
-        get.call(&mut context, Box::new([ptr_context, 10, output])).await?;
+        get.call(&mut context, &[ptr_context, 10, output]).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
 
-        set.call(&mut context, Box::new([ptr_context, 10, 0])).await?;
+        set.call(&mut context, &[ptr_context, 10, 0]).await?;
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.offset, [0, 0]);
         assert_eq!(graphics.mask & CONTEXT_OFFSET_MASK, 0);
 
-        get.call(&mut context, Box::new([ptr_context, 0xff, output])).await?;
+        get.call(&mut context, &[ptr_context, 0xff, output]).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
         Ok(())
     }
