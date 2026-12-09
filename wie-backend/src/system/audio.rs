@@ -34,6 +34,14 @@ impl Audio {
         Ok(self.load_sequence(convert_smaf_events(parse_smaf(data))))
     }
 
+    pub fn replace_smaf(&mut self, handle: AudioHandle, data: &[u8]) -> Result<(), AudioError> {
+        let sequence = self.files.get_mut(&handle).ok_or(AudioError::InvalidHandle)?;
+        // An active playback owns its own sequence. The replacement takes effect on the next play.
+        *sequence = Arc::new(convert_smaf_events(parse_smaf(data)));
+
+        Ok(())
+    }
+
     pub fn load_midi(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
         let smf = Smf::parse(data).map_err(|_| AudioError::InvalidData)?;
 
@@ -96,20 +104,29 @@ impl Audio {
 }
 
 fn convert_smaf_events(events: Vec<(usize, SmafEvent)>) -> AudioSequence {
-    let duration = events.iter().map(|(time, _)| *time as u64).max().unwrap_or(0);
+    let mut duration = 0;
     let events = events
         .into_iter()
         .filter_map(|(time, event)| {
+            let time = time as u64;
+            duration = duration.max(time);
             let data = match event {
                 SmafEvent::Wave {
                     channel,
                     sampling_rate,
                     data,
-                } => AudioEventData::Wave {
-                    channels: channel,
-                    sampling_rate,
-                    samples: data,
-                },
+                } => {
+                    let samples_per_second = u64::from(channel) * u64::from(sampling_rate);
+                    if samples_per_second != 0 {
+                        let wave_duration = (data.len() as u64 * 1000).div_ceil(samples_per_second);
+                        duration = duration.max(time + wave_duration);
+                    }
+                    AudioEventData::Wave {
+                        channels: channel,
+                        sampling_rate,
+                        samples: data,
+                    }
+                }
                 SmafEvent::MidiNoteOn { channel, note, velocity } => midi::note_on(channel, note, velocity),
                 SmafEvent::MidiNoteOff { channel, note, velocity } => midi::note_off(channel, note, velocity),
                 SmafEvent::MidiProgramChange { channel, program } => midi::program_change(channel, program),
@@ -119,7 +136,7 @@ fn convert_smaf_events(events: Vec<(usize, SmafEvent)>) -> AudioSequence {
                 SmafEvent::End => return None,
             };
 
-            Some(TimedAudioEvent { time: time as u64, data })
+            Some(TimedAudioEvent { time, data })
         })
         .collect();
 
@@ -248,6 +265,23 @@ mod tests {
                 ],
             }
         );
+    }
+
+    #[test]
+    fn smaf_duration_includes_the_full_wave_tail() {
+        let sequence = convert_smaf_events(vec![
+            (
+                20,
+                SmafEvent::Wave {
+                    channel: 2,
+                    sampling_rate: 8_000,
+                    data: vec![0; 802],
+                },
+            ),
+            (30, SmafEvent::End),
+        ]);
+
+        assert_eq!(sequence.duration, 71);
     }
 
     #[test]
