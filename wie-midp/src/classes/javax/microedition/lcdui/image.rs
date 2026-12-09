@@ -530,7 +530,7 @@ where
     T: PixelType,
 {
     fn put_pixel(&mut self, x: i32, y: i32, color: Color) {
-        if x > self.width || y > self.height || x < 0 || y < 0 {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
             return;
         }
 
@@ -542,19 +542,27 @@ where
         self.pixels.as_array_instance().unwrap().write(offset as _, raw_bytes).unwrap();
     }
 
-    fn put_pixels(&mut self, x: i32, y: i32, _width: u32, colors: &[Color]) {
-        if x > self.width || y > self.height || x < 0 || y < 0 {
+    fn put_pixels(&mut self, x: i32, y: i32, width: u32, colors: &[Color]) {
+        let start = 0i64.max(-(x as i64));
+        let end = (width as i64).min(self.width as i64 - x as i64);
+        if start >= end || y >= self.height {
             return;
         }
 
-        let offset = (((y as u32) * self.width() + (x as u32)) * self.bytes_per_pixel()) as usize;
+        let pixels = self.pixels.as_array_instance().unwrap();
+        let row_skip = (-(y as i64)).max(0) as usize;
+        let rows = colors.chunks(width as usize).skip(row_skip);
+        let x = (x as i64 + start) as usize;
+        for (y, row) in (y.max(0)..self.height).zip(rows) {
+            let end = (end as usize).min(row.len());
+            if start as usize >= end {
+                continue;
+            }
 
-        let raw = colors.iter().copied().map(T::from_color).collect::<Vec<_>>();
-        self.pixels
-            .as_array_instance()
-            .unwrap()
-            .write(offset, bytemuck::cast_slice(&raw))
-            .unwrap();
+            let offset = (y as usize * self.width as usize + x) * size_of::<T::DataType>();
+            let raw = row[start as usize..end].iter().copied().map(T::from_color).collect::<Vec<_>>();
+            pixels.write(offset, bytemuck::cast_slice(&raw)).unwrap();
+        }
     }
 
     fn xor_pixel(&mut self, x: i32, y: i32, color: Color) {
@@ -968,11 +976,22 @@ mod tests {
 
         let rows = [pixels[0], pixels[1], pixels[1], pixels[0]];
         let image = Image::create_image_instance(jvm, 2, 2, bytemuck::cast_slice(&rows), size as u32).await?;
-        let buffer = JavaImageBuffer::<T>::new(jvm, &image).await?;
+        let mut buffer = JavaImageBuffer::<T>::new(jvm, &image).await?;
         assert_eq!(
             buffer.get_pixels(0, 0, 4).into_iter().map(ArgbPixel::from_color).collect::<Vec<_>>(),
             rows.map(|raw| ArgbPixel::from_color(T::to_color(raw)))
         );
+        let first = T::to_color(pixels[0]);
+        let second = T::to_color(pixels[1]);
+        buffer.put_pixels(1, 0, 2, &[first, first, second]);
+        let expected = [pixels[0], pixels[0], pixels[1], pixels[1]];
+        assert_eq!(&*buffer.raw(), bytemuck::cast_slice::<_, u8>(&expected));
+
+        buffer.put_pixel(2, 0, first);
+        buffer.put_pixels(2, 0, 1, &[first]);
+        buffer.put_pixel(0, 2, first);
+        buffer.put_pixels(0, 2, 1, &[first]);
+        assert_eq!(&*buffer.raw(), bytemuck::cast_slice::<_, u8>(&expected));
         Ok(())
     }
 
