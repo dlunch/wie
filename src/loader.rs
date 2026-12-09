@@ -5,6 +5,7 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 
 use wie_backend::{Emulator, Options, Platform, extract_zip};
 use wie_brew::BrewEmulator;
+use wie_gnex::GnexEmulator;
 use wie_j2me::{J2MEEmulator, J2MESuite};
 use wie_ktf::KtfEmulator;
 use wie_lgt::LgtEmulator;
@@ -22,6 +23,7 @@ pub enum FileType {
     Skt,
     J2me,
     Brew,
+    Gnex,
 }
 
 impl FileType {
@@ -32,6 +34,7 @@ impl FileType {
             Self::Skt => "skt",
             Self::J2me => "j2me",
             Self::Brew => "brew",
+            Self::Gnex => "gnex",
         }
     }
 }
@@ -52,6 +55,8 @@ pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileT
             Ok(FileType::J2me)
         } else if BrewEmulator::loadable_archive(&files) {
             Ok(FileType::Brew)
+        } else if !has_jar && GnexEmulator::loadable_archive(&files) {
+            Ok(FileType::Gnex)
         } else if !has_jar {
             anyhow::bail!("Archive does not contain a JAR file");
         } else {
@@ -69,6 +74,9 @@ pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileT
             extract_zip(bytes)?;
             Ok(FileType::J2me)
         }
+    } else if filename.ends_with(".sgs") {
+        GnexEmulator::sgs_title(&filename, bytes)?;
+        Ok(FileType::Gnex)
     } else {
         anyhow::bail!("Unknown file format");
     }
@@ -107,6 +115,13 @@ pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -
                 .zip(BrewEmulator::archive_title(&files))
                 .map(|(id, title)| (id, title, BrewEmulator::archive_icon(&files)))
         }
+        FileType::Gnex if lowercase_filename.ends_with(".zip") => {
+            let files = extract_zip(bytes)?;
+            GnexEmulator::archive_id(&files)
+                .zip(GnexEmulator::archive_title(&files))
+                .map(|(id, title)| (id, title, None))
+        }
+        FileType::Gnex => Some((GnexEmulator::sgs_id(filename).into(), GnexEmulator::sgs_title(filename, bytes)?, None)),
         _ => {
             let id = &filename[..filename.len() - 4];
             J2MESuite::jar_metadata(bytes)?.map(|(title, icon)| (id.to_owned(), title, icon))
@@ -206,6 +221,7 @@ pub fn load_emulator(
         FileType::Skt => SktEmulator::archive_id(files),
         FileType::J2me => None,
         FileType::Brew => BrewEmulator::archive_id(files),
+        FileType::Gnex => GnexEmulator::archive_id(files),
     });
     if let Some(pid) = pid {
         options = app_options(&pid, options);
@@ -230,6 +246,8 @@ pub fn load_emulator(
         (FileType::J2me, None) => load_j2me(platform, J2MESuite::from_jar(filename.to_owned(), bytes)?, options)?,
         (FileType::Brew, Some(files)) => Box::new(BrewEmulator::from_archive(platform, files, additional_archives, options)?),
         (FileType::Brew, None) => anyhow::bail!("BREW apps require a ZIP archive"),
+        (FileType::Gnex, Some(files)) => Box::new(GnexEmulator::from_archive(platform, files, additional_archives, options)?),
+        (FileType::Gnex, None) => Box::new(GnexEmulator::from_sgs(platform, filename, &bytes, additional_archives, options)?),
     })
 }
 

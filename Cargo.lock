@@ -7850,6 +7850,7 @@ dependencies = [
  "wie-backend",
  "wie-brew",
  "wie-core-arm-native",
+ "wie-gnex",
  "wie-j2me",
  "wie-ktf",
  "wie-lgt",
@@ -8010,6 +8011,23 @@ version = "0.3.1"
 dependencies = [
  "wasm-encoder",
  "wie-core-arm-aot",
+]
+
+[[package]]
+name = "wie-gnex"
+version = "0.3.1"
+dependencies = [
+ "bytemuck",
+ "encoding_rs",
+ "event-listener",
+ "futures",
+ "jiff 1.0.2",
+ "libm",
+ "spin",
+ "test-utils",
+ "tracing",
+ "wie-backend",
+ "wie-util",
 ]
 
 [[package]]
