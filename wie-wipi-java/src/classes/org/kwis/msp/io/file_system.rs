@@ -91,15 +91,25 @@ impl FileSystem {
     }
 
     #[method(public, static)]
-    async fn remove(_: &Jvm, _: &mut WieJvmContext, filename: ClassInstanceRef<String>) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.io.FileSystem::remove({filename:?})");
+    async fn remove(jvm: &Jvm, _: &mut WieJvmContext, filename: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.io.FileSystem::remove({filename:?})");
+
+        let file = jvm.new_class("java/io/File", "(Ljava/lang/String;)V", (filename,)).await?;
+        let deleted: bool = jvm.invoke_virtual(&file, "java/io/File", "delete", "()Z", ()).await?;
+        if !deleted {
+            return Err(jvm.exception("java/io/IOException", "File not removed").await);
+        }
 
         Ok(())
     }
 
     #[method(name = "remove", public, static)]
-    async fn remove_with_flag(_: &Jvm, _: &mut WieJvmContext, filename: ClassInstanceRef<String>, flag: i32) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.io.FileSystem::remove({filename:?}, {flag})");
+    async fn remove_with_flag(jvm: &Jvm, _: &mut WieJvmContext, filename: ClassInstanceRef<String>, flag: i32) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.io.FileSystem::remove({filename:?}, {flag})");
+
+        // This overload is specified not to fail for a missing file.
+        let file = jvm.new_class("java/io/File", "(Ljava/lang/String;)V", (filename,)).await?;
+        let _: bool = jvm.invoke_virtual(&file, "java/io/File", "delete", "()Z", ()).await?;
 
         Ok(())
     }
@@ -133,10 +143,11 @@ impl FileSystem {
     }
 
     #[method(name = "isFile", public, static)]
-    async fn is_file_with_flag(_: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>, flag: i32) -> JvmResult<bool> {
-        tracing::warn!("stub org.kwis.msp.io.FileSystem::isFile({name:?}, {flag})");
+    async fn is_file_with_flag(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>, flag: i32) -> JvmResult<bool> {
+        tracing::debug!("org.kwis.msp.io.FileSystem::isFile({name:?}, {flag})");
 
-        Ok(false)
+        jvm.invoke_static("org/kwis/msp/io/FileSystem", "isFile", "(Ljava/lang/String;)Z", (name,))
+            .await
     }
 
     #[method(name = "isDirectory", public, static)]
@@ -179,5 +190,59 @@ impl FileSystem {
         tracing::warn!("stub org.kwis.msp.io.FileSystem::rename({old_name:?}, {new_name:?}, {flag})");
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use alloc::boxed::Box;
+
+    use jvm::{ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
+    use rustjava_runtime::classes::java::lang::String;
+    use test_utils::run_jvm_test;
+    use wie_util::Result;
+
+    use crate::{classes::net::wie::WIPIFileOutputStream, get_protos};
+
+    #[test]
+    fn test_remove_deletes_stored_file() -> Result<()> {
+        run_jvm_test(
+            Box::new([get_protos().into(), [WIPIFileOutputStream::as_proto()].into()]),
+            |jvm| async move {
+                let filename: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "save.bin").await?.into();
+                let file = jvm
+                    .new_class("org/kwis/msp/io/File", "(Ljava/lang/String;I)V", (filename.clone(), 3))
+                    .await?;
+                let _: i32 = jvm.invoke_virtual(&file, "org/kwis/msp/io/File", "write", "(I)I", (1,)).await?;
+                let _: () = jvm.invoke_virtual(&file, "org/kwis/msp/io/File", "close", "()V", ()).await?;
+
+                let is_file: bool = jvm
+                    .invoke_static("org/kwis/msp/io/FileSystem", "isFile", "(Ljava/lang/String;I)Z", (filename.clone(), 1))
+                    .await?;
+                assert!(is_file);
+
+                let _: () = jvm
+                    .invoke_static("org/kwis/msp/io/FileSystem", "remove", "(Ljava/lang/String;)V", (filename.clone(),))
+                    .await?;
+                let is_file: bool = jvm
+                    .invoke_static("org/kwis/msp/io/FileSystem", "isFile", "(Ljava/lang/String;I)Z", (filename.clone(), 1))
+                    .await?;
+                assert!(!is_file);
+
+                let removed: JvmResult<()> = jvm
+                    .invoke_static("org/kwis/msp/io/FileSystem", "remove", "(Ljava/lang/String;)V", (filename.clone(),))
+                    .await;
+                let Err(JavaError::JavaException(exception)) = removed else {
+                    panic!("removing a missing file succeeded");
+                };
+                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
+                // The overload taking an access flag is specified not to fail for a missing file.
+                let _: () = jvm
+                    .invoke_static("org/kwis/msp/io/FileSystem", "remove", "(Ljava/lang/String;I)V", (filename, 1))
+                    .await?;
+
+                Ok(())
+            },
+        )
     }
 }
