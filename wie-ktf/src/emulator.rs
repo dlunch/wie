@@ -194,6 +194,9 @@ impl KtfEmulator {
             return Err(JvmSupport::to_wie_err(&jvm, x).await);
         }
 
+        // The startup task ends here, and a task that stays attached counts as a live Java thread.
+        jvm.detach_thread().unwrap();
+
         Ok(())
     }
 }
