@@ -405,10 +405,18 @@ mod tests {
         implements("com/xce/lcdui/TextComponent"),
         public
     )]
-    struct TrackingComponent;
+    struct TrackingComponent {
+        #[field(private)]
+        cursorKey: i32,
+    }
 
     #[java_methods]
     impl TrackingComponent {
+        #[method(public)]
+        async fn move_cursor(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "test/TrackingComponent", "cursorKey", "I", key_code).await
+        }
+
         #[method(public)]
         async fn size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
             let text: ClassInstanceRef<String> = jvm
@@ -700,6 +708,14 @@ mod tests {
                         .invoke_virtual(&component, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
                         .await?;
                     assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, expected);
+                }
+                // Direction keys move the component's cursor and stay unconsumed.
+                for key in [142, 145, 141, 146] {
+                    assert!(
+                        !jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (key,))
+                            .await?
+                    );
+                    assert_eq!(jvm.get_field::<i32>(&component, "test/TrackingComponent", "cursorKey", "I").await?, key);
                 }
                 jvm.put_field(&component, "com/xce/lcdui/XTextField", "constraints", "I", 0x20000).await?;
                 let _: bool = jvm

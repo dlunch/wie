@@ -96,6 +96,15 @@ impl TextComponentHandler {
         if constraints & 0x20000 != 0 {
             return Ok(key == MIDPKeyCode::CLEAR as i32 || digit);
         }
+        if matches!(
+            MIDPKeyCode::from_raw(key),
+            Some(MIDPKeyCode::UP | MIDPKeyCode::DOWN | MIDPKeyCode::LEFT | MIDPKeyCode::RIGHT)
+        ) {
+            let _: () = jvm
+                .invoke_virtual(&component, "com/xce/lcdui/TextComponent", "moveCursor", "(I)V", (key,))
+                .await?;
+            return Ok(false);
+        }
 
         let size: i32 = jvm.invoke_virtual(&component, "com/xce/lcdui/TextComponent", "size", "()I", ()).await?;
         if key == MIDPKeyCode::CLEAR as i32 {
