@@ -62,15 +62,14 @@ impl GameCanvas {
                 "Ljavax/microedition/lcdui/Image;",
             )
             .await?;
-        let graphics = jvm
-            .new_class(
-                "javax/microedition/lcdui/Graphics",
-                "(Ljavax/microedition/lcdui/Image;)V",
-                (offscreen_image,),
-            )
-            .await?;
-
-        Ok(graphics.into())
+        jvm.invoke_virtual(
+            &offscreen_image,
+            "javax/microedition/lcdui/Image",
+            "getGraphics",
+            "()Ljavax/microedition/lcdui/Graphics;",
+            (),
+        )
+        .await
     }
 
     #[method(public)]

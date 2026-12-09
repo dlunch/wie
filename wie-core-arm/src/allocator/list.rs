@@ -45,6 +45,9 @@ impl ListAllocator {
     }
 
     pub fn alloc(core: &mut ArmCore, base_address: u32, base_size: u32, size: u32) -> Result<u32> {
+        if size > base_size {
+            return Err(WieError::AllocationFailure);
+        }
         let size_to_alloc = (size as usize + size_of::<ListAllocationHeader>()).next_multiple_of(4) as u32 + CANARY_SIZE;
 
         let address = Self::find_address(core, base_address, base_size, size_to_alloc)?;

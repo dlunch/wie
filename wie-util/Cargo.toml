@@ -8,4 +8,6 @@ repository.workspace = true
 
 [dependencies]
 bytemuck = { workspace = true }
+encoding_rs = { workspace = true }
 serde = { workspace = true }
+tracing = { workspace = true }

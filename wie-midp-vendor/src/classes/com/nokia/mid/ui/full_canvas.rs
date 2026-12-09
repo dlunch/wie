@@ -2,23 +2,7 @@ use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
-use wie_midp::classes::{
-    javax::microedition::lcdui::{Command, CommandListener},
-    net::wie::MIDPKeyCode,
-};
-
-// Nokia's fixed key constants differ from the shared MIDP event codes.
-const KEY_CODES: [(&str, i32, i32); 9] = [
-    ("KEY_UP_ARROW", MIDPKeyCode::UP as i32, -1),
-    ("KEY_DOWN_ARROW", MIDPKeyCode::DOWN as i32, -2),
-    ("KEY_LEFT_ARROW", MIDPKeyCode::LEFT as i32, -3),
-    ("KEY_RIGHT_ARROW", MIDPKeyCode::RIGHT as i32, -4),
-    ("KEY_SOFTKEY3", MIDPKeyCode::FIRE as i32, -5),
-    ("KEY_SOFTKEY1", MIDPKeyCode::LEFT_SOFT_KEY as i32, -6),
-    ("KEY_SOFTKEY2", MIDPKeyCode::RIGHT_SOFT_KEY as i32, -7),
-    ("KEY_SEND", MIDPKeyCode::CALL as i32, -10),
-    ("KEY_END", MIDPKeyCode::HANGUP as i32, -11),
-];
+use wie_midp::classes::javax::microedition::lcdui::{Command, CommandListener};
 
 // abstract class com.nokia.mid.ui.FullCanvas
 #[java_class(name = "com/nokia/mid/ui/FullCanvas", extends = "javax/microedition/lcdui/Canvas", public, abstract)]
@@ -49,7 +33,17 @@ impl FullCanvas {
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("com.nokia.mid.ui.FullCanvas::<clinit>()");
 
-        for (name, _, code) in KEY_CODES {
+        for (name, code) in [
+            ("KEY_UP_ARROW", -1),
+            ("KEY_DOWN_ARROW", -2),
+            ("KEY_LEFT_ARROW", -3),
+            ("KEY_RIGHT_ARROW", -4),
+            ("KEY_SOFTKEY3", -5),
+            ("KEY_SOFTKEY1", -6),
+            ("KEY_SOFTKEY2", -7),
+            ("KEY_SEND", -10),
+            ("KEY_END", -11),
+        ] {
             jvm.put_static_field("com/nokia/mid/ui/FullCanvas", name, "I", code).await?;
         }
         Ok(())
@@ -86,43 +80,6 @@ impl FullCanvas {
             .exception("java/lang/IllegalStateException", "FullCanvas does not support commands")
             .await)
     }
-
-    #[method(public)]
-    async fn get_game_action(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, code: i32) -> JvmResult<i32> {
-        tracing::debug!("com.nokia.mid.ui.FullCanvas::getGameAction({this:?}, {code})");
-
-        let code = KEY_CODES
-            .iter()
-            .find_map(|(_, midp, nokia)| (*nokia == code).then_some(*midp))
-            .unwrap_or(code);
-        jvm.invoke_special(&this, "javax/microedition/lcdui/Canvas", "getGameAction", "(I)I", (code,))
-            .await
-    }
-
-    #[method(public)]
-    async fn get_key_code(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, action: i32) -> JvmResult<i32> {
-        tracing::debug!("com.nokia.mid.ui.FullCanvas::getKeyCode({this:?}, {action})");
-
-        let code: i32 = jvm
-            .invoke_special(&this, "javax/microedition/lcdui/Canvas", "getKeyCode", "(I)I", (action,))
-            .await?;
-        Ok(KEY_CODES
-            .iter()
-            .find_map(|(_, midp, nokia)| (*midp == code).then_some(*nokia))
-            .unwrap_or(code))
-    }
-
-    #[method(protected)]
-    async fn handle_key_event(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
-        tracing::debug!("com.nokia.mid.ui.FullCanvas::handleKeyEvent({this:?}, {event_type}, {code})");
-
-        let code = KEY_CODES
-            .iter()
-            .find_map(|(_, midp, nokia)| (*midp == code).then_some(*nokia))
-            .unwrap_or(code);
-        jvm.invoke_special(&this, "javax/microedition/lcdui/Canvas", "handleKeyEvent", "(II)V", (event_type, code))
-            .await
-    }
 }
 
 #[cfg(test)]
@@ -135,7 +92,7 @@ mod tests {
     use test_utils::run_jvm_test;
     use wie_jvm_support::WieJvmContext;
     use wie_midp::classes::{
-        javax::microedition::lcdui::Graphics,
+        javax::microedition::lcdui::{Canvas, Graphics},
         net::wie::{KeyboardEventType, MIDPKeyCode},
     };
 
@@ -172,6 +129,7 @@ mod tests {
                 [TestFullCanvas::as_proto()].into(),
             ]),
             |jvm| async move {
+                Canvas::set_key_codes(&jvm, [(MIDPKeyCode::UP, -1)]).await?;
                 let canvas = jvm.new_class("test/FullCanvas", "()V", ()).await?;
                 let title = JavaLangString::from_rust_string(&jvm, "Fullscreen canvas").await?;
                 let _: () = jvm
@@ -209,6 +167,10 @@ mod tests {
                     )
                     .await?;
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/FullCanvas", "pressed", "I").await?, -1);
+                let action: i32 = jvm
+                    .invoke_virtual(&canvas, "com/nokia/mid/ui/FullCanvas", "getGameAction", "(I)I", (-1,))
+                    .await?;
+                assert_eq!(action, 1);
                 Ok(())
             },
         )

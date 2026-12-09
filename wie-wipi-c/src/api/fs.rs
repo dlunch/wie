@@ -4,7 +4,7 @@ use core::{mem::size_of, str};
 use bytemuck::{Pod, Zeroable};
 use wipi_types::wipic::WIPICError;
 
-use wie_backend::normalize_guest_path;
+use wie_backend::{FilesystemOverlay, normalize_guest_path};
 use wie_util::{Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{WIPICMethodResult, context::WIPICContext};
@@ -29,7 +29,6 @@ struct FileInfo {
 const MAX_FILENAME_LENGTH: usize = 128;
 const FILE_IS_DIR: u32 = 0x01;
 const FILE_HANDLE_MAGIC: u32 = 0x46534648;
-const STORAGE_LIMIT: u64 = 16 * 1024 * 1024;
 const OPEN_READ_ONLY: i32 = 1;
 const OPEN_WRITE_ONLY: i32 = 2;
 const OPEN_WRITE_TRUNCATE: i32 = 4;
@@ -245,14 +244,14 @@ pub async fn remove(context: &mut dyn WIPICContext, name: u32, access_mode: i32)
 pub async fn total_space(_context: &mut dyn WIPICContext) -> Result<i32> {
     tracing::debug!("MC_fsTotalSpace()");
 
-    Ok(STORAGE_LIMIT as i32)
+    Ok(FilesystemOverlay::CAPACITY as i32)
 }
 
 pub async fn available(context: &mut dyn WIPICContext) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_fsAvailable()");
 
     let usage = context.system().filesystem().usage().await?;
-    Ok(STORAGE_LIMIT.saturating_sub(usage) as i32)
+    Ok(FilesystemOverlay::CAPACITY.saturating_sub(usage) as i32)
 }
 
 pub async fn rename(context: &mut dyn WIPICContext, old_name: u32, new_name: u32, access_mode: i32) -> WIPICMethodResult<i32> {
@@ -374,7 +373,7 @@ mod tests {
     };
 
     use super::{
-        OPEN_READ_ONLY, STORAGE_LIMIT, available, close, exists, file_attribute, get_counts, list, make_directory, open, read, remove,
+        FilesystemOverlay, OPEN_READ_ONLY, available, close, exists, file_attribute, get_counts, list, make_directory, open, read, remove,
         remove_directory, rename, seek, tell, write,
     };
 
@@ -409,7 +408,7 @@ mod tests {
         database.set(1, &[9, 8]).await?;
         assert_eq!(guest_result(open(&mut context, 0x1000, 1, 1).await), Err(WIPICError::NoSuchEntry));
         assert_eq!(guest_result(exists(&mut context, 0x1000, 1).await), Err(WIPICError::NoSuchEntry));
-        assert_eq!(guest_result(available(&mut context).await), Ok(STORAGE_LIMIT as i32));
+        assert_eq!(guest_result(available(&mut context).await), Ok(FilesystemOverlay::CAPACITY as i32));
 
         let fd = guest_result(open(&mut context, 0x1000, 8, 1).await).unwrap();
         assert!(fd > 0);
@@ -426,7 +425,7 @@ mod tests {
         assert_eq!(tail, [3, 4]);
         assert_eq!(guest_result(seek(&mut context, fd, 2, 2).await), Ok(6));
         assert_eq!(guest_result(write(&mut context, fd, 0x2000, 2).await), Ok(2));
-        assert_eq!(guest_result(available(&mut context).await), Ok(STORAGE_LIMIT as i32 - 8));
+        assert_eq!(guest_result(available(&mut context).await), Ok(FilesystemOverlay::CAPACITY as i32 - 8));
         assert_eq!(guest_result(file_attribute(&mut context, 0x1000, 0x2200, 1).await), Ok(0));
         assert_eq!(read_generic::<[u32; 3], _>(&context, 0x2200)?, [0, 0, 8]);
         assert_eq!(guest_result(close(&mut context, fd).await), Ok(0));
@@ -463,7 +462,7 @@ mod tests {
         assert_eq!(guest_result(exists(&mut context, 0x1000, 1).await), Ok(0));
         assert_eq!(guest_result(remove(&mut context, 0x1000, 1).await), Ok(0));
         assert_eq!(guest_result(exists(&mut context, 0x1000, 1).await), Err(WIPICError::NoSuchEntry));
-        assert_eq!(guest_result(available(&mut context).await), Ok(STORAGE_LIMIT as i32));
+        assert_eq!(guest_result(available(&mut context).await), Ok(FilesystemOverlay::CAPACITY as i32));
         assert_eq!(database.get(1).await?.as_deref(), Some([9, 8].as_slice()));
         Ok(())
     }

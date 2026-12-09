@@ -10,6 +10,10 @@ use jvm::{Result as JvmResult, runtime::JavaLangString};
 
 use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
+use wie_midp::classes::{
+    javax::microedition::lcdui::{Canvas, Image},
+    net::wie::MIDPKeyCode,
+};
 use wie_util::{Result, WieError};
 
 pub struct J2MESuite {
@@ -179,6 +183,28 @@ impl J2MEEmulator {
 
         let protos = [wie_midp::get_protos().into(), wie_midp_vendor::get_protos().into()];
         let jvm = JvmSupport::new_jvm(system, Some(&jar_filename), Box::new(protos), &properties, RustJavaJvmImplementation).await?;
+        if let Err(error) = Canvas::set_key_codes(
+            &jvm,
+            [
+                (MIDPKeyCode::UP, -1),
+                (MIDPKeyCode::DOWN, -2),
+                (MIDPKeyCode::LEFT, -3),
+                (MIDPKeyCode::RIGHT, -4),
+                (MIDPKeyCode::FIRE, -5),
+                (MIDPKeyCode::LEFT_SOFT_KEY, -6),
+                (MIDPKeyCode::RIGHT_SOFT_KEY, -7),
+                (MIDPKeyCode::CLEAR, -8),
+                (MIDPKeyCode::CALL, -10),
+                (MIDPKeyCode::HANGUP, -11),
+            ],
+        )
+        .await
+        {
+            return Err(JvmSupport::to_wie_err(&jvm, error).await);
+        }
+        if let Err(error) = Image::set_graphics_class(&jvm, "mmpp/microedition/lcdui/GraphicsX").await {
+            return Err(JvmSupport::to_wie_err(&jvm, error).await);
+        }
 
         let main_class_name = main_class_name.replace('.', "/");
 
