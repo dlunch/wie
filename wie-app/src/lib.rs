@@ -10,10 +10,16 @@ mod screen;
 mod settings;
 mod store;
 
+use sentry::integrations::tracing::{BreadcrumbLayer, ErrorLayer};
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 #[cfg(desktop)]
 use tauri_plugin_updater::{Result as UpdaterResult, UpdaterExt};
-use tracing_subscriber::layer::SubscriberExt;
+use tracing::Level;
+use tracing_subscriber::{
+    Layer,
+    filter::{LevelFilter, filter_fn},
+    layer::SubscriberExt,
+};
 
 use runtime::AppState;
 
@@ -45,8 +51,12 @@ pub fn run() {
             .environment(option_env!("ENVIRONMENT").unwrap_or("development"))
             .release(option_env!("SENTRY_RELEASE").unwrap_or("local")),
     ));
-    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(sentry::integrations::tracing::layer()))
-        .expect("error while installing tracing subscriber");
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry()
+            .with(BreadcrumbLayer::new().with_filter(filter_fn(|metadata| matches!(*metadata.level(), Level::WARN | Level::INFO))))
+            .with(ErrorLayer::new().with_filter(LevelFilter::ERROR)),
+    )
+    .expect("error while installing tracing subscriber");
 
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build());
     #[cfg(mobile)]
