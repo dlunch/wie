@@ -555,10 +555,12 @@ pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, w: i32
 pub async fn destroy_offscreen_framebuffer(context: &mut dyn WIPICContext, framebuffer: WIPICIndirectPtr) -> Result<()> {
     tracing::debug!("MC_grpDestroyOffScreenFrameBuffer({:#x})", framebuffer.0);
 
-    if framebuffer.0 == 0 {
+    if framebuffer.0 == 0 || framebuffer.0 == read_generic::<u32, _>(context, SCREEN_FRAMEBUFFER_PTR)? {
         return Ok(());
     }
 
+    let record: WIPICFramebuffer = read_generic(context, context.data_ptr(framebuffer)?)?;
+    context.free(record.buf)?;
     context.free(framebuffer)
 }
 
