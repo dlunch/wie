@@ -46,16 +46,25 @@ impl MediaPool {
             if size - old.len() > free {
                 return Err(WieError::AllocationFailure);
             }
-            // Handles keep their identity when their bytes move. Reuse the first gap between live allocations.
             let mut occupied: Vec<_> = self.entries.iter().filter(|m| !m.extent.is_empty()).map(|m| m.extent.clone()).collect();
             let limit = occupied.iter().map(|range| range.len()).sum::<usize>().saturating_add(free);
             occupied.sort_unstable_by_key(|r| r.start);
-            start = 0;
-            for block in occupied {
-                if block.start - start >= size {
-                    break;
+            let next = occupied
+                .iter()
+                .find(|r| r.start >= old.end)
+                .map_or(limit.max(self.bytes.len()), |r| r.start);
+            if old.is_empty() || next.saturating_sub(old.start) < size {
+                // A relocated block may overlap its old extent; copy_within preserves its contents.
+                start = 0;
+                for block in occupied {
+                    if block == old {
+                        continue;
+                    }
+                    if block.start - start >= size {
+                        break;
+                    }
+                    start = block.end;
                 }
-                start = block.end;
             }
             let end = start.checked_add(size).ok_or(WieError::AllocationFailure)?;
             if end > self.bytes.len() {
@@ -75,5 +84,28 @@ impl MediaPool {
             self.bytes.truncate(end);
         }
         Ok(&mut self.bytes[extent])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::*;
+
+    #[test]
+    fn growth_only_needs_space_for_the_additional_bytes() -> Result<()> {
+        let mut pool = MediaPool {
+            entries: vec![Media {
+                extent: 0..100,
+                variable: true,
+            }],
+            bytes: vec![7; 100],
+        };
+        let bytes = pool.resize(0, 150, 100)?;
+        assert_eq!(&bytes[..100], &[7; 100]);
+        assert_eq!(&bytes[100..], &[0; 50]);
+        assert_eq!(pool.entries[0].extent, 0..150);
+        Ok(())
     }
 }
