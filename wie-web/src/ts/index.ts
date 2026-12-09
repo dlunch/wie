@@ -7,7 +7,7 @@ import { runApp } from "./app";
 import { initializeWie, type LibraryApp } from "./backend";
 import { getLocale, initializeLocalization, t } from "./i18n";
 import { initializeLibrary } from "./library";
-import { rustPanic } from "./panic";
+import { isWasmTrap, rustPanic } from "./panic";
 import { initializeSettings } from "./settings";
 
 const main = async () => {
@@ -79,7 +79,7 @@ const main = async () => {
       const failure = rustPanic ?? error;
       const panicked = rustPanic !== undefined;
       // A trap or stack overflow aborts WASM mid-call like a panic, so the instance cannot run again.
-      crashed = panicked || failure instanceof WebAssembly.RuntimeError || failure instanceof RangeError;
+      crashed = panicked || isWasmTrap(failure);
       const showError = () => {
         window.alert(native ? t("restartRequired") : String(failure));
         if (crashed && !native) window.location.reload();

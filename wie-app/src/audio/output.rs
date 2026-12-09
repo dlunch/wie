@@ -14,20 +14,23 @@ use super::midi::Midi;
 pub(super) struct Output {
     midi: Midi,
     pcm: Pcm,
-    _device: MixerDeviceSink,
+    _device: Option<MixerDeviceSink>,
 }
 
 struct Pcm {
-    mixer: Mixer,
+    mixer: Option<Mixer>,
     players: BTreeMap<AudioHandle, Vec<Player>>,
     volume: f32,
 }
 
 impl Pcm {
     fn play(&mut self, handle: AudioHandle, channels: u8, sampling_rate: u32, samples: &[i16]) -> Result<()> {
+        let Some(mixer) = &self.mixer else {
+            return Ok(());
+        };
         let channels = NonZero::new(u16::from(channels)).context("PCM channel count is zero")?;
         let rate = NonZero::new(sampling_rate).context("PCM sample rate is zero")?;
-        let player = Player::connect_new(&self.mixer);
+        let player = Player::connect_new(mixer);
         player.set_volume(self.volume);
         player.append(SamplesBuffer::new(
             channels,
@@ -66,9 +69,15 @@ impl Output {
             let _ = app;
             Midi::new(midi_volume, warning)
         };
-        let device = DeviceSinkBuilder::open_default_sink()?;
+        let device = match DeviceSinkBuilder::open_default_sink() {
+            Ok(device) => Some(device),
+            Err(error) => {
+                warning(format!("PCM audio is unavailable; app and MIDI audio will continue: {error:#}"));
+                None
+            }
+        };
         let pcm = Pcm {
-            mixer: device.mixer().clone(),
+            mixer: device.as_ref().map(|device| device.mixer().clone()),
             players: BTreeMap::new(),
             volume: pcm_volume,
         };
@@ -143,7 +152,7 @@ mod tests {
     fn waves_overlap_and_handle_drop_volume_and_pause_control_the_mixed_output() {
         let (mixer, mut output) = mixer(NonZero::new(1).unwrap(), NonZero::new(1000).unwrap());
         let mut pcm = Pcm {
-            mixer,
+            mixer: Some(mixer),
             players: BTreeMap::new(),
             volume: 1.0,
         };

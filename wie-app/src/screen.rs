@@ -215,7 +215,12 @@ impl NativeView {
             }
             let _ = sender.send(result);
         })?;
-        receiver.recv()??;
+        match receiver.recv() {
+            Ok(result) => result?,
+            // Tauri drops queued WebView callbacks when their window has already been removed.
+            Err(_) if !playing => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
         if playing {
             self.schedule()?;
         }

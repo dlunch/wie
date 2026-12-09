@@ -3,8 +3,8 @@ import type { LibraryApp } from "./backend";
 export class AppLibraryStore {
   private constructor(private readonly db: IDBDatabase) {}
 
-  public static open(): Promise<AppLibraryStore> {
-    return new Promise((resolve, reject) => {
+  public static async open(): Promise<AppLibraryStore> {
+    const openDatabase = () => new Promise<AppLibraryStore>((resolve, reject) => {
       const request = indexedDB.open("wie_app_library", 2);
 
       request.onupgradeneeded = event => {
@@ -18,6 +18,13 @@ export class AppLibraryStore {
       request.onsuccess = () => resolve(new AppLibraryStore(request.result));
       request.onerror = () => reject(request.error);
     });
+    try {
+      return await openDatabase();
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== "UnknownError") throw error;
+      // A fresh open can recover a transient backing-store error, which WebKit reports on iOS.
+      return openDatabase();
+    }
   }
 
   public list(): Promise<LibraryApp[]> {
