@@ -359,9 +359,7 @@ impl Canvas {
 
         Ok(())
     }
-}
 
-impl Canvas {
     pub async fn set_key_codes(jvm: &Jvm, codes: impl IntoIterator<Item = (MIDPKeyCode, i32)>) -> JvmResult<()> {
         let codes: Vec<_> = codes.into_iter().flat_map(|(key, device)| [key as i32, device]).collect();
         let table = jvm.instantiate_array("I", codes.len()).await?;
