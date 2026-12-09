@@ -54,6 +54,24 @@ impl From<Anchor> for TextAlignment {
 // class javax.microedition.lcdui.Graphics
 #[java_class(name = "javax/microedition/lcdui/Graphics", public)]
 pub struct Graphics {
+    #[field(public, static, final)]
+    HCENTER: i32,
+    #[field(public, static, final)]
+    VCENTER: i32,
+    #[field(public, static, final)]
+    LEFT: i32,
+    #[field(public, static, final)]
+    RIGHT: i32,
+    #[field(public, static, final)]
+    TOP: i32,
+    #[field(public, static, final)]
+    BOTTOM: i32,
+    #[field(public, static, final)]
+    BASELINE: i32,
+    #[field(public, static, final)]
+    SOLID: i32,
+    #[field(public, static, final)]
+    DOTTED: i32,
     #[field(private)]
     img: ClassInstanceRef<Image>,
     #[field(private)]
@@ -89,6 +107,30 @@ pub struct Graphics {
 #[allow(clippy::too_many_arguments)]
 #[java_methods]
 impl Graphics {
+    #[method(static_initializer)]
+    async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Graphics::<clinit>()");
+
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "HCENTER", "I", Anchor::HCENTER.bits())
+            .await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "VCENTER", "I", Anchor::VCENTER.bits())
+            .await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "LEFT", "I", Anchor::LEFT.bits())
+            .await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "RIGHT", "I", Anchor::RIGHT.bits())
+            .await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "TOP", "I", Anchor::TOP.bits())
+            .await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "BOTTOM", "I", Anchor::BOTTOM.bits())
+            .await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "BASELINE", "I", Anchor::BASELINE.bits())
+            .await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "SOLID", "I", 0).await?;
+        jvm.put_static_field("javax/microedition/lcdui/Graphics", "DOTTED", "I", 1).await?;
+
+        Ok(())
+    }
+
     #[method(constructor)]
     async fn init_with_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Graphics::<init>({this:?}, {image:?})");
@@ -1130,6 +1172,28 @@ mod test {
     use wie_util::Result;
 
     use crate::{classes::javax::microedition::lcdui::Image, get_protos};
+
+    #[test]
+    fn test_static_constants() -> Result<()> {
+        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
+            for (name, value) in [
+                ("HCENTER", 1),
+                ("VCENTER", 2),
+                ("LEFT", 4),
+                ("RIGHT", 8),
+                ("TOP", 16),
+                ("BOTTOM", 32),
+                ("BASELINE", 64),
+                ("SOLID", 0),
+                ("DOTTED", 1),
+            ] {
+                let actual: i32 = jvm.get_static_field("javax/microedition/lcdui/Graphics", name, "I").await?;
+                assert_eq!(actual, value, "{name}");
+            }
+
+            Ok(())
+        })
+    }
 
     #[test]
     fn test_graphics() -> Result<()> {
