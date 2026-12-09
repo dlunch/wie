@@ -4,10 +4,13 @@ use core::marker::PhantomData;
 use bytemuck::{Zeroable, cast_slice, cast_vec};
 use jvm::{
     Array, ClassInstanceRef, Jvm, Result as JvmResult,
-    runtime::{JavaIoInputStream, JavaLangString},
+    runtime::{JavaIoInputStream, JavaLangClass, JavaLangString},
 };
 use jvm_class_proto::{java_class, java_methods};
-use rustjava_runtime::classes::java::{io::InputStream, lang::String};
+use rustjava_runtime::classes::java::{
+    io::InputStream,
+    lang::{Class, String},
+};
 
 use wie_backend::canvas::{
     ArgbPixel, Canvas, Color, Image as BackendImage, ImageBuffer, ImageBufferCanvas, PixelType, Rgb332Pixel, Rgb565Pixel, decode_image,
@@ -26,6 +29,8 @@ pub struct PixelBuffer {
 // class javax.microedition.lcdui.Image
 #[java_class(name = "javax/microedition/lcdui/Image", public)]
 pub struct Image {
+    #[field(private, static)]
+    graphicsClass: ClassInstanceRef<Class>,
     #[field(private)]
     w: i32,
     #[field(private)]
@@ -290,13 +295,15 @@ impl Image {
             return Err(jvm.exception("java/lang/IllegalStateException", "image is immutable").await);
         }
 
-        let instance = jvm
-            .new_class(
-                "javax/microedition/lcdui/Graphics",
-                "(Ljavax/microedition/lcdui/Image;)V",
-                (this.clone(),),
-            )
+        let class: ClassInstanceRef<Class> = jvm
+            .get_static_field("javax/microedition/lcdui/Image", "graphicsClass", "Ljava/lang/Class;")
             .await?;
+        let name = if class.is_null() {
+            Cow::Borrowed("javax/microedition/lcdui/Graphics")
+        } else {
+            Cow::Owned(JavaLangClass::name(jvm, &class).await?)
+        };
+        let instance = jvm.new_class(&name, "(Ljavax/microedition/lcdui/Image;)V", (this,)).await?;
 
         Ok(instance.into())
     }
@@ -372,6 +379,12 @@ impl Image {
             jvm.store_array(&rgb_data, destination as _, pixels).await?;
         }
         Ok(())
+    }
+
+    pub async fn set_graphics_class(jvm: &Jvm, class_name: &str) -> JvmResult<()> {
+        let class = jvm.resolve_class(class_name).await?;
+        jvm.put_static_field("javax/microedition/lcdui/Image", "graphicsClass", "Ljava/lang/Class;", class.java_class())
+            .await
     }
 
     pub async fn pixel_buffer(jvm: &Jvm, image: &ClassInstanceRef<Image>) -> JvmResult<PixelBuffer> {

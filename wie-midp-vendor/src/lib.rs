@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 43] {
+pub fn get_protos() -> [WieJavaClassProto; 50] {
     [
         classes::com::nokia::mid::sound::Sound::as_proto(),
         classes::com::nokia::mid::sound::SoundListener::as_proto(),
@@ -49,6 +49,13 @@ pub fn get_protos() -> [WieJavaClassProto; 43] {
         classes::com::vodafone::v10::sound::SoundPlayer::as_proto(),
         classes::com::vodafone::v10::sound::SoundTrack::as_proto(),
         classes::com::vodafone::v10::system::device::DeviceControl::as_proto(),
+        classes::mmpp::media::BackLight::as_proto(),
+        classes::mmpp::media::MediaPlayer::as_proto(),
+        classes::mmpp::media::Vibration::as_proto(),
+        classes::mmpp::microedition::lcdui::ET::as_proto(),
+        classes::mmpp::microedition::lcdui::GraphicsX::as_proto(),
+        classes::mmpp::microedition::lcdui::TextFieldX::as_proto(),
+        classes::mmpp::phone::Phone::as_proto(),
         classes::net::wie::SiemensPlayer::as_proto(),
     ]
 }

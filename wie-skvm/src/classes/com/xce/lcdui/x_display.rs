@@ -105,7 +105,7 @@ impl XDisplay {
         let source = Image::image(jvm, &source).await?;
         let mut canvas = Image::canvas(jvm, &destination).await?;
         if mode == copy || mode == xor {
-            canvas.set_xor_mode(mode == xor);
+            canvas.set_composite(256, (mode == xor).then_some(0));
             canvas.draw(tx, ty, width as _, height as _, &*source, sx, sy, clip);
             return Ok(());
         }
