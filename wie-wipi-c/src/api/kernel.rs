@@ -182,7 +182,14 @@ pub async fn calloc(context: &mut dyn WIPICContext, size: WIPICWord) -> Result<W
 // The Java runtime frees its objects into the same heap, so a block is cleared rather than handed out
 // with what a freed object left in it: apps read fields of records they allocated but never set.
 fn alloc_cleared(context: &mut dyn WIPICContext, size: WIPICWord) -> Result<WIPICIndirectPtr> {
-    let memory = context.alloc(size)?;
+    // The WIPI C size parameter is signed.
+    if size > i32::MAX as WIPICWord {
+        return Ok(WIPICIndirectPtr(0));
+    }
+    let memory = match context.alloc(size) {
+        Err(WieError::AllocationFailure) => return Ok(WIPICIndirectPtr(0)),
+        result => result?,
+    };
 
     let zero = iter::repeat_n(0, size as _).collect::<Vec<_>>();
     context.write_bytes(context.data_ptr(memory)?, &zero)?;
