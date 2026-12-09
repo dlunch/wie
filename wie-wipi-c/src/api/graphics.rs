@@ -536,12 +536,13 @@ pub async fn copy_area(
     let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
-    let source = framebuffer.image(context)?;
-    framebuffer
-        .draw(context, &gctx, move |canvas| {
-            canvas.draw(dx, dy, w as u32, h as u32, &*source, x, y, clip)
-        })
-        .await
+    let area = Clip {
+        x,
+        y,
+        width: w as u32,
+        height: h as u32,
+    };
+    framebuffer.copy_from(context, &framebuffer, (dx, dy), area, clip, &gctx).await
 }
 
 pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, w: i32, h: i32) -> Result<WIPICIndirectPtr> {
@@ -588,12 +589,13 @@ pub async fn copy_frame_buffer(
     let [dx, dy] = context_position(&gctx, dx, dy);
     let clip = context_clip(&gctx, &dst_framebuffer);
 
-    let source = src_framebuffer.image(context)?;
-    dst_framebuffer
-        .draw(context, &gctx, move |canvas| {
-            canvas.draw(dx, dy, w as u32, h as u32, &*source, sx, sy, clip)
-        })
-        .await
+    let area = Clip {
+        x: sx,
+        y: sy,
+        width: w as u32,
+        height: h as u32,
+    };
+    dst_framebuffer.copy_from(context, &src_framebuffer, (dx, dy), area, clip, &gctx).await
 }
 
 pub async fn get_font(_: &mut dyn WIPICContext, face: i32, size: i32, style: i32) -> Result<i32> {
@@ -995,6 +997,37 @@ mod tests {
             let pixel = image.get_pixel(x, y);
             (pixel.r, pixel.g, pixel.b) == (0, 0, 0)
         })));
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn opaque_copy_preserves_stride_padding_and_overlapping_rows() -> Result<()> {
+        let mut context = TestContext::new();
+        let surface = create_offscreen_framebuffer(&mut context, 3, 3).await?;
+        let record = context.data_ptr(surface)?;
+        let mut framebuffer: WIPICFramebuffer = read_generic(&context, record)?;
+        framebuffer.width = 2;
+        write_generic(&mut context, record, framebuffer)?;
+        let pixels = context.data_ptr(framebuffer.buf)?;
+        let initial = [0x1111u16, 0x2222, 0x0001, 0x3333, 0x4444, 0x0002, 0x5555, 0x6666, 0x0003];
+        write_generic(&mut context, pixels, initial)?;
+
+        let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        write_generic(
+            &mut context,
+            graphics,
+            WIPICGraphicsContext {
+                mask: CONTEXT_CLIP_MASK,
+                clip: [0, 1, 1, 3],
+                ..Default::default()
+            },
+        )?;
+        copy_area(&mut context, surface, 0, 1, 2, 2, 0, 0, graphics).await?;
+
+        assert_eq!(
+            read_generic::<[u16; 9], _>(&context, pixels)?,
+            [0x1111, 0x2222, 0x0001, 0x1111, 0x4444, 0x0002, 0x3333, 0x6666, 0x0003]
+        );
         Ok(())
     }
 
