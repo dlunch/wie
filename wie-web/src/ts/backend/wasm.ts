@@ -3,7 +3,7 @@ import * as Sentry from "@sentry/browser";
 
 import type { PlayerSession, SessionEvent } from "../backend";
 import { AudioPlayer } from "../midi";
-import { rustPanic } from "../panic";
+import { isWasmTrap, rustPanic } from "../panic";
 import type { EmulatorHost } from "./tauri-host";
 
 await init();
@@ -49,6 +49,7 @@ export const startWasmSession = (
   let preparing = true;
   let started = false;
   let failed = false;
+  let trapped = false;
   let frameTick = true;
   let frame: number;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -56,50 +57,67 @@ export const startWasmSession = (
     cancelAnimationFrame(frame);
     clearTimeout(timeout);
   };
+  const run = (call: () => void) => {
+    if (!running || failed || rustPanic) return;
+    try {
+      call();
+    } catch (error) {
+      trapped = isWasmTrap(error);
+      failed = true;
+      cancel();
+      const cause = rustPanic ?? error;
+      onEvent({ type: "error", message: String(cause), cause });
+    }
+  };
+  const releaseKeys = () => {
+    for (const key of keys) emulator.key_up(key);
+    keys.clear();
+  };
 
   const session: WasmSession = {
     async key(key, pressed) {
-      if (!running || preparing || suspended) return;
-      if (pressed && !keys.has(key)) {
-        emulator.key_down(key);
-        keys.add(key);
-      } else if (!pressed && keys.delete(key)) {
-        emulator.key_up(key);
-      }
+      if (preparing || suspended) return;
+      run(() => {
+        if (pressed && !keys.has(key)) {
+          emulator.key_down(key);
+          keys.add(key);
+        } else if (!pressed && keys.delete(key)) {
+          emulator.key_up(key);
+        }
+      });
     },
     async releaseKeys() {
-      if (!running) return;
-      for (const key of keys) emulator.key_up(key);
-      keys.clear();
+      run(releaseKeys);
     },
     suspend(paused) {
-      if (!running) return;
-      suspended = paused;
-      for (const key of keys) emulator.key_up(key);
-      keys.clear();
-      cancel();
-      onEvent({ type: "suspended", suspended });
-      if (!suspended) {
-        frameTick = true;
-        frame = requestAnimationFrame(animate);
-      }
+      run(() => {
+        suspended = paused;
+        releaseKeys();
+        cancel();
+        onEvent({ type: "suspended", suspended });
+        if (!suspended) {
+          frameTick = true;
+          frame = requestAnimationFrame(animate);
+        }
+      });
     },
     async stop() {
       if (!running) return;
       running = false;
       cancel();
-      // Aborting panics do not unwind Rust borrows; only JavaScript resources can be released.
-      if (rustPanic) audio.dispose();
+      // Traps and aborting panics leave Rust borrows held at the point of failure.
+      if (trapped || rustPanic) audio.dispose();
       else emulator.free();
       onEvent({ type: "stopped", failed: false });
     },
   };
 
-  const tick = () => {
-    if (!running || suspended || failed) return;
-    clearTimeout(timeout);
-    frameTick = false;
-    try {
+  const tick = (onFrame = false) => {
+    if (suspended) return;
+    run(() => {
+      if (onFrame && !emulator.frame() && !frameTick) return;
+      clearTimeout(timeout);
+      frameTick = false;
       const delay = emulator.tick();
       if (emulator.is_exited()) {
         void session.stop();
@@ -111,18 +129,13 @@ export const startWasmSession = (
       }
       if (delay === 0) frameTick = true;
       else if (delay !== undefined) timeout = setTimeout(tick, delay);
-    } catch (error) {
-      failed = true;
-      cancel();
-      const cause = rustPanic ?? error;
-      onEvent({ type: "error", message: String(cause), cause });
-    }
+    });
   };
   // Animation frames present redraws and key repeats, and continue ticking while a task stays ready.
   const animate = () => {
     started = true;
-    if (emulator.frame() || frameTick) tick();
-    if (running && !suspended && !failed) frame = requestAnimationFrame(animate);
+    tick(true);
+    if (running && !suspended && !failed && !rustPanic) frame = requestAnimationFrame(animate);
   };
   onEvent({ type: "suspended", suspended });
   if (!suspended) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(animate); });
