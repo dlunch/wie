@@ -32,11 +32,23 @@ impl SequencePlayer {
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
 
-        let content_type_string = JavaLangString::to_rust_string(jvm, &content_type).await?;
         let data = JavaIoInputStream::read_until_end(jvm, &stream).await?;
+        // A null content type is determined from the data signature.
+        let content_type_string = if !content_type.is_null() {
+            JavaLangString::to_rust_string(jvm, &content_type).await?
+        } else if data.starts_with(b"MMMD") {
+            "application/vnd.smaf".into()
+        } else if data.starts_with(b"MThd") {
+            "audio/midi".into()
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+            "audio/x-wav".into()
+        } else {
+            return Err(jvm.exception("javax/microedition/media/MediaException", "Unknown media type").await);
+        };
         let audio_handle = match content_type_string.as_str() {
             "application/vnd.smaf" => context.system().audio().load_smaf(&data),
             "audio/midi" | "audio/mid" | "audio/x-midi" | "audio/x-mid" => context.system().audio().load_midi(&data),
+            "audio/x-wav" | "audio/wav" => context.system().audio().load_wav(&data),
             _ => return Err(jvm.exception("javax/microedition/media/MediaException", "Unsupported media type").await),
         };
         let Ok(audio_handle) = audio_handle else {
@@ -45,6 +57,7 @@ impl SequencePlayer {
 
         jvm.put_field(&this, "net/wie/SequencePlayer", "audioHandle", "I", audio_handle as i32)
             .await?;
+        let content_type: ClassInstanceRef<String> = JavaLangString::from_rust_string(jvm, &content_type_string).await?.into();
         jvm.put_field(&this, "net/wie/SequencePlayer", "contentType", "Ljava/lang/String;", content_type)
             .await?;
 
