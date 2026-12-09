@@ -1,8 +1,5 @@
 use alloc::{format, string::String};
-use core::{
-    cmp::{Ordering, min},
-    iter::from_fn,
-};
+use core::{cmp::Ordering, iter::from_fn};
 use jiff::{Timestamp, tz::Offset};
 
 use wie_backend::System;
@@ -134,12 +131,14 @@ async fn vsprintf(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_format: u32,
 async fn strncpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, size: u32) -> Result<()> {
     tracing::debug!("strncpy({ptr_dst:#x}, {ptr_src:#x}, {size:#x})");
 
-    let src = read_null_terminated_string_bytes(core, ptr_src)?;
-
-    let size_to_copy = min(size, src.len() as u32);
-    let bytes = &src[..size_to_copy as usize];
-
-    core.write_bytes(ptr_dst, bytes)?;
+    for offset in 0..size {
+        let byte: u8 = read_generic(core, ptr_src.wrapping_add(offset))?;
+        let destination = ptr_dst.wrapping_add(offset);
+        if byte == 0 {
+            return core.fill_bytes(destination, 0, size - offset);
+        }
+        write_generic(core, destination, byte)?;
+    }
 
     Ok(())
 }
@@ -460,7 +459,7 @@ mod tests {
     use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
     use super::{STRTOK_STATE, memcpy, memset, rand, register_stdlib_svc_handler, srand, strcpy, strlen};
-    use crate::runtime::SVC_CATEGORY_STDLIB;
+    use crate::runtime::{SVC_CATEGORY_STDLIB, svc_ids::StdlibSvcId};
 
     fn stdlib_core() -> Result<ArmCore> {
         let mut core = ArmCore::new(wie_backend::Options::default())?;
@@ -561,6 +560,24 @@ mod tests {
         }
         core.write_bytes(0x10000, b"-0x80\0")?;
         assert_eq!(core.run_function::<u32>(parse, &[0x10000, 0, 16]).now_or_never().unwrap()? as i32, -128);
+        Ok(())
+    }
+
+    #[test]
+    fn strncpy_import_copies_and_pads_exactly_the_requested_bytes() -> Result<()> {
+        let mut core = stdlib_core()?;
+        let copy = core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Strncpy)?;
+        for (input, size, expected) in [(b"\x80\0".as_slice(), 4, b"\x80\0\0\0xx"), (b"abc", 3, b"abcxxx"), (b"", 0, b"xxxxxx")] {
+            let source = 0x20000 - input.len() as u32;
+            if !input.is_empty() {
+                core.write_bytes(source, input)?;
+            }
+            core.write_bytes(0x10000, b"xxxxxx")?;
+            assert_eq!(core.run_function::<u32>(copy, &[0x10000, source, size]).now_or_never().unwrap()?, 0x10000);
+            let mut bytes = [0; 6];
+            core.read_bytes(0x10000, &mut bytes)?;
+            assert_eq!(&bytes, expected);
+        }
         Ok(())
     }
 
