@@ -7938,6 +7938,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wie-backend",
+ "wie-brew",
  "wie-core-arm-native",
  "wie-j2me",
  "wie-ktf",
@@ -8009,6 +8010,7 @@ name = "wie-backend"
 version = "0.3.1"
 dependencies = [
  "ab_glyph",
+ "adler2",
  "async-task",
  "async-trait",
  "bytemuck",
@@ -8027,6 +8029,21 @@ dependencies = [
  "wie-core-arm-aot",
  "wie-util",
  "zip",
+]
+
+[[package]]
+name = "wie-brew"
+version = "0.3.1"
+dependencies = [
+ "bytemuck",
+ "encoding_rs",
+ "futures",
+ "jiff 1.0.2",
+ "test-utils",
+ "tracing",
+ "wie-backend",
+ "wie-core-arm",
+ "wie-util",
 ]
 
 [[package]]
@@ -8268,7 +8285,9 @@ name = "wie-util"
 version = "0.3.1"
 dependencies = [
  "bytemuck",
+ "encoding_rs",
  "serde",
+ "tracing",
 ]
 
 [[package]]

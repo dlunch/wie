@@ -1,5 +1,3 @@
-mod sprintf;
-
 use alloc::{
     boxed::Box,
     string::{String, ToString},
@@ -11,11 +9,9 @@ use bytemuck::{Pod, Zeroable};
 
 use wipi_types::wipic::{WIPICError, WIPICIndirectPtr, WIPICWord};
 
-use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
+use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, sprintf, write_generic, write_null_terminated_string_bytes};
 
 use crate::{WIPICMethodResult, WIPICResult, context::WIPICContext, globals::PENDING_TIMERS_HEAD, method::MethodBody};
-
-pub use self::sprintf::sprintf;
 
 #[repr(C, packed)]
 #[derive(Clone, Copy, Pod, Zeroable)]

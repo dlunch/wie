@@ -606,6 +606,30 @@ impl ArmCore {
         Ok(())
     }
 
+    pub fn copy_bytes(&mut self, ptr_dst: u32, ptr_src: u32, len: u32) -> Result<()> {
+        let mut buf = [0; 4096];
+        let mut copied = 0;
+        while copied < len {
+            let chunk = ((len - copied) as usize).min(buf.len());
+            let offset = if ptr_dst > ptr_src { len - copied - chunk as u32 } else { copied };
+            self.read_bytes(ptr_src.wrapping_add(offset), &mut buf[..chunk])?;
+            self.write_bytes(ptr_dst.wrapping_add(offset), &buf[..chunk])?;
+            copied += chunk as u32;
+        }
+        Ok(())
+    }
+
+    pub fn fill_bytes(&mut self, ptr_dst: u32, value: u8, len: u32) -> Result<()> {
+        let buf = [value; 4096];
+        let mut offset: u32 = 0;
+        while offset < len {
+            let chunk = ((len - offset) as usize).min(buf.len());
+            self.write_bytes(ptr_dst.wrapping_add(offset), &buf[..chunk])?;
+            offset = offset.wrapping_add(chunk as u32);
+        }
+        Ok(())
+    }
+
     pub fn read_param(&self, pos: usize) -> Result<u32> {
         let inner = self.inner.lock();
 
