@@ -1405,6 +1405,22 @@ mod tests {
     }
 
     #[test]
+    fn test_draw_text_with_large_clip() {
+        let font = Font::try_from_static(FONT_DATA).unwrap();
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(16, 16));
+        let clip = Clip {
+            x: 1,
+            y: 1,
+            width: i32::MAX as u32,
+            height: u32::MAX,
+        };
+
+        canvas.draw_text(&font, "A", 2, 2, TextAlignment::Left, WHITE, clip);
+
+        assert!(canvas.into_inner().colors().iter().any(|color| color.a != 0));
+    }
+
+    #[test]
     fn test_extreme_dimensions_terminate() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(10, 10));
 
