@@ -15,6 +15,7 @@ use wie_util::{
 use crate::{Context, Method, display, shell::Shell};
 
 const GAV_LATIN1: u32 = 1;
+const PHONE_EPOCH_SECONDS: i64 = 315_964_800; // 1980-01-06 00:00:00 in Unix seconds.
 
 const FO_ADD: u32 = 0;
 const FO_SUB: u32 = 1;
@@ -260,9 +261,9 @@ fn ascii_case(core: &mut ArmCore, mut ptr: u32, case: fn(&u8) -> u8) -> Result<(
     }
 }
 
-fn local_time_ms(system: &System) -> u32 {
+fn local_time_ms(system: &System) -> u64 {
     // Korean handset local time is UTC+9 year-round.
-    ((system.platform().now().raw() + 9 * 3_600_000) % 86_400_000) as u32
+    system.platform().now().raw() + 9 * 3_600_000
 }
 
 async fn memmove(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, len: u32) -> Result<u32> {
@@ -542,7 +543,7 @@ async fn get_rand(core: &mut ArmCore, ctx: &mut Context, dst: u32, len: u32) -> 
 
 async fn get_time_ms(_: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
     tracing::debug!("GETTIMEMS()");
-    Ok(local_time_ms(&ctx.system))
+    Ok((local_time_ms(&ctx.system) % 86_400_000) as u32)
 }
 
 async fn get_up_time_ms(core: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
@@ -553,15 +554,17 @@ async fn get_up_time_ms(core: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
 
 async fn get_time_seconds(_: &mut ArmCore, ctx: &mut Context) -> Result<u32> {
     tracing::debug!("GETTIMESECONDS()");
-    Ok(local_time_ms(&ctx.system) / 1_000)
+    let seconds = (local_time_ms(&ctx.system) / 1_000) as i64 - PHONE_EPOCH_SECONDS;
+    // Zero selects the current date in GETJULIANDATE even for clocks outside the uint32 range.
+    Ok(u32::try_from(seconds).unwrap_or(0))
 }
 
 async fn get_julian_date(core: &mut ArmCore, ctx: &mut Context, seconds: u32, dst: u32) -> Result<()> {
     tracing::debug!("GETJULIANDATE({seconds:#x}, {dst:#x})");
     let seconds = if seconds == 0 {
-        ctx.system.platform().now().raw() as i64 / 1000 + 9 * 3600
+        (local_time_ms(&ctx.system) / 1_000) as i64
     } else {
-        315_964_800 + i64::from(seconds)
+        PHONE_EPOCH_SECONDS + i64::from(seconds)
     };
     let time = Timestamp::from_second(seconds).map_err(|_| WieError::FatalError("Invalid Julian date".into()))?;
     let date = Offset::UTC.to_datetime(time);
