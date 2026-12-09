@@ -352,7 +352,7 @@ mod tests {
                 .run_function(wrapper + 1, &[LgtJvmSupport::class_instance_raw(&*database), 0])
                 .await?;
             assert_eq!(result, 2);
-            let pending = LgtJvmSupport::class_instance_from_raw(&core, exception::pending(&core)?);
+            let pending = LgtJvmSupport::class_instance_from_raw(&core, exception::pending(&core)?)?;
             assert!(jvm.is_instance(&*pending, "org/kwis/msp/db/DataBaseRecordException"));
             assert_eq!(core.save_context().sp, context.sp);
             let pending_raw = exception::pending(&core)?;
@@ -401,7 +401,7 @@ mod tests {
                 .run_function(wrapper + 1, &[LgtJvmSupport::class_instance_raw(&*class_object), callback + 1])
                 .await?;
             assert_eq!(result, 2);
-            let pending = LgtJvmSupport::class_instance_from_raw(&core, exception::pending(&core)?);
+            let pending = LgtJvmSupport::class_instance_from_raw(&core, exception::pending(&core)?)?;
             assert!(
                 jvm.is_instance(&*pending, "org/kwis/msp/db/DataBaseRecordException"),
                 "{}",

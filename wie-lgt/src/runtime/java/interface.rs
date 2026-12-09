@@ -162,7 +162,7 @@ async fn java_unk55(_core: &mut ArmCore, _: &mut ()) -> Result<()> {
 }
 
 async fn java_monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_instance: u32) -> Result<u32> {
-    let instance = LgtJvmSupport::class_instance_from_raw(core, ptr_instance);
+    let instance = LgtJvmSupport::class_instance_from_raw(core, ptr_instance)?;
     jvm.monitor_enter(&instance)
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
@@ -170,7 +170,7 @@ async fn java_monitor_enter(core: &mut ArmCore, jvm: &mut Jvm, ptr_instance: u32
 }
 
 async fn java_monitor_exit(core: &mut ArmCore, jvm: &mut Jvm, ptr_instance: u32) -> Result<u32> {
-    let instance = LgtJvmSupport::class_instance_from_raw(core, ptr_instance);
+    let instance = LgtJvmSupport::class_instance_from_raw(core, ptr_instance)?;
     jvm.monitor_exit(&*instance)
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
@@ -267,7 +267,7 @@ async fn java_load_long_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_array: u32,
         let JavaError::JavaException(exception) = jvm.exception("java/lang/NullPointerException", "null array").await;
         return Err(WieError::JavaException(LgtJvmSupport::class_instance_raw(&*exception)));
     }
-    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array);
+    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array)?;
     let values = jvm
         .load_array::<i64>(&array, index as usize, 1)
         .await
@@ -286,7 +286,7 @@ async fn java_store_long_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_array: u32
         let JavaError::JavaException(exception) = jvm.exception("java/lang/NullPointerException", "null array").await;
         return Err(WieError::JavaException(LgtJvmSupport::class_instance_raw(&*exception)));
     }
-    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array);
+    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array)?;
     // This compiler helper passes the high word before the low word.
     let value = ((high as u64) << 32 | low as u64) as i64;
     jvm.store_array(&array, index as usize, [value])
@@ -295,8 +295,10 @@ async fn java_store_long_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_array: u32
 }
 
 async fn java_store_reference_array(core: &mut ArmCore, jvm: &mut Jvm, ptr_array: u32, index: u32, ptr_value: u32) -> Result<()> {
-    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array);
-    let value = (ptr_value != 0).then(|| LgtJvmSupport::class_instance_from_raw(core, ptr_value));
+    let array = LgtJvmSupport::class_instance_from_raw(core, ptr_array)?;
+    let value = (ptr_value != 0)
+        .then(|| LgtJvmSupport::class_instance_from_raw(core, ptr_value))
+        .transpose()?;
     if let Some(value) = &value
         && !jvm.array_store_allowed(&*array, &**value)
     {
@@ -388,7 +390,7 @@ async fn java_resolve_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, _
 }
 
 async fn java_initialize_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class_object: u32, callback: u32) -> Result<()> {
-    let class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object);
+    let class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object)?;
     let ready: i32 = jvm
         .get_field(&class_object, "java/lang/Class", CLASS_INITIALIZATION_STATE_FIELD, WORD_FIELD_DESCRIPTOR)
         .await
@@ -440,7 +442,7 @@ async fn java_get_array_type(core: &mut ArmCore, jvm: &mut Jvm, rank: u32, ptr_c
 }
 
 async fn java_instantiate(core: &mut ArmCore, jvm: &mut Jvm, ptr_class_object: u32) -> Result<u32> {
-    let class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object);
+    let class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object)?;
     let definition = JavaLangClass::to_rust_class(jvm, &class_object)
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
@@ -639,7 +641,7 @@ async fn java_link_public_class(
 ) -> Result<()> {
     let non_virtual_method_targets = core.read_param(11)?;
     let link: RawJavaClassLink = read_generic(core, ptr_link)?;
-    let class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object);
+    let class_object = LgtJvmSupport::class_instance_from_raw(core, ptr_class_object)?;
     let class_name = JavaLangClass::name(jvm, &class_object)
         .await
         .map_err(|JavaError::JavaException(instance)| WieError::JavaException(LgtJvmSupport::class_instance_raw(&*instance)))?;
@@ -828,7 +830,7 @@ mod tests {
             let array_type: u32 = core.run_function(get_array_type, &[1, 0, 5]).await?;
             let instantiate_array = get_java_interface_method(&mut core, 0x10)?;
             let ptr_array: u32 = core.run_function(instantiate_array, &[array_type, 3]).await?;
-            let array = LgtJvmSupport::class_instance_from_raw(&core, ptr_array);
+            let array = LgtJvmSupport::class_instance_from_raw(&core, ptr_array)?;
             assert_eq!(array.class_definition().name(), "[C");
 
             let is_class_assignable = get_java_interface_method(&mut core, 0x12)?;
@@ -840,8 +842,15 @@ mod tests {
             let Err(WieError::JavaException(ptr_exception)) = core.run_function::<u32>(raise_class_cast_exception, &[]).await else {
                 panic!("failed cast must throw");
             };
-            let exception = LgtJvmSupport::class_instance_from_raw(&core, ptr_exception);
+            let exception = LgtJvmSupport::class_instance_from_raw(&core, ptr_exception)?;
             assert!(jvm.is_instance(&*exception, "java/lang/ClassCastException"));
+
+            // An unreadable reference is reported to the caller.
+            let monitor_enter = get_java_interface_method(&mut core, 0x56)?;
+            assert!(matches!(
+                core.run_function::<u32>(monitor_enter, &[0]).await,
+                Err(WieError::InvalidMemoryAccess(0))
+            ));
 
             done_clone.store(true, Ordering::Relaxed);
             Ok(())

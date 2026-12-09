@@ -4,7 +4,7 @@ use jvm::ClassInstance;
 
 use wie_core_arm::ArmCore;
 use wie_jvm_support::native::NativeJavaValueCodec;
-use wie_util::read_generic;
+use wie_util::{Result, read_generic};
 
 use super::{JavaArrayClassInstance, JavaClassInstance};
 
@@ -17,17 +17,21 @@ impl JavaValueCodec {
     pub fn new(core: &ArmCore) -> Self {
         Self { core: core.clone() }
     }
+
+    pub fn try_object_from_raw(&self, raw: u32) -> Result<Arc<dyn ClassInstance>> {
+        let instance = JavaClassInstance::from_raw(raw, &self.core);
+        let descriptor = instance.class()?.descriptor()?;
+        Ok(if read_generic::<u8, _>(&self.core, descriptor.ptr_name)? == b'[' {
+            Arc::new(JavaArrayClassInstance::from_raw(raw, &self.core))
+        } else {
+            Arc::new(instance)
+        })
+    }
 }
 
 impl NativeJavaValueCodec for JavaValueCodec {
     fn object_from_raw(&self, raw: u32) -> Arc<dyn ClassInstance> {
-        let instance = JavaClassInstance::from_raw(raw, &self.core);
-        let descriptor = instance.class().unwrap().descriptor().unwrap();
-        if read_generic::<u8, _>(&self.core, descriptor.ptr_name).unwrap() == b'[' {
-            Arc::new(JavaArrayClassInstance::from_raw(raw, &self.core))
-        } else {
-            Arc::new(instance)
-        }
+        self.try_object_from_raw(raw).unwrap()
     }
 
     fn object_to_raw(&self, object: &dyn ClassInstance) -> u32 {

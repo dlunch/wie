@@ -86,9 +86,10 @@ impl LgtClassLoader {
         let loader: Arc<dyn ClassInstance> = this.clone().into();
         match LgtJvmSupport::register_generated_class(core, jvm, ptr_class, generated_classes as u32, loader).await {
             Ok(class) => Ok(class.into()),
-            Err(wie_util::WieError::JavaException(ptr_exception)) => {
-                Err(JavaError::JavaException(LgtJvmSupport::class_instance_from_raw(core, ptr_exception)))
-            }
+            Err(wie_util::WieError::JavaException(ptr_exception)) => match LgtJvmSupport::class_instance_from_raw(core, ptr_exception) {
+                Ok(exception) => Err(JavaError::JavaException(exception)),
+                Err(error) => Err(jvm.exception("net/wie/WieError", &with_arm_context(core, error).to_string()).await),
+            },
             Err(error) => Err(jvm.exception("net/wie/WieError", &with_arm_context(core, error).to_string()).await),
         }
     }
