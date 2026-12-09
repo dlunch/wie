@@ -66,6 +66,8 @@ pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWo
     let value: &str = match id.as_ref() {
         "RSSILEVEL" => "30",
         "BATTERYLEVEL" => "100",
+        "VOLUMELEVEL" => "100",
+        "MEDIADEVICES" => "Yamaha_SMAF,Yamaha_SMAF-Audio",
         "PHONEMODEL" => "Emulator",
         "PHONENUMBER" | "MIN" => &context.java_property("wie.phoneNumber").await?.unwrap_or_default(),
         "ANNUN_CALL" => "0",
@@ -461,6 +463,22 @@ mod test {
         let result = read_null_terminated_string_bytes(&context, dest).unwrap();
         assert_eq!(String::from_utf8(result).unwrap(), "1234");
 
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn media_properties_report_supported_formats_and_volume_steps() -> Result<()> {
+        let mut context = TestContext::new();
+        let id = context.alloc_raw(16)?;
+        let out = context.alloc_raw(64)?;
+        for (property, expected) in [
+            (b"VOLUMELEVEL".as_slice(), b"100".as_slice()),
+            (b"MEDIADEVICES", b"Yamaha_SMAF,Yamaha_SMAF-Audio"),
+        ] {
+            write_null_terminated_string_bytes(&mut context, id, property)?;
+            assert_eq!(guest_result(get_system_property(&mut context, id, out, 64).await), Ok(0));
+            assert_eq!(read_null_terminated_string_bytes(&context, out)?, expected);
+        }
         Ok(())
     }
 
