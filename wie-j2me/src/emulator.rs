@@ -174,6 +174,10 @@ impl J2MEEmulator {
             .collect::<Vec<_>>();
         let properties = [
             ("microedition.platform", "wie"),
+            ("microedition.configuration", "CLDC-1.1"),
+            ("microedition.profiles", "MIDP-2.0"),
+            // Matches the JVM's default `file.encoding`.
+            ("microedition.encoding", "EUC-KR"),
             ("microedition.locale", "en"),
             ("wie.phoneNumber", phone_number),
         ]
