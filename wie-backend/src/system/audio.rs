@@ -34,6 +34,14 @@ impl Audio {
         Ok(self.load_sequence(convert_smaf_events(parse_smaf(data))))
     }
 
+    pub fn replace_smaf(&mut self, handle: AudioHandle, data: &[u8]) -> Result<(), AudioError> {
+        let sequence = self.files.get_mut(&handle).ok_or(AudioError::InvalidHandle)?;
+        // An active playback owns its own sequence. The replacement takes effect on the next play.
+        *sequence = Arc::new(convert_smaf_events(parse_smaf(data)));
+
+        Ok(())
+    }
+
     pub fn load_midi(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
         let smf = Smf::parse(data).map_err(|_| AudioError::InvalidData)?;
 
