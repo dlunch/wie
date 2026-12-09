@@ -3150,12 +3150,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.0.2"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5e77cbfb9fff4798e283c2d69dff39fc2c45e7da017e5ce95b654e46ea41236"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
- "jiff-core 1.0.1",
- "jiff-static 1.0.2",
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.0",
  "portable-atomic",
  "portable-atomic-util",
 ]
@@ -3172,9 +3172,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.0.1"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6b46a105a9874634dd96231021526bf24ca04955a5998c59a9c7666e634b7b8"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
@@ -3193,11 +3193,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.0.2"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9067a0b23e5be3147d56b2dcf652b18e6b1364caca93fb157653b6fbcab23a9"
+checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
 dependencies = [
- "jiff-core 1.0.1",
+ "jiff-core 1.1.1",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -5319,7 +5319,7 @@ dependencies = [
  "bytemuck",
  "encoding_rs",
  "hashbrown 0.17.2",
- "jiff 1.0.2",
+ "jiff 1.1.0",
  "jvm",
  "jvm-class-proto",
  "jvm-types",
@@ -7947,7 +7947,7 @@ dependencies = [
  "bytemuck",
  "encoding_rs",
  "futures",
- "jiff 1.0.2",
+ "jiff 1.1.0",
  "test-utils",
  "tracing",
  "wie-backend",
@@ -8020,7 +8020,7 @@ dependencies = [
  "encoding_rs",
  "event-listener",
  "futures",
- "jiff 1.0.2",
+ "jiff 1.1.0",
  "libm",
  "spin",
  "test-utils",
@@ -8114,7 +8114,7 @@ dependencies = [
  "elf",
  "encoding_rs",
  "futures",
- "jiff 1.0.2",
+ "jiff 1.1.0",
  "jvm",
  "jvm-class-proto",
  "jvm-types",
