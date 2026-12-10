@@ -11,7 +11,7 @@ pub fn sprintf(context: &(impl ByteRead + ?Sized), format_bytes: &[u8], args: im
         let mut bytes = read_null_terminated_string_bytes(context, ptr)?;
         bytes.truncate(precision);
 
-        Ok(encoding_rs::EUC_KR.decode(&bytes).0.into_owned())
+        Ok((encoding_rs::EUC_KR.decode(&bytes).0.into_owned(), bytes.len()))
     })?;
 
     Ok(encoding_rs::EUC_KR.encode(&result).0.into_owned())
@@ -20,7 +20,7 @@ pub fn sprintf(context: &(impl ByteRead + ?Sized), format_bytes: &[u8], args: im
 pub fn format_guest(
     format: &str,
     args: impl Iterator<Item = Result<u32>>,
-    read_string: &mut dyn FnMut(u32, usize) -> Result<String>,
+    read_string: &mut dyn FnMut(u32, usize) -> Result<(String, usize)>,
 ) -> Result<String> {
     let mut result = String::with_capacity(format.len());
     let mut chars = format.chars();
@@ -33,7 +33,8 @@ pub fn format_guest(
         }
 
         let mut spec = String::from("%");
-        let mut flag = None;
+        let mut left = false;
+        let mut zero = false;
         let mut width = None;
         let mut precision: Option<usize> = None;
         let mut longs = 0u32;
@@ -66,32 +67,30 @@ pub fn format_guest(
                         let arg = if long { raw as i64 } else { raw as u32 as i32 as i64 };
                         (if arg < 0 { "-" } else { "" }, arg.unsigned_abs())
                     };
-                    if let Some(precision) = precision {
-                        // A precision is the least number of digits, and the zero flag is ignored beside it.
-                        let digits = precision.min(MAX_WIDTH);
-                        let number = format!("{sign}{magnitude:0digits$}");
-                        result += &format!("{number:>width$}");
-                    } else if let Some('0') = flag {
-                        let digits = width.saturating_sub(sign.len());
-                        result += &format!("{sign}{magnitude:0digits$}");
-                    } else {
-                        let number = format!("{sign}{magnitude}");
-                        result += &format!("{number:>width$}");
-                    }
+                    let digits = match precision {
+                        Some(precision) => precision.min(MAX_WIDTH),
+                        None if zero && !left => width.saturating_sub(sign.len()),
+                        None => 0,
+                    };
+                    let number = format!("{sign}{magnitude:0digits$}");
+                    append_field(&mut result, &number, width.saturating_sub(number.len()), left);
                     break;
                 }
                 's' => {
                     let ptr = next_arg(&mut arg_iter)?;
-                    if ptr == 0 {
-                        result += "(null)";
-                        break;
-                    }
-
-                    result += &read_string(ptr, precision.unwrap_or(usize::MAX))?;
+                    let (string, len) = if ptr == 0 {
+                        (String::from("(null)"), "(null)".len())
+                    } else {
+                        read_string(ptr, precision.unwrap_or(usize::MAX))?
+                    };
+                    let width = width.unwrap_or(0).min(MAX_WIDTH);
+                    append_field(&mut result, &string, width.saturating_sub(len), left);
                     break;
                 }
                 'c' => {
-                    result.push(next_arg(&mut arg_iter)? as u8 as char);
+                    let character = next_arg(&mut arg_iter)? as u8 as char;
+                    let width = width.unwrap_or(0).min(MAX_WIDTH);
+                    append_field(&mut result, character.encode_utf8(&mut [0; 4]), width.saturating_sub(1), left);
                     break;
                 }
                 'x' | 'X' => {
@@ -102,10 +101,10 @@ pub fn format_guest(
                     };
                     let width = width.unwrap_or(0).min(MAX_WIDTH);
                     let hex = if c == 'x' { format!("{arg:x}") } else { format!("{arg:X}") };
-                    if let Some('0') = flag {
+                    if zero && !left {
                         result += &format!("{hex:0>width$}");
                     } else {
-                        result += &format!("{hex:>width$}");
+                        append_field(&mut result, &hex, width.saturating_sub(hex.len()), left);
                     }
                     break;
                 }
@@ -115,7 +114,8 @@ pub fn format_guest(
                 '0'..='9' if precision.is_some() => {
                     precision = precision.map(|x: usize| x.saturating_mul(10).saturating_add(c.to_digit(10).unwrap() as usize))
                 }
-                '0' if width.is_none() => flag = Some('0'),
+                '-' if width.is_none() && precision.is_none() => left = true,
+                '0' if width.is_none() => zero = true,
                 '0'..='9' => width = Some(width.unwrap_or(0).saturating_mul(10).saturating_add(c.to_digit(10).unwrap() as usize)),
                 _ => {
                     tracing::warn!("unsupported format specifier: {spec}");
@@ -127,6 +127,16 @@ pub fn format_guest(
     }
 
     Ok(result)
+}
+
+fn append_field(result: &mut String, value: &str, padding: usize, left: bool) {
+    if left {
+        result.push_str(value);
+    }
+    result.extend(core::iter::repeat_n(' ', padding));
+    if !left {
+        result.push_str(value);
+    }
 }
 
 fn next_arg(arg_iter: &mut impl Iterator<Item = Result<u32>>) -> Result<u32> {
@@ -172,7 +182,7 @@ mod test {
     }
 
     fn format(format_string: &str, args: &[u32]) -> Result<String> {
-        super::format_guest(format_string, args.iter().copied().map(Ok), &mut |_, _| Ok("stub".to_string()))
+        super::format_guest(format_string, args.iter().copied().map(Ok), &mut |_, _| Ok(("stub".to_string(), 4)))
     }
 
     #[test]
@@ -184,6 +194,10 @@ mod test {
         assert_eq!(format("%8x", &[0xbeef])?, "    beef");
         assert_eq!(format("%06d", &[(-42i32) as u32])?, "-00042");
         assert_eq!(format("%6d", &[(-42i32) as u32])?, "   -42");
+        assert_eq!(
+            format("|%-06.3d|%-08X|%-3c|", &[(-7i32) as u32, 0xbeef, b'A' as u32])?,
+            "|-007  |BEEF    |A  |"
+        );
 
         Ok(())
     }
@@ -233,6 +247,8 @@ mod test {
         let expected = "안녕 세계 A -7 42 beef 세 세계";
         assert_eq!(encoding_rs::EUC_KR.decode(&result).0, expected);
         assert_eq!(result, encoding_rs::EUC_KR.encode(expected).0.into_owned());
+        let result = super::sprintf(&memory, b"|%-6.2s|", [Ok(0x40)].into_iter())?;
+        assert_eq!(result, encoding_rs::EUC_KR.encode("|세    |").0.into_owned());
 
         Ok(())
     }

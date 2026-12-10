@@ -351,7 +351,11 @@ async fn wsprintf(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, 
     let text = if format.contains("%f") {
         String::new()
     } else {
-        format_guest(&format, (3..).map(|i| core.read_param(i)), &mut |ptr, _| wide_string(core, ptr))?
+        format_guest(&format, (3..).map(|i| core.read_param(i)), &mut |ptr, _| {
+            let text = wide_string(core, ptr)?;
+            let len = text.chars().count();
+            Ok((text, len))
+        })?
     };
     write_wide(core, dst, capacity, encode_wide(&text).into_iter())?;
     Ok(())
