@@ -110,6 +110,52 @@ pub trait Rasterizer {
         }
     }
 
+    fn fill_triangle(&mut self, points: [(i32, i32); 3], color: Color, clip: Clip) {
+        let clip = clip.intersect(&Clip {
+            x: 0,
+            y: 0,
+            width: self.width(),
+            height: self.height(),
+        });
+        if clip.width == 0 || clip.height == 0 {
+            return;
+        }
+
+        let [(_, y1), (_, y2), (_, y3)] = points;
+        let top = clip.y.max(y1.min(y2).min(y3));
+        let bottom = clip.y.saturating_add_unsigned(clip.height - 1).min(y1.max(y2).max(y3));
+        let clip_right = clip.x.saturating_add_unsigned(clip.width - 1);
+        for y in top..=bottom {
+            let mut left_edge = i32::MAX;
+            let mut right_edge = i32::MIN;
+            for (&(x1, y1), &(x2, y2)) in points.iter().zip(points.iter().cycle().skip(1)) {
+                if y < y1.min(y2) || y > y1.max(y2) {
+                    continue;
+                }
+
+                let (left, right) = if y1 == y2 {
+                    (x1.min(x2), x1.max(x2))
+                } else {
+                    let slope = (f64::from(x2) - f64::from(x1)) / (f64::from(y2) - f64::from(y1));
+                    let x = f64::from(x1) + (f64::from(y) - f64::from(y1)) * slope;
+                    // A shallow edge can cover several pixels in one row.
+                    let radius = slope.abs().max(1.0) / 2.0;
+                    (
+                        ((x - radius).ceil() as i32).max(x1.min(x2)),
+                        ((x + radius).floor() as i32).min(x1.max(x2)),
+                    )
+                };
+                left_edge = left_edge.min(left);
+                right_edge = right_edge.max(right);
+            }
+            let left = left_edge.max(clip.x);
+            let right = right_edge.min(clip_right);
+            if left <= right {
+                self.fill_row(left, y, (right as u32 - left as u32) + 1, color);
+            }
+        }
+    }
+
     fn draw_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color, clip: Clip) {
         if w == 0 || h == 0 {
             return;

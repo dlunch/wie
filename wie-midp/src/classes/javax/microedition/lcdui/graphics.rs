@@ -966,9 +966,9 @@ impl Graphics {
 
     #[method(public)]
     async fn fill_triangle(
-        _: &Jvm,
+        jvm: &Jvm,
         _: &mut WieJvmContext,
-        this: ClassInstanceRef<Self>,
+        mut this: ClassInstanceRef<Self>,
         x1: i32,
         y1: i32,
         x2: i32,
@@ -976,7 +976,16 @@ impl Graphics {
         x3: i32,
         y3: i32,
     ) -> JvmResult<()> {
-        tracing::warn!("stub javax.microedition.lcdui.Graphics::fillTriangle({this:?}, {x1}, {y1}, {x2}, {y2}, {x3}, {y3})");
+        tracing::debug!("javax.microedition.lcdui.Graphics::fillTriangle({this:?}, {x1}, {y1}, {x2}, {y2}, {x3}, {y3})");
+
+        let rgb: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "color", "I").await?;
+        let translate_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
+        let translate_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
+
+        let points = [(x1, y1), (x2, y2), (x3, y3)].map(|(x, y)| (translate_x.wrapping_add(x), translate_y.wrapping_add(y)));
+        let clip = Self::clip(jvm, &this).await?;
+        let mut canvas = Self::canvas(jvm, &mut this).await?;
+        canvas.fill_triangle(points, Rgb8Pixel::to_color(rgb as _), clip);
 
         Ok(())
     }
@@ -1326,6 +1335,55 @@ mod test {
             let color = backend_image.get_pixel(3, 2);
             assert_eq!((color.r, color.g, color.b), (0xff, 0xff, 0xff));
 
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn test_fill_triangle_includes_edges_after_translation_and_clipping() -> Result<()> {
+        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
+            let (image, graphics) = new_graphics(&jvm).await?;
+            let _: () = jvm
+                .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "translate", "(II)V", (1, 2))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setClip", "(IIII)V", (1, 0, 4, 5))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (0x00ff00,))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &graphics,
+                    "javax/microedition/lcdui/Graphics",
+                    "fillTriangle",
+                    "(IIIIII)V",
+                    (0, 0, 4, 0, 0, 4),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &graphics,
+                    "javax/microedition/lcdui/Graphics",
+                    "fillTriangle",
+                    "(IIIIII)V",
+                    (3, 4, 3, 4, 4, 4),
+                )
+                .await?;
+
+            let image = Image::image(&jvm, &image).await?;
+            for y in 1..=7 {
+                for x in 1..=6 {
+                    let inside_triangle = y >= 2 && x >= 2 && x + y <= 7;
+                    let on_segment = y == 6 && (4..=5).contains(&x);
+                    let color = image.get_pixel(x, y);
+                    assert_eq!(
+                        (color.r, color.g, color.b),
+                        if inside_triangle || on_segment { (0, 255, 0) } else { (255, 255, 255) },
+                        "({x}, {y})"
+                    );
+                }
+            }
             Ok(())
         })
     }
