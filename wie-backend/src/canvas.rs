@@ -60,12 +60,20 @@ pub struct Color {
 
 impl Color {
     fn blend_over(self, background: Color, alpha: u16) -> Color {
-        let factor = self.a as f32 / 255.0 * (alpha as f32 / 256.0);
+        let source_alpha = self.a as f32 / 255.0 * (alpha as f32 / 256.0);
+        if source_alpha == 0.0 {
+            return background;
+        }
+
+        let background_alpha = background.a as f32 / 255.0 * (1.0 - source_alpha);
+        let output_alpha = source_alpha + background_alpha;
+        let source_weight = source_alpha / output_alpha;
+        let background_weight = background_alpha / output_alpha;
         Color {
-            a: 255,
-            r: (self.r as f32 * factor + background.r as f32 * (1.0 - factor)) as u8,
-            g: (self.g as f32 * factor + background.g as f32 * (1.0 - factor)) as u8,
-            b: (self.b as f32 * factor + background.b as f32 * (1.0 - factor)) as u8,
+            a: (output_alpha * 255.0).round() as u8,
+            r: (self.r as f32 * source_weight + background.r as f32 * background_weight) as u8,
+            g: (self.g as f32 * source_weight + background.g as f32 * background_weight) as u8,
+            b: (self.b as f32 * source_weight + background.b as f32 * background_weight) as u8,
         }
     }
 
@@ -528,7 +536,7 @@ fn blit_rows(
     }
 }
 
-fn clip_blit(
+pub fn clip_blit(
     (dx, dy): (i32, i32),
     (sx, sy): (i32, i32),
     (w, h): (u32, u32),
@@ -1188,6 +1196,23 @@ mod tests {
     }
 
     #[test]
+    fn test_draw_blends_over_translucent_argb() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(
+            4,
+            1,
+            vec![0x000000ff, 0x800000ff, 0xff0000ff, 0x20654321],
+        ));
+        let source = VecImageBuffer::<ArgbPixel>::from_raw(4, 1, vec![0x80ff0000, 0x80ff0000, 0x80ff0000, 0x00123456]);
+
+        canvas.draw(0, 0, 4, 1, &source, 0, 0, full_clip(4));
+
+        assert_eq!(
+            canvas.into_inner().raw().as_ref(),
+            bytemuck::cast_slice::<u32, u8>(&[0x80ff0000, 0xc0aa0054, 0xff80007e, 0x20654321])
+        );
+    }
+
+    #[test]
     fn test_invert_rect_preserves_alpha() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(3, 1));
         for (x, alpha) in [0, 128, 255].into_iter().enumerate() {
@@ -1405,6 +1430,22 @@ mod tests {
     }
 
     #[test]
+    fn test_draw_text_with_large_clip() {
+        let font = Font::try_from_static(FONT_DATA).unwrap();
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(16, 16));
+        let clip = Clip {
+            x: 1,
+            y: 1,
+            width: i32::MAX as u32,
+            height: u32::MAX,
+        };
+
+        canvas.draw_text(&font, "A", 2, 2, TextAlignment::Left, WHITE, clip);
+
+        assert!(canvas.into_inner().colors().iter().any(|color| color.a != 0));
+    }
+
+    #[test]
     fn test_extreme_dimensions_terminate() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(10, 10));
 
@@ -1548,7 +1589,7 @@ mod tests {
         for font in [&static_font, &owned_font] {
             assert_eq!(string_width(font, "Hello, WIE!", 10.0), 73.333336);
             assert_eq!(string_width(font, "가나다", 10.0), 40.0);
-            assert_eq!(raster_hash(font), 0x1026f6f7ab03dc46);
+            assert_eq!(raster_hash(font), 0xa0d32ee5baf7840a);
         }
     }
 

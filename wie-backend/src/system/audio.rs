@@ -1,5 +1,6 @@
 use alloc::{boxed::Box, collections::BTreeMap, collections::BTreeSet, sync::Arc, vec, vec::Vec};
 
+use bytemuck::{Pod, Zeroable, pod_read_unaligned};
 use midly::{Fps, MetaMessage, Smf, Timing, TrackEventKind};
 use smaf_player::{SmafEvent, parse_smaf};
 
@@ -48,6 +49,10 @@ impl Audio {
         Ok(self.load_sequence(convert_smf(&smf)?))
     }
 
+    pub fn load_wav(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
+        Ok(self.load_sequence(convert_wav(data)?))
+    }
+
     pub fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
         let audio_handle = self.last_audio_handle;
 
@@ -70,6 +75,13 @@ impl Audio {
         });
 
         Ok(duration)
+    }
+
+    pub fn duration(&self, audio_handle: AudioHandle) -> Result<u64, AudioError> {
+        self.files
+            .get(&audio_handle)
+            .map(|sequence| sequence.duration)
+            .ok_or(AudioError::InvalidHandle)
     }
 
     pub fn stop(&mut self, audio_handle: AudioHandle) {
@@ -218,6 +230,80 @@ fn convert_smf(smf: &Smf) -> Result<AudioSequence, AudioError> {
     }
 
     Ok(AudioSequence { duration, events })
+}
+
+const WAVE_FORMAT_PCM: u16 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct RiffChunkHeader {
+    id: [u8; 4],
+    size: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WaveFormat {
+    format_tag: u16,
+    channels: u16,
+    samples_per_second: u32,
+    average_bytes_per_second: u32,
+    block_align: u16,
+    bits_per_sample: u16,
+}
+
+fn convert_wav(data: &[u8]) -> Result<AudioSequence, AudioError> {
+    if !data.starts_with(b"RIFF") || data.get(8..12) != Some(b"WAVE") {
+        return Err(AudioError::InvalidData);
+    }
+
+    let mut format = None;
+    let mut samples = None;
+    let mut chunks = &data[12..];
+    while let Some(header) = chunks.get(..size_of::<RiffChunkHeader>()) {
+        let header: RiffChunkHeader = pod_read_unaligned(header);
+        let body = &chunks[size_of::<RiffChunkHeader>()..];
+        // Truncated files keep the samples that are present.
+        let size = (u32::from_le(header.size) as usize).min(body.len());
+        match &header.id {
+            b"fmt " => {
+                format = Some(pod_read_unaligned::<WaveFormat>(
+                    body.get(..size_of::<WaveFormat>()).ok_or(AudioError::InvalidData)?,
+                ))
+            }
+            b"data" => samples = Some(&body[..size]),
+            _ => {}
+        }
+        // Chunks are padded to an even size.
+        chunks = body.get(size + size % 2..).unwrap_or_default();
+    }
+
+    let (Some(format), Some(samples)) = (format, samples) else {
+        return Err(AudioError::InvalidData);
+    };
+    let channels = u8::try_from(u16::from_le(format.channels)).map_err(|_| AudioError::InvalidData)?;
+    let sampling_rate = u32::from_le(format.samples_per_second);
+    if u16::from_le(format.format_tag) != WAVE_FORMAT_PCM || channels == 0 || sampling_rate == 0 {
+        return Err(AudioError::InvalidData);
+    }
+    let samples: Vec<i16> = match u16::from_le(format.bits_per_sample) {
+        8 => samples.iter().map(|&sample| (i16::from(sample) - 128) << 8).collect(),
+        16 => samples.as_chunks::<2>().0.iter().map(|&sample| i16::from_le_bytes(sample)).collect(),
+        _ => return Err(AudioError::InvalidData),
+    };
+    let duration = (samples.len() as u64 * 1000).div_ceil(u64::from(channels) * u64::from(sampling_rate));
+
+    Ok(AudioSequence {
+        duration,
+        events: vec![TimedAudioEvent {
+            time: 0,
+            data: AudioEventData::Wave {
+                channels,
+                sampling_rate,
+                samples,
+            },
+        }],
+    })
 }
 
 #[cfg(test)]

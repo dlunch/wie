@@ -390,7 +390,7 @@ mod tests {
         assert!(filesystem.remove("save").await?);
         assert!(filesystem.create_directory("save").await?);
 
-        let result = write.into_body().call(&mut context, Box::new([fd as u32, 0x2000, 1])).await?;
+        let result = write.into_body().call(&mut context, &[fd as u32, 0x2000, 1]).await?;
         assert_eq!(result.results, [WIPICError::Error as u32]);
         assert_eq!(guest_result(tell(&mut context, fd).await), Ok(0));
         Ok(())

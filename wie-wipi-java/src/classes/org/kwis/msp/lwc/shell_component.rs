@@ -1,12 +1,14 @@
-use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+use alloc::vec::Vec;
+
+use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
-use rustjava_runtime::classes::java::lang::String;
+use rustjava_runtime::classes::java::lang::{Object, String};
 
 use wie_jvm_support::WieJvmContext;
 
 use crate::classes::org::kwis::msp::{
     lcdui::{Card, Display},
-    lwc::Component,
+    lwc::{Component, GrabKeyListener},
 };
 
 // class org.kwis.msp.lwc.ShellComponent
@@ -22,6 +24,12 @@ pub struct ShellComponent {
     cmpCommand: ClassInstanceRef<Component>,
     #[field(private)]
     m_grabCommand: bool,
+    #[field(private)]
+    grabKeys: ClassInstanceRef<Array<i32>>,
+    #[field(private)]
+    grabKeyListener: ClassInstanceRef<GrabKeyListener>,
+    #[field(private)]
+    grabKeyObject: ClassInstanceRef<Object>,
 }
 
 #[java_methods]
@@ -68,7 +76,8 @@ impl ShellComponent {
             )
             .await?;
         jvm.put_field(&this, "org/kwis/msp/lwc/ShellComponent", "cd", "Lorg/kwis/msp/lcdui/Card;", card)
-            .await
+            .await?;
+        Self::store_grab_keys(jvm, &this, &[]).await
     }
 
     #[method(name = "addComponent", public)]
@@ -219,9 +228,86 @@ impl ShellComponent {
             .await
     }
 
+    #[method(public)]
+    async fn grab_key(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::grabKey({this:?}, {key})");
+        let mut keys = Self::load_grab_keys(jvm, &this).await?;
+        if keys.contains(&key) {
+            return Ok(());
+        }
+        keys.push(key);
+        Self::store_grab_keys(jvm, &this, &keys).await
+    }
+
+    #[method(public)]
+    async fn ungrab_key(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::ungrabKey({this:?}, {key})");
+        let mut keys = Self::load_grab_keys(jvm, &this).await?;
+        keys.retain(|grabbed| *grabbed != key);
+        Self::store_grab_keys(jvm, &this, &keys).await
+    }
+
+    #[method(public)]
+    async fn set_grab_key_listener(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        listener: ClassInstanceRef<GrabKeyListener>,
+        object: ClassInstanceRef<Object>,
+    ) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::setGrabKeyListener({this:?}, {listener:?}, {object:?})");
+        jvm.put_field(
+            &this,
+            "org/kwis/msp/lwc/ShellComponent",
+            "grabKeyListener",
+            "Lorg/kwis/msp/lwc/GrabKeyListener;",
+            listener,
+        )
+        .await?;
+        jvm.put_field(&this, "org/kwis/msp/lwc/ShellComponent", "grabKeyObject", "Ljava/lang/Object;", object)
+            .await
+    }
+
+    async fn load_grab_keys(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<i32>> {
+        let array: ClassInstanceRef<Array<i32>> = jvm.get_field(this, "org/kwis/msp/lwc/ShellComponent", "grabKeys", "[I").await?;
+        let length = jvm.array_length(&array).await?;
+        jvm.load_array(&array, 0, length).await
+    }
+
+    async fn store_grab_keys(jvm: &Jvm, this: &ClassInstanceRef<Self>, keys: &[i32]) -> JvmResult<()> {
+        let array = jvm.instantiate_array("I", keys.len()).await?;
+        jvm.store_array(&array, 0, keys.to_vec()).await?;
+        jvm.put_field(this, "org/kwis/msp/lwc/ShellComponent", "grabKeys", "[I", array).await
+    }
+
     #[method(protected)]
     async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::keyNotify({this:?}, {kind}, {key})");
+        let grab_key_listener: ClassInstanceRef<GrabKeyListener> = jvm
+            .get_field(
+                &this,
+                "org/kwis/msp/lwc/ShellComponent",
+                "grabKeyListener",
+                "Lorg/kwis/msp/lwc/GrabKeyListener;",
+            )
+            .await?;
+        if !grab_key_listener.is_null() && Self::load_grab_keys(jvm, &this).await?.contains(&key) {
+            let object: ClassInstanceRef<Object> = jvm
+                .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "grabKeyObject", "Ljava/lang/Object;")
+                .await?;
+            if jvm
+                .invoke_virtual(
+                    &grab_key_listener,
+                    "org/kwis/msp/lwc/GrabKeyListener",
+                    "grabKeyNotify",
+                    "(IILjava/lang/Object;)Z",
+                    (kind, key, object),
+                )
+                .await?
+            {
+                return Ok(true);
+            }
+        }
         let command: ClassInstanceRef<Component> = jvm
             .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cmpCommand", "Lorg/kwis/msp/lwc/Component;")
             .await?;
@@ -534,6 +620,29 @@ mod test {
             jvm.put_field(&this, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;", component)
                 .await?;
             jvm.put_field(&this, "test/TestAction", "object", "Ljava/lang/Object;", object).await
+        }
+    }
+
+    #[java_class(name = "test/TestGrab", implements("org/kwis/msp/lwc/GrabKeyListener"), public)]
+    struct TestGrab {
+        #[field(private)]
+        lastKey: i32,
+    }
+
+    #[java_methods]
+    impl TestGrab {
+        #[method(public)]
+        async fn grab_key_notify(
+            jvm: &Jvm,
+            _: &mut WieJvmContext,
+            this: ClassInstanceRef<Self>,
+            r#type: i32,
+            chr: i32,
+            object: ClassInstanceRef<Object>,
+        ) -> JvmResult<bool> {
+            jvm.put_field(&this, "test/TestGrab", "lastKey", "I", r#type * 1000 + chr).await?;
+            // The registered object decides whether the key is consumed.
+            Ok(!object.is_null())
         }
     }
 
@@ -979,7 +1088,7 @@ mod test {
             Box::new([
                 wie_midp::get_protos().into(),
                 get_protos().into(),
-                Box::new([ShellJlet::as_proto(), TestAction::as_proto()]),
+                Box::new([ShellJlet::as_proto(), TestAction::as_proto(), TestGrab::as_proto()]),
             ]),
             |jvm| async move {
                 let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
@@ -1046,6 +1155,42 @@ mod test {
                     .get_field(&listener, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;")
                     .await?;
                 assert!(source.equals(&*cmd)?);
+
+                // A grabbed key goes to the grab listener first, and stops there when the listener consumes it.
+                let grab = jvm.instantiate_class("test/TestGrab").await?;
+                let _: () = jvm
+                    .invoke_virtual(&shell, shell_class, "grabKey", "(I)V", (WIPIKeyCode::FIRE as i32,))
+                    .await?;
+                for (object, ungrab, consumed) in [(Some(grab.clone()), false, true), (None, false, false), (Some(grab.clone()), true, false)] {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &shell,
+                            shell_class,
+                            "setGrabKeyListener",
+                            "(Lorg/kwis/msp/lwc/GrabKeyListener;Ljava/lang/Object;)V",
+                            (grab.clone(), object),
+                        )
+                        .await?;
+                    if ungrab {
+                        let _: () = jvm
+                            .invoke_virtual(&shell, shell_class, "ungrabKey", "(I)V", (WIPIKeyCode::FIRE as i32,))
+                            .await?;
+                    }
+                    jvm.put_field(&grab, "test/TestGrab", "lastKey", "I", 0).await?;
+                    jvm.put_field(&listener, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;", None)
+                        .await?;
+                    let _: () = jvm
+                        .invoke_virtual(&canvas, "net/wie/CardCanvas", "keyPressed", "(I)V", (MIDPKeyCode::FIRE as i32,))
+                        .await?;
+                    let _: () = jvm
+                        .invoke_virtual(&canvas, "net/wie/CardCanvas", "keyReleased", "(I)V", (MIDPKeyCode::FIRE as i32,))
+                        .await?;
+                    let source: ClassInstanceRef<Component> = jvm
+                        .get_field(&listener, "test/TestAction", "component", "Lorg/kwis/msp/lwc/Component;")
+                        .await?;
+                    assert_eq!(source.is_null(), consumed);
+                    assert_eq!(jvm.get_field::<i32>(&grab, "test/TestGrab", "lastKey", "I").await? != 0, !ungrab);
+                }
                 Ok(())
             },
         )

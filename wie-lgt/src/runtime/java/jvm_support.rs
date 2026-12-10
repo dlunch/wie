@@ -67,8 +67,8 @@ impl LgtJvmSupport {
         JavaClassDefinition::from_raw(ptr_class, core)
     }
 
-    pub fn class_instance_from_raw(core: &ArmCore, ptr_instance: u32) -> Arc<dyn ClassInstance> {
-        JavaValueCodec::new(core).object_from_raw(ptr_instance)
+    pub fn class_instance_from_raw(core: &ArmCore, ptr_instance: u32) -> Result<Arc<dyn ClassInstance>> {
+        JavaValueCodec::new(core).try_object_from_raw(ptr_instance)
     }
 
     pub fn class_instance_raw(instance: &dyn ClassInstance) -> u32 {

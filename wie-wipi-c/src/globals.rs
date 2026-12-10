@@ -7,3 +7,4 @@ pub const UIC_INPUT_COMPONENT: u32 = 0x7fff1054; // 4 bytes: custom handler inpu
 pub const UIC_LAST_DESTROYED: u32 = 0x7fff105c; // Most recently destroyed component handle.
 pub const CLIPS_HEAD: u32 = 0x7fff1060; // 4 bytes: live media clip list head.
 pub const LAST_CLIP_ID: u32 = 0x7fff1064; // 4 bytes: last assigned media clip ID.
+pub const CURRENT_INPUT_MODE: u32 = 0x7fff1068; // 4 bytes: selected input-mode index.

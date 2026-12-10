@@ -70,6 +70,7 @@ vtable = [
     { name = "write", descriptor = "(I)V", index = 10 },
     { name = "write", descriptor = "([B)V", index = 11 },
     { name = "write", descriptor = "([BII)V", index = 12 },
+    { name = "flush", descriptor = "()V", index = 13 },
     { name = "close", descriptor = "()V", index = 14 },
 ]
 
@@ -131,6 +132,8 @@ vtable = [
 [[class]]
 name = "java/lang/StringBuffer"
 vtable = [
+    { name = "length", descriptor = "()I", index = 10 },
+    { name = "setLength", descriptor = "(I)V", index = 13 },
     { name = "append", descriptor = "(Ljava/lang/Object;)Ljava/lang/StringBuffer;", index = 17 },
     { name = "append", descriptor = "(Ljava/lang/String;)Ljava/lang/StringBuffer;", index = 18 },
     { name = "append", descriptor = "([C)Ljava/lang/StringBuffer;", index = 19 },
@@ -142,6 +145,8 @@ vtable = [
     { name = "append", descriptor = "(F)Ljava/lang/StringBuffer;", index = 25 },
     { name = "append", descriptor = "(D)Ljava/lang/StringBuffer;", index = 26 },
     { name = "delete", descriptor = "(II)Ljava/lang/StringBuffer;", index = 27 },
+    { name = "insert", descriptor = "(ILjava/lang/String;)Ljava/lang/StringBuffer;", index = 30 },
+    { name = "insert", descriptor = "(II)Ljava/lang/StringBuffer;", index = 34 },
 ]
 
 [[class]]
@@ -167,7 +172,15 @@ vtable = [
 name = "java/util/Calendar"
 vtable = [
     { name = "get", descriptor = "(I)I", index = 19 },
+    { name = "getTime", descriptor = "()Ljava/util/Date;", index = 22 },
+    { name = "set", descriptor = "(II)V", index = 28 },
     { name = "setTime", descriptor = "(Ljava/util/Date;)V", index = 29 },
+]
+
+[[class]]
+name = "java/util/Date"
+vtable = [
+    { name = "getTime", descriptor = "()J", index = 10 },
 ]
 
 [[class]]

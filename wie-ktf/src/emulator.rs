@@ -8,7 +8,7 @@ use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError};
 
 use crate::{
-    adf::{KtfAdf, archive_entries, archive_file, find_client_bin},
+    adf::{KtfAdf, archive_file, find_client_bin, strip_archive_prefix},
     database::PackagedDatabases,
     runtime::{
         KtfJvmSupport, KtfTaskRunner,
@@ -40,13 +40,11 @@ impl KtfEmulator {
 
         let jar_filename = format!("{}.jar", adf.aid);
 
-        Self::load(
-            platform,
-            &jar_filename,
-            adf,
-            archive_entries(&files).chain(additional_archives.iter().flat_map(archive_entries)),
-            options,
-        )
+        let files = files.into_iter().chain(additional_archives.into_iter().flatten()).map(|(path, data)| {
+            let path = strip_archive_prefix(&path).map(str::to_owned).unwrap_or(path);
+            (path, data)
+        });
+        Self::load(platform, &jar_filename, adf, files, options)
     }
 
     pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, pid: &str, aid: &str, options: Options) -> Result<Self> {
@@ -73,7 +71,7 @@ impl KtfEmulator {
             slvl: None,
         };
 
-        Self::load(platform, jar_filename, adf, [(jar_filename, &jar)], options)
+        Self::load(platform, jar_filename, adf, [(jar_filename.to_owned(), jar)], options)
     }
 
     pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
@@ -112,11 +110,11 @@ impl KtfEmulator {
     }
 
     // Later files replace earlier ones that map to the same guest path.
-    fn load<'a>(
+    fn load(
         platform: Box<dyn Platform>,
         jar_filename: &str,
         adf: KtfAdf,
-        files: impl IntoIterator<Item = (&'a str, &'a Vec<u8>)>,
+        files: impl IntoIterator<Item = (String, Vec<u8>)>,
         options: Options,
     ) -> Result<Self> {
         let phone_number = options.phone_number.clone().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
@@ -124,7 +122,7 @@ impl KtfEmulator {
         let files = files.into_iter().collect::<Vec<_>>();
         let (_, jar) = files
             .iter()
-            .rfind(|(path, _)| *path == jar_filename)
+            .rfind(|(path, _)| path == jar_filename)
             .ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
         let (filename, data) = find_client_bin(jar)?;
         let layout = ClientBin::probe(&filename, &data)?;
@@ -132,8 +130,8 @@ impl KtfEmulator {
 
         let mut databases = PackagedDatabases::default();
         for (path, data) in files {
-            databases.collect(path, data);
-            system.filesystem().add_virtual(path, data.clone());
+            databases.collect(&path, &data);
+            system.filesystem().add_virtual(&path, data);
         }
 
         Allocator::init(&mut core)?;
@@ -193,6 +191,9 @@ impl KtfEmulator {
         if let Err(x) = result {
             return Err(JvmSupport::to_wie_err(&jvm, x).await);
         }
+
+        // The startup task ends here, and a task that stays attached counts as a live Java thread.
+        jvm.detach_thread().unwrap();
 
         Ok(())
     }

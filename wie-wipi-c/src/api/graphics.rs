@@ -536,12 +536,13 @@ pub async fn copy_area(
     let [x, y] = context_position(&gctx, x, y);
     let clip = context_clip(&gctx, &framebuffer);
 
-    let source = framebuffer.image(context)?;
-    framebuffer
-        .draw(context, &gctx, move |canvas| {
-            canvas.draw(dx, dy, w as u32, h as u32, &*source, x, y, clip)
-        })
-        .await
+    let area = Clip {
+        x,
+        y,
+        width: w as u32,
+        height: h as u32,
+    };
+    framebuffer.copy_from(context, &framebuffer, (dx, dy), area, clip, &gctx).await
 }
 
 pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, w: i32, h: i32) -> Result<WIPICIndirectPtr> {
@@ -555,10 +556,12 @@ pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, w: i32
 pub async fn destroy_offscreen_framebuffer(context: &mut dyn WIPICContext, framebuffer: WIPICIndirectPtr) -> Result<()> {
     tracing::debug!("MC_grpDestroyOffScreenFrameBuffer({:#x})", framebuffer.0);
 
-    if framebuffer.0 == 0 {
+    if framebuffer.0 == 0 || framebuffer.0 == read_generic::<u32, _>(context, SCREEN_FRAMEBUFFER_PTR)? {
         return Ok(());
     }
 
+    let record: WIPICFramebuffer = read_generic(context, context.data_ptr(framebuffer)?)?;
+    context.free(record.buf)?;
     context.free(framebuffer)
 }
 
@@ -588,12 +591,13 @@ pub async fn copy_frame_buffer(
     let [dx, dy] = context_position(&gctx, dx, dy);
     let clip = context_clip(&gctx, &dst_framebuffer);
 
-    let source = src_framebuffer.image(context)?;
-    dst_framebuffer
-        .draw(context, &gctx, move |canvas| {
-            canvas.draw(dx, dy, w as u32, h as u32, &*source, sx, sy, clip)
-        })
-        .await
+    let area = Clip {
+        x: sx,
+        y: sy,
+        width: w as u32,
+        height: h as u32,
+    };
+    dst_framebuffer.copy_from(context, &src_framebuffer, (dx, dy), area, clip, &gctx).await
 }
 
 pub async fn get_font(_: &mut dyn WIPICContext, face: i32, size: i32, style: i32) -> Result<i32> {
@@ -999,6 +1003,37 @@ mod tests {
     }
 
     #[futures_test::test]
+    async fn opaque_copy_preserves_stride_padding_and_overlapping_rows() -> Result<()> {
+        let mut context = TestContext::new();
+        let surface = create_offscreen_framebuffer(&mut context, 3, 3).await?;
+        let record = context.data_ptr(surface)?;
+        let mut framebuffer: WIPICFramebuffer = read_generic(&context, record)?;
+        framebuffer.width = 2;
+        write_generic(&mut context, record, framebuffer)?;
+        let pixels = context.data_ptr(framebuffer.buf)?;
+        let initial = [0x1111u16, 0x2222, 0x0001, 0x3333, 0x4444, 0x0002, 0x5555, 0x6666, 0x0003];
+        write_generic(&mut context, pixels, initial)?;
+
+        let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        write_generic(
+            &mut context,
+            graphics,
+            WIPICGraphicsContext {
+                mask: CONTEXT_CLIP_MASK,
+                clip: [0, 1, 1, 3],
+                ..Default::default()
+            },
+        )?;
+        copy_area(&mut context, surface, 0, 1, 2, 2, 0, 0, graphics).await?;
+
+        assert_eq!(
+            read_generic::<[u16; 9], _>(&context, pixels)?,
+            [0x1111, 0x2222, 0x0001, 0x1111, 0x4444, 0x0002, 0x3333, 0x6666, 0x0003]
+        );
+        Ok(())
+    }
+
+    #[futures_test::test]
     async fn strings_are_positioned_at_the_requested_baseline() -> Result<()> {
         let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
         let mut context = TestContext::with_system(system);
@@ -1282,9 +1317,9 @@ mod tests {
             (7, 8),
             (8, 1),
         ] {
-            set.call(&mut context, Box::new([ptr_context, op, value])).await?;
+            set.call(&mut context, &[ptr_context, op, value]).await?;
             write_generic(&mut context, output, [0xccccccccu32; 5])?;
-            get.call(&mut context, Box::new([ptr_context, op, output])).await?;
+            get.call(&mut context, &[ptr_context, op, output]).await?;
             assert_eq!(
                 read_generic::<[u32; 5], _>(&context, output)?,
                 [value, 0xcccccccc, 0xcccccccc, 0xcccccccc, 0xcccccccc]
@@ -1292,30 +1327,30 @@ mod tests {
         }
 
         write_generic(&mut context, input, [-70000i32, -8, 176, 220])?;
-        set.call(&mut context, Box::new([ptr_context, 0, input])).await?;
+        set.call(&mut context, &[ptr_context, 0, input]).await?;
         write_generic(&mut context, output, [999i32; 5])?;
-        get.call(&mut context, Box::new([ptr_context, 0, output])).await?;
+        get.call(&mut context, &[ptr_context, 0, output]).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-70000, -8, 176, 220, 999]);
 
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.mask & 1, 1);
-        set.call(&mut context, Box::new([ptr_context, 0, 0])).await?;
+        set.call(&mut context, &[ptr_context, 0, 0]).await?;
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.mask & 1, 0);
         assert_eq!(graphics.fgpxl, 0x12345678);
 
         write_generic(&mut context, input, [-12i32, 70000])?;
-        set.call(&mut context, Box::new([ptr_context, 10, input])).await?;
+        set.call(&mut context, &[ptr_context, 10, input]).await?;
         write_generic(&mut context, output, [999i32; 5])?;
-        get.call(&mut context, Box::new([ptr_context, 10, output])).await?;
+        get.call(&mut context, &[ptr_context, 10, output]).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
 
-        set.call(&mut context, Box::new([ptr_context, 10, 0])).await?;
+        set.call(&mut context, &[ptr_context, 10, 0]).await?;
         let graphics: WIPICGraphicsContext = read_generic(&context, ptr_context)?;
         assert_eq!(graphics.offset, [0, 0]);
         assert_eq!(graphics.mask & CONTEXT_OFFSET_MASK, 0);
 
-        get.call(&mut context, Box::new([ptr_context, 0xff, output])).await?;
+        get.call(&mut context, &[ptr_context, 0xff, output]).await?;
         assert_eq!(read_generic::<[i32; 5], _>(&context, output)?, [-12, 70000, 999, 999, 999]);
         Ok(())
     }

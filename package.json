@@ -20,7 +20,7 @@
     "typescript": "6.0.3",
     "webpack": "^5.113.0",
     "webpack-cli": "^7.3.1",
-    "webpack-dev-server": "^6.1.0"
+    "webpack-dev-server": "^6.2.0"
   },
   "devDependencies": {
     "@sentry/webpack-plugin": "^11.23.0",

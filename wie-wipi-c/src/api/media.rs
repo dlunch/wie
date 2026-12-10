@@ -104,7 +104,7 @@ struct ClipNotification {
 #[async_trait::async_trait]
 impl MethodBody for ClipNotification {
     #[tracing::instrument(name = "media callback", skip_all)]
-    async fn call(&self, context: &mut dyn WIPICContext, _: Box<[WIPICWord]>) -> Result<WIPICResult> {
+    async fn call(&self, context: &mut dyn WIPICContext, _: &[WIPICWord]) -> Result<WIPICResult> {
         let result = WIPICResult { results: Vec::new() };
         if find_clip_link(context, self.ptr)?.is_none() {
             return Ok(result);
@@ -457,7 +457,7 @@ mod tests {
             let now = context.system().platform().now();
             while let Some(index) = context.timers.iter().position(|(due, _)| *due <= now) {
                 let (_, timer) = context.timers.remove(index).unwrap();
-                timer.call(context, Box::new([])).await?;
+                timer.call(context, &[]).await?;
             }
             Ok(())
         }
@@ -482,7 +482,7 @@ mod tests {
         let started = (address, alloc::vec![clip, 2]);
         let completed = (address, alloc::vec![clip, 1]);
         let stopped = (address, alloc::vec![clip, 3]);
-        assert_eq!(context.function_calls.as_slice(), [started.clone()]);
+        assert_eq!(context.function_calls.as_slice(), core::slice::from_ref(&started));
         clock.advance(19);
         deliver_due(&mut context).await?;
         assert_eq!(context.function_calls.len(), 1);
