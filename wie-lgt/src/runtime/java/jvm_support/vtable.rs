@@ -206,3 +206,79 @@ impl JavaVtable {
         Ok(methods)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::{boxed::Box, sync::Arc};
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    use jvm::{ClassDefinition, Method};
+    use jvm_types::ClassAccessFlags;
+
+    use test_utils::TestPlatform;
+    use wie_backend::{DefaultTaskRunner, System};
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_jvm_support::JvmSupport;
+    use wie_util::Result;
+
+    use crate::runtime::java::{
+        abi::JAVA_ABI,
+        jvm_support::{JavaClassDefinition, LgtJvmImplementation},
+    };
+
+    #[test]
+    fn fixed_slots_hold_the_methods_they_name() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_clone = done.clone();
+        let system_clone = system.clone();
+
+        system.spawn(async move || {
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
+            Allocator::init(&mut core)?;
+
+            let mut context = core.save_context();
+            let stack = Allocator::alloc(&mut core, 0x1000)?;
+            context.sp = stack + 0x1000;
+            core.restore_context(&context);
+
+            let implementation = LgtJvmImplementation::new(&mut core)?;
+            let jvm = JvmSupport::new_jvm(
+                &system_clone,
+                None,
+                Box::new([wie_midp::get_protos().into(), wie_wipi_java::get_protos().into()]),
+                &[],
+                implementation.clone(),
+            )
+            .await?;
+
+            for class_abi in &JAVA_ABI.class {
+                let class = jvm.resolve_class(&class_abi.name).await.unwrap();
+                let definition = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
+                // An interface entry names the slot in implementing classes.
+                if definition.access_flags().contains(ClassAccessFlags::INTERFACE) {
+                    continue;
+                }
+                let entries = definition.vtable_entries(&jvm).await?;
+                for fixed in &class_abi.vtable {
+                    let method = entries[fixed.index].method.as_ref();
+                    assert_eq!(
+                        method.map(|method| (method.name().into_owned(), method.descriptor().into_owned())),
+                        Some((fixed.name.clone(), fixed.descriptor.clone())),
+                        "{} slot {}",
+                        class_abi.name,
+                        fixed.index
+                    );
+                }
+            }
+
+            done_clone.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+
+        while !done.load(Ordering::Relaxed) {
+            system.tick()?;
+        }
+        Ok(())
+    }
+}
