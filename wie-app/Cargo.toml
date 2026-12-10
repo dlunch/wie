@@ -66,7 +66,7 @@ objc2-ui-kit = "0.3"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Media_Audio"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 ndk = "0.9"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

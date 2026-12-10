@@ -91,6 +91,12 @@ impl CommandEvent {
             let displayable: ClassInstanceRef<Displayable> = jvm
                 .get_field(&this, "net/wie/CommandEvent", "displayable", "Ljavax/microedition/lcdui/Displayable;")
                 .await?;
+            let shown: bool = jvm
+                .invoke_virtual(&displayable, "javax/microedition/lcdui/Displayable", "isShown", "()Z", ())
+                .await?;
+            if !shown {
+                return Ok(());
+            }
             jvm.invoke_virtual(
                 &listener,
                 "javax/microedition/lcdui/CommandListener",

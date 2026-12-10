@@ -1,5 +1,6 @@
 use alloc::{boxed::Box, collections::BTreeMap, collections::BTreeSet, sync::Arc, vec, vec::Vec};
 
+use bytemuck::{Pod, Zeroable, pod_read_unaligned};
 use midly::{Fps, MetaMessage, Smf, Timing, TrackEventKind};
 use smaf_player::{SmafEvent, parse_smaf};
 
@@ -34,10 +35,22 @@ impl Audio {
         Ok(self.load_sequence(convert_smaf_events(parse_smaf(data))))
     }
 
+    pub fn replace_smaf(&mut self, handle: AudioHandle, data: &[u8]) -> Result<(), AudioError> {
+        let sequence = self.files.get_mut(&handle).ok_or(AudioError::InvalidHandle)?;
+        // An active playback owns its own sequence. The replacement takes effect on the next play.
+        *sequence = Arc::new(convert_smaf_events(parse_smaf(data)));
+
+        Ok(())
+    }
+
     pub fn load_midi(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
         let smf = Smf::parse(data).map_err(|_| AudioError::InvalidData)?;
 
         Ok(self.load_sequence(convert_smf(&smf)?))
+    }
+
+    pub fn load_wav(&mut self, data: &[u8]) -> Result<AudioHandle, AudioError> {
+        Ok(self.load_sequence(convert_wav(data)?))
     }
 
     pub fn load_sequence(&mut self, sequence: AudioSequence) -> AudioHandle {
@@ -62,6 +75,13 @@ impl Audio {
         });
 
         Ok(duration)
+    }
+
+    pub fn duration(&self, audio_handle: AudioHandle) -> Result<u64, AudioError> {
+        self.files
+            .get(&audio_handle)
+            .map(|sequence| sequence.duration)
+            .ok_or(AudioError::InvalidHandle)
     }
 
     pub fn stop(&mut self, audio_handle: AudioHandle) {
@@ -96,20 +116,29 @@ impl Audio {
 }
 
 fn convert_smaf_events(events: Vec<(usize, SmafEvent)>) -> AudioSequence {
-    let duration = events.iter().map(|(time, _)| *time as u64).max().unwrap_or(0);
+    let mut duration = 0;
     let events = events
         .into_iter()
         .filter_map(|(time, event)| {
+            let time = time as u64;
+            duration = duration.max(time);
             let data = match event {
                 SmafEvent::Wave {
                     channel,
                     sampling_rate,
                     data,
-                } => AudioEventData::Wave {
-                    channels: channel,
-                    sampling_rate,
-                    samples: data,
-                },
+                } => {
+                    let samples_per_second = u64::from(channel) * u64::from(sampling_rate);
+                    if samples_per_second != 0 {
+                        let wave_duration = (data.len() as u64 * 1000).div_ceil(samples_per_second);
+                        duration = duration.max(time + wave_duration);
+                    }
+                    AudioEventData::Wave {
+                        channels: channel,
+                        sampling_rate,
+                        samples: data,
+                    }
+                }
                 SmafEvent::MidiNoteOn { channel, note, velocity } => midi::note_on(channel, note, velocity),
                 SmafEvent::MidiNoteOff { channel, note, velocity } => midi::note_off(channel, note, velocity),
                 SmafEvent::MidiProgramChange { channel, program } => midi::program_change(channel, program),
@@ -119,7 +148,7 @@ fn convert_smaf_events(events: Vec<(usize, SmafEvent)>) -> AudioSequence {
                 SmafEvent::End => return None,
             };
 
-            Some(TimedAudioEvent { time: time as u64, data })
+            Some(TimedAudioEvent { time, data })
         })
         .collect();
 
@@ -203,6 +232,80 @@ fn convert_smf(smf: &Smf) -> Result<AudioSequence, AudioError> {
     Ok(AudioSequence { duration, events })
 }
 
+const WAVE_FORMAT_PCM: u16 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct RiffChunkHeader {
+    id: [u8; 4],
+    size: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WaveFormat {
+    format_tag: u16,
+    channels: u16,
+    samples_per_second: u32,
+    average_bytes_per_second: u32,
+    block_align: u16,
+    bits_per_sample: u16,
+}
+
+fn convert_wav(data: &[u8]) -> Result<AudioSequence, AudioError> {
+    if !data.starts_with(b"RIFF") || data.get(8..12) != Some(b"WAVE") {
+        return Err(AudioError::InvalidData);
+    }
+
+    let mut format = None;
+    let mut samples = None;
+    let mut chunks = &data[12..];
+    while let Some(header) = chunks.get(..size_of::<RiffChunkHeader>()) {
+        let header: RiffChunkHeader = pod_read_unaligned(header);
+        let body = &chunks[size_of::<RiffChunkHeader>()..];
+        // Truncated files keep the samples that are present.
+        let size = (u32::from_le(header.size) as usize).min(body.len());
+        match &header.id {
+            b"fmt " => {
+                format = Some(pod_read_unaligned::<WaveFormat>(
+                    body.get(..size_of::<WaveFormat>()).ok_or(AudioError::InvalidData)?,
+                ))
+            }
+            b"data" => samples = Some(&body[..size]),
+            _ => {}
+        }
+        // Chunks are padded to an even size.
+        chunks = body.get(size + size % 2..).unwrap_or_default();
+    }
+
+    let (Some(format), Some(samples)) = (format, samples) else {
+        return Err(AudioError::InvalidData);
+    };
+    let channels = u8::try_from(u16::from_le(format.channels)).map_err(|_| AudioError::InvalidData)?;
+    let sampling_rate = u32::from_le(format.samples_per_second);
+    if u16::from_le(format.format_tag) != WAVE_FORMAT_PCM || channels == 0 || sampling_rate == 0 {
+        return Err(AudioError::InvalidData);
+    }
+    let samples: Vec<i16> = match u16::from_le(format.bits_per_sample) {
+        8 => samples.iter().map(|&sample| (i16::from(sample) - 128) << 8).collect(),
+        16 => samples.as_chunks::<2>().0.iter().map(|&sample| i16::from_le_bytes(sample)).collect(),
+        _ => return Err(AudioError::InvalidData),
+    };
+    let duration = (samples.len() as u64 * 1000).div_ceil(u64::from(channels) * u64::from(sampling_rate));
+
+    Ok(AudioSequence {
+        duration,
+        events: vec![TimedAudioEvent {
+            time: 0,
+            data: AudioEventData::Wave {
+                channels,
+                sampling_rate,
+                samples,
+            },
+        }],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -248,6 +351,23 @@ mod tests {
                 ],
             }
         );
+    }
+
+    #[test]
+    fn smaf_duration_includes_the_full_wave_tail() {
+        let sequence = convert_smaf_events(vec![
+            (
+                20,
+                SmafEvent::Wave {
+                    channel: 2,
+                    sampling_rate: 8_000,
+                    data: vec![0; 802],
+                },
+            ),
+            (30, SmafEvent::End),
+        ]);
+
+        assert_eq!(sequence.duration, 71);
     }
 
     #[test]

@@ -119,8 +119,8 @@ library! {
     Math(MathFn) {
         Abs: (false, 82) | (true, 203) => (1, true),
         AddFloat: (true, 793) => (2, true),
-        ArcCos100: (true, 209) => (1, true),
-        ArcSin100: (true, 208) => (1, true),
+        ArcCos100: (false, 88) | (true, 209) => (1, true),
+        ArcSin100: (false, 87) | (true, 208) => (1, true),
         ArcTan100: (false, 89) | (true, 210) => (1, true),
         ArrayToArray: (false, 100) | (true, 222) => (4, false),
         ArrayToVar: (false, 99) | (true, 221) => (4, false),

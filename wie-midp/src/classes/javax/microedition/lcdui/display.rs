@@ -2175,6 +2175,70 @@ mod test {
     }
 
     #[test]
+    fn queued_screen_command_requires_current_screen() -> Result<()> {
+        run_jvm_test(test_protos(), |jvm| async move {
+            const DISPLAY: &str = "javax/microedition/lcdui/Display";
+            const DISPLAYABLE: &str = "javax/microedition/lcdui/Displayable";
+            const SCREEN: &str = "javax/microedition/lcdui/TestViewportScreen";
+            const LISTENER: &str = "javax/microedition/lcdui/TestRecordingCommandListener";
+            const QUEUE: &str = "net/wie/EventQueue";
+            let display = jvm.new_class(DISPLAY, "()V", ()).await?;
+            let screen = jvm.new_class(SCREEN, "()V", ()).await?;
+            let next_screen = jvm.new_class(SCREEN, "()V", ()).await?;
+            let listener = jvm.new_class(LISTENER, "()V", ()).await?;
+            let command = make_command(&jvm, "Select", 4, 0).await?;
+            let queue: ClassInstanceRef<EventQueue> = jvm.invoke_static(QUEUE, "getEventQueue", "()Lnet/wie/EventQueue;", ()).await?;
+
+            let _: () = jvm
+                .invoke_virtual(
+                    &screen,
+                    DISPLAYABLE,
+                    "setCommandListener",
+                    "(Ljavax/microedition/lcdui/CommandListener;)V",
+                    (listener.clone(),),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &display,
+                    DISPLAY,
+                    "setCurrent",
+                    "(Ljavax/microedition/lcdui/Displayable;)V",
+                    (screen.clone(),),
+                )
+                .await?;
+
+            let mut counts = [0; 2];
+            for (count, current) in counts.iter_mut().zip([&screen, &next_screen]) {
+                let queued: bool = jvm
+                    .invoke_virtual(
+                        &screen,
+                        DISPLAYABLE,
+                        "dispatchCommand",
+                        "(Ljavax/microedition/lcdui/Command;)Z",
+                        (command.clone(),),
+                    )
+                    .await?;
+                assert!(queued);
+
+                let _: () = jvm
+                    .invoke_virtual(
+                        &display,
+                        DISPLAY,
+                        "setCurrent",
+                        "(Ljavax/microedition/lcdui/Displayable;)V",
+                        (current.clone(),),
+                    )
+                    .await?;
+                let _: () = jvm.invoke_virtual(&queue, QUEUE, "dispatchCallbacks", "()V", ()).await?;
+                *count = jvm.get_field::<i32>(&listener, LISTENER, "count", "I").await?;
+            }
+            assert_eq!(counts, [1, 1]);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn base_displayable_commands_use_direct_softkeys_and_ordered_options() -> Result<()> {
         run_jvm_test(test_protos(), |jvm| async move {
             let screen: ClassInstanceRef<ViewportScreen> = jvm.new_class("javax/microedition/lcdui/TestViewportScreen", "()V", ()).await?.into();

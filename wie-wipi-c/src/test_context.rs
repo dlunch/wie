@@ -109,7 +109,7 @@ impl WIPICContext for TestContext {
     async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord> {
         let callback = self.functions.iter().find(|(ptr, _)| *ptr == address).unwrap().1.clone();
         self.function_calls.push((address, args.to_vec()));
-        let result = callback.call(self, args.to_vec().into_boxed_slice()).await?;
+        let result = callback.call(self, args).await?;
         Ok(result.results[0])
     }
 

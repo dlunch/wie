@@ -115,7 +115,7 @@ impl WIPICContext for KtfWIPICContext {
         impl AsyncCallable<Result<()>> for SpawnProxy {
             async fn call(mut self) -> Result<()> {
                 self.context.jvm.attach_thread(None).await.unwrap();
-                self.callback.call(&mut self.context, Box::new([])).await?;
+                self.callback.call(&mut self.context, &[]).await?;
                 self.context.jvm.detach_thread().unwrap();
 
                 Ok(())
@@ -202,7 +202,7 @@ impl WIPICContext for KtfWIPICContext {
             let mut context = context.clone();
 
             async move {
-                callback.call(&mut context, Box::new([])).await?;
+                callback.call(&mut context, &[]).await?;
                 Ok(())
             }
         }))
@@ -230,16 +230,38 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, Options, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_jvm_support::JvmSupport;
-    use wie_util::{ByteRead, ByteWrite, Result, write_generic};
-    use wie_wipi_c::{WIPICContext, api::kernel};
+    use wie_util::{ByteRead, ByteWrite, Result, read_generic, write_generic};
+    use wie_wipi_c::{
+        WIPICContext,
+        api::{graphics, kernel},
+    };
 
-    use wipi_types::wipic::WIPICIndirectPtr;
+    use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
 
     use super::KtfWIPICContext;
     use crate::runtime::{
         KtfJvmSupport,
         java::self_relocating::thread_context::{allocate_thread_context, set_current_thread_context},
     };
+
+    #[test]
+    fn destroying_offscreen_framebuffers_releases_their_pixels() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = KtfWIPICContext::new(core, system, jvm);
+
+            let handle = graphics::create_offscreen_framebuffer(&mut context, 8, 8).await.unwrap();
+            let framebuffer: WIPICFramebuffer = read_generic(&context, context.data_ptr(handle).unwrap()).unwrap();
+            graphics::destroy_offscreen_framebuffer(&mut context, handle).await.unwrap();
+
+            let replacement = graphics::create_offscreen_framebuffer(&mut context, 8, 8).await.unwrap();
+            let replacement_framebuffer: WIPICFramebuffer = read_generic(&context, context.data_ptr(replacement).unwrap()).unwrap();
+            assert_eq!(replacement.0, handle.0);
+            assert_eq!(replacement_framebuffer.buf.0, framebuffer.buf.0);
+            Ok(())
+        })
+    }
 
     #[test]
     fn indirect_allocations_clear_reused_payloads() -> Result<()> {

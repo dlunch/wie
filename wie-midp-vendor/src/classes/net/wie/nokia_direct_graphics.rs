@@ -7,7 +7,8 @@ use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
 use crate::classes::com::nokia::mid::ui::direct_graphics::{
-    FLIP_HORIZONTAL, FLIP_VERTICAL, ROTATE_90, ROTATE_180, ROTATE_270, TYPE_INT_888_RGB, TYPE_INT_8888_ARGB,
+    FLIP_HORIZONTAL, FLIP_VERTICAL, ROTATE_90, ROTATE_180, ROTATE_270, TYPE_INT_888_RGB, TYPE_INT_8888_ARGB, TYPE_USHORT_444_RGB,
+    TYPE_USHORT_555_RGB, TYPE_USHORT_565_RGB, TYPE_USHORT_1555_ARGB, TYPE_USHORT_4444_ARGB,
 };
 
 // class net.wie.NokiaDirectGraphics
@@ -405,7 +406,7 @@ impl NokiaDirectGraphics {
 
     #[method(name = "drawPixels", public)]
     async fn draw_short_pixels(
-        _: &Jvm,
+        jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
         pixels: ClassInstanceRef<Array<i16>>,
@@ -419,16 +420,57 @@ impl NokiaDirectGraphics {
         manipulation: i32,
         format: i32,
     ) -> JvmResult<()> {
-        tracing::warn!(
-            "stub net.wie.NokiaDirectGraphics::drawPixels({this:?}, {pixels:?}, {transparency}, {offset}, {stride}, {x}, {y}, {width}, {height}, {manipulation}, {format})"
+        tracing::debug!(
+            "net.wie.NokiaDirectGraphics::drawPixels({this:?}, {pixels:?}, {transparency}, {offset}, {stride}, {x}, {y}, {width}, {height}, {manipulation}, {format})"
         );
 
-        Ok(())
+        let Some(channels) = Self::short_format_channels(format).filter(|_| width >= 0 && height >= 0) else {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "invalid pixel format or size").await);
+        };
+        if pixels.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "pixels is null").await);
+        }
+        let mut argb = Vec::with_capacity(width as usize * height as usize);
+        for row in 0..height {
+            let start = (i64::from(offset) + i64::from(row) * i64::from(stride)) as usize;
+            for pixel in jvm.load_array::<i16>(&pixels, start, width as usize).await? {
+                let mut packed = pixel as u16 as u32;
+                let mut color = 0;
+                for (index, bits) in channels.into_iter().enumerate() {
+                    let max = (1 << bits) - 1;
+                    let channel = if bits == 0 { 0xff } else { (packed & max) * 0xff / max };
+                    color |= channel << (8 * index);
+                    packed >>= bits;
+                }
+                argb.push(color as i32);
+            }
+        }
+        let rgb = jvm.instantiate_array("I", argb.len()).await?;
+        jvm.store_array(&rgb, 0, argb).await?;
+        jvm.invoke_virtual(
+            &this,
+            "net/wie/NokiaDirectGraphics",
+            "drawPixels",
+            "([IZIIIIIIII)V",
+            [
+                rgb.into(),
+                (transparency && channels[3] != 0).into(),
+                0.into(),
+                width.into(),
+                x.into(),
+                y.into(),
+                width.into(),
+                height.into(),
+                manipulation.into(),
+                TYPE_INT_8888_ARGB.into(),
+            ],
+        )
+        .await
     }
 
     #[method(name = "getPixels", public)]
     async fn get_short_pixels(
-        _: &Jvm,
+        jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
         pixels: ClassInstanceRef<Array<i16>>,
@@ -440,10 +482,56 @@ impl NokiaDirectGraphics {
         height: i32,
         format: i32,
     ) -> JvmResult<()> {
-        tracing::warn!(
-            "stub net.wie.NokiaDirectGraphics::getPixels({this:?}, {pixels:?}, {offset}, {stride}, {x}, {y}, {width}, {height}, {format})"
-        );
+        tracing::debug!("net.wie.NokiaDirectGraphics::getPixels({this:?}, {pixels:?}, {offset}, {stride}, {x}, {y}, {width}, {height}, {format})");
+
+        let Some(channels) = Self::short_format_channels(format).filter(|_| width >= 0 && height >= 0) else {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "invalid pixel format or size").await);
+        };
+        if pixels.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "pixels is null").await);
+        }
+        let length = width as usize * height as usize;
+        let argb = jvm.instantiate_array("I", length).await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &this,
+                "net/wie/NokiaDirectGraphics",
+                "getPixels",
+                "([IIIIIIII)V",
+                (argb.clone(), 0, width, x, y, width, height, TYPE_INT_8888_ARGB),
+            )
+            .await?;
+        let argb = jvm.load_array::<i32>(&argb, 0, length).await?;
+        for (row, colors) in argb.chunks(width.max(1) as usize).enumerate() {
+            let packed: Vec<i16> = colors
+                .iter()
+                .map(|&color| {
+                    let mut packed = 0;
+                    let mut shift = 0;
+                    for (index, bits) in channels.into_iter().enumerate() {
+                        let channel = (color as u32 >> (8 * index)) & 0xff;
+                        packed |= (channel >> (8 - bits)) << shift;
+                        shift += bits;
+                    }
+                    packed as u16 as i16
+                })
+                .collect();
+            let start = (i64::from(offset) + row as i64 * i64::from(stride)) as usize;
+            jvm.store_array(&pixels, start, packed).await?;
+        }
 
         Ok(())
+    }
+
+    // Channel widths of a packed short pixel, starting from blue in the least significant bits and ending with alpha.
+    fn short_format_channels(format: i32) -> Option<[u32; 4]> {
+        Some(match format {
+            TYPE_USHORT_444_RGB => [4, 4, 4, 0],
+            TYPE_USHORT_4444_ARGB => [4, 4, 4, 4],
+            TYPE_USHORT_555_RGB => [5, 5, 5, 0],
+            TYPE_USHORT_1555_ARGB => [5, 5, 5, 1],
+            TYPE_USHORT_565_RGB => [5, 6, 5, 0],
+            _ => return None,
+        })
     }
 }

@@ -3,7 +3,7 @@ mod control_interface;
 mod controllable;
 mod manager;
 mod media_exception;
-mod player;
+pub mod player;
 mod player_listener;
 
 pub use self::{

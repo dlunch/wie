@@ -83,7 +83,7 @@ mod tests {
     use test_utils::run_jvm_test;
     use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
-    use crate::classes::com::nokia::mid::ui::direct_graphics::{FLIP_HORIZONTAL, TYPE_INT_888_RGB};
+    use crate::classes::com::nokia::mid::ui::direct_graphics::{FLIP_HORIZONTAL, TYPE_INT_888_RGB, TYPE_USHORT_565_RGB, TYPE_USHORT_4444_ARGB};
 
     use super::DirectGraphics;
 
@@ -147,6 +147,82 @@ mod tests {
                 )
                 .await?;
             assert_eq!(jvm.load_array::<i32>(&pixels, 0, 3).await?, [0x112233, 0x778899, 0x445566]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn direct_graphics_converts_short_pixel_formats() {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
+            let image: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "com/nokia/mid/ui/DirectUtils",
+                    "createImage",
+                    "(III)Ljavax/microedition/lcdui/Image;",
+                    (3, 1, 0xff112233u32 as i32),
+                )
+                .await?;
+            let graphics: ClassInstanceRef<Graphics> = jvm
+                .invoke_virtual(
+                    &image,
+                    "javax/microedition/lcdui/Image",
+                    "getGraphics",
+                    "()Ljavax/microedition/lcdui/Graphics;",
+                    (),
+                )
+                .await?;
+            let direct: ClassInstanceRef<DirectGraphics> = jvm
+                .invoke_static(
+                    "com/nokia/mid/ui/DirectUtils",
+                    "getDirectGraphics",
+                    "(Ljavax/microedition/lcdui/Graphics;)Lcom/nokia/mid/ui/DirectGraphics;",
+                    (graphics,),
+                )
+                .await?;
+            let pixels: ClassInstanceRef<Array<i16>> = jvm.instantiate_array("S", 3).await?.into();
+            // Opaque red and green in RGB565, then fully transparent red in ARGB4444.
+            for (values, x, format) in [
+                ([0xf800u16 as i16, 0x07e0].as_slice(), 0, TYPE_USHORT_565_RGB),
+                ([0x0f00].as_slice(), 2, TYPE_USHORT_4444_ARGB),
+            ] {
+                jvm.store_array(&pixels, 0, values.to_vec()).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &direct,
+                        "com/nokia/mid/ui/DirectGraphics",
+                        "drawPixels",
+                        "([SZIIIIIIII)V",
+                        [
+                            pixels.clone().into(),
+                            true.into(),
+                            0.into(),
+                            (values.len() as i32).into(),
+                            x.into(),
+                            0.into(),
+                            (values.len() as i32).into(),
+                            1.into(),
+                            0.into(),
+                            format.into(),
+                        ],
+                    )
+                    .await?;
+            }
+            for (format, expected) in [
+                (TYPE_USHORT_565_RGB, [0xf800u16 as i16, 0x07e0, 0x1106]),
+                (TYPE_USHORT_4444_ARGB, [0xff00u16 as i16, 0xf0f0u16 as i16, 0xf123u16 as i16]),
+            ] {
+                let _: () = jvm
+                    .invoke_virtual(
+                        &direct,
+                        "com/nokia/mid/ui/DirectGraphics",
+                        "getPixels",
+                        "([SIIIIIII)V",
+                        (pixels.clone(), 0, 3, 0, 0, 3, 1, format),
+                    )
+                    .await?;
+                assert_eq!(jvm.load_array::<i16>(&pixels, 0, 3).await?, expected);
+            }
             Ok(())
         })
         .unwrap();

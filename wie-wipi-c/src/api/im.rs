@@ -9,7 +9,7 @@ use crate::{
     WIPICMethodResult,
     api::uic,
     context::WIPICContext,
-    globals::{INPUT_MODES_PTR, UIC_INPUT_COMPONENT},
+    globals::{CURRENT_INPUT_MODE, INPUT_MODES_PTR, UIC_INPUT_COMPONENT},
 };
 
 // The name describes the observed LGT input buffer ABI.
@@ -49,14 +49,21 @@ pub async fn get_supported_modes(context: &mut dyn WIPICContext) -> Result<WIPIC
     Ok(modes)
 }
 
-pub async fn set_current_mode(_context: &mut dyn WIPICContext, mode: i32) -> WIPICMethodResult<i32> {
-    tracing::warn!("stub MC_imSetCurrentMode({mode})");
-    Err(WIPICError::Error.into())
+pub async fn set_current_mode(context: &mut dyn WIPICContext, mode: i32) -> WIPICMethodResult<i32> {
+    tracing::debug!("MC_imSetCurrentMode({mode})");
+
+    if !(0..INPUT_MODES.len() as i32).contains(&mode) {
+        return Ok(0);
+    }
+
+    write_generic(context, CURRENT_INPUT_MODE, mode)?;
+    Ok(1)
 }
 
-pub async fn get_current_mode(_context: &mut dyn WIPICContext) -> WIPICMethodResult<i32> {
-    tracing::warn!("stub MC_imGetCurrentMode()");
-    Err(WIPICError::Error.into())
+pub async fn get_current_mode(context: &mut dyn WIPICContext) -> WIPICMethodResult<i32> {
+    tracing::debug!("MC_imGetCurrentMode()");
+
+    Ok(read_generic(context, CURRENT_INPUT_MODE)?)
 }
 
 pub async fn handle_input(
@@ -144,9 +151,9 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, Event, KeyCode, System};
     use wie_util::{Result, read_generic, read_null_terminated_string_bytes, read_null_terminated_table, write_generic};
 
-    use crate::test_context::TestContext;
+    use crate::test_context::{TestContext, guest_result};
 
-    use super::{get_support_mode_count, get_supported_modes, handle_input};
+    use super::{get_current_mode, get_support_mode_count, get_supported_modes, handle_input, set_current_mode};
 
     #[futures_test::test]
     async fn input_mode_queries_reuse_valid_guest_strings() -> Result<()> {
@@ -161,6 +168,22 @@ mod tests {
             assert_eq!(read_null_terminated_string_bytes(&context, pointer)?, name);
         }
         assert_eq!(get_supported_modes(&mut context).await?, modes);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn current_input_mode_is_selected_by_index_and_isolated_to_each_guest() -> Result<()> {
+        let mut first = TestContext::new();
+        let mut second = TestContext::new();
+        let count = get_support_mode_count(&mut first).await?;
+
+        assert_eq!(guest_result(set_current_mode(&mut first, count - 1).await), Ok(1));
+        assert_eq!(guest_result(get_current_mode(&mut first).await), Ok(count - 1));
+        assert_eq!(guest_result(get_current_mode(&mut second).await), Ok(0));
+        for invalid in [-1, count] {
+            assert_eq!(guest_result(set_current_mode(&mut first, invalid).await), Ok(0));
+            assert_eq!(guest_result(get_current_mode(&mut first).await), Ok(count - 1));
+        }
         Ok(())
     }
 
