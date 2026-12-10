@@ -174,6 +174,10 @@ impl J2MEEmulator {
             .collect::<Vec<_>>();
         let properties = [
             ("microedition.platform", "wie"),
+            ("microedition.configuration", "CLDC-1.1"),
+            ("microedition.profiles", "MIDP-2.0"),
+            // Matches the JVM's default `file.encoding`.
+            ("microedition.encoding", "EUC-KR"),
             ("microedition.locale", "en"),
             ("wie.phoneNumber", phone_number),
         ]
@@ -221,6 +225,9 @@ impl J2MEEmulator {
         if let Err(x) = result {
             return Err(JvmSupport::to_wie_err(&jvm, x).await);
         }
+
+        // The startup task ends here, and a task that stays attached counts as a live Java thread.
+        jvm.detach_thread().unwrap();
 
         Ok(())
     }

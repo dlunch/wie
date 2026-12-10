@@ -5,6 +5,7 @@ use bytemuck::{Pod, Zeroable};
 
 use wipi_types::wipic::{WIPICError, WIPICWord};
 
+use wie_backend::AudioHandle;
 use wie_util::{Result, read_generic, write_generic};
 
 use crate::{
@@ -12,6 +13,8 @@ use crate::{
     context::WIPICContext,
     globals::{CLIPS_HEAD, LAST_CLIP_ID},
 };
+
+const NO_AUDIO_HANDLE: AudioHandle = AudioHandle::MAX;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -80,7 +83,7 @@ struct MdaClip {
     device_info: i32,
 
     // not in sdk, for internal usage
-    handle: u32,
+    handle: AudioHandle,
 }
 
 // Look up the address before reading it: released storage may belong to another allocation.
@@ -111,6 +114,7 @@ pub async fn clip_create(context: &mut dyn WIPICContext, ptr_type: WIPICWord, bu
     let record = MdaClip {
         clip_id,
         next_ptr: read_generic(context, CLIPS_HEAD)?,
+        handle: NO_AUDIO_HANDLE,
         ..MdaClip::zeroed()
     };
     write_generic(context, clip, record)?;
@@ -130,6 +134,9 @@ pub async fn clip_free(context: &mut dyn WIPICContext, clip: WIPICWord) -> WIPIC
     write_generic(context, link, record.next_ptr)?;
 
     context.free_raw(clip, size_of::<MdaClip>() as u32)?;
+    if record.handle != NO_AUDIO_HANDLE {
+        context.system().audio().close(record.handle).map_err(|_| WIPICError::Invalid)?;
+    }
 
     Ok(0)
 }
@@ -168,16 +175,22 @@ pub async fn clip_put_data(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, 
     let mut data = vec![0; buf_size as _];
     context.read_bytes(buf, &mut data)?;
 
-    let handle = context.system().audio().load_smaf(&data);
-    if let Err(x) = handle {
-        tracing::error!("Failed to load audio: {x:?}");
-        return Ok(0);
-    }
-
-    let handle = handle.unwrap();
-
     let mut clip: MdaClip = read_generic(context, ptr_clip)?;
-    clip.handle = handle;
+    let handle = {
+        let mut audio = context.system().audio();
+        if clip.handle == NO_AUDIO_HANDLE {
+            audio.load_smaf(&data)
+        } else {
+            audio.replace_smaf(clip.handle, &data).map(|()| clip.handle)
+        }
+    };
+    clip.handle = match handle {
+        Ok(handle) => handle,
+        Err(error) => {
+            tracing::error!("Failed to load audio: {error:?}");
+            return Ok(0);
+        }
+    };
     write_generic(context, ptr_clip, clip)?;
 
     Ok(buf_size as _)
@@ -247,6 +260,9 @@ pub async fn play(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, repeat: W
     }
 
     let clip: MdaClip = read_generic(context, ptr_clip)?;
+    if clip.handle == NO_AUDIO_HANDLE {
+        return Ok(0);
+    }
 
     let result = context.system().audio().play(clip.handle, repeat != 0);
 
@@ -339,18 +355,49 @@ pub async fn unk18(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<W
 
 #[cfg(test)]
 mod tests {
+    use alloc::boxed::Box;
+
+    use test_utils::TestPlatform;
     use wipi_types::wipic::WIPICError;
 
-    use wie_util::Result;
+    use wie_backend::{DefaultTaskRunner, System};
+    use wie_util::{ByteWrite, Result, read_generic};
 
-    use crate::test_context::{TestContext, guest_result};
+    use crate::{
+        WIPICContext,
+        test_context::{TestContext, guest_result},
+    };
 
-    use super::{clip_create, clip_free, play};
+    use super::{MdaClip, clip_create, clip_free, clip_put_data, play};
 
     #[futures_test::test]
     async fn empty_clip_creation_fails() -> Result<()> {
         let mut context = TestContext::new();
         assert_eq!(clip_create(&mut context, 0, 0, 0).await?, 0);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn clip_reloads_and_destruction_leave_no_orphaned_audio() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system.clone());
+        let clip = clip_create(&mut context, 0, 1, 0).await?;
+        let data = context.alloc_raw(2)?;
+        context.write_bytes(data, b"ab")?;
+
+        assert_eq!(guest_result(clip_put_data(&mut context, clip, data, 1).await), Ok(1));
+        let first: MdaClip = read_generic(&context, clip)?;
+        assert_eq!(guest_result(clip_put_data(&mut context, clip, data + 1, 1).await), Ok(1));
+        let current: MdaClip = read_generic(&context, clip)?;
+        assert!(
+            current.handle == first.handle || system.audio().play(first.handle, false).is_err(),
+            "The previous audio handle still resolves after replacement"
+        );
+
+        assert!(system.audio().play(current.handle, false).is_ok());
+        system.audio().stop(current.handle);
+        assert_eq!(guest_result(clip_free(&mut context, clip).await), Ok(0));
+        assert!(system.audio().play(current.handle, false).is_err());
         Ok(())
     }
 

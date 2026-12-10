@@ -66,6 +66,8 @@ pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWo
     let value: &str = match id.as_ref() {
         "RSSILEVEL" => "30",
         "BATTERYLEVEL" => "100",
+        "VOLUMELEVEL" => "100",
+        "MEDIADEVICES" => "Yamaha_SMAF,Yamaha_SMAF-Audio",
         "PHONEMODEL" => "Emulator",
         "PHONENUMBER" | "MIN" => &context.java_property("wie.phoneNumber").await?.unwrap_or_default(),
         "ANNUN_CALL" => "0",
@@ -126,7 +128,7 @@ pub async fn set_timer(
     #[async_trait::async_trait]
     impl MethodBody for TimerCallback {
         #[tracing::instrument(name = "timer", skip_all)]
-        async fn call(&self, context: &mut dyn WIPICContext, _: Box<[WIPICWord]>) -> Result<WIPICResult> {
+        async fn call(&self, context: &mut dyn WIPICContext, _: &[WIPICWord]) -> Result<WIPICResult> {
             let timer: PendingTimer = read_generic(context, self.pending)?;
             if timer.ptr_timer != 0 {
                 cancel_timer(context, timer.ptr_timer)?;
@@ -426,7 +428,7 @@ mod test {
                 assert_eq!(guest_result(set_timer(&mut context, timer, 10, 0, 2).await), Ok(0));
             }
             clock.advance(10);
-            stale.call(&mut context, Box::new([])).await?;
+            stale.call(&mut context, &[]).await?;
             assert!(context.function_calls.is_empty(), "A cancelled reservation must not invoke the callback");
         }
         assert_eq!(guest_result(set_timer(&mut context, other_timer, 10, 0, 99).await), Ok(0));
@@ -439,7 +441,7 @@ mod test {
         );
         while let Some((due, callback)) = context.timers.pop_front() {
             clock.set(due.raw());
-            callback.call(&mut context, Box::new([])).await?;
+            callback.call(&mut context, &[]).await?;
         }
         assert_eq!(
             context.function_calls,
@@ -461,13 +463,26 @@ mod test {
         let dest = context.alloc_raw(10).unwrap();
 
         write_null_terminated_string_bytes(&mut context, format, "%d".as_bytes()).unwrap();
-        sprintk
-            .call(&mut context, Box::new([dest, format, 1234, 0, 0, 0, 0, 0, 0, 0]))
-            .await
-            .unwrap();
+        sprintk.call(&mut context, &[dest, format, 1234, 0, 0, 0, 0, 0, 0, 0]).await.unwrap();
         let result = read_null_terminated_string_bytes(&context, dest).unwrap();
         assert_eq!(String::from_utf8(result).unwrap(), "1234");
 
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn media_properties_report_supported_formats_and_volume_steps() -> Result<()> {
+        let mut context = TestContext::new();
+        let id = context.alloc_raw(16)?;
+        let out = context.alloc_raw(64)?;
+        for (property, expected) in [
+            (b"VOLUMELEVEL".as_slice(), b"100".as_slice()),
+            (b"MEDIADEVICES", b"Yamaha_SMAF,Yamaha_SMAF-Audio"),
+        ] {
+            write_null_terminated_string_bytes(&mut context, id, property)?;
+            assert_eq!(guest_result(get_system_property(&mut context, id, out, 64).await), Ok(0));
+            assert_eq!(read_null_terminated_string_bytes(&context, out)?, expected);
+        }
         Ok(())
     }
 

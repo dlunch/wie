@@ -215,8 +215,14 @@ where
         self.file_table.lock().files.remove(&fd.id());
     }
 
-    async fn unlink(&self, _path: &str) -> IOResult<()> {
-        Err(IOError::Unsupported)
+    async fn unlink(&self, path: &str) -> IOResult<()> {
+        tracing::debug!("unlink({path:?})");
+
+        if !self.system.filesystem().remove(path).await.map_err(|_| IOError::Io)? {
+            return Err(IOError::NotFound);
+        }
+
+        Ok(())
     }
 
     async fn metadata(&self, path: &str) -> IOResult<FileStat> {

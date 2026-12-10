@@ -6,6 +6,12 @@ use wie_jvm_support::WieJvmContext;
 
 use crate::classes::javax::microedition::media::PlayerListener;
 
+pub const UNREALIZED: i32 = 100;
+pub const REALIZED: i32 = 200;
+pub const PREFETCHED: i32 = 300;
+pub const STARTED: i32 = 400;
+pub const CLOSED: i32 = 0;
+
 // interface javax.microedition.media.Player
 #[java_class(
     name = "javax/microedition/media/Player",
@@ -87,11 +93,13 @@ impl Player {
     async fn cl_init(jvm: &Jvm, _context: &mut WieJvmContext) -> Result<()> {
         tracing::debug!("javax.microedition.media.Player::<clinit>");
 
-        jvm.put_static_field("javax/microedition/media/Player", "UNREALIZED", "I", 100).await?;
-        jvm.put_static_field("javax/microedition/media/Player", "REALIZED", "I", 200).await?;
-        jvm.put_static_field("javax/microedition/media/Player", "PREFETCHED", "I", 300).await?;
-        jvm.put_static_field("javax/microedition/media/Player", "STARTED", "I", 400).await?;
-        jvm.put_static_field("javax/microedition/media/Player", "CLOSED", "I", 0).await?;
+        jvm.put_static_field("javax/microedition/media/Player", "UNREALIZED", "I", UNREALIZED)
+            .await?;
+        jvm.put_static_field("javax/microedition/media/Player", "REALIZED", "I", REALIZED).await?;
+        jvm.put_static_field("javax/microedition/media/Player", "PREFETCHED", "I", PREFETCHED)
+            .await?;
+        jvm.put_static_field("javax/microedition/media/Player", "STARTED", "I", STARTED).await?;
+        jvm.put_static_field("javax/microedition/media/Player", "CLOSED", "I", CLOSED).await?;
         jvm.put_static_field("javax/microedition/media/Player", "TIME_UNKNOWN", "J", -1i64)
             .await?;
 

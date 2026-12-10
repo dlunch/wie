@@ -51,6 +51,26 @@ impl InputMethodHandler {
     }
 
     #[method(public)]
+    async fn get_current_input_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::getCurrentInputMode({this:?})");
+        jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I").await
+    }
+
+    #[method(public)]
+    async fn change_current_mode_to_next(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::changeCurrentModeToNext({this:?})");
+
+        let current_mode: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I").await?;
+        let allowed_modes: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "allowedModes", "I").await?;
+        let next_mode = (1..4)
+            .map(|step| (current_mode + step) % 4)
+            .find(|mode| allowed_modes & (1 << mode) != 0)
+            .unwrap_or(current_mode);
+        jvm.put_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I", next_mode)
+            .await
+    }
+
+    #[method(public)]
     async fn get_current_mode_code(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::getCurrentModeCode({this:?})");
         let mode: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I").await?;
@@ -247,6 +267,17 @@ mod tests {
                     jvm.invoke_virtual::<_, i32>(&handler, class, "getCurrentMode", "()I", ()).await?,
                     if accepted { mode } else { initial }
                 );
+            }
+            // The next mode skips the modes the constraint does not allow and wraps around.
+            for (constraint, modes) in [(3, [1, 3, 0]), (1, [3, 3, 3])] {
+                let handler = jvm.new_class(class, "(I)V", (constraint,)).await?;
+                for mode in modes {
+                    let _: () = jvm.invoke_virtual(&handler, class, "changeCurrentModeToNext", "()V", ()).await?;
+                    assert_eq!(
+                        jvm.invoke_virtual::<_, i32>(&handler, class, "getCurrentInputMode", "()I", ()).await?,
+                        mode
+                    );
+                }
             }
             let handler = jvm.new_class(class, "(I)V", (0,)).await?;
             for mode in [-1, 4] {

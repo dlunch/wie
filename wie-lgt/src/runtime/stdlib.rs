@@ -1,4 +1,4 @@
-use alloc::{format, string::String};
+use alloc::format;
 use core::{
     cmp::{Ordering, min},
     iter::from_fn,
@@ -320,13 +320,12 @@ async fn strtok(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_delimiters: u3
 async fn atoi(core: &mut ArmCore, _: &mut (), ptr_str: u32) -> Result<u32> {
     tracing::debug!("atoi({ptr_str:#x})");
 
-    let string = read_null_terminated_string_bytes(core, ptr_str)?;
-    let string = String::from_utf8(string).unwrap();
-
-    Ok(string.parse().unwrap_or(0))
+    let bytes = read_null_terminated_string_bytes(core, ptr_str)?;
+    let (value, _) = parse_signed_integer(&bytes, 10);
+    Ok(value)
 }
 
-async fn strtol(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_end: u32, mut base: u32) -> Result<u32> {
+async fn strtol(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_end: u32, base: u32) -> Result<u32> {
     tracing::debug!("strtol({ptr_str:#x}, {ptr_end:#x}, {base})");
 
     if ptr_end != 0 {
@@ -337,6 +336,14 @@ async fn strtol(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_end: u32, mut 
         return Ok(0);
     }
     let bytes = read_null_terminated_string_bytes(core, ptr_str)?;
+    let (value, consumed) = parse_signed_integer(&bytes, base);
+    if ptr_end != 0 && consumed != 0 {
+        write_generic(core, ptr_end, ptr_str.wrapping_add(consumed as u32))?;
+    }
+    Ok(value)
+}
+
+fn parse_signed_integer(bytes: &[u8], mut base: u32) -> (u32, usize) {
     let mut offset = 0;
     while matches!(bytes.get(offset), Some(b' ' | b'\t'..=b'\r')) {
         offset += 1;
@@ -366,10 +373,8 @@ async fn strtol(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_end: u32, mut 
         value = value.saturating_mul(base).saturating_add(digit).min(limit);
         offset += 1;
     }
-    if ptr_end != 0 && offset != start {
-        write_generic(core, ptr_end, ptr_str.wrapping_add(offset as u32))?;
-    }
-    Ok(if negative { value.wrapping_neg() } else { value })
+    let consumed = if offset == start { 0 } else { offset };
+    (if negative { value.wrapping_neg() } else { value }, consumed)
 }
 
 async fn time(core: &mut ArmCore, system: &mut System, ptr_time: u32) -> Result<u32> {
@@ -460,7 +465,7 @@ mod tests {
     use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
     use super::{STRTOK_STATE, memcpy, memset, rand, register_stdlib_svc_handler, srand, strcpy, strlen};
-    use crate::runtime::SVC_CATEGORY_STDLIB;
+    use crate::runtime::{SVC_CATEGORY_STDLIB, svc_ids::StdlibSvcId};
 
     fn stdlib_core() -> Result<ArmCore> {
         let mut core = ArmCore::new(wie_backend::Options::default())?;
@@ -521,6 +526,21 @@ mod tests {
             core.run_function::<u32>(abort, &[]).now_or_never().unwrap(),
             Err(WieError::FatalError(message)) if message == "Guest called abort()"
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn atoi_import_reads_a_signed_decimal_prefix() -> Result<()> {
+        let mut core = stdlib_core()?;
+        let parse = core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Atoi)?;
+        for (input, expected) in [(b"7\r\0".as_slice(), 7), (b" \t-42\x80\0", -42), (b"+010\0", 10), (b"+x\0", 0)] {
+            core.write_bytes(0x10000, input)?;
+            assert_eq!(
+                core.run_function::<u32>(parse, &[0x10000]).now_or_never().unwrap()? as i32,
+                expected,
+                "{input:?}"
+            );
+        }
         Ok(())
     }
 

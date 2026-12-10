@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
@@ -159,9 +161,7 @@ impl XFile {
                 return Err(jvm.exception("java/io/IOException", "Resource not found").await);
             };
 
-            jvm.put_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", resource_stream)
-                .await?;
-            jvm.put_field(&this, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
+            Self::load_resource(jvm, &this, resource_stream.into()).await?;
         } else {
             if mode == READ_DIRECTORY {
                 return Err(jvm.exception("java/io/IOException", "Directory reads are not supported").await);
@@ -247,12 +247,39 @@ impl XFile {
             )
             .await?;
 
-        jvm.put_field(&this, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
         jvm.put_field(&this, "com/xce/io/XFile", "mode", "I", READ_RESOURCE).await?;
         jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", 0).await?;
-        jvm.put_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", stream).await?;
+        Self::load_resource(jvm, &this, stream).await
+    }
 
-        Ok(())
+    // A resource is read whole into `buf`, and `offset` is the read position in it.
+    async fn load_resource(jvm: &Jvm, this: &ClassInstanceRef<Self>, stream: ClassInstanceRef<InputStream>) -> JvmResult<()> {
+        let chunk: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 4096).await?.into();
+        let mut data = Vec::new();
+        loop {
+            let read: i32 = jvm
+                .invoke_virtual(&stream, "java/io/InputStream", "read", "([BII)I", (chunk.clone(), 0, 4096))
+                .await?;
+            if read <= 0 {
+                break;
+            }
+            data.extend(jvm.load_array::<i8>(&chunk, 0, read as usize).await?);
+        }
+        let _: () = jvm.invoke_virtual(&stream, "java/io/InputStream", "close", "()V", ()).await?;
+
+        let buf = jvm.instantiate_array("B", data.len()).await?;
+        jvm.store_array(&buf, 0, data).await?;
+        jvm.put_field(this, "com/xce/io/XFile", "buf", "[B", buf).await?;
+        jvm.put_field(this, "com/xce/io/XFile", "type", "I", FILE_JAR).await
+    }
+
+    async fn resource_data(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Array<i8>>> {
+        let buf: ClassInstanceRef<Array<i8>> = jvm.get_field(this, "com/xce/io/XFile", "buf", "[B").await?;
+        if buf.is_null() {
+            return Err(jvm.exception("java/io/IOException", "File is not open for reading").await);
+        }
+
+        Ok(buf)
     }
 
     #[method(public, static)]
@@ -328,7 +355,12 @@ impl XFile {
         if mode != READ && mode != READ_WRITE && mode != READ_RESOURCE {
             return Err(jvm.exception("java/io/IOException", "File is not open for reading").await);
         }
-        if file_type == STDSTREAM || mode == READ_RESOURCE {
+        if mode == READ_RESOURCE {
+            let buf = Self::resource_data(jvm, &this).await?;
+            let position: i32 = jvm.get_field(&this, "com/xce/io/XFile", "offset", "I").await?;
+
+            Ok(jvm.array_length(&buf).await? as i32 - position)
+        } else if file_type == STDSTREAM {
             let is: ClassInstanceRef<InputStream> = jvm.get_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
             if is.is_null() {
                 return Err(jvm.exception("java/io/IOException", "File is not open for reading").await);
@@ -369,7 +401,20 @@ impl XFile {
 
         let file_type: i32 = jvm.get_field(&this, "com/xce/io/XFile", "type", "I").await?;
         let mode: i32 = jvm.get_field(&this, "com/xce/io/XFile", "mode", "I").await?;
-        let read = if file_type == STDSTREAM || mode == READ_RESOURCE {
+        let read = if mode == READ_RESOURCE {
+            let buf = Self::resource_data(jvm, &this).await?;
+            let position: i32 = jvm.get_field(&this, "com/xce/io/XFile", "offset", "I").await?;
+            let remaining = jvm.array_length(&buf).await? as i32 - position;
+            if remaining == 0 {
+                -1
+            } else {
+                let read = length.min(remaining);
+                let bytes = jvm.load_array::<i8>(&buf, position as usize, read as usize).await?;
+                jvm.store_array(&data, offset as usize, bytes).await?;
+
+                read
+            }
+        } else if file_type == STDSTREAM {
             let is: ClassInstanceRef<InputStream> = jvm.get_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
             if is.is_null() {
                 return Err(jvm.exception("java/io/IOException", "File is not open for reading").await);
@@ -454,8 +499,7 @@ impl XFile {
         if file_type == STDSTREAM {
             return Ok(());
         } else if mode == READ_RESOURCE {
-            let is: ClassInstanceRef<InputStream> = jvm.get_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
-            let _: () = jvm.invoke_virtual(&is, "java/io/InputStream", "close", "()V", ()).await?;
+            jvm.put_field(&this, "com/xce/io/XFile", "buf", "[B", None).await?;
         } else {
             let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
             let _: () = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "close", "()V", ()).await?;
@@ -486,31 +530,34 @@ impl XFile {
 
         let file_type: i32 = jvm.get_field(&this, "com/xce/io/XFile", "type", "I").await?;
         let mode: i32 = jvm.get_field(&this, "com/xce/io/XFile", "mode", "I").await?;
-        if file_type == STDSTREAM || mode == READ_RESOURCE {
+        if file_type == STDSTREAM {
             return Err(jvm.exception("java/io/IOException", "File is not seekable").await);
         }
 
         let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
+        let (current, length) = if mode == READ_RESOURCE {
+            let buf = Self::resource_data(jvm, &this).await?;
+            let position: i32 = jvm.get_field(&this, "com/xce/io/XFile", "offset", "I").await?;
+            (position as i64, jvm.array_length(&buf).await? as i64)
+        } else {
+            (
+                jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "getFilePointer", "()J", ()).await?,
+                jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "length", "()J", ()).await?,
+            )
+        };
         let new_pos = match whence {
-            SEEK_SET => Some(n as i64),
-            SEEK_CUR => {
-                let current: i64 = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "getFilePointer", "()J", ()).await?;
-                current.checked_add(n as i64)
-            }
-            SEEK_END => {
-                let length: i64 = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "length", "()J", ()).await?;
-                length.checked_add(n as i64)
-            }
+            SEEK_SET => n as i64,
+            SEEK_CUR => current + n as i64,
+            SEEK_END => length + n as i64,
             _ => return Err(jvm.exception("java/io/IOException", "Invalid whence").await),
         };
-        let Some(new_pos) = new_pos else {
-            return Err(jvm.exception("java/io/IOException", "Seek position overflow").await);
-        };
-        if new_pos < 0 || new_pos > i32::MAX as i64 {
+        if new_pos < 0 || new_pos > i32::MAX as i64 || (mode == READ_RESOURCE && new_pos > length) {
             return Err(jvm.exception("java/io/IOException", "Invalid seek position").await);
         }
 
-        let _: () = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "seek", "(J)V", (new_pos,)).await?;
+        if mode != READ_RESOURCE {
+            let _: () = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "seek", "(J)V", (new_pos,)).await?;
+        }
         jvm.put_field(&this, "com/xce/io/XFile", "offset", "I", new_pos as i32).await?;
 
         Ok(new_pos as i32)
@@ -732,6 +779,22 @@ mod tests {
                     .await?;
                 assert_eq!(read, 2);
                 assert_eq!(jvm.load_array::<i8>(&target, 0, 2).await?, [7, 8]);
+
+                // The entry is held in `buf`, which makes it seekable.
+                let buf: ClassInstanceRef<Array<i8>> = jvm.get_field(&file, "com/xce/io/XFile", "buf", "[B").await?;
+                assert_eq!(jvm.load_array::<i8>(&buf, 0, 2).await?, [7, 8]);
+                let seek_set: i32 = jvm.get_static_field("com/xce/io/XFile", "SEEK_SET", "I").await?;
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&file, "com/xce/io/XFile", "seek", "(II)I", (1, seek_set))
+                        .await?,
+                    1
+                );
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&file, "com/xce/io/XFile", "available", "()I", ()).await?, 1);
+                let read: i32 = jvm
+                    .invoke_virtual(&file, "com/xce/io/XFile", "read", "([BII)I", (target.clone(), 0, 2))
+                    .await?;
+                assert_eq!(read, 1);
+                assert_eq!(jvm.load_array::<i8>(&target, 0, 1).await?, [8]);
                 let _: () = jvm.invoke_virtual(&file, "com/xce/io/XFile", "close", "()V", ()).await?;
 
                 let missing: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "missing.dat").await?.into();
@@ -813,6 +876,8 @@ mod tests {
                 .new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, READ_RESOURCE))
                 .await?
                 .into();
+            let buf: ClassInstanceRef<Array<i8>> = jvm.get_field(&resource, "com/xce/io/XFile", "buf", "[B").await?;
+            assert_eq!(jvm.load_array::<i8>(&buf, 0, 2).await?, [7, 8]);
 
             let input: ClassInstanceRef<FileInputStream> = jvm
                 .new_class("com/xce/io/FileInputStream", "(Lcom/xce/io/XFile;)V", (resource.clone(),))

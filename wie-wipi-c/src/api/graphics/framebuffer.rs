@@ -8,7 +8,9 @@ use wipi_types::{
     wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
 };
 
-use wie_backend::canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, PixelType, Rasterizer, Rgb8Pixel, Rgb565Pixel, VecImageBuffer};
+use wie_backend::canvas::{
+    ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, PixelType, Rasterizer, Rgb8Pixel, Rgb565Pixel, VecImageBuffer, clip_blit,
+};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use crate::context::WIPICContext;
@@ -198,6 +200,52 @@ impl FrameBuffer {
             };
             let result = if color.a == 255 { result } else { blend_rgb565(result, dst, color.a) };
             write_generic(context, address, result)?;
+        }
+        Ok(())
+    }
+
+    pub async fn copy_from(
+        &self,
+        context: &mut dyn WIPICContext,
+        source: &Self,
+        (dx, dy): (i32, i32),
+        Clip { x: sx, y: sy, width, height }: Clip,
+        clip: Clip,
+        graphics: &WIPICGraphicsContext,
+    ) -> Result<()> {
+        if self.0.bpp != 16 || source.0.bpp != 16 || !matches!(PixelOperation::from(graphics), PixelOperation::Alpha(255)) {
+            let image = source.image(context)?;
+            return self
+                .draw(context, graphics, move |canvas| canvas.draw(dx, dy, width, height, &*image, sx, sy, clip))
+                .await;
+        }
+
+        let Some((dst, src)) = clip_blit(
+            (dx, dy),
+            (sx, sy),
+            (width, height),
+            (self.0.width, self.0.height),
+            (source.0.width, source.0.height),
+            clip,
+        ) else {
+            return Ok(());
+        };
+        let pixel_bytes = size_of::<u16>() as u32;
+        let (size, row_bytes) = buffer_size(src.width, src.height, pixel_bytes)?;
+        let src_base = context.data_ptr(source.0.buf)?;
+        let dst_base = context.data_ptr(self.0.buf)?;
+        let row_address = |base, stride, region: Clip, row| {
+            let offset = (region.y as u64 + row as u64) * u64::from(stride) + region.x as u64 * u64::from(pixel_bytes);
+            u32::try_from(u64::from(base) + offset).map_err(|_| WieError::InvalidMemoryAccess(base))
+        };
+
+        // Snapshot the visible source before writing because guest framebuffer views may alias.
+        let mut pixels = vec![0; size as usize];
+        for (row, data) in pixels.chunks_exact_mut(row_bytes as usize).enumerate() {
+            context.read_bytes(row_address(src_base, source.0.bpl, src, row)?, data)?;
+        }
+        for (row, data) in pixels.chunks_exact(row_bytes as usize).enumerate() {
+            context.write_bytes(row_address(dst_base, self.0.bpl, dst, row)?, data)?;
         }
         Ok(())
     }

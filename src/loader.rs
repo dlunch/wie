@@ -1,4 +1,7 @@
-use std::io::{Cursor, Write};
+use std::{
+    collections::BTreeMap,
+    io::{Cursor, Write},
+};
 
 use serde::Deserialize;
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -39,10 +42,44 @@ impl FileType {
     }
 }
 
+fn extract_app_archive(bytes: &[u8]) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
+    let files = extract_zip(bytes)?;
+    if KtfEmulator::loadable_archive(&files) || LgtEmulator::loadable_archive(&files) {
+        return Ok(files);
+    }
+
+    let Some((directory, _)) = files.keys().next().and_then(|name| name.split_once('/')) else {
+        return Ok(files);
+    };
+    let prefix = format!("{directory}/");
+    if directory.is_empty() || !files.keys().all(|name| name.starts_with(&prefix)) {
+        return Ok(files);
+    }
+
+    let stripped = files
+        .into_iter()
+        .map(|(mut name, data)| {
+            name.drain(..prefix.len());
+            (name, data)
+        })
+        .collect();
+    if KtfEmulator::loadable_archive(&stripped) || LgtEmulator::loadable_archive(&stripped) {
+        return Ok(stripped);
+    }
+
+    Ok(stripped
+        .into_iter()
+        .map(|(mut name, data)| {
+            name.insert_str(0, &prefix);
+            (name, data)
+        })
+        .collect())
+}
+
 pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileType> {
     let filename = filename.to_ascii_lowercase();
     if filename.ends_with(".zip") {
-        let files = extract_zip(bytes)?;
+        let files = extract_app_archive(bytes)?;
         let has_jar = files.keys().any(|name| name.to_ascii_lowercase().ends_with(".jar"));
         if has_jar && KtfEmulator::loadable_archive(&files) {
             KtfEmulator::validate_archive(&files)?;
@@ -87,13 +124,13 @@ pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -
     let lowercase_filename = filename.to_ascii_lowercase();
     let metadata = match file_type {
         FileType::Ktf if lowercase_filename.ends_with(".zip") => {
-            let files = extract_zip(bytes)?;
+            let files = extract_app_archive(bytes)?;
             KtfEmulator::archive_id(&files)
                 .zip(KtfEmulator::archive_title(&files))
                 .map(|(id, title)| (id, title, KtfEmulator::archive_icon(&files)))
         }
         FileType::Lgt if lowercase_filename.ends_with(".zip") => {
-            let files = extract_zip(bytes)?;
+            let files = extract_app_archive(bytes)?;
             LgtEmulator::archive_id(&files)
                 .zip(LgtEmulator::archive_title(&files))
                 .map(|(id, title)| (id, title, LgtEmulator::archive_icon(&files)))
@@ -210,7 +247,7 @@ pub fn load_emulator(
     let filename = filename.rsplit(['/', '\\']).next().unwrap();
     let lowercase_filename = filename.to_ascii_lowercase();
     let file_type = determine_file_type(filename, &bytes)?;
-    let files = lowercase_filename.ends_with(".zip").then(|| extract_zip(&bytes)).transpose()?;
+    let files = lowercase_filename.ends_with(".zip").then(|| extract_app_archive(&bytes)).transpose()?;
     let additional_archives = additional_archives
         .iter()
         .map(|archive| extract_zip(archive))
@@ -261,6 +298,27 @@ mod tests {
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     use super::{FileType, J2MESuite, Options, SktEmulator, app_options, determine_file_type, extract_app_metadata, j2me_options, pack_j2me_suite};
+
+    #[test]
+    fn wrapped_lgt_package_imports_with_its_icon() -> anyhow::Result<()> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, data) in [
+            ("package/app_info", b"Name: Example\nPID:PD000001\nAID:00000001\n".as_slice()),
+            ("package/00000001.jar", b""),
+            ("package/big.png", &[1, 2, 3]),
+        ] {
+            writer.start_file(path, SimpleFileOptions::default())?;
+            writer.write_all(data)?;
+        }
+        let bytes = writer.finish()?.into_inner();
+        let file_type = determine_file_type("app.zip", &bytes)?;
+        assert!(matches!(file_type, FileType::Lgt));
+        let metadata = extract_app_metadata("app.zip", &bytes, file_type)?;
+        assert_eq!(metadata.id, "PD000001");
+        assert_eq!(metadata.title, "Example");
+        assert_eq!(metadata.icon, Some(vec![1, 2, 3]));
+        Ok(())
+    }
 
     #[test]
     fn packed_suite_imports_with_jad_attributes() {

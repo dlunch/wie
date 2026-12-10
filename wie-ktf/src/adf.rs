@@ -74,15 +74,15 @@ pub fn find_client_bin(jar: &[u8]) -> Result<(String, Vec<u8>)> {
         .ok_or_else(|| WieError::FatalError("client.bin* not found in jar".to_string()))
 }
 
-pub fn archive_entries(files: &BTreeMap<String, Vec<u8>>) -> impl Iterator<Item = (&str, &Vec<u8>)> {
-    files.iter().map(|(path, data)| {
-        let path = path.strip_prefix("P/").or_else(|| path.strip_prefix("p/")).unwrap_or(path);
-        (path, data)
-    })
+pub fn strip_archive_prefix(path: &str) -> Option<&str> {
+    path.strip_prefix("P/").or_else(|| path.strip_prefix("p/"))
 }
 
 pub fn archive_file<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Option<&'a Vec<u8>> {
-    archive_entries(files).find(|(path, _)| *path == name).map(|(_, data)| data)
+    files.iter().find_map(|(path, data)| {
+        let path = strip_archive_prefix(path).unwrap_or(path);
+        (path == name).then_some(data)
+    })
 }
 
 #[cfg(test)]

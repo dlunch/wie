@@ -46,6 +46,16 @@ pub fn current_java_exception_handler(core: &mut ArmCore) -> Result<u32> {
     Ok(thread_context.current_java_exception_handler)
 }
 
+pub fn set_current_java_exception_handler(core: &mut ArmCore, ptr_handler: u32) -> Result<()> {
+    let ptr_thread_context = current_thread_context(core)?;
+
+    write_generic(
+        core,
+        ptr_thread_context + offset_of!(KtfJvmThreadContext, current_java_exception_handler) as u32,
+        ptr_handler,
+    )
+}
+
 /// Replaces the r0 result of a native method body with the result it stored in the thread context, if any.
 pub fn take_native_result(core: &mut ArmCore, result: JavaMethodRunResult) -> Result<JavaMethodRunResult> {
     let ptr_thread_context = current_thread_context(core)?;
