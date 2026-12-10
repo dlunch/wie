@@ -1,7 +1,7 @@
 mod base_clip;
 mod clip;
 mod media_unsupported_exception;
-mod play_listener;
+pub mod play_listener;
 mod player;
 mod vibrator;
 mod volume;

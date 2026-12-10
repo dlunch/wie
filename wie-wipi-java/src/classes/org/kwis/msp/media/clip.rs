@@ -23,6 +23,15 @@ pub struct Clip {
     r#type: ClassInstanceRef<String>,
     #[field(private)]
     volume: i32,
+    #[field(private)]
+    listener: ClassInstanceRef<PlayListener>,
+    // Started and not yet ended or stopped; a paused clip keeps it so that resume restarts it.
+    #[field(private)]
+    playing: bool,
+    #[field(private)]
+    paused: bool,
+    #[field(private)]
+    repeat: bool,
 }
 
 #[java_methods]
@@ -135,10 +144,40 @@ impl Clip {
     }
 
     #[method(public)]
-    async fn set_listener(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, listener: ClassInstanceRef<PlayListener>) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.media.Clip::setListener({this:?}, {listener:?})");
+    async fn set_listener(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, listener: ClassInstanceRef<PlayListener>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.media.Clip::setListener({this:?}, {listener:?})");
 
-        Ok(())
+        jvm.put_field(
+            &this,
+            "org/kwis/msp/media/Clip",
+            "listener",
+            "Lorg/kwis/msp/media/PlayListener;",
+            listener,
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn play_update(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, event: i32, parm: i32) -> JvmResult<bool> {
+        tracing::debug!("org.kwis.msp.media.Clip::playUpdate({this:?}, {event}, {parm})");
+
+        let listener: ClassInstanceRef<PlayListener> = jvm
+            .get_field(&this, "org/kwis/msp/media/Clip", "listener", "Lorg/kwis/msp/media/PlayListener;")
+            .await?;
+        if listener.is_null() {
+            return Ok(false);
+        }
+        let _: () = jvm
+            .invoke_virtual(
+                &listener,
+                "org/kwis/msp/media/PlayListener",
+                "playUpdate",
+                "(Lorg/kwis/msp/media/Clip;II)V",
+                (this, event, parm),
+            )
+            .await?;
+
+        Ok(true)
     }
 
     #[method(public)]
@@ -227,6 +266,18 @@ impl Clip {
                 "createPlayer",
                 "(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;",
                 (stream, r#type),
+            )
+            .await?;
+        let listener = jvm
+            .new_class("net/wie/ClipPlayerListener", "(Lorg/kwis/msp/media/Clip;)V", (this.clone(),))
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &player,
+                "javax/microedition/media/Player",
+                "addPlayerListener",
+                "(Ljavax/microedition/media/PlayerListener;)V",
+                (listener,),
             )
             .await?;
         jvm.put_field(
