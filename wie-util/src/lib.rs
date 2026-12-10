@@ -109,7 +109,7 @@ where
 
     let mut result = Vec::new();
     let mut cursor = address;
-    let mut buffer = [0; 32];
+    let mut buffer = [0; 256];
     loop {
         let (size, read) = match reader.read_bytes(cursor, &mut buffer) {
             // The terminator may precede an unmapped byte in this chunk.
