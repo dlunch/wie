@@ -536,7 +536,7 @@ fn blit_rows(
     }
 }
 
-fn clip_blit(
+pub fn clip_blit(
     (dx, dy): (i32, i32),
     (sx, sy): (i32, i32),
     (w, h): (u32, u32),
