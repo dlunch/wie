@@ -1,20 +1,25 @@
-use alloc::vec;
+use alloc::{boxed::Box, vec, vec::Vec};
 use core::mem::offset_of;
 
 use bytemuck::{Pod, Zeroable};
 
 use wipi_types::wipic::{WIPICError, WIPICWord};
 
-use wie_backend::AudioHandle;
+use wie_backend::{AudioHandle, Instant};
 use wie_util::{Result, read_generic, write_generic};
 
 use crate::{
-    WIPICMethodResult,
+    WIPICMethodResult, WIPICResult,
     context::WIPICContext,
     globals::{CLIPS_HEAD, LAST_CLIP_ID},
+    method::MethodBody,
 };
 
 const NO_AUDIO_HANDLE: AudioHandle = AudioHandle::MAX;
+// Apps built against the 1.x media API take END_OF_DATA as the end of a clip.
+const MC_MDA_STATUS_END_OF_DATA: WIPICWord = 1;
+const MC_MDA_STATUS_STARTED: WIPICWord = 2;
+const MC_MDA_STATUS_STOPPED: WIPICWord = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -84,6 +89,54 @@ struct MdaClip {
 
     // not in sdk, for internal usage
     handle: AudioHandle,
+    callback: WIPICWord,
+    playback_generation: u32,
+    playback_end: u64,
+}
+
+struct ClipNotification {
+    ptr: WIPICWord,
+    id: i32,
+    generation: u32,
+    status: WIPICWord,
+}
+
+#[async_trait::async_trait]
+impl MethodBody for ClipNotification {
+    #[tracing::instrument(name = "media callback", skip_all)]
+    async fn call(&self, context: &mut dyn WIPICContext, _: &[WIPICWord]) -> Result<WIPICResult> {
+        let result = WIPICResult { results: Vec::new() };
+        if find_clip_link(context, self.ptr)?.is_none() {
+            return Ok(result);
+        }
+        let mut clip: MdaClip = read_generic(context, self.ptr)?;
+        if clip.clip_id != self.id || clip.playback_generation != self.generation {
+            return Ok(result);
+        }
+        if self.status == MC_MDA_STATUS_END_OF_DATA {
+            clip.playback_end = 0;
+            write_generic(context, self.ptr, clip)?;
+        }
+        tracing::debug!("MEDIACB({:#x}, {}) at {:#x}", self.ptr, self.status, clip.callback);
+        context.call_function(clip.callback, &[self.ptr, self.status]).await?;
+        Ok(result)
+    }
+}
+
+impl MdaClip {
+    fn notify(&self, context: &mut dyn WIPICContext, ptr: WIPICWord, due: Instant, status: WIPICWord) {
+        if self.callback != 0 {
+            context.set_timer(
+                due,
+                Box::new(ClipNotification {
+                    ptr,
+                    id: self.clip_id,
+                    generation: self.playback_generation,
+                    status,
+                }),
+            );
+        }
+    }
 }
 
 // Look up the address before reading it: released storage may belong to another allocation.
@@ -115,6 +168,7 @@ pub async fn clip_create(context: &mut dyn WIPICContext, ptr_type: WIPICWord, bu
         clip_id,
         next_ptr: read_generic(context, CLIPS_HEAD)?,
         handle: NO_AUDIO_HANDLE,
+        callback,
         ..MdaClip::zeroed()
     };
     write_generic(context, clip, record)?;
@@ -191,6 +245,7 @@ pub async fn clip_put_data(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, 
             return Ok(0);
         }
     };
+    clip.playback_generation = clip.playback_generation.wrapping_add(1);
     write_generic(context, ptr_clip, clip)?;
 
     Ok(buf_size as _)
@@ -259,15 +314,28 @@ pub async fn play(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, repeat: W
         return Err(WIPICError::Invalid.into());
     }
 
-    let clip: MdaClip = read_generic(context, ptr_clip)?;
+    let mut clip: MdaClip = read_generic(context, ptr_clip)?;
     if clip.handle == NO_AUDIO_HANDLE {
         return Ok(0);
     }
 
     let result = context.system().audio().play(clip.handle, repeat != 0);
 
-    if let Err(x) = result {
-        tracing::error!("Failed to load audio: {x:?}");
+    let duration = match result {
+        Ok(duration) => duration,
+        Err(error) => {
+            tracing::error!("Failed to play audio: {error:?}");
+            return Ok(0);
+        }
+    };
+    let now = context.system().platform().now();
+    let end = now + duration;
+    clip.playback_generation = clip.playback_generation.wrapping_add(1);
+    clip.playback_end = if repeat == 0 { end.raw() } else { u64::MAX };
+    write_generic(context, ptr_clip, clip)?;
+    clip.notify(context, ptr_clip, now, MC_MDA_STATUS_STARTED);
+    if repeat == 0 {
+        clip.notify(context, ptr_clip, end, MC_MDA_STATUS_END_OF_DATA);
     }
 
     Ok(0)
@@ -320,11 +388,19 @@ pub async fn stop(context: &mut dyn WIPICContext, ptr_clip: WIPICWord) -> WIPICM
         return Err(WIPICError::Invalid.into());
     }
 
-    let clip: MdaClip = read_generic(context, ptr_clip)?;
-
-    let system = context.system();
-
-    system.audio().stop(clip.handle);
+    let mut clip: MdaClip = read_generic(context, ptr_clip)?;
+    let now = context.system().platform().now();
+    let active = now.raw() < clip.playback_end;
+    context.system().audio().stop(clip.handle);
+    if clip.playback_end == 0 {
+        return Ok(0);
+    }
+    clip.playback_generation = clip.playback_generation.wrapping_add(1);
+    clip.playback_end = 0;
+    write_generic(context, ptr_clip, clip)?;
+    if active {
+        clip.notify(context, ptr_clip, now, MC_MDA_STATUS_STOPPED);
+    }
 
     Ok(0)
 }
@@ -357,18 +433,96 @@ pub async fn unk18(_context: &mut dyn WIPICContext, clip: WIPICWord) -> Result<W
 mod tests {
     use alloc::boxed::Box;
 
-    use test_utils::TestPlatform;
+    use test_utils::{TestClock, TestPlatform};
     use wipi_types::wipic::WIPICError;
 
-    use wie_backend::{DefaultTaskRunner, System};
-    use wie_util::{ByteWrite, Result, read_generic};
+    use wie_backend::{AudioSequence, DefaultTaskRunner, System};
+    use wie_util::{ByteWrite, Result, read_generic, write_generic};
 
     use crate::{
         WIPICContext,
+        method::MethodImpl,
         test_context::{TestContext, guest_result},
     };
 
-    use super::{MdaClip, clip_create, clip_free, clip_put_data, play};
+    use super::{MdaClip, clip_create, clip_free, clip_put_data, play, stop};
+
+    #[futures_test::test]
+    async fn complete_clip_callbacks_follow_the_guest_clock_and_retire_stale_playbacks() -> Result<()> {
+        async fn callback(_: &mut dyn WIPICContext, _: u32, _: u32) -> Result<u32> {
+            Ok(0)
+        }
+
+        async fn deliver_due(context: &mut TestContext) -> Result<()> {
+            let now = context.system().platform().now();
+            while let Some(index) = context.timers.iter().position(|(due, _)| *due <= now) {
+                let (_, timer) = context.timers.remove(index).unwrap();
+                timer.call(context, &[]).await?;
+            }
+            Ok(())
+        }
+
+        let clock = TestClock::new();
+        clock.set(100);
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system.clone());
+        let address = 0x1234;
+        context.functions.push((address, alloc::sync::Arc::new(callback.into_body())));
+        let clip = clip_create(&mut context, 0, 1, address).await?;
+        let handle = system.audio().load_sequence(AudioSequence {
+            duration: 20,
+            events: alloc::vec![],
+        });
+        let mut record: MdaClip = read_generic(&context, clip)?;
+        record.handle = handle;
+        write_generic(&mut context, clip, record)?;
+
+        assert_eq!(guest_result(play(&mut context, clip, 0).await), Ok(0));
+        deliver_due(&mut context).await?;
+        let started = (address, alloc::vec![clip, 2]);
+        let completed = (address, alloc::vec![clip, 1]);
+        let stopped = (address, alloc::vec![clip, 3]);
+        assert_eq!(context.function_calls.as_slice(), core::slice::from_ref(&started));
+        clock.advance(19);
+        deliver_due(&mut context).await?;
+        assert_eq!(context.function_calls.len(), 1);
+        clock.advance(1);
+        deliver_due(&mut context).await?;
+        assert_eq!(context.function_calls.as_slice(), [started.clone(), completed.clone()]);
+
+        context.function_calls.clear();
+        assert_eq!(guest_result(play(&mut context, clip, 0).await), Ok(0));
+        deliver_due(&mut context).await?;
+        clock.advance(5);
+        assert_eq!(guest_result(play(&mut context, clip, 0).await), Ok(0));
+        deliver_due(&mut context).await?;
+        clock.advance(15);
+        deliver_due(&mut context).await?;
+        assert_eq!(guest_result(stop(&mut context, clip).await), Ok(0));
+        assert_eq!(guest_result(stop(&mut context, clip).await), Ok(0));
+        deliver_due(&mut context).await?;
+        clock.advance(5);
+        deliver_due(&mut context).await?;
+        assert_eq!(context.function_calls.as_slice(), [started.clone(), started.clone(), stopped]);
+
+        context.function_calls.clear();
+        assert_eq!(guest_result(play(&mut context, clip, 0).await), Ok(0));
+        deliver_due(&mut context).await?;
+        let data = context.alloc_raw(1)?;
+        context.write_bytes(data, b"x")?;
+        assert_eq!(guest_result(clip_put_data(&mut context, clip, data, 1).await), Ok(1));
+        clock.advance(20);
+        deliver_due(&mut context).await?;
+        assert_eq!(context.function_calls.as_slice(), [started]);
+
+        context.function_calls.clear();
+        assert_eq!(guest_result(play(&mut context, clip, 0).await), Ok(0));
+        assert_eq!(guest_result(clip_free(&mut context, clip).await), Ok(0));
+        clock.advance(20);
+        deliver_due(&mut context).await?;
+        assert!(context.function_calls.is_empty());
+        Ok(())
+    }
 
     #[futures_test::test]
     async fn empty_clip_creation_fails() -> Result<()> {
