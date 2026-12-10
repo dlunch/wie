@@ -210,6 +210,8 @@ pub trait Rasterizer {
             TextAlignment::Right => x - total_width as i32,
         };
 
+        let right = clip.x as i64 + clip.width as i64;
+        let bottom = clip.y as i64 + clip.height as i64;
         let mut position = 0.0;
         for c in string.chars() {
             if c.is_control() {
@@ -224,7 +226,7 @@ pub trait Rasterizer {
                     let bounds = outlined_glyph.px_bounds();
                     let px = x + (glyph_x as f32 + bounds.min.x + position) as i32;
                     let py = y + (glyph_y as f32 + bounds.min.y + size) as i32;
-                    if px < clip.x || px >= clip.x + clip.width as i32 || py < clip.y || py >= clip.y + clip.height as i32 {
+                    if px < clip.x || px as i64 >= right || py < clip.y || py as i64 >= bottom {
                         return;
                     }
                     self.write_sample(
