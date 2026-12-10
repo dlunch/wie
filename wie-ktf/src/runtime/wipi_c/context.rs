@@ -245,6 +245,21 @@ mod tests {
     };
 
     #[test]
+    fn kernel_allocators_return_null_when_requests_cannot_be_satisfied() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = KtfWIPICContext::new(core, system, jvm);
+
+            for size in [i32::MAX as u32, u32::MAX] {
+                assert_eq!(kernel::alloc(&mut context, size).await.unwrap().0, 0);
+                assert_eq!(kernel::calloc(&mut context, size).await.unwrap().0, 0);
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
     fn destroying_offscreen_framebuffers_releases_their_pixels() -> Result<()> {
         run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
             let mut core = ArmCore::new(Options::default()).unwrap();
