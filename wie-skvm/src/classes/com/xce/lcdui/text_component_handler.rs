@@ -85,7 +85,6 @@ impl TextComponentHandler {
                 let _: () = jvm
                     .invoke_special(&component, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (key,))
                     .await?;
-                let _: () = jvm.invoke_virtual(&component, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await?;
             }
             return Ok(editing_key);
         }
