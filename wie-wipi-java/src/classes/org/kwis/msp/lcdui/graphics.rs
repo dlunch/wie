@@ -5,6 +5,7 @@ use jvm::{Array, ClassInstanceRef, JavaChar, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
+use wie_backend::canvas::Clip;
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Font as MidpFont, Graphics as MidpGraphics, Image as MidpImage};
 
@@ -215,8 +216,17 @@ impl Graphics {
         let _: () = jvm
             .invoke_virtual(&midp_graphics, "javax/microedition/lcdui/Graphics", "setXORMode", "(Z)V", (false,))
             .await?;
-        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", if alpha == 0 { 0 } else { 255 })
-            .await?;
+        // The MIDP compositor scales opacity to 0..=256, so 255 maps to fully opaque.
+        let composite_alpha = alpha.clamp(0, 255);
+        jvm.put_field(
+            &midp_graphics,
+            "javax/microedition/lcdui/Graphics",
+            "alpha",
+            "I",
+            composite_alpha + (composite_alpha >> 7),
+        )
+        .await?;
+        jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "alpha", "I", alpha).await?;
         jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", false).await?;
 
         Ok(())
@@ -943,6 +953,10 @@ impl Graphics {
         let _: () = jvm
             .invoke_virtual(&midp_graphics, "javax/microedition/lcdui/Graphics", "setXORMode", "(Z)V", (xor_mode,))
             .await?;
+        if xor_mode {
+            jvm.put_field(&midp_graphics, "javax/microedition/lcdui/Graphics", "alpha", "I", 256)
+                .await?;
+        }
         jvm.put_field(&this, "org/kwis/msp/lcdui/Graphics", "xorMode", "Z", xor_mode).await
     }
 
@@ -1043,7 +1057,7 @@ impl Graphics {
 
     #[method(public)]
     async fn set_pixels(
-        _: &Jvm,
+        jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
         x: i32,
@@ -1054,7 +1068,62 @@ impl Graphics {
         offset: i32,
         bytes_per_line: i32,
     ) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.lcdui.Graphics::setPixels({this:?}, {x}, {y}, {width}, {height}, {pixels:?}, {offset}, {bytes_per_line})");
+        let mut graphics: ClassInstanceRef<MidpGraphics> = jvm
+            .get_field(
+                &this,
+                "org/kwis/msp/lcdui/Graphics",
+                "midpGraphics",
+                "Ljavax/microedition/lcdui/Graphics;",
+            )
+            .await?;
+        let image = MidpGraphics::image(jvm, &mut graphics).await?;
+        let target = MidpImage::pixel_buffer(jvm, &image).await?;
+        let pixel_size = size_of::<u16>();
+        if target.stride.checked_div(target.width) != Some(pixel_size as i32) {
+            tracing::warn!(
+                "stub org.kwis.msp.lcdui.Graphics::setPixels({this:?}, {x}, {y}, {width}, {height}, {pixels:?}, {offset}, {bytes_per_line})"
+            );
+            return Ok(());
+        }
+
+        tracing::debug!("org.kwis.msp.lcdui.Graphics::setPixels({this:?}, {x}, {y}, {width}, {height}, {pixels:?}, {offset}, {bytes_per_line})");
+        if pixels.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "pixels is null").await);
+        }
+        let translate_x: i32 = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateX", "()I", ())
+            .await?;
+        let translate_y: i32 = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateY", "()I", ())
+            .await?;
+        let x = x.saturating_add(translate_x);
+        let y = y.saturating_add(translate_y);
+        let region = MidpGraphics::clip(jvm, &graphics)
+            .await?
+            .intersect(&Clip {
+                x: 0,
+                y: 0,
+                width: target.width as _,
+                height: target.height as _,
+            })
+            .intersect(&Clip {
+                x,
+                y,
+                width: width.max(0) as _,
+                height: height.max(0) as _,
+            });
+        if region.width == 0 {
+            return Ok(());
+        }
+
+        for row in region.y..region.y + region.height as i32 {
+            let source = i64::from(offset) + i64::from(row - y) * i64::from(bytes_per_line) + i64::from(region.x - x) * pixel_size as i64;
+            let bytes: Vec<i8> = jvm
+                .load_array(&pixels, usize::try_from(source).unwrap_or(usize::MAX), region.width as usize * pixel_size)
+                .await?;
+            let destination = row as usize * target.stride as usize + region.x as usize * pixel_size;
+            jvm.store_array(&target.pixels, destination, bytes).await?;
+        }
 
         Ok(())
     }
@@ -1405,6 +1474,34 @@ mod test {
     }
 
     #[test]
+    fn test_set_pixels_writes_rgb565_rows_within_clip() -> Result<()> {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
+            Display::screen_buffer::<Rgb565Pixel>(&jvm).await?;
+            let midp: ClassInstanceRef<MidpGraphics> = jvm
+                .get_static_field(
+                    "javax/microedition/lcdui/Display",
+                    "screenGraphics",
+                    "Ljavax/microedition/lcdui/Graphics;",
+                )
+                .await?;
+            let class = "org/kwis/msp/lcdui/Graphics";
+            let java = jvm.new_class(class, "(Ljavax/microedition/lcdui/Graphics;)V", (midp,)).await?;
+            let _: () = jvm.invoke_virtual(&java, class, "translate", "(II)V", (1, 0)).await?;
+            let _: () = jvm.invoke_virtual(&java, class, "setClip", "(IIII)V", (1, 0, 1, 2)).await?;
+            let source = jvm.instantiate_array("B", 12).await?;
+            jvm.store_array(&source, 1, [31i8, 0, 0, -8, 0, 0, 31, 0, -32, 7]).await?;
+            jvm.invoke_virtual::<_, ()>(&java, class, "setPixels", "(IIII[BII)V", (0, 0, 2, 2, source, 1, 6))
+                .await?;
+
+            let read = jvm.instantiate_array("B", 8).await?;
+            jvm.invoke_virtual::<_, ()>(&java, class, "getPixels", "(IIII[BII)V", (0, 0, 2, 2, read.clone(), 0, 4))
+                .await?;
+            assert_eq!(jvm.load_array::<i8>(&read, 0, 8).await?, [-1, -1, 0, -8, -1, -1, -32, 7]);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn test_null_text_and_font_arguments() -> Result<()> {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
             let image: ClassInstanceRef<Image> = jvm
@@ -1509,13 +1606,19 @@ mod test {
                 !jvm.invoke_virtual::<_, bool>(&graphics, "org/kwis/msp/lcdui/Graphics", "isXORMode", "()Z", ())
                     .await?
             );
-            let _: () = jvm
-                .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setAlpha", "(I)V", (42,))
-                .await?;
+            let class = "org/kwis/msp/lcdui/Graphics";
+            let _: () = jvm.invoke_virtual(&graphics, class, "setXORMode", "(Z)V", (false,)).await?;
+            let _: () = jvm.invoke_virtual(&graphics, class, "fillRect", "(IIII)V", (0, 0, 1, 1)).await?;
             assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getAlpha", "()I", ())
-                    .await?,
-                255
+                jvm.invoke_virtual::<_, i32>(&graphics, class, "getPixel", "(II)I", (0, 0)).await?,
+                0xffffff
+            );
+            let _: () = jvm.invoke_virtual(&graphics, class, "setAlpha", "(I)V", (128,)).await?;
+            assert_eq!(jvm.invoke_virtual::<_, i32>(&graphics, class, "getAlpha", "()I", ()).await?, 128);
+            let _: () = jvm.invoke_virtual(&graphics, class, "fillRect", "(IIII)V", (0, 0, 1, 1)).await?;
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&graphics, class, "getPixel", "(II)I", (0, 0)).await?,
+                0x7e7e7e
             );
 
             let _: () = jvm
@@ -1545,6 +1648,14 @@ mod test {
             let _: () = jvm
                 .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setStrokeStyle", "(I)V", (1,))
                 .await?;
+            let _: () = jvm.invoke_virtual(&graphics, class, "setAlpha", "(I)V", (0,)).await?;
+            let _: () = jvm.invoke_virtual(&graphics, class, "setXORMode", "(Z)V", (true,)).await?;
+            let _: () = jvm.invoke_virtual(&graphics, class, "drawLine", "(IIII)V", (0, 1, 0, 1)).await?;
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&graphics, class, "getPixel", "(II)I", (0, 1)).await?,
+                0xedcba9
+            );
+            let _: () = jvm.invoke_virtual(&graphics, class, "setAlpha", "(I)V", (0,)).await?;
             let _: () = jvm.invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "reset", "()V", ()).await?;
             assert_eq!(
                 jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getColor", "()I", ())
@@ -1565,6 +1676,9 @@ mod test {
                 !jvm.invoke_virtual::<_, bool>(&graphics, "org/kwis/msp/lcdui/Graphics", "isXORMode", "()Z", ())
                     .await?
             );
+
+            let _: () = jvm.invoke_virtual(&graphics, class, "fillRect", "(IIII)V", (1, 0, 1, 1)).await?;
+            assert_eq!(jvm.invoke_virtual::<_, i32>(&graphics, class, "getPixel", "(II)I", (1, 0)).await?, 0);
 
             Ok(())
         })

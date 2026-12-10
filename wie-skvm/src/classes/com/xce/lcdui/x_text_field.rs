@@ -112,7 +112,9 @@ impl XTextField {
                 (char_string,),
             )
             .await?;
-        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text).await
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
+            .await?;
+        jvm.invoke_virtual(&this, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await
     }
 
     #[method(public)]
@@ -353,7 +355,9 @@ impl XTextField {
 
         let max_size: i32 = jvm.get_field(&this, "com/xce/lcdui/XTextField", "maxSize", "I").await?;
         let text = Self::truncate_text(jvm, text, max_size).await?;
-        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text).await
+        jvm.put_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;", text)
+            .await?;
+        jvm.invoke_virtual(&this, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await
     }
 }
 
@@ -405,10 +409,18 @@ mod tests {
         implements("com/xce/lcdui/TextComponent"),
         public
     )]
-    struct TrackingComponent;
+    struct TrackingComponent {
+        #[field(private)]
+        cursorKey: i32,
+    }
 
     #[java_methods]
     impl TrackingComponent {
+        #[method(public)]
+        async fn move_cursor(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32) -> JvmResult<()> {
+            jvm.put_field(&this, "test/TrackingComponent", "cursorKey", "I", key_code).await
+        }
+
         #[method(public)]
         async fn size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
             let text: ClassInstanceRef<String> = jvm
@@ -609,6 +621,8 @@ mod tests {
                     .invoke_virtual(&field, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
                     .await?;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "abcd");
+                // Each of the three edits above repainted the field.
+                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 3);
                 assert!(
                     jvm.invoke_virtual::<_, bool>(&field, "com/xce/lcdui/XTextField", "hasFocus", "()Z", ())
                         .await?
@@ -635,7 +649,7 @@ mod tests {
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "wxy");
 
                 let _: () = jvm.invoke_virtual(&field, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await?;
-                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 1);
+                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 5);
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintX", "I").await?, 3);
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintY", "I").await?, 5);
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintWidth", "I").await?, 40);
@@ -701,6 +715,14 @@ mod tests {
                         .await?;
                     assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, expected);
                 }
+                // Direction keys move the component's cursor and stay unconsumed.
+                for key in [142, 145, 141, 146] {
+                    assert!(
+                        !jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (key,))
+                            .await?
+                    );
+                    assert_eq!(jvm.get_field::<i32>(&component, "test/TrackingComponent", "cursorKey", "I").await?, key);
+                }
                 jvm.put_field(&component, "com/xce/lcdui/XTextField", "constraints", "I", 0x20000).await?;
                 let _: bool = jvm
                     .invoke_virtual(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (57,))
@@ -709,7 +731,7 @@ mod tests {
                     .invoke_virtual(&component, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
                     .await?;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "1");
-                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 4);
+                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 11);
 
                 // Any key on a free-text field asks the host for text and inserts what fits.
                 jvm.put_field(&component, "com/xce/lcdui/XTextField", "constraints", "I", 0).await?;
@@ -721,7 +743,7 @@ mod tests {
                     .invoke_virtual(&component, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
                     .await?;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "1가");
-                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 5);
+                assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 13);
 
                 let existing: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "x").await?.into();
                 let free_text = jvm

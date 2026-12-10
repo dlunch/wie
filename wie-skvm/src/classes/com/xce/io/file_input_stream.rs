@@ -104,8 +104,7 @@ impl FileInputStream {
 
         let file: ClassInstanceRef<XFile> = jvm.get_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;").await?;
         let file_type: i32 = jvm.get_field(&file, "com/xce/io/XFile", "type", "I").await?;
-        let mode: i32 = jvm.get_field(&file, "com/xce/io/XFile", "mode", "I").await?;
-        if file_type == STDSTREAM || mode == READ_RESOURCE {
+        if file_type == STDSTREAM {
             let stream: ClassInstanceRef<InputStream> = jvm.get_field(&file, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
             let _: () = jvm.invoke_virtual(&stream, "java/io/InputStream", "mark", "(I)V", (read_limit,)).await?;
             let position: i32 = jvm.get_field(&file, "com/xce/io/XFile", "offset", "I").await?;
@@ -200,8 +199,7 @@ impl FileInputStream {
 
         let file: ClassInstanceRef<XFile> = jvm.get_field(&this, "com/xce/io/FileInputStream", "file", "Lcom/xce/io/XFile;").await?;
         let file_type: i32 = jvm.get_field(&file, "com/xce/io/XFile", "type", "I").await?;
-        let mode: i32 = jvm.get_field(&file, "com/xce/io/XFile", "mode", "I").await?;
-        if file_type == STDSTREAM || mode == READ_RESOURCE {
+        if file_type == STDSTREAM {
             let stream: ClassInstanceRef<InputStream> = jvm.get_field(&file, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
             let _: () = jvm.invoke_virtual(&stream, "java/io/InputStream", "reset", "()V", ()).await?;
             let position: i32 = jvm.get_field(&this, "com/xce/io/FileInputStream", "markPosition", "I").await?;

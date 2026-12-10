@@ -19,6 +19,7 @@ pub fn get_protos() -> [WieJavaClassProto; 74] {
         crate::classes::com::ktf::kfc::GTextModeListener::as_proto(),
         crate::classes::java::io::UnavailableException::as_proto(),
         crate::classes::org::kwis::msf::core::Kernel::as_proto(),
+        crate::classes::org::kwis::msf::core::ProgramExitException::as_proto(),
         crate::classes::org::kwis::msf::io::Message::as_proto(),
         crate::classes::org::kwis::msf::io::Network::as_proto(),
         crate::classes::org::kwis::msf::io::SchemeNotFoundException::as_proto(),

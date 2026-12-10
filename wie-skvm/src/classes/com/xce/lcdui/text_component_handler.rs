@@ -85,7 +85,6 @@ impl TextComponentHandler {
                 let _: () = jvm
                     .invoke_special(&component, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (key,))
                     .await?;
-                let _: () = jvm.invoke_virtual(&component, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await?;
             }
             return Ok(editing_key);
         }
@@ -95,6 +94,15 @@ impl TextComponentHandler {
         let digit = (MIDPKeyCode::KEY_NUM0 as i32..=MIDPKeyCode::KEY_NUM9 as i32).contains(&key);
         if constraints & 0x20000 != 0 {
             return Ok(key == MIDPKeyCode::CLEAR as i32 || digit);
+        }
+        if matches!(
+            MIDPKeyCode::from_raw(key),
+            Some(MIDPKeyCode::UP | MIDPKeyCode::DOWN | MIDPKeyCode::LEFT | MIDPKeyCode::RIGHT)
+        ) {
+            let _: () = jvm
+                .invoke_virtual(&component, "com/xce/lcdui/TextComponent", "moveCursor", "(I)V", (key,))
+                .await?;
+            return Ok(false);
         }
 
         let size: i32 = jvm.invoke_virtual(&component, "com/xce/lcdui/TextComponent", "size", "()I", ()).await?;

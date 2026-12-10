@@ -290,7 +290,10 @@ mod test {
             install_mn_platform,
             thread_context::{MN_NATIVE_STACK_SIZE, set_current_mn_thread_context},
         },
-        self_relocating::thread_context::{allocate_thread_context, current_thread_context, set_current_thread_context},
+        self_relocating::{
+            execution::run_self_relocating_with_unwind,
+            thread_context::{allocate_thread_context, current_thread_context, set_current_thread_context},
+        },
     };
 
     use super::{
@@ -1069,6 +1072,15 @@ mod test {
             EmulatedFunction::call(&java_throw_instance, core, jvm).await
         }
 
+        async fn throw_from_linked_frame(core: &mut ArmCore, (jvm, ptr_exception): &mut (Jvm, u32)) -> Result<JavaMethodResult> {
+            let ptr_current_handler = current_thread_context(core)? + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32;
+            let ptr_old_handler: u32 = read_generic(core, ptr_current_handler)?;
+            write_generic(core, 0x1fff4, [0x10600u32, 0, ptr_old_handler])?;
+            write_generic(core, ptr_current_handler, 0x1fff4u32)?;
+            let exception = Arc::new(JavaClassInstance::from_raw(*ptr_exception, core));
+            JavaMethod::handle_exception(core, jvm, exception).await
+        }
+
         let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
 
         let done = Arc::new(AtomicBool::new(false));
@@ -1183,22 +1195,31 @@ mod test {
             ));
             let caught: u32 = read_generic(&core, 0x10210)?;
             assert_eq!(caught, ptr_exception);
-            write_generic(&mut core, 0x10600, RawJavaMethod::zeroed())?;
-            // A method without catches links only its header, with no saved context.
-            write_generic(&mut core, 0x1fff4, [0x10600u32, 0, 0x10200])?;
-            write_generic(
-                &mut core,
-                thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
-                0x1fff4u32,
-            )?;
+            // The handler runs outside the range it protects, so what it throws leaves the method.
+            let ptr_current_pc = 0x10200 + offset_of!(RawJavaExceptionHandler, current_pc) as u32;
+            let current_pc: u32 = read_generic(&core, ptr_current_pc)?;
+            assert_eq!(current_pc, 3);
             let exception = Arc::new(JavaClassInstance::from_raw(ptr_exception, &core));
             let result = JavaMethod::handle_exception(&mut core, &jvm, exception).await;
             assert!(matches!(result, Err(WieError::JavaException(ptr)) if ptr == ptr_exception));
-            write_generic(
-                &mut core,
-                thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32,
-                0x10200u32,
-            )?;
+            write_generic(&mut core, ptr_current_pc, 1u32)?;
+            write_generic(&mut core, 0x10600, RawJavaMethod::zeroed())?;
+            // A method without catches links only its header, with no saved context, and its caller catches.
+            write_generic(&mut core, 0x1fff4, [0x10600u32, 0, 0x10200])?;
+            let ptr_current_handler = thread_context + offset_of!(SelfRelocatingThreadContext, current_java_exception_handler) as u32;
+            write_generic(&mut core, ptr_current_handler, 0x1fff4u32)?;
+            let exception = Arc::new(JavaClassInstance::from_raw(ptr_exception, &core));
+            let result = JavaMethod::handle_exception(&mut core, &jvm, exception).await;
+            assert!(matches!(
+                result,
+                Err(WieError::JavaExceptionUnwind {
+                    context_base: 0x10218,
+                    target: 3,
+                    next_pc: 0x10401
+                })
+            ));
+            let current_handler: u32 = read_generic(&core, ptr_current_handler)?;
+            assert_eq!(current_handler, 0x10200);
             let caught = Arc::new(JavaClassInstance::from_raw(caught, &core)) as Arc<dyn ClassInstance>;
             let _: () = jvm
                 .invoke_virtual(&caught, "java/lang/Throwable", "printStackTrace", "()V", ())
@@ -1224,9 +1245,19 @@ mod test {
                 (interface.fn_call_native, vec![throwing, 0x10500]),
                 (interface.fn_java_jump_2, vec![ptr_exception, 0, throw_instance]),
             ] {
+                write_generic(&mut core, ptr_current_pc, 1u32)?;
                 let result: u32 = core.run_function(entry, &args).await?;
                 assert_eq!(result, caller.r4);
             }
+
+            // A call from the host starts with no handlers, and the records its frames leave linked are dropped when it ends.
+            write_generic(&mut core, ptr_current_pc, 1u32)?;
+            core.register_svc_handler(8, throw_from_linked_frame, &(jvm.clone(), ptr_exception))?;
+            let throwing_frame = core.make_svc_stub(8, 0u32)?;
+            let result = run_self_relocating_with_unwind(&mut core, throwing_frame, vec![]).await;
+            assert!(matches!(result, Err(WieError::JavaException(ptr)) if ptr == ptr_exception));
+            let current_handler: u32 = read_generic(&core, ptr_current_handler)?;
+            assert_eq!(current_handler, 0x10200);
 
             core.map(super::IMAGE_BASE, 0x1000)?;
             let ptr_context = 0x10280;
