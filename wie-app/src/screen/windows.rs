@@ -48,9 +48,10 @@ pub(super) struct View {
 
 impl View {
     pub(super) fn new(webview: PlatformWebview) -> Result<Rc<Self>> {
-        let mut container = HWND::default();
+        // Tauri's WebView2 bindings are built against their own `windows` version, so this module infers their types instead of naming them.
+        let mut container = Default::default();
         unsafe { webview.controller().ParentWindow(&mut container)? };
-        let parent = unsafe { GetParent(container)? };
+        let parent = unsafe { GetParent(HWND(container.0))? };
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -126,20 +127,29 @@ impl View {
             0
         };
         let controller = self.webview.controller();
-        let mut container = HWND::default();
+        let mut container = Default::default();
+        let mut bounds = Default::default();
         unsafe {
             if let Some(hwnd) = self.app.0.get() {
                 SetWindowPos(hwnd, None, 0, 0, width, app_height, SWP_NOACTIVATE | SWP_NOZORDER)?;
                 InvalidateRect(Some(hwnd), None, false).ok()?;
             }
             controller.ParentWindow(&mut container)?;
-            SetWindowPos(container, None, 0, app_height, width, height - app_height, SWP_NOACTIVATE | SWP_NOZORDER)?;
-            controller.SetBounds(RECT {
-                left: 0,
-                top: 0,
-                right: width,
-                bottom: height - app_height,
-            })?;
+            SetWindowPos(
+                HWND(container.0),
+                None,
+                0,
+                app_height,
+                width,
+                height - app_height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?;
+            controller.Bounds(&mut bounds)?;
+            bounds.left = 0;
+            bounds.top = 0;
+            bounds.right = width;
+            bounds.bottom = height - app_height;
+            controller.SetBounds(bounds)?;
             controller.NotifyParentWindowPositionChanged()?;
         }
         Ok(())
