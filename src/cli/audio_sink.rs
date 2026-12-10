@@ -7,7 +7,7 @@ use std::{
 };
 
 use midir::{MidiOutput, MidiOutputConnection};
-use rodio::{DeviceSinkBuilder, Player, buffer::SamplesBuffer, conversions::SampleTypeConverter};
+use rodio::{DeviceSinkBuilder, Player, buffer::SamplesBuffer, conversions::SampleTypeConverter, mixer::Mixer};
 use wie_backend::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, TimedAudioEvent};
 
 use super::select_midi_output_index;
@@ -37,6 +37,8 @@ struct Playback {
     next_event: usize,
     active_notes: BTreeSet<(u8, u8)>,
     used_channels: BTreeSet<u8>,
+    // Dropped with the playback, which discards the PCM still queued for a stopped handle.
+    pcm_players: Vec<Player>,
 }
 
 impl Playback {
@@ -48,6 +50,7 @@ impl Playback {
             next_event: 0,
             active_notes: BTreeSet::new(),
             used_channels: BTreeSet::new(),
+            pcm_players: Vec::new(),
         }
     }
 
@@ -93,12 +96,16 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
             None
         }
     };
-    let player = output_sink.as_ref().map(|output_sink| Player::connect_new(output_sink.mixer()));
-    let mut playbacks = BTreeMap::new();
+    let mixer = output_sink.as_ref().map(|output_sink| output_sink.mixer());
+    let mut playbacks: BTreeMap<AudioHandle, Playback> = BTreeMap::new();
+    // PCM that a sequence queued before it ran to its end keeps playing.
+    let mut pcm_tails: Vec<Player> = Vec::new();
     // The device volume, 0 to 100: it scales the PCM output and the velocity of each MIDI note started.
     let mut volume = 100;
 
     loop {
+        pcm_tails.retain(|player| !player.empty());
+
         let command = if let Some(deadline) = playbacks.values().map(Playback::next_deadline).min() {
             match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(command) => Some(command),
@@ -127,7 +134,7 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
                 }
                 AudioCommand::Volume { volume: new_volume } => {
                     volume = new_volume;
-                    if let Some(player) = &player {
+                    for player in playbacks.values().flat_map(|playback| &playback.pcm_players).chain(&pcm_tails) {
                         player.set_volume(f32::from(volume) / 100.0);
                     }
                 }
@@ -147,11 +154,12 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
 
                 play_event(
                     &mut midi_out,
-                    player.as_ref(),
+                    mixer,
                     volume,
                     event,
                     &mut playback.active_notes,
                     &mut playback.used_channels,
+                    &mut playback.pcm_players,
                 );
                 playback.next_event += 1;
             }
@@ -163,8 +171,9 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
                 if playback.repeat && playback.sequence.duration != 0 {
                     playback.started_at = now;
                     playback.next_event = 0;
+                    playback.pcm_players.retain(|player| !player.empty());
                 } else {
-                    playbacks.remove(&handle);
+                    pcm_tails.append(&mut playbacks.remove(&handle).unwrap().pcm_players);
                 }
             }
         }
@@ -177,11 +186,12 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
 
 fn play_event(
     midi_out: &mut Option<MidiOutputConnection>,
-    player: Option<&Player>,
+    mixer: Option<&Mixer>,
     volume: u8,
     event: &TimedAudioEvent,
     active_notes: &mut BTreeSet<(u8, u8)>,
     used_channels: &mut BTreeSet<u8>,
+    pcm_players: &mut Vec<Player>,
 ) {
     match &event.data {
         AudioEventData::Midi(data) => {
@@ -230,15 +240,18 @@ fn play_event(
             sampling_rate,
             samples,
         } => {
-            let (Some(player), Some(channels), Some(sampling_rate)) = (player, NonZero::new((*channels).into()), NonZero::new(*sampling_rate)) else {
+            let (Some(mixer), Some(channels), Some(sampling_rate)) = (mixer, NonZero::new((*channels).into()), NonZero::new(*sampling_rate)) else {
                 return;
             };
 
+            let player = Player::connect_new(mixer);
+            player.set_volume(f32::from(volume) / 100.0);
             player.append(SamplesBuffer::new(
                 channels,
                 sampling_rate,
                 SampleTypeConverter::new(samples.iter().copied()).collect::<Vec<_>>(),
             ));
+            pcm_players.push(player);
         }
     }
 }
@@ -265,4 +278,49 @@ fn cleanup(midi_out: &mut Option<MidiOutputConnection>, playback: &mut Playback)
 
     playback.active_notes.clear();
     playback.used_channels.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use rodio::mixer::mixer;
+
+    use super::*;
+
+    #[test]
+    fn dropping_a_playback_discards_only_its_queued_pcm() {
+        let (mixer, mut output) = mixer(NonZero::new(1).unwrap(), NonZero::new(1000).unwrap());
+        let sequence = Arc::new(AudioSequence {
+            duration: 0,
+            events: Vec::new(),
+        });
+        let mut stopped = Playback::new(sequence.clone(), false);
+        let mut playing = Playback::new(sequence, false);
+        for (playback, sample) in [(&mut stopped, 8192), (&mut playing, 4096)] {
+            let event = TimedAudioEvent {
+                time: 0,
+                data: AudioEventData::Wave {
+                    channels: 1,
+                    sampling_rate: 1000,
+                    samples: vec![sample; 1000],
+                },
+            };
+            play_event(
+                &mut None,
+                Some(&mixer),
+                100,
+                &event,
+                &mut playback.active_notes,
+                &mut playback.used_channels,
+                &mut playback.pcm_players,
+            );
+        }
+        let first_sound = output.by_ref().take(100).find(|sample| *sample != 0.0);
+        assert_eq!(first_sound, Some(0.375));
+
+        drop(stopped);
+        for _ in 0..10 {
+            output.next();
+        }
+        assert_eq!(output.next(), Some(0.125));
+    }
 }
