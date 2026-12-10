@@ -94,13 +94,7 @@ impl File {
                 "(Ljava/io/File;Ljava/lang/String;)V",
                 (file.clone(), mode_string),
             )
-            .await;
-
-        if raf.is_err() {
-            // TODO check exception type
-            return Err(jvm.exception("java/io/IOException", "Invalid filename").await);
-        }
-        let raf = raf.unwrap();
+            .await?;
 
         if mode == Mode::WRITE_TRUNC {
             let _: () = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "setLength", "(J)V", (0i64,)).await?;
@@ -512,6 +506,25 @@ mod test {
                     panic!("closed file opened an output stream");
                 };
                 assert!(jvm.is_instance(&*exception, "java/io/IOException"));
+
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn test_open_missing_file_throws_file_not_found() -> Result<()> {
+        run_jvm_test(
+            Box::new([get_protos().into(), [WIPIFileOutputStream::as_proto()].into()]),
+            |jvm| async move {
+                let filename: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "missing.bin").await?.into();
+                let Err(JavaError::JavaException(exception)) = jvm
+                    .new_class("org/kwis/msp/io/File", "(Ljava/lang/String;I)V", (filename, Mode::READ_ONLY as i32))
+                    .await
+                else {
+                    panic!("missing file opened");
+                };
+                assert!(jvm.is_instance(&*exception, "java/io/FileNotFoundException"));
 
                 Ok(())
             },
