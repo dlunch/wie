@@ -144,7 +144,6 @@ async fn strncpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, siz
 }
 
 const COPY_CHUNK: usize = 4096;
-const STR_SCAN_CHUNK: usize = 256;
 
 async fn memcpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, len: u32) -> Result<()> {
     let mut buf = [0u8; COPY_CHUNK];
@@ -200,29 +199,12 @@ async fn memchr(core: &mut ArmCore, _: &mut (), ptr: u32, value: u32, len: u32) 
 
 /// R0 already holds the original destination pointer for the ARM ABI return.
 async fn strcpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32) -> Result<()> {
-    let mut buf = [0u8; STR_SCAN_CHUNK];
-    let mut offset: u32 = 0;
-    loop {
-        core.read_bytes(ptr_src.wrapping_add(offset), &mut buf)?;
-        if let Some(pos) = buf.iter().position(|&b| b == 0) {
-            core.write_bytes(ptr_dst.wrapping_add(offset), &buf[..=pos])?;
-            return Ok(());
-        }
-        core.write_bytes(ptr_dst.wrapping_add(offset), &buf)?;
-        offset = offset.wrapping_add(STR_SCAN_CHUNK as u32);
-    }
+    let src = read_null_terminated_string_bytes(core, ptr_src)?;
+    write_null_terminated_string_bytes(core, ptr_dst, &src)
 }
 
 async fn strlen(core: &mut ArmCore, _: &mut (), ptr_str: u32) -> Result<u32> {
-    let mut buf = [0u8; STR_SCAN_CHUNK];
-    let mut len: u32 = 0;
-    loop {
-        core.read_bytes(ptr_str.wrapping_add(len), &mut buf)?;
-        if let Some(pos) = buf.iter().position(|&b| b == 0) {
-            return Ok(len.wrapping_add(pos as u32));
-        }
-        len = len.wrapping_add(STR_SCAN_CHUNK as u32);
-    }
+    Ok(read_null_terminated_string_bytes(core, ptr_str)?.len() as u32)
 }
 
 async fn strcat(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32) -> Result<()> {
@@ -580,6 +562,21 @@ mod tests {
         }
         core.write_bytes(0x10000, b"-0x80\0")?;
         assert_eq!(core.run_function::<u32>(parse, &[0x10000, 0, 16]).now_or_never().unwrap()? as i32, -128);
+        Ok(())
+    }
+
+    #[test]
+    fn string_imports_stop_at_a_terminator_before_unmapped_memory() -> Result<()> {
+        let mut core = stdlib_core()?;
+        let source = 0x20000 - 3;
+        core.write_bytes(source, b"ab\0")?;
+
+        let length = core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Strlen)?;
+        assert_eq!(core.run_function::<u32>(length, &[source]).now_or_never().unwrap()?, 2);
+
+        let copy = core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Strcpy)?;
+        assert_eq!(core.run_function::<u32>(copy, &[0x10000, source]).now_or_never().unwrap()?, 0x10000);
+        assert_eq!(read_null_terminated_string_bytes(&core, 0x10000)?, b"ab");
         Ok(())
     }
 
