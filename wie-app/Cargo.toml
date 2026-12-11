@@ -11,7 +11,7 @@ publish = false
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.5.5", features = [] }
+tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 anyhow = { workspace = true }
@@ -29,14 +29,14 @@ wie-util = { workspace = true }
 
 serde_json = "1.0"
 log = "0.4"
-rusqlite = { version = "0.43", default-features = false, features = ["bundled", "blob", "fallible_uint"] }
-tauri = { version = "2.10.2", features = [] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "blob", "fallible_uint"] }
+tauri = { version = "2.13.0", features = [] }
 tauri-plugin-log = "2.8.0"
 tauri-plugin-opener = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.11"
-gtk = "0.18"
+gtk = "0.19"
 
 [target.'cfg(not(target_vendor = "apple"))'.dependencies]
 rodio = { version = "^0.23", features = ["playback"] }
@@ -75,7 +75,7 @@ midly = { workspace = true, features = ["std"] }
 tauri-plugin-haptics = "2"
 
 [dev-dependencies]
-tauri = { version = "2.10.2", features = ["test"] }
+tauri = { version = "2.13.0", features = ["test"] }
 tempfile = "3"
 midly = { workspace = true, features = ["std"] }
 zip = { workspace = true }

@@ -8,7 +8,7 @@ use alloc::{
 
 use wasm_encoder::{
     BlockType, ConstExpr, ElementSection, Elements, Encode, EntityType, ExportKind, ExportSection, Function, GlobalSection, GlobalType,
-    ImportSection, InstructionSink, MemArg, MemoryType, Module, RefType, SectionId, TableSection, TableType, TypeSection, ValType,
+    ImportSection, InstructionSink, MemArg, MemArgTarget, MemoryType, Module, RefType, SectionId, TableSection, TableType, TypeSection, ValType,
 };
 use wie_core_arm_aot::CompiledExit;
 use wie_core_arm_aot::ir::{
@@ -253,7 +253,8 @@ const fn field(offset: u64) -> MemArg {
     MemArg {
         offset,
         align: 2,
-        memory_index: 0,
+        target: MemArgTarget::Memory(0),
+        ordering: None,
     }
 }
 

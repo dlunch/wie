@@ -8,7 +8,7 @@ build = "build.rs"
 publish = false
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-tauri = { version = "2.10.2", default-features = false }
+tauri = { version = "2.13.0", default-features = false }
 
 [build-dependencies]
 tauri-plugin = { version = "2.7", features = ["build"] }
