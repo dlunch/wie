@@ -115,11 +115,8 @@ impl J2MESuite {
         })
     }
 
-    pub fn identity(&self) -> Option<(&str, &str)> {
-        let properties = &self.descriptor.properties;
-        let name = properties.get("MIDlet-Name")?;
-        let vendor = properties.get("MIDlet-Vendor")?;
-        Some((name, vendor))
+    pub fn property(&self, key: &str) -> Option<&str> {
+        self.descriptor.properties.get(key).map(String::as_str)
     }
 }
 
@@ -145,6 +142,7 @@ impl J2MEEmulator {
 
         let system_clone = system.clone();
         let phone_number = options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
+        let encoding = options.j2me_encoding.unwrap_or_else(|| "ISO-8859-1".into());
 
         system.spawn(async move || {
             Self::do_start(
@@ -153,6 +151,7 @@ impl J2MEEmulator {
                 descriptor.properties,
                 descriptor.main_class_name,
                 &phone_number,
+                &encoding,
             )
             .await
         });
@@ -167,6 +166,7 @@ impl J2MEEmulator {
         properties: BTreeMap<String, String>,
         main_class_name: String,
         phone_number: &str,
+        encoding: &str,
     ) -> Result<()> {
         let properties = properties
             .into_iter()
@@ -176,8 +176,8 @@ impl J2MEEmulator {
             ("microedition.platform", "wie"),
             ("microedition.configuration", "CLDC-1.1"),
             ("microedition.profiles", "MIDP-2.0"),
-            // Matches the JVM's default `file.encoding`.
-            ("microedition.encoding", "EUC-KR"),
+            ("microedition.encoding", encoding),
+            ("file.encoding", encoding),
             ("microedition.locale", "en"),
             ("wie.phoneNumber", phone_number),
         ]

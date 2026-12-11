@@ -146,8 +146,7 @@ targets:
         basedOnDependencyAnalysis: {{this.based-on-dependency-analysis}}{{/if}}{{#if this.discovered-dependency-file}}
         discoveredDependencyFile: {{this.discovered-dependency-file}}{{/if}}
       {{~/each~}}
-    {{~/if~}}
-    {{~#if ios-post-build-scripts}}
+    {{~/if}}
     postBuildScripts:
       {{~#each ios-post-build-scripts}}{{#if this.path}}
       - path {{this.path}}{{/if}}{{#if this.script}}
@@ -166,5 +165,16 @@ targets:
         runOnlyWhenInstalling: {{this.run-only-when-installing}}{{/if}}{{#if this.based-on-dependency-analysis}}
         basedOnDependencyAnalysis: {{this.based-on-dependency-analysis}}{{/if}}{{#if this.discovered-dependency-file}}
         discoveredDependencyFile: {{this.discovered-dependency-file}}{{/if}}
-      {{~/each~}}
-    {{~/if}}
+      {{~/each}}
+
+      # Builds that leave signing to the App Store export skip signing on copy, and the export
+      # only replaces full signatures, not the linker signature of a static framework's stub binary.
+      - script: |
+          if [ "$CODE_SIGNING_ALLOWED" = NO ]; then
+            codesign --force --sign - "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"/*.framework
+          fi
+        name: Sign Static Framework Stubs
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/GoogleMobileAds.framework
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/UserMessagingPlatform.framework

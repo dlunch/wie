@@ -22,7 +22,6 @@ jobs:
     outputs:
       asset_identity: ${{ steps.context.outputs.asset_identity }}
       channel: ${{ steps.context.outputs.channel }}
-      run_number: ${{ steps.context.outputs.run_number }}
       should_build: ${{ steps.context.outputs.should_build }}
       target_sha: ${{ steps.context.outputs.target_sha }}
       tauri_config: ${{ steps.context.outputs.tauri_config }}
@@ -355,9 +354,22 @@ jobs:
           xcrun lipo -create target/aarch64-apple-darwin/wie-app target/x86_64-apple-darwin/wie-app -output "$binary"
           chmod +x "$binary"
 
-      - name: Bundle unsigned universal executable
+      - name: Install App Store Connect API key
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          mkdir -p ~/private_keys
+          printf '%s\n' "$APPLE_API_KEY_P8" > ~/private_keys/AuthKey_$APPLE_API_KEY.p8
+          echo "APPLE_API_KEY_PATH=$HOME/private_keys/AuthKey_$APPLE_API_KEY.p8" >> "$GITHUB_ENV"
+
+      - name: Bundle signed universal executable
         working-directory: wie-app
         env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: >-
           cargo tauri bundle
@@ -367,11 +379,11 @@ jobs:
       - name: Package bundles
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent target/universal-apple-darwin/release/bundle/macos/*.app "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal-unsigned.app.zip"
-          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal-unsigned.dmg"
+          ditto -c -k --keepParent target/universal-apple-darwin/release/bundle/macos/*.app "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal.app.zip"
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal.dmg"
           if [ "$ENVIRONMENT" = production ]; then
-            cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal-unsigned.app.tar.gz"
-            cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal-unsigned.app.tar.gz.sig"
+            cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal.app.tar.gz"
+            cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig "dist/wie-${{ needs.context.outputs.asset_identity }}-macos-universal.app.tar.gz.sig"
           fi
 
       - name: Upload macOS artifacts
@@ -489,6 +501,7 @@ jobs:
   ios:
     name: Build iOS aarch64
     env:
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
       SENTRY_RELEASE: ${{ needs.context.outputs.app_version }}
     needs:
       - context
@@ -523,8 +536,20 @@ jobs:
         working-directory: wie-app
         run: cargo tauri icon ../wie-web/src/assets/favicon.png
 
-      - name: Build unsigned iOS archive
+      - name: Install App Store Connect API key
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          mkdir -p ~/private_keys
+          printf '%s\n' "$APPLE_API_KEY_P8" > ~/private_keys/AuthKey_$APPLE_API_KEY.p8
+          echo "APPLE_API_KEY_PATH=$HOME/private_keys/AuthKey_$APPLE_API_KEY.p8" >> "$GITHUB_ENV"
+
+      - name: Build signed iOS app
         uses: tauri-apps/tauri-action@v1
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
         with:
           retryAttempts: 2
           tauriScript: cargo tauri
@@ -532,8 +557,7 @@ jobs:
           mobile: ios
           args: >-
             --config '${{ needs.context.outputs.tauri_config }}'
-            --target aarch64 --no-sign --archive-only
-            --build-number ${{ needs.context.outputs.run_number }} --ci
+            --target aarch64 --export-method app-store-connect --ci
 
       - name: Upload native debug information
         env:
@@ -554,6 +578,14 @@ jobs:
         with:
           name: release-ios
           path: dist/*
+          if-no-files-found: error
+
+      - name: Upload App Store package
+        if: needs.context.outputs.channel == 'stable'
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-store-ios
+          path: wie-app/gen/apple/build/arm64/*.ipa
           if-no-files-found: error
 
   deploy_web:
@@ -663,3 +695,27 @@ jobs:
           releaseFiles: release-assets/*.aab
           tracks: internal
           whatsNewDirectory: play-whatsnew
+
+  testflight:
+    name: Upload iOS app to TestFlight
+    needs:
+      - context
+      - publish
+    if: needs.context.outputs.channel == 'stable'
+    runs-on: macos-latest
+    steps:
+      - name: Download App Store package
+        uses: actions/download-artifact@v8
+        with:
+          name: app-store-ios
+
+      - name: Upload iOS app to TestFlight
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          # altool only reads the key from this directory.
+          mkdir -p ~/private_keys
+          printf '%s\n' "$APPLE_API_KEY_P8" > ~/private_keys/AuthKey_$APPLE_API_KEY.p8
+          xcrun altool --upload-app --type ios --file *.ipa --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"

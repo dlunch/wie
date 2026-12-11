@@ -25,8 +25,8 @@ linux-x86_64-appimage wie-$tag-linux-x86_64.AppImage
 linux-aarch64-appimage wie-$tag-linux-aarch64.AppImage
 linux-x86_64-deb wie-$tag-linux-x86_64.deb
 linux-aarch64-deb wie-$tag-linux-aarch64.deb
-darwin-x86_64 wie-$tag-macos-universal-unsigned.app.tar.gz
-darwin-aarch64 wie-$tag-macos-universal-unsigned.app.tar.gz
+darwin-x86_64 wie-$tag-macos-universal.app.tar.gz
+darwin-aarch64 wie-$tag-macos-universal.app.tar.gz
 EOF
   jq -n --arg version "${tag#v}" --argjson platforms "$platforms" '{version: $version, platforms: $platforms}' > release-assets/latest.json
 
