@@ -1,11 +1,11 @@
-use alloc::vec::Vec;
+use alloc::{format, vec::Vec};
 use core::mem::size_of;
 
 use bytemuck::{Pod, Zeroable, pod_read_unaligned};
 use encoding_rs::EUC_KR;
 
 use wie_backend::System;
-use wie_core_arm::{ArmCore, HEAP_BASE};
+use wie_core_arm::ArmCore;
 use wie_util::{ByteWrite, Result, WieError};
 
 // DAF links text at zero and writable data at 0x01001000. Move both by the
@@ -50,7 +50,7 @@ struct RelocationHeader {
     data_stream_size: u32,
 }
 
-fn relocate(image: &[u8], mut stream: &[u8]) -> Option<Vec<u8>> {
+fn relocate(image: &[u8], mut stream: &[u8]) -> Result<Vec<u8>> {
     let mut image = image.to_vec();
     let mut offset = 0usize;
     while let Some((&tag, rest)) = stream.split_first() {
@@ -60,20 +60,21 @@ fn relocate(image: &[u8], mut stream: &[u8]) -> Option<Vec<u8>> {
             0x20 => (usize::from(tag & 0x0f), 1),
             0x30 => (usize::from(tag & 0x0f), 2),
             0x80 => (usize::from(tag & 0x0f), 3),
-            _ => return None,
+            _ => return Err(WieError::Unimplemented(format!("SKT DAF relocation tag {tag:#x}"))),
         };
-        let (low, rest) = rest.split_at_checked(extra)?;
+        let (low, rest) = rest.split_at(extra);
         stream = rest;
         for byte in low {
             delta = delta * 256 + usize::from(*byte);
         }
-        offset = offset.checked_add(delta)?;
-        let word = image.get_mut(offset..)?.first_chunk_mut::<4>()?;
+        offset += delta;
         if tag & 0x80 == 0 {
-            *word = u32::from_le_bytes(*word).checked_add(IMAGE_BASE)?.to_le_bytes();
+            let word = offset..offset + size_of::<u32>();
+            let linked = u32::from_le(pod_read_unaligned(&image[word.clone()]));
+            image[word].copy_from_slice(&(linked + IMAGE_BASE).to_le_bytes());
         }
     }
-    Some(image)
+    Ok(image)
 }
 
 #[repr(C)]
@@ -100,96 +101,52 @@ struct ResourceEntry {
     size: u32,
 }
 
-fn load_resources(system: &System, resources: &[u8]) -> Option<()> {
+fn load_resources(system: &System, resources: &[u8]) -> Result<()> {
     if resources.is_empty() {
-        return Some(());
+        return Ok(());
     }
-    let directory: ResourceDirectory = pod_read_unaligned(resources.get(..size_of::<ResourceDirectory>())?);
+    let directory: ResourceDirectory = pod_read_unaligned(&resources[..size_of::<ResourceDirectory>()]);
     if u32::from_le(directory.locale_count) != 1 {
-        return None;
+        return Err(WieError::Unimplemented("SKT DAF resources for several locales".into()));
     }
-    let locale = resources.get(u32::from_le(directory.locale_offset) as usize..)?;
-    let index: ResourceIndex = pod_read_unaligned(locale.get(..size_of::<ResourceIndex>())?);
-    let (directory, payload) = locale.split_at_checked(u32::from_le(index.payload_offset) as usize)?;
-    let table_size = (u32::from_le(index.count) as usize).checked_mul(size_of::<ResourceEntry>())?;
-    let (entries, names) = directory.get(size_of::<ResourceIndex>()..)?.split_at_checked(table_size)?;
-    let mut names = names.split(|&byte| byte == 0);
+    let locale = &resources[u32::from_le(directory.locale_offset) as usize..];
+    let index: ResourceIndex = pod_read_unaligned(&locale[..size_of::<ResourceIndex>()]);
+    let (directory, payload) = locale.split_at(u32::from_le(index.payload_offset) as usize);
+    let table_size = u32::from_le(index.count) as usize * size_of::<ResourceEntry>();
+    let (entries, names) = directory[size_of::<ResourceIndex>()..].split_at(table_size);
     let (entries, _) = entries.as_chunks::<{ size_of::<ResourceEntry>() }>();
-    for entry in entries {
-        let entry: ResourceEntry = pod_read_unaligned(entry);
-        // The directory may reserve unused slots after the last named resource.
-        if entry.offset == 0 && entry.size == 0 {
-            continue;
-        }
-        let name = names.next()?;
-        if name.is_empty() {
-            return None;
-        }
+    // The directory may reserve unused slots after the last named resource.
+    let entries = entries
+        .iter()
+        .map(|entry| pod_read_unaligned::<ResourceEntry>(entry))
+        .filter(|entry| entry.offset != 0 || entry.size != 0);
+    for (entry, name) in entries.zip(names.split(|&byte| byte == 0)) {
         let (name, _) = EUC_KR.decode_without_bom_handling(name);
-        let data = payload
-            .get(u32::from_le(entry.offset) as usize..)?
-            .get(..u32::from_le(entry.size) as usize)?;
+        let data = &payload[u32::from_le(entry.offset) as usize..][..u32::from_le(entry.size) as usize];
         system.filesystem().add_virtual(&name, data.to_vec());
     }
-    Some(())
+    Ok(())
 }
 
 pub fn load(core: &mut ArmCore, system: &System, data: &[u8], api_root: u32) -> Result<CletFunctions> {
     // Some installations prepend a 32-byte envelope with its size in the first word.
-    let data = if data.starts_with(&32u32.to_le_bytes()) {
-        data.get(32..).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?
-    } else {
-        data
-    };
-    let (header, sections) = data
-        .split_at_checked(size_of::<DafHeader>())
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let data = if data.starts_with(&32u32.to_le_bytes()) { &data[32..] } else { data };
+    let (header, sections) = data.split_at(size_of::<DafHeader>());
     let header: DafHeader = pod_read_unaligned(header);
-    if u32::from_le(header.header_size) as usize != size_of::<DafHeader>() {
-        return Err(WieError::FatalError("Invalid SKT DAF image".into()));
-    }
-    let (code, sections) = sections
-        .split_at_checked(u32::from_le(header.code_size) as usize)
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    let (data, sections) = sections
-        .split_at_checked(u32::from_le(header.data_size) as usize)
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    let (relocations, sections) = sections
-        .split_at_checked(u32::from_le(header.relocation_size) as usize)
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    let sections = sections
-        .get(u32::from_le(header.extra_size) as usize..)
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    let resources = sections
-        .get(..u32::from_le(header.resource_size) as usize)
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let (code, sections) = sections.split_at(u32::from_le(header.code_size) as usize);
+    let (data, sections) = sections.split_at(u32::from_le(header.data_size) as usize);
+    let (relocations, sections) = sections.split_at(u32::from_le(header.relocation_size) as usize);
+    let resources = &sections[u32::from_le(header.extra_size) as usize..][..u32::from_le(header.resource_size) as usize];
 
-    let (sizes, streams) = relocations
-        .split_at_checked(size_of::<RelocationHeader>())
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let (sizes, streams) = relocations.split_at(size_of::<RelocationHeader>());
     let sizes: RelocationHeader = pod_read_unaligned(sizes);
-    let (code_stream, streams) = streams
-        .split_at_checked(u32::from_le(sizes.code_stream_size) as usize)
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    let data_stream = streams
-        .get(..u32::from_le(sizes.data_stream_size) as usize)
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    let code = relocate(code, code_stream).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    let mut data = relocate(data, data_stream).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let (code_stream, streams) = streams.split_at(u32::from_le(sizes.code_stream_size) as usize);
+    let data_stream = &streams[..u32::from_le(sizes.data_stream_size) as usize];
+    let code = relocate(code, code_stream)?;
+    let mut data = relocate(data, data_stream)?;
+    // The first writable word is a placeholder for the API root.
+    data[..size_of::<u32>()].copy_from_slice(&api_root.to_le_bytes());
 
-    let ptr = data
-        .first_chunk_mut::<4>()
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    if u32::from_le_bytes(*ptr) != 0xcafe_cafe {
-        return Err(WieError::FatalError("Invalid SKT DAF image".into()));
-    }
-    *ptr = api_root.to_le_bytes();
-    let writable_size = u32::from_le(header.data_size)
-        .checked_add(u32::from_le(header.bss_size))
-        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
-    if code.len() > (DATA_BASE - IMAGE_BASE) as usize || writable_size > HEAP_BASE - DATA_BASE {
-        return Err(WieError::FatalError("Invalid SKT DAF image".into()));
-    }
     let mut functions = header.functions;
     for entry in [
         &mut functions.start_clet,
@@ -199,15 +156,11 @@ pub fn load(core: &mut ArmCore, system: &System, data: &[u8], api_root: u32) -> 
         &mut functions.paint_clet,
         &mut functions.handle_clet_event,
     ] {
-        let linked = u32::from_le(*entry);
-        if (linked & !1) as usize >= code.len() {
-            return Err(WieError::FatalError("Invalid SKT DAF image".into()));
-        }
-        *entry = IMAGE_BASE + linked;
+        *entry = IMAGE_BASE + u32::from_le(*entry);
     }
-    load_resources(system, resources).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    load_resources(system, resources)?;
     core.load(&code, IMAGE_BASE, code.len())?;
-    core.map(DATA_BASE, writable_size)?;
+    core.map(DATA_BASE, u32::from_le(header.data_size) + u32::from_le(header.bss_size))?;
     core.write_bytes(DATA_BASE, &data)?;
     Ok(functions)
 }

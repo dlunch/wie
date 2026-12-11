@@ -26,11 +26,11 @@ pub fn wmr_icon(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 // Both the installation descriptor and the registry encode strings with a byte count, without padding.
-fn read_counted_string<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
-    let (len, data) = input.split_first_chunk()?;
-    let (value, rest) = data.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+fn read_counted_string<'a>(input: &mut &'a [u8]) -> &'a [u8] {
+    let (len, data) = input.split_at(size_of::<u32>());
+    let (value, rest) = data.split_at(u32::from_le(pod_read_unaligned(len)) as usize);
     *input = rest;
-    Some(value)
+    value
 }
 
 #[repr(C)]
@@ -42,47 +42,32 @@ struct RegistryHeader {
 }
 
 fn parse_registration(mut input: &[u8]) -> Option<(&str, Cow<'_, str>)> {
-    let (header, rest) = input.split_at_checked(size_of::<RegistryHeader>())?;
-    let header: RegistryHeader = pod_read_unaligned(header);
-    input = rest;
-    if u32::from_le(header.count) != 1 || read_counted_string(&mut input)? != b"CONTENT" {
-        return None;
-    }
-    let pid = str::from_utf8(read_counted_string(&mut input)?).ok()?;
-    if read_counted_string(&mut input)? != b"application/x-wipi-app" {
-        return None;
-    }
-    read_counted_string(&mut input)?;
-    let (count, rest) = input.split_first_chunk()?;
-    if u32::from_le_bytes(*count) == 0 {
-        return None;
-    }
-    input = rest;
-    let (title, _) = EUC_KR.decode_without_bom_handling(read_counted_string(&mut input)?);
+    input = &input[size_of::<RegistryHeader>()..];
+    read_counted_string(&mut input); // Entry kind
+    let pid = str::from_utf8(read_counted_string(&mut input)).ok()?;
+    read_counted_string(&mut input); // Media type
+    read_counted_string(&mut input);
+    input = &input[size_of::<u32>()..];
+    let (title, _) = EUC_KR.decode_without_bom_handling(read_counted_string(&mut input));
     Some((pid, title))
 }
 
 fn parse_download_url(mut input: &[u8]) -> Option<&str> {
-    let (flags, rest) = input.split_first_chunk()?;
+    let (flags, rest) = input.split_at(size_of::<u32>());
     input = rest;
-    match u32::from_le_bytes(*flags) {
-        0 => {}
-        0x10000 => {
-            read_counted_string(&mut input)?;
-            read_counted_string(&mut input)?;
-        }
-        _ => return None,
+    if u32::from_le(pod_read_unaligned(flags)) == 0x10000 {
+        read_counted_string(&mut input);
+        read_counted_string(&mut input);
     }
     // The four fixed words precede the descriptor's timestamp and length-prefixed media fields.
-    input = input.get(size_of::<[u32; 4]>()..)?;
-    read_counted_string(&mut input)?;
-    if read_counted_string(&mut input)? != b"application/x-wipi-app" || read_counted_string(&mut input)? != b"daf" {
-        return None;
-    }
-    read_counted_string(&mut input)?; // Version
-    input = input.get(size_of::<[u32; 3]>()..)?;
-    read_counted_string(&mut input)?; // Descriptor URL
-    str::from_utf8(read_counted_string(&mut input)?).ok()
+    input = &input[size_of::<[u32; 4]>()..];
+    read_counted_string(&mut input);
+    read_counted_string(&mut input); // Media type
+    read_counted_string(&mut input); // Format
+    read_counted_string(&mut input); // Version
+    input = &input[size_of::<[u32; 3]>()..];
+    read_counted_string(&mut input); // Descriptor URL
+    str::from_utf8(read_counted_string(&mut input)).ok()
 }
 
 pub struct SktNativeArchive<'a> {
@@ -119,9 +104,6 @@ impl<'a> SktNativeArchive<'a> {
                 .ok_or_else(|| WieError::FatalError("Missing SKT download program name".into()))?;
             (name, None)
         };
-        if pid.len() != 10 || !pid.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err(WieError::FatalError("Invalid SKT program name".into()));
-        }
         let icon = files.get(&format!("{stem}.wmr")).and_then(|wmr| wmr_icon(wmr));
         Ok(Self { pid, title, image, icon })
     }
