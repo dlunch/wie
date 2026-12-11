@@ -59,7 +59,7 @@ pub struct Color {
 }
 
 impl Color {
-    fn blend_over(self, background: Color, alpha: u16) -> Color {
+    pub fn blend_over(self, background: Color, alpha: u16) -> Color {
         let source_alpha = self.a as f32 / 255.0 * (alpha as f32 / 256.0);
         if source_alpha == 0.0 {
             return background;

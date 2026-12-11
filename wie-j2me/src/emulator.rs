@@ -176,6 +176,7 @@ impl J2MEEmulator {
             ("microedition.platform", "wie"),
             ("microedition.configuration", "CLDC-1.1"),
             ("microedition.profiles", "MIDP-2.0"),
+            ("microedition.m3g.version", "1.1"),
             ("microedition.encoding", encoding),
             ("file.encoding", encoding),
             ("microedition.locale", "en"),
@@ -185,7 +186,11 @@ impl J2MEEmulator {
         .chain(properties.iter().map(|(k, v)| (k.as_ref(), v.as_ref())))
         .collect::<Vec<_>>();
 
-        let protos = [wie_midp::get_protos().into(), wie_midp_vendor::get_protos().into()];
+        let protos = [
+            wie_midp::get_protos().into(),
+            wie_midp_vendor::get_protos().into(),
+            wie_m3g::get_protos().into(),
+        ];
         let jvm = JvmSupport::new_jvm(system, Some(&jar_filename), Box::new(protos), &properties, RustJavaJvmImplementation).await?;
         if let Err(error) = Canvas::set_key_codes(
             &jvm,
