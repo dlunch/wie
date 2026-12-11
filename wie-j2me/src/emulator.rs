@@ -8,7 +8,7 @@ use alloc::{
 
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, J2meEncoding, NextTick, Options, Platform, System, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
 use wie_midp::classes::{
     javax::microedition::lcdui::{Canvas, Image},
@@ -142,7 +142,7 @@ impl J2MEEmulator {
 
         let system_clone = system.clone();
         let phone_number = options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
-        let encoding = options.j2me_encoding.unwrap_or(J2meEncoding::Iso8859_1);
+        let encoding = options.j2me_encoding.unwrap_or_else(|| "ISO-8859-1".into());
 
         system.spawn(async move || {
             Self::do_start(
@@ -151,7 +151,7 @@ impl J2MEEmulator {
                 descriptor.properties,
                 descriptor.main_class_name,
                 &phone_number,
-                encoding,
+                &encoding,
             )
             .await
         });
@@ -166,12 +166,8 @@ impl J2MEEmulator {
         properties: BTreeMap<String, String>,
         main_class_name: String,
         phone_number: &str,
-        encoding: J2meEncoding,
+        encoding: &str,
     ) -> Result<()> {
-        let encoding = match encoding {
-            J2meEncoding::EucKr => "EUC-KR",
-            J2meEncoding::Iso8859_1 => "ISO-8859-1",
-        };
         let properties = properties
             .into_iter()
             .map(|(k, v)| (format!("wie.appProperty.{k}"), v))
