@@ -39,18 +39,6 @@ impl CletContext for LgtCletContext {
         self.run_function(jvm, offset_of!(CletFunctions, start_clet), &[]).await
     }
 
-    async fn pause(&self, jvm: &Jvm) -> JvmResult<()> {
-        self.run_function(jvm, offset_of!(CletFunctions, pause_clet), &[]).await
-    }
-
-    async fn resume(&self, jvm: &Jvm) -> JvmResult<()> {
-        self.run_function(jvm, offset_of!(CletFunctions, resume_clet), &[]).await
-    }
-
-    async fn destroy(&self, jvm: &Jvm) -> JvmResult<()> {
-        self.run_function(jvm, offset_of!(CletFunctions, destroy_clet), &[]).await
-    }
-
     async fn paint(&self, jvm: &Jvm) -> JvmResult<()> {
         self.run_function(jvm, offset_of!(CletFunctions, paint_clet), &[]).await
     }

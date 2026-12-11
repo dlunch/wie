@@ -46,22 +46,4 @@ impl CletWrapper {
 
         context.start(jvm).await
     }
-
-    #[method(protected)]
-    async fn pause_app(jvm: &Jvm, context: &mut Arc<dyn CletContext>, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::debug!("net.wie.CletWrapper::pauseApp({this:?})");
-        context.pause(jvm).await
-    }
-
-    #[method(protected)]
-    async fn resume_app(jvm: &Jvm, context: &mut Arc<dyn CletContext>, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::debug!("net.wie.CletWrapper::resumeApp({this:?})");
-        context.resume(jvm).await
-    }
-
-    #[method(protected)]
-    async fn destroy_app(jvm: &Jvm, context: &mut Arc<dyn CletContext>, this: ClassInstanceRef<Self>, unconditional: bool) -> JvmResult<()> {
-        tracing::debug!("net.wie.CletWrapper::destroyApp({this:?}, {unconditional})");
-        context.destroy(jvm).await
-    }
 }

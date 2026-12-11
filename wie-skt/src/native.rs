@@ -41,8 +41,7 @@ struct SktCletContext {
 
 impl SktCletContext {
     async fn run_function(&self, jvm: &Jvm, address: u32, args: &[u32]) -> JvmResult<()> {
-        let result = self.core.clone().run_function(address, args).await;
-        match result {
+        match self.core.clone().run_function(address, args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 let message = format!("{error}{}", self.core.dump_reg_stack(daf::CODE_BASE));
@@ -56,18 +55,6 @@ impl SktCletContext {
 impl CletContext for SktCletContext {
     async fn start(&self, jvm: &Jvm) -> JvmResult<()> {
         self.run_function(jvm, self.functions.start_clet, &[0, 0]).await
-    }
-
-    async fn pause(&self, jvm: &Jvm) -> JvmResult<()> {
-        self.run_function(jvm, self.functions.pause_clet, &[]).await
-    }
-
-    async fn resume(&self, jvm: &Jvm) -> JvmResult<()> {
-        self.run_function(jvm, self.functions.resume_clet, &[]).await
-    }
-
-    async fn destroy(&self, jvm: &Jvm) -> JvmResult<()> {
-        self.run_function(jvm, self.functions.destroy_clet, &[]).await
     }
 
     async fn paint(&self, jvm: &Jvm) -> JvmResult<()> {
