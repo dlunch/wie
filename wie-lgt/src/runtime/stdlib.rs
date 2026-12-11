@@ -3,9 +3,12 @@ use core::{cmp::Ordering, iter::from_fn};
 use jiff::{Timestamp, tz::Offset};
 
 use wie_backend::System;
-use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
+use wie_core_arm::{
+    Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId,
+    stdlib::{memcpy, memmove, memset, strcat, strcmp, strcpy, strlen, strncpy, strstr},
+};
 use wie_util::{
-    ByteRead, ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, sprintf as format_sprintf, write_generic,
+    ByteRead, Result, WieError, read_generic, read_null_terminated_string_bytes, sprintf as format_sprintf, write_generic,
     write_null_terminated_string_bytes,
 };
 
@@ -128,39 +131,7 @@ async fn vsprintf(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_format: u32,
     Ok(result.len() as u32)
 }
 
-async fn strncpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, size: u32) -> Result<()> {
-    tracing::debug!("strncpy({ptr_dst:#x}, {ptr_src:#x}, {size:#x})");
-
-    for offset in 0..size {
-        let byte: u8 = read_generic(core, ptr_src.wrapping_add(offset))?;
-        let destination = ptr_dst.wrapping_add(offset);
-        if byte == 0 {
-            return core.fill_bytes(destination, 0, size - offset);
-        }
-        write_generic(core, destination, byte)?;
-    }
-
-    Ok(())
-}
-
 const COPY_CHUNK: usize = 4096;
-
-async fn memcpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, len: u32) -> Result<()> {
-    let mut buf = [0u8; COPY_CHUNK];
-    let mut offset: u32 = 0;
-    while offset < len {
-        let chunk = ((len - offset) as usize).min(COPY_CHUNK);
-        core.read_bytes(ptr_src.wrapping_add(offset), &mut buf[..chunk])?;
-        core.write_bytes(ptr_dst.wrapping_add(offset), &buf[..chunk])?;
-        offset = offset.wrapping_add(chunk as u32);
-    }
-    Ok(())
-}
-
-async fn memmove(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, len: u32) -> Result<u32> {
-    core.copy_bytes(ptr_dst, ptr_src, len)?;
-    Ok(ptr_dst)
-}
 
 async fn memcmp(core: &mut ArmCore, _: &mut (), ptr_first: u32, ptr_second: u32, len: u32) -> Result<u32> {
     let mut first = [0; COPY_CHUNK];
@@ -179,10 +150,6 @@ async fn memcmp(core: &mut ArmCore, _: &mut (), ptr_first: u32, ptr_second: u32,
     Ok(0)
 }
 
-async fn memset(core: &mut ArmCore, _: &mut (), ptr_dst: u32, value: u32, len: u32) -> Result<()> {
-    core.fill_bytes(ptr_dst, value as u8, len)
-}
-
 async fn memchr(core: &mut ArmCore, _: &mut (), ptr: u32, value: u32, len: u32) -> Result<u32> {
     let mut buf = [0; COPY_CHUNK];
     let mut offset = 0;
@@ -195,37 +162,6 @@ async fn memchr(core: &mut ArmCore, _: &mut (), ptr: u32, value: u32, len: u32) 
         offset += chunk as u32;
     }
     Ok(0)
-}
-
-/// R0 already holds the original destination pointer for the ARM ABI return.
-async fn strcpy(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32) -> Result<()> {
-    let src = read_null_terminated_string_bytes(core, ptr_src)?;
-    write_null_terminated_string_bytes(core, ptr_dst, &src)
-}
-
-async fn strlen(core: &mut ArmCore, _: &mut (), ptr_str: u32) -> Result<u32> {
-    Ok(read_null_terminated_string_bytes(core, ptr_str)?.len() as u32)
-}
-
-async fn strcat(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32) -> Result<()> {
-    tracing::debug!("strcat({ptr_dst:#x}, {ptr_src:#x})");
-
-    let src = read_null_terminated_string_bytes(core, ptr_src)?;
-    let dst = read_null_terminated_string_bytes(core, ptr_dst)?;
-
-    let offset = dst.len();
-    write_null_terminated_string_bytes(core, ptr_dst + offset as u32, &src)?;
-
-    Ok(())
-}
-
-async fn strcmp(core: &mut ArmCore, _: &mut (), ptr_str1: u32, ptr_str2: u32) -> Result<u32> {
-    tracing::debug!("strcmp({ptr_str1:#x}, {ptr_str2:#x})");
-
-    let str1 = read_null_terminated_string_bytes(core, ptr_str1)?;
-    let str2 = read_null_terminated_string_bytes(core, ptr_str2)?;
-
-    Ok(str1.cmp(&str2) as u32)
 }
 
 async fn strncat(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, size: u32) -> Result<u32> {
@@ -418,20 +354,6 @@ async fn atexit(_core: &mut ArmCore, _: &mut (), callback: u32) -> Result<u32> {
     tracing::warn!("stub atexit({callback:#x})");
 
     Ok(0)
-}
-
-async fn strstr(core: &mut ArmCore, _: &mut (), ptr_haystack: u32, ptr_needle: u32) -> Result<u32> {
-    tracing::debug!("strstr({ptr_haystack:#x}, {ptr_needle:#x})");
-
-    let haystack = read_null_terminated_string_bytes(core, ptr_haystack)?;
-    let needle = read_null_terminated_string_bytes(core, ptr_needle)?;
-    let position = if needle.is_empty() {
-        Some(0)
-    } else {
-        haystack.windows(needle.len()).position(|window| window == needle)
-    };
-
-    Ok(position.map_or(0, |position| ptr_haystack + position as u32))
 }
 
 #[cfg(test)]

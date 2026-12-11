@@ -12,7 +12,7 @@ use wie_gnex::GnexEmulator;
 use wie_j2me::{J2MEEmulator, J2MESuite};
 use wie_ktf::KtfEmulator;
 use wie_lgt::LgtEmulator;
-use wie_skt::SktEmulator;
+use wie_skt::{SktEmulator, SktNativeArchive, SktNativeEmulator};
 
 pub struct AppMetadata {
     pub id: String,
@@ -24,6 +24,7 @@ pub enum FileType {
     Ktf,
     Lgt,
     Skt,
+    SktNative,
     J2me,
     Brew,
     Gnex,
@@ -34,7 +35,7 @@ impl FileType {
         match self {
             Self::Ktf => "ktf",
             Self::Lgt => "lgt",
-            Self::Skt => "skt",
+            Self::Skt | Self::SktNative => "skt",
             Self::J2me => "j2me",
             Self::Brew => "brew",
             Self::Gnex => "gnex",
@@ -94,6 +95,9 @@ pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileT
             Ok(FileType::Brew)
         } else if !has_jar && GnexEmulator::loadable_archive(&files) {
             Ok(FileType::Gnex)
+        } else if !has_jar && files.keys().any(|path| path.ends_with(".daf")) {
+            SktNativeArchive::parse(&files)?;
+            Ok(FileType::SktNative)
         } else if !has_jar {
             anyhow::bail!("Archive does not contain a JAR file");
         } else {
@@ -140,6 +144,15 @@ pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -
             SktEmulator::archive_id(&files)
                 .zip(SktEmulator::archive_title(&files))
                 .map(|(id, title)| (id, title, SktEmulator::archive_icon(&files)))
+        }
+        FileType::SktNative => {
+            let files = extract_zip(bytes)?;
+            let archive = SktNativeArchive::parse(&files)?;
+            let title = archive.title.map_or_else(
+                || filename.rsplit_once('.').map_or(filename, |(stem, _)| stem).to_owned(),
+                |title| title.into_owned(),
+            );
+            Some((archive.pid.to_owned(), title, archive.icon.map(<[u8]>::to_vec)))
         }
         FileType::J2me if lowercase_filename.ends_with(".zip") => {
             let files = extract_zip(bytes)?;
@@ -256,6 +269,7 @@ pub fn load_emulator(
         FileType::Ktf => KtfEmulator::archive_id(files),
         FileType::Lgt => LgtEmulator::archive_id(files),
         FileType::Skt => SktEmulator::archive_id(files),
+        FileType::SktNative => SktNativeArchive::parse(files).ok().map(|archive| archive.pid.to_owned()),
         FileType::J2me => None,
         FileType::Brew => BrewEmulator::archive_id(files),
         FileType::Gnex => GnexEmulator::archive_id(files),
@@ -267,6 +281,8 @@ pub fn load_emulator(
         (FileType::Ktf, Some(files)) => Box::new(KtfEmulator::from_archive(platform, files, additional_archives, options)?),
         (FileType::Lgt, Some(files)) => Box::new(LgtEmulator::from_archive(platform, files, additional_archives, options)?),
         (FileType::Skt, Some(files)) => Box::new(SktEmulator::from_archive(platform, files, additional_archives, options)?),
+        (FileType::SktNative, Some(files)) => Box::new(SktNativeEmulator::from_archive(platform, files, additional_archives, options)?),
+        (FileType::SktNative, None) => anyhow::bail!("SKT DAF apps require a ZIP archive"),
         (FileType::Ktf, None) => {
             let id = &filename[..filename.len() - 4];
             Box::new(KtfEmulator::from_jar(platform, filename, bytes, id, id, options)?)
@@ -317,6 +333,44 @@ mod tests {
         assert_eq!(metadata.id, "PD000001");
         assert_eq!(metadata.title, "Example");
         assert_eq!(metadata.icon, Some(vec![1, 2, 3]));
+        Ok(())
+    }
+
+    #[test]
+    fn imports_native_skt_metadata_with_and_without_registration() -> anyhow::Result<()> {
+        let mut descriptor = vec![0; 20]; // Format flags and fixed descriptor header.
+        for field in [b"".as_slice(), b"application/x-wipi-app", b"daf", b"1.0.0"] {
+            descriptor.extend_from_slice(&(field.len() as u32).to_le_bytes());
+            descriptor.extend_from_slice(field);
+        }
+        descriptor.extend_from_slice(&[0; 12]);
+        for field in [b"".as_slice(), b"http://example.org/ID12345678.smf?PT=/wipic/"] {
+            descriptor.extend_from_slice(&(field.len() as u32).to_le_bytes());
+            descriptor.extend_from_slice(field);
+        }
+        let registry = b"\x01\0\0\0\x1b\0\0\0\0\0\0\0\x07\0\0\0CONTENT\x0a\0\0\0CID00SID01\x16\0\0\0application/x-wipi-app\0\0\0\0\x01\0\0\0\x04\0\0\0\xb0\xa1\xb3\xaa";
+        for registered in [true, false] {
+            let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+            for (path, data) in [
+                ("package/0000000001.daf", b"".as_slice()),
+                ("package/0000000001.mod", &descriptor),
+                ("package/0000000001.wmr", b"\xad\xde\xce\xfa\x0a\0\0\0\0\0\0\0\x02\0\0\0BM"),
+            ] {
+                writer.start_file(path, SimpleFileOptions::default())?;
+                writer.write_all(data)?;
+            }
+            if registered {
+                writer.start_file("package/registry.dat", SimpleFileOptions::default())?;
+                writer.write_all(registry)?;
+            }
+            let bytes = writer.finish()?.into_inner();
+            let file_type = determine_file_type("Download.zip", &bytes)?;
+            assert!(matches!(file_type, FileType::SktNative));
+            let metadata = extract_app_metadata("Download.zip", &bytes, file_type)?;
+            assert_eq!(metadata.id, if registered { "CID00SID01" } else { "ID12345678" });
+            assert_eq!(metadata.title, if registered { "가나" } else { "Download" });
+            assert_eq!(metadata.icon.as_deref(), Some(b"BM".as_slice()));
+        }
         Ok(())
     }
 

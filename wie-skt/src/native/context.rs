@@ -1,0 +1,149 @@
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use core::mem::offset_of;
+
+use bytemuck::{Pod, Zeroable};
+use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
+
+use wie_backend::{Event, Instant, System};
+use wie_core_arm::{Allocator, ArmCore};
+use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
+use wie_wipi_c::{WIPICContext, WIPICMethodBody};
+
+// Carrier-owned words in the ARM core's per-application global page.
+#[repr(C)]
+struct NativeGlobals {
+    shared_buffers: u32,
+    clone_framebuffer: u32,
+}
+
+const GLOBALS: u32 = 0x7fff2000;
+pub const SHARED_BUFFERS: u32 = GLOBALS + offset_of!(NativeGlobals, shared_buffers) as u32;
+pub const CLONE_FRAMEBUFFER: u32 = GLOBALS + offset_of!(NativeGlobals, clone_framebuffer) as u32;
+
+// The handset handle is the word immediately before the payload. MC_GETDPTR
+// dereferences it, and native callers can also address the following bytes inline.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Allocation {
+    size: u32,
+    data: u32,
+}
+
+#[derive(Clone)]
+pub struct SktContext {
+    pub core: ArmCore,
+    pub system: System,
+    pub phone_number: String,
+}
+
+#[async_trait::async_trait]
+impl WIPICContext for SktContext {
+    async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
+        Ok(None)
+    }
+
+    fn alloc_raw(&mut self, size: u32) -> Result<u32> {
+        Allocator::alloc(&mut self.core, size)
+    }
+
+    fn alloc(&mut self, size: u32) -> Result<WIPICIndirectPtr> {
+        let header = size_of::<Allocation>() as u32;
+        let total = size.checked_add(header).ok_or(WieError::AllocationFailure)?;
+        let ptr = Allocator::alloc(&mut self.core, total)?;
+        write_generic(
+            &mut self.core,
+            ptr,
+            Allocation {
+                data: ptr + header,
+                size: total,
+            },
+        )?;
+        Ok(WIPICIndirectPtr(ptr + offset_of!(Allocation, data) as u32))
+    }
+
+    fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
+        let ptr = memory
+            .0
+            .checked_sub(offset_of!(Allocation, data) as u32)
+            .ok_or(WieError::InvalidMemoryAccess(memory.0))?;
+        let allocation: Allocation = read_generic(&self.core, ptr)?;
+        Allocator::free(&mut self.core, ptr, allocation.size)
+    }
+
+    fn free_raw(&mut self, address: u32, size: u32) -> Result<()> {
+        Allocator::free(&mut self.core, address, size)
+    }
+
+    fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<u32> {
+        read_generic(&self.core, memory.0)
+    }
+
+    async fn call_function(&mut self, address: u32, args: &[u32]) -> Result<u32> {
+        self.core.run_function(address, args).await
+    }
+
+    fn system(&self) -> &System {
+        &self.system
+    }
+
+    fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()> {
+        let mut context = self.clone();
+        let task = self.core.run_in_thread(move || async move {
+            callback.call(&mut context, &[]).await?;
+            Ok(())
+        })?;
+        self.system.spawn(move || task);
+        Ok(())
+    }
+
+    async fn java_property(&self, name: &str) -> Result<Option<String>> {
+        Ok((name == "wie.phoneNumber").then(|| self.phone_number.clone()))
+    }
+
+    async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
+        self.system.filesystem().size(name).await
+    }
+
+    async fn read_resource(&self, name: &str) -> Result<Vec<u8>> {
+        let fs = self.system.filesystem();
+        let size = fs
+            .size(name)
+            .await?
+            .ok_or_else(|| WieError::FatalError(format!("Missing SKT resource {name}")))?;
+        let mut data = vec![0; size];
+        let count = fs.read(name, 0, size, &mut data).await?.unwrap_or_default();
+        data.truncate(count);
+        Ok(data)
+    }
+
+    fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody) {
+        let context = self.clone();
+        let system = self.system.clone();
+        self.system.spawn(move || async move {
+            let now = system.platform().now();
+            if due > now {
+                system.sleep(due - now).await;
+            }
+            system.event_queue().push(Event::timer(due, move || {
+                let mut context = context.clone();
+                async move {
+                    callback.call(&mut context, &[]).await?;
+                    Ok(())
+                }
+            }));
+            Ok(())
+        });
+    }
+}
+
+impl ByteRead for SktContext {
+    fn read_bytes(&self, address: u32, result: &mut [u8]) -> Result<usize> {
+        self.core.read_bytes(address, result)
+    }
+}
+
+impl ByteWrite for SktContext {
+    fn write_bytes(&mut self, address: u32, data: &[u8]) -> Result<()> {
+        self.core.write_bytes(address, data)
+    }
+}

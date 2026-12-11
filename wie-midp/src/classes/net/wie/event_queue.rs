@@ -120,7 +120,7 @@ impl MIDPKeyCode {
         })
     }
 
-    fn from_key_code(keycode: KeyCode) -> Self {
+    pub fn from_key_code(keycode: KeyCode) -> Self {
         match keycode {
             KeyCode::UP => Self::UP,
             KeyCode::DOWN => Self::DOWN,

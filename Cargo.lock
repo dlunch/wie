@@ -8177,13 +8177,17 @@ dependencies = [
  "bytemuck",
  "encoding_rs",
  "jvm",
+ "test-utils",
  "tracing",
  "wie-backend",
+ "wie-core-arm",
  "wie-jvm-support",
  "wie-midp",
  "wie-skvm",
  "wie-util",
+ "wie-wipi-c",
  "wie-wipi-java",
+ "wipi-types",
  "zip",
 ]
 
