@@ -79,6 +79,7 @@ const CORE_APIS: &[Api] = &[
             get_shared_buf / 1 => shared_buffer::get, alloc / 1, calloc / 1, free / 1,
             get_total_memory / 0, get_free_memory / 0, def_timer / 2, set_timer / 4, unset_timer / 1,
             current_time / 0, get_system_property / 3, get_resource_id / 2, get_resource / 3,
+            reserved5 / 2 => reserved5, get_platform_version / 2 => get_platform_version,
         )
     ),
     api!(
@@ -236,6 +237,25 @@ async fn handle_stdlib(core: &mut ArmCore, _: &mut (), id: SvcId) -> Result<()> 
     }
 }
 
+// ApiLink.h reserves this slot. The observed caller passes an orientation string and zero, then discards R0.
+async fn reserved5(_context: &mut dyn WIPICContext, command: u32, argument: u32) -> Result<i32> {
+    tracing::warn!("stub MC_knlReserved5({command:#x}, {argument:#x})");
+    Ok(0)
+}
+
+async fn get_platform_version(context: &mut dyn WIPICContext, output: u32, size: i32) -> WIPICMethodResult<i32> {
+    tracing::debug!("OEMC_knlGetPlatformVersion({output:#x}, {size})");
+    const VERSION: &[u8] = b"2.0.0\0";
+    if output == 0 {
+        return Err(WIPICError::Invalid.into());
+    }
+    if size < VERSION.len() as i32 {
+        return Err(WIPICError::InsufficientBufferSize.into());
+    }
+    context.write_bytes(output, VERSION)?;
+    Ok(0)
+}
+
 async fn set_clone_screen_framebuffer(context: &mut dyn WIPICContext, screen: u32, output: u32) -> WIPICMethodResult<i32> {
     tracing::debug!("OEMC_grpSetCloneScreenFrameBuffer({screen}, {output:#x})");
     if screen != 0 || output == 0 {
@@ -256,4 +276,40 @@ async fn set_clone_screen_framebuffer(context: &mut dyn WIPICContext, screen: u3
     }
     write_generic(context, output, clone)?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+
+    use test_utils::TestPlatform;
+    use wie_backend::{DefaultTaskRunner, NextTick, Options};
+
+    use super::*;
+
+    #[test]
+    fn platform_version_checks_the_callers_buffer() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let mut core = ArmCore::new(Options::default())?;
+        Allocator::init(&mut core)?;
+        let root = install(&mut core, system.clone(), String::new())?;
+        let kernel: u32 = read_generic(&core, root + offset_of!(LinkTable, kernel) as u32)?;
+        let query: u32 = read_generic(&core, kernel + offset_of!(KernelTable, common.get_platform_version) as u32)?;
+        let output = Allocator::alloc(&mut core, 7)?;
+        core.write_bytes(output, &[0xff; 7])?;
+
+        let mut cpu = core.clone();
+        let task = core.run_in_thread(move || async move {
+            for (ptr, size, error) in [(0, 6, WIPICError::Invalid), (output, 5, WIPICError::InsufficientBufferSize)] {
+                assert_eq!(cpu.run_function::<u32>(query, &[ptr, size]).await?, error as u32);
+            }
+            assert_eq!(read_generic::<[u8; 7], _>(&cpu, output)?, [0xff; 7]);
+            assert_eq!(cpu.run_function::<u32>(query, &[output, 6]).await?, 0);
+            Ok(())
+        })?;
+        system.spawn(move || task);
+        while matches!(system.tick()?, NextTick::Ready) {}
+        assert_eq!(&read_generic::<[u8; 7], _>(&core, output)?, b"2.0.0\0\xff");
+        Ok(())
+    }
 }
