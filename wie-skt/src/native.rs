@@ -1,4 +1,6 @@
 mod image;
+mod stdlib;
+mod svc_ids;
 mod wipi_c;
 
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
@@ -13,6 +15,9 @@ use wie_wipi_java::classes::net::wie::clet::{self, Clet, CletCall, CletCallbacks
 use wipi_types::skt::wipic::ApiLinkTable;
 
 use crate::SktNativeArchive;
+
+const SVC_CATEGORY_WIPIC: u32 = 1;
+const SVC_CATEGORY_STDLIB: u32 = 2;
 
 struct SktTaskRunner {
     core: ArmCore,
@@ -104,7 +109,9 @@ impl SktNativeEmulator {
         if let Err(error) = clet::register(&jvm, &RustJavaJvmImplementation, context).await {
             return Err(JvmSupport::to_wie_err(&jvm, error).await);
         }
-        wipi_c::interface::install_wipic_interfaces(core, system, &jvm, root)?;
+        wipi_c::register_wipic_svc_handler(core, system, &jvm)?;
+        stdlib::register_stdlib_svc_handler(core)?;
+        wipi_c::interface::install_wipic_interfaces(core, root)?;
         core.prepare_execution().await?;
         let clet = Clet {
             start_clet: functions.start_clet,

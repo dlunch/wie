@@ -404,13 +404,7 @@ pub async fn create_shared_buf(context: &mut dyn WIPICContext, ptr_name: u32, si
         return Ok(0);
     }
     let size = size as u32;
-    let Some(total) = u32::try_from(name.len())
-        .ok()
-        .and_then(|len| len.checked_add(size))
-        .and_then(|n| n.checked_add(size_of::<SharedBufferHeader>() as u32 + 1))
-    else {
-        return Ok(0);
-    };
+    let total = size_of::<SharedBufferHeader>() as u32 + size + name.len() as u32 + 1;
     let ptr = match context.alloc_raw(total) {
         Ok(ptr) => ptr,
         Err(WieError::AllocationFailure) => return Ok(0),
