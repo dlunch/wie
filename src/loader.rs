@@ -173,8 +173,7 @@ const APPS_TOML: &str = include_str!("../data/apps.toml");
 #[derive(Deserialize)]
 struct Apps {
     app: Vec<App>,
-    j2me: Vec<J2meApp>,
-    j2me_ota: Vec<J2meOta>,
+    j2me: Vec<J2meFilter>,
 }
 
 #[derive(Deserialize)]
@@ -184,18 +183,14 @@ struct App {
     screen_size: Option<(u32, u32)>,
 }
 
+// Applies to every suite whose descriptor satisfies all the conditions the entry sets.
 #[derive(Deserialize)]
-struct J2meApp {
-    name: String,
-    vendor: String,
+struct J2meFilter {
+    name: Option<String>,
+    vendor: Option<String>,
+    jar_url_contains: Option<String>,
     screen_size: Option<(u32, u32)>,
     encoding: Option<J2meEncoding>,
-}
-
-#[derive(Deserialize)]
-struct J2meOta {
-    jar_url_contains: String,
-    encoding: J2meEncoding,
 }
 
 fn app_options(pid: &str, mut options: Options) -> Options {
@@ -209,20 +204,22 @@ fn app_options(pid: &str, mut options: Options) -> Options {
 
 fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
     let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
-    if let Some((name, vendor)) = suite.identity()
-        && let Some(app) = apps.j2me.into_iter().find(|app| app.name == name && app.vendor == vendor)
-    {
-        options.screen_size = options.screen_size.or(app.screen_size);
-        options.j2me_encoding = options.j2me_encoding.or(app.encoding);
-    }
-    if options.j2me_encoding.is_none()
-        && let Some(url) = suite.property("MIDlet-Jar-URL")
-    {
-        options.j2me_encoding = apps
-            .j2me_ota
-            .into_iter()
-            .find(|source| url.contains(&source.jar_url_contains))
-            .map(|source| source.encoding);
+    let name = suite.property("MIDlet-Name");
+    let vendor = suite.property("MIDlet-Vendor");
+    let jar_url = suite.property("MIDlet-Jar-URL");
+    // Earlier entries take precedence over later ones.
+    for filter in apps.j2me {
+        let matches = filter.name.as_deref().is_none_or(|expected| name == Some(expected))
+            && filter.vendor.as_deref().is_none_or(|expected| vendor == Some(expected))
+            && filter
+                .jar_url_contains
+                .as_deref()
+                .is_none_or(|part| jar_url.is_some_and(|url| url.contains(part)));
+        if !matches {
+            continue;
+        }
+        options.screen_size = options.screen_size.or(filter.screen_size);
+        options.j2me_encoding = options.j2me_encoding.or(filter.encoding);
     }
     options
 }

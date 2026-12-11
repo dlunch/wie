@@ -115,12 +115,6 @@ impl J2MESuite {
         })
     }
 
-    pub fn identity(&self) -> Option<(&str, &str)> {
-        let name = self.property("MIDlet-Name")?;
-        let vendor = self.property("MIDlet-Vendor")?;
-        Some((name, vendor))
-    }
-
     pub fn property(&self, key: &str) -> Option<&str> {
         self.descriptor.properties.get(key).map(String::as_str)
     }
