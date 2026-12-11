@@ -1,9 +1,9 @@
 use alloc::format;
 use bytemuck::Contiguous;
 use wie_core_arm::ArmCore;
-use wie_util::{Result, WieError, read_generic, write_generic};
+use wie_util::{Result, WieError};
 use wie_wipi_c::{
-    MethodImpl, WIPICContext, WIPICMethodBody, WIPICMethodResult,
+    MethodImpl, WIPICContext, WIPICMethodBody,
     api::{fs, graphics, kernel, media, misc},
 };
 use wipi_types::{
@@ -11,10 +11,9 @@ use wipi_types::{
         FsApiLinkTable, GrpApiLinkTable, IoApiLinkTable, KnlApiLinkTable, MdaApiLinkTable, MiscApiLinkTable, NetApiLinkTable, PhnApiLinkTable,
         ReserveApiLinkTable, TermResApiLinkTable, UicApiLinkTable, UtilApiLinkTable,
     },
-    wipic::{TargetPtr, WIPICDatabaseInterface, WIPICError, WIPICFramebuffer, WIPICGraphicsInterface, WIPICKnlInterface, WIPICSerialInterface},
+    wipic::{TargetPtr, WIPICDatabaseInterface, WIPICGraphicsInterface, WIPICKnlInterface, WIPICSerialInterface},
 };
 
-use super::context::CLONE_FRAMEBUFFER_PTR;
 use crate::native::{
     SVC_CATEGORY_WIPIC,
     svc_ids::{WIPICFsMethodId, WIPICGraphicsMethodId, WIPICKernelMethodId, WIPICTableId},
@@ -769,7 +768,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICGraphicsMethodId::GetCharGlyph => gen_stub(function_id, "OEMC_grpGetCharGlyph"),
             WIPICGraphicsMethodId::CreateImageEx => gen_stub(function_id, "OEMC_grpCreateImageEx"),
             WIPICGraphicsMethodId::HideHelpLine => gen_stub(function_id, "OEMC_grpHideHelpLine"),
-            WIPICGraphicsMethodId::SetCloneScreenFramebuffer => set_clone_screen_framebuffer.into_body(),
+            WIPICGraphicsMethodId::SetCloneScreenFramebuffer => graphics::set_clone_screen_framebuffer.into_body(),
             WIPICGraphicsMethodId::GetFontEx => gen_stub(function_id, "OEMC_grpGetFontEx"),
             WIPICGraphicsMethodId::GetFontLists => gen_stub(function_id, "OEMC_grpGetFontLists"),
             WIPICGraphicsMethodId::GetFontInfo => gen_stub(function_id, "OEMC_grpGetFontInfo"),
@@ -838,27 +837,5 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
 // ApiLink.h reserves this slot. The observed caller passes an orientation string and zero, then discards R0.
 async fn reserved5(_context: &mut dyn WIPICContext, command: u32, argument: u32) -> Result<i32> {
     tracing::warn!("stub MC_knlReserved5({command:#x}, {argument:#x})");
-    Ok(0)
-}
-
-async fn set_clone_screen_framebuffer(context: &mut dyn WIPICContext, screen: u32, ptr_framebuffer: u32) -> WIPICMethodResult<i32> {
-    tracing::debug!("OEMC_grpSetCloneScreenFrameBuffer({screen}, {ptr_framebuffer:#x})");
-    if screen != 0 || ptr_framebuffer == 0 {
-        return Err(WIPICError::Invalid.into());
-    }
-    let mut clone_framebuffer = read_generic::<u32, _>(context, CLONE_FRAMEBUFFER_PTR)?;
-    if clone_framebuffer == 0 {
-        let source = graphics::get_screen_framebuffer(context, screen).await?;
-        let record: WIPICFramebuffer = read_generic(context, context.data_ptr(source)?)?;
-        let image = graphics::FrameBuffer(record).image(context)?;
-        let result = graphics::FrameBuffer::from_image(context, &*image).and_then(|framebuffer| framebuffer.into_handle(context));
-        clone_framebuffer = match result {
-            Ok(handle) => handle.0,
-            Err(WieError::AllocationFailure) => return Err(WIPICError::NoMemory.into()),
-            Err(error) => return Err(error.into()),
-        };
-        write_generic(context, CLONE_FRAMEBUFFER_PTR, clone_framebuffer)?;
-    }
-    write_generic(context, ptr_framebuffer, clone_framebuffer)?;
     Ok(0)
 }

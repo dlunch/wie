@@ -9,3 +9,4 @@ pub const CLIPS_HEAD: u32 = 0x7fff1060; // 4 bytes: live media clip list head.
 pub const LAST_CLIP_ID: u32 = 0x7fff1064; // 4 bytes: last assigned media clip ID.
 pub const CURRENT_INPUT_MODE: u32 = 0x7fff1068; // 4 bytes: selected input-mode index.
 pub const SHARED_BUFFERS_HEAD: u32 = 0x7fff106c; // 4 bytes: named shared-buffer list head.
+pub const CLONE_FRAMEBUFFER_PTR: u32 = 0x7fff1070; // 4 bytes: clone screen framebuffer handle.

@@ -10,8 +10,6 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{WIPICContext, WIPICMethodBody};
 
-pub const CLONE_FRAMEBUFFER_PTR: u32 = 0x7fff2000;
-
 // The handset handle is the word immediately before the payload. MC_GETDPTR
 // dereferences it, and native callers can also address the following bytes inline.
 #[repr(C)]
