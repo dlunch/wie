@@ -44,7 +44,7 @@ impl CletCallbacks for SktCletContext {
                 let screen = self.system.platform().screen();
                 &[0, 0, screen.width(), screen.height()]
             }
-            // MChal.h puts EXIT before key press, release and repeat.
+            // Event type 1 is EXIT; key press, release and repeat follow it.
             CletCall::Key { kind, key } => &[(kind + 1) as u32, key as u32, 0],
             CletCall::Notify { kind, param1, param2 } => &[kind as u32, param1 as u32, param2 as u32],
         };

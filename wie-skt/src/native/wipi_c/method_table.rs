@@ -834,7 +834,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
     }
 }
 
-// ApiLink.h reserves this slot. The observed caller passes an orientation string and zero, then discards R0.
+// The observed caller passes an orientation string and zero, then discards R0.
 async fn reserved5(_context: &mut dyn WIPICContext, command: u32, argument: u32) -> Result<i32> {
     tracing::warn!("stub MC_knlReserved5({command:#x}, {argument:#x})");
     Ok(0)
