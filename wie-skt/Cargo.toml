@@ -22,7 +22,7 @@ wie-wipi-c = { workspace = true }
 wie-wipi-java = { workspace = true }
 
 jvm = { workspace = true }
-wipi-types = { workspace = true }
+wipi-types = { workspace = true, features = ["skt"] }
 
 [dev-dependencies]
 test-utils = { workspace = true }

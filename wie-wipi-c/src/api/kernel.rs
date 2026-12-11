@@ -11,7 +11,12 @@ use wipi_types::wipic::{WIPICError, WIPICIndirectPtr, WIPICWord};
 
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, sprintf, write_generic, write_null_terminated_string_bytes};
 
-use crate::{WIPICMethodResult, WIPICResult, context::WIPICContext, globals::PENDING_TIMERS_HEAD, method::MethodBody};
+use crate::{
+    WIPICMethodResult, WIPICResult,
+    context::WIPICContext,
+    globals::{PENDING_TIMERS_HEAD, SHARED_BUFFERS_HEAD},
+    method::MethodBody,
+};
 
 #[repr(C, packed)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -55,6 +60,19 @@ pub async fn current_time(context: &mut dyn WIPICContext) -> Result<u64> {
     tracing::debug!("MC_knlCurrentTime()");
 
     Ok(context.system().platform().now().raw())
+}
+
+pub async fn get_platform_version(context: &mut dyn WIPICContext, ptr_version: u32, buf_size: i32) -> WIPICMethodResult<i32> {
+    tracing::debug!("OEMC_knlGetPlatformVersion({ptr_version:#x}, {buf_size})");
+    const VERSION: &[u8] = b"2.0.0\0";
+    if ptr_version == 0 {
+        return Err(WIPICError::Invalid.into());
+    }
+    if buf_size < VERSION.len() as i32 {
+        return Err(WIPICError::InsufficientBufferSize.into());
+    }
+    context.write_bytes(ptr_version, VERSION)?;
+    Ok(0)
 }
 
 pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWord, p_out: WIPICWord, buf_size: WIPICWord) -> WIPICMethodResult<i32> {
@@ -358,10 +376,83 @@ pub async fn get_access_level(context: &mut dyn WIPICContext) -> Result<i32> {
     Ok(slvl.and_then(|x| u128::from_str_radix(&x, 16).ok()).unwrap_or(0) as i32)
 }
 
-pub async fn get_shared_buf(_context: &mut dyn WIPICContext, name: WIPICWord) -> Result<WIPICIndirectPtr> {
-    tracing::warn!("stub MC_knlGetSharedBuf({name:#x})");
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SharedBufferHeader {
+    next: u32,
+    size: u32,
+    allocation_size: u32,
+}
 
-    Ok(WIPICIndirectPtr(0))
+fn find_shared_buf(context: &dyn WIPICContext, name: &[u8]) -> Result<u32> {
+    let mut ptr = read_generic::<u32, _>(context, SHARED_BUFFERS_HEAD)?;
+    while ptr != 0 {
+        let header: SharedBufferHeader = read_generic(context, ptr)?;
+        let data = ptr + size_of::<SharedBufferHeader>() as u32;
+        if read_null_terminated_string_bytes(context, data + header.size)? == name {
+            return Ok(data);
+        }
+        ptr = header.next;
+    }
+    Ok(0)
+}
+
+pub async fn create_shared_buf(context: &mut dyn WIPICContext, ptr_name: u32, size: i32) -> Result<u32> {
+    tracing::debug!("MC_knlCreateSharedBuf({ptr_name:#x}, {size})");
+    let name = read_null_terminated_string_bytes(context, ptr_name)?;
+    if size <= 0 || find_shared_buf(context, &name)? != 0 {
+        return Ok(0);
+    }
+    let size = size as u32;
+    let Some(total) = u32::try_from(name.len())
+        .ok()
+        .and_then(|len| len.checked_add(size))
+        .and_then(|n| n.checked_add(size_of::<SharedBufferHeader>() as u32 + 1))
+    else {
+        return Ok(0);
+    };
+    let ptr = match context.alloc_raw(total) {
+        Ok(ptr) => ptr,
+        Err(WieError::AllocationFailure) => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let next = read_generic(context, SHARED_BUFFERS_HEAD)?;
+    write_generic(
+        context,
+        ptr,
+        SharedBufferHeader {
+            next,
+            size,
+            allocation_size: total,
+        },
+    )?;
+    let data = ptr + size_of::<SharedBufferHeader>() as u32;
+    write_null_terminated_string_bytes(context, data + size, &name)?;
+    write_generic(context, SHARED_BUFFERS_HEAD, ptr)?;
+    Ok(data)
+}
+
+pub async fn get_shared_buf(context: &mut dyn WIPICContext, ptr_name: u32) -> Result<u32> {
+    tracing::debug!("MC_knlGetSharedBuf({ptr_name:#x})");
+    find_shared_buf(context, &read_null_terminated_string_bytes(context, ptr_name)?)
+}
+
+pub async fn destroy_shared_buf(context: &mut dyn WIPICContext, buffer: u32) -> WIPICMethodResult<i32> {
+    tracing::debug!("MC_knlDestroySharedBuf({buffer:#x})");
+    let mut link = SHARED_BUFFERS_HEAD;
+    loop {
+        let ptr: u32 = read_generic(context, link)?;
+        if ptr == 0 {
+            return Err(WIPICError::Invalid.into());
+        }
+        let header: SharedBufferHeader = read_generic(context, ptr)?;
+        if ptr + size_of::<SharedBufferHeader>() as u32 == buffer {
+            write_generic(context, link, header.next)?;
+            context.free_raw(ptr, header.allocation_size)?;
+            return Ok(0);
+        }
+        link = ptr + core::mem::offset_of!(SharedBufferHeader, next) as u32;
+    }
 }
 
 pub async fn get_program_name(context: &mut dyn WIPICContext, name_buf: WIPICWord, buf_size: i32) -> WIPICMethodResult<i32> {

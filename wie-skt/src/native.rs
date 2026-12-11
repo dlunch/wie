@@ -1,17 +1,57 @@
-mod api;
-mod context;
 mod image;
-mod shared_buffer;
+mod wipi_c;
 
-use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
+use core::pin::Pin;
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System};
+use jvm::{Jvm, Result as JvmResult};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, TaskRunner};
 use wie_core_arm::{Allocator, ArmCore};
-use wie_midp::classes::net::wie::MIDPKeyCode;
+use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
 use wie_util::Result;
-use wie_wipi_java::classes::net::wie::WIPIKeyCode;
+use wie_wipi_java::classes::net::wie::clet::{self, Clet, CletCall, CletCallbacks};
+use wipi_types::skt::wipic::ApiLinkTable;
 
 use crate::SktNativeArchive;
+
+struct SktTaskRunner {
+    core: ArmCore,
+}
+
+#[async_trait::async_trait]
+impl TaskRunner for SktTaskRunner {
+    async fn run(&self, future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
+        self.core.run_in_thread(move || future)?.await
+    }
+}
+
+struct SktCletContext {
+    core: ArmCore,
+    system: System,
+}
+
+#[async_trait::async_trait]
+impl CletCallbacks for SktCletContext {
+    async fn call(&self, jvm: &Jvm, address: u32, call: CletCall) -> JvmResult<()> {
+        let args: &[u32] = match call {
+            CletCall::Start => &[0, 0],
+            CletCall::Paint => {
+                let screen = self.system.platform().screen();
+                &[0, 0, screen.width(), screen.height()]
+            }
+            // MChal.h puts EXIT before key press, release and repeat.
+            CletCall::Key { kind, key } => &[(kind + 1) as u32, key as u32, 0],
+            CletCall::Notify { kind, param1, param2 } => &[kind as u32, param1 as u32, param2 as u32],
+        };
+        match self.core.clone().run_function(address, args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let message = format!("{error}{}", self.core.dump_reg_stack(image::IMAGE_BASE));
+                Err(jvm.exception("net/wie/WieError", &message).await)
+            }
+        }
+    }
+}
 
 pub struct SktNativeEmulator {
     core: ArmCore,
@@ -29,52 +69,56 @@ impl SktNativeEmulator {
         if let Some((width, height)) = options.screen_size {
             platform.screen().resize(width, height)?;
         }
-        let system = System::new(platform, archive.pid, archive.pid, DefaultTaskRunner);
         let phone_number = options.phone_number.take().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let mut core = ArmCore::new(options)?;
+        let system = System::new(platform, archive.pid, archive.pid, SktTaskRunner { core: core.clone() });
         Allocator::init(&mut core)?;
-        let root = api::install(&mut core, system.clone(), phone_number)?;
+        let root = Allocator::alloc(&mut core, size_of::<ApiLinkTable>() as u32)?;
         let clet = image::load(&mut core, &system, archive.image, root)?;
-        tracing::info!("Loading SKT WIPI-C application {}, startClet={:#x}", archive.pid, clet.start);
+        tracing::info!("Loading SKT WIPI-C application {}, startClet={:#x}", archive.pid, clet.start_clet);
         for (name, data) in files.into_iter().chain(additional_archives.into_iter().flatten()) {
             system.filesystem().add_virtual(&name, data);
         }
 
-        let host = system.clone();
-        let mut cpu = core.clone();
-        let task = core.run_in_thread(move || async move {
-            cpu.prepare_execution().await?;
-            cpu.run_function::<()>(clet.start, &[0, 0]).await?;
-            loop {
-                let listener = host.event_queue().listen();
-                let event = host.event_queue().pop();
-                match event {
-                    Some(Event::Redraw | Event::Repaint) => {
-                        let screen = host.platform().screen();
-                        let dimensions = [0, 0, screen.width(), screen.height()];
-                        cpu.run_function::<()>(clet.paint, &dimensions).await?;
-                    }
-                    Some(event @ (Event::Keydown(key) | Event::Keyup(key) | Event::Keyrepeat(key))) => {
-                        // MChal.h assigns 1 to EXIT, followed by key press, release and repeat.
-                        let kind = match event {
-                            Event::Keydown(_) => 2,
-                            Event::Keyup(_) => 3,
-                            _ => 4,
-                        };
-                        let key = WIPIKeyCode::from_midp_raw(MIDPKeyCode::from_key_code(key) as i32);
-                        cpu.run_function::<()>(clet.event, &[kind, key as u32, 0]).await?;
-                    }
-                    Some(Event::Notify { r#type, param1, param2 }) => {
-                        cpu.run_function::<()>(clet.event, &[r#type as u32, param1 as u32, param2 as u32]).await?;
-                    }
-                    Some(Event::Timer { callback, .. }) => callback().await?,
-                    Some(Event::TextInput { .. }) => {}
-                    None => listener.await,
-                }
-            }
-        })?;
-        system.spawn(move || task);
+        let mut core_clone = core.clone();
+        let system_clone = system.clone();
+        system.spawn(async move || Self::do_start(&mut core_clone, &system_clone, root, clet, &phone_number).await);
         Ok(Self { core, system })
+    }
+
+    #[tracing::instrument(name = "start", skip_all)]
+    async fn do_start(core: &mut ArmCore, system: &System, root: u32, functions: image::CletFunctions, phone_number: &str) -> Result<()> {
+        let protos = [wie_midp::get_protos().into(), wie_wipi_java::get_protos().into()];
+        let jvm = JvmSupport::new_jvm(
+            system,
+            None,
+            Box::new(protos),
+            &[("wie.phoneNumber", phone_number)],
+            RustJavaJvmImplementation,
+        )
+        .await?;
+        let context = Arc::new(SktCletContext {
+            core: core.clone(),
+            system: system.clone(),
+        });
+        if let Err(error) = clet::register(&jvm, &RustJavaJvmImplementation, context).await {
+            return Err(JvmSupport::to_wie_err(&jvm, error).await);
+        }
+        wipi_c::interface::install_wipic_interfaces(core, system, &jvm, root)?;
+        core.prepare_execution().await?;
+        let clet = Clet {
+            start_clet: functions.start_clet,
+            pause_clet: functions.pause_clet,
+            resume_clet: functions.resume_clet,
+            destroy_clet: functions.destroy_clet,
+            paint_clet: functions.paint_clet,
+            handle_clet_event: functions.handle_clet_event,
+        };
+        if let Err(error) = clet.launch(&jvm).await {
+            return Err(JvmSupport::to_wie_err(&jvm, error).await);
+        }
+        jvm.detach_thread().unwrap();
+        Ok(())
     }
 }
 

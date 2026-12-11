@@ -2,9 +2,9 @@ use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_wipi_java::classes::org::kwis::msp::lcdui::Display;
+use crate::classes::org::kwis::msp::lcdui::Display;
 
-use super::CletWrapperContext;
+use super::clet::{CletCall, CletWrapperContext};
 
 // class net.wie.CletWrapper
 #[java_class(name = "net/wie/CletWrapper", extends = "org/kwis/msp/lcdui/Jlet", public)]
@@ -61,6 +61,6 @@ impl CletWrapper {
             )
             .await?;
 
-        context.call_function(jvm, start_clet as _, &[]).await
+        context.call(jvm, start_clet as _, CletCall::Start).await
     }
 }

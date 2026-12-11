@@ -1,10 +1,10 @@
-use alloc::{string::ToString, vec};
+use alloc::string::ToString;
 
 mod context;
 pub(super) mod graphics;
 mod uic;
 
-use jvm::{Jvm, Result as JvmResult, runtime::JavaLangString};
+use jvm::Jvm;
 use wipi_types::{lgt::CletFunctions, wipic::WIPICError};
 
 use wie_backend::System;
@@ -15,6 +15,8 @@ use wie_wipi_c::{
     MethodImpl, WIPICContext, WIPICMethodResult as SharedWIPICMethodResult,
     api::{fs, graphics as shared_graphics, im, kernel, media, misc, net, phone, serial, term_res, uic as shared_uic, util},
 };
+
+use wie_wipi_java::classes::net::wie::clet::Clet;
 
 use context::LgtWIPICContext;
 
@@ -224,32 +226,15 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
     graphics::set_use_annunciator(core, a1)?;
     let functions: CletFunctions = read_generic(core, function_table)?;
 
-    jvm.put_static_field("net/wie/CletWrapper", "startClet", "I", functions.start_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "pauseClet", "I", functions.pause_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "resumeClet", "I", functions.resume_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "destroyClet", "I", functions.destroy_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "paintClet", "I", functions.paint_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "handleCletEvent", "I", functions.handle_clet_event as i32)
-        .await
-        .unwrap();
-
-    let main_class_name = JavaLangString::from_rust_string(jvm, "net/wie/CletWrapper").await.unwrap();
-    let args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
-    jvm.store_array(&args_array, 0, vec![main_class_name]).await.unwrap();
-
-    let result: JvmResult<()> = jvm
-        .invoke_static("org/kwis/msp/lcdui/Main", "startClet", "([Ljava/lang/String;)V", (args_array,))
-        .await;
+    let clet = Clet {
+        start_clet: functions.start_clet,
+        pause_clet: functions.pause_clet,
+        resume_clet: functions.resume_clet,
+        destroy_clet: functions.destroy_clet,
+        paint_clet: functions.paint_clet,
+        handle_clet_event: functions.handle_clet_event,
+    };
+    let result = clet.launch(jvm).await;
 
     if let Err(x) = result {
         return Err(JvmSupport::to_wie_err(jvm, x).await);

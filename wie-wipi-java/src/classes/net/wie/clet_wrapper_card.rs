@@ -1,9 +1,9 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_wipi_java::classes::org::kwis::msp::lcdui::Graphics;
+use crate::classes::org::kwis::msp::lcdui::Graphics;
 
-use super::CletWrapperContext;
+use super::clet::{CletCall, CletWrapperContext};
 
 // class net.wie.CletWrapperCard
 #[java_class(name = "net/wie/CletWrapperCard", extends = "org/kwis/msp/lcdui/Card", public)]
@@ -46,7 +46,7 @@ impl CletWrapperCard {
 
         let paint_clet: i32 = jvm.get_field(&this, "net/wie/CletWrapperCard", "paintClet", "I").await?;
 
-        context.call_function(jvm, paint_clet as _, &[]).await
+        context.call(jvm, paint_clet as _, CletCall::Paint).await
     }
 
     #[method(protected)]
@@ -54,8 +54,7 @@ impl CletWrapperCard {
         tracing::debug!("net.wie.CletWrapperCard::keyNotify({this:?}, {type}, {key})");
 
         let handle_clet_event: i32 = jvm.get_field(&this, "net/wie/CletWrapperCard", "handleCletEvent", "I").await?;
-        let r#type = r#type + 501; // TODO constants
-        context.call_function(jvm, handle_clet_event as _, &[r#type as _, key as _, 0]).await?;
+        context.call(jvm, handle_clet_event as _, CletCall::Key { kind: r#type, key }).await?;
 
         Ok(true)
     }
@@ -73,7 +72,15 @@ impl CletWrapperCard {
 
         let handle_clet_event: i32 = jvm.get_field(&this, "net/wie/CletWrapperCard", "handleCletEvent", "I").await?;
         context
-            .call_function(jvm, handle_clet_event as _, &[r#type as _, param1 as _, param2 as _])
+            .call(
+                jvm,
+                handle_clet_event as _,
+                CletCall::Notify {
+                    kind: r#type,
+                    param1,
+                    param2,
+                },
+            )
             .await
     }
 }

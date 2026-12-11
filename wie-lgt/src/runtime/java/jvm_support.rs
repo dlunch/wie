@@ -17,9 +17,9 @@ use wie_core_arm::ArmCore;
 use wie_jvm_support::{JvmImplementation, JvmSupport, native::NativeJavaValueCodec};
 use wie_midp::get_protos as get_midp_protos;
 use wie_util::{Result, WieError};
-use wie_wipi_java::get_protos as get_wipi_java_protos;
+use wie_wipi_java::{classes::net::wie::clet, get_protos as get_wipi_java_protos};
 
-use super::classes::net::wie::{CletWrapper, CletWrapperCard, CletWrapperContext, LgtClassLoader};
+use super::classes::net::wie::{LgtClassLoader, LgtCletContext};
 
 use jvm_implementation::LgtJvmImplementation;
 
@@ -51,13 +51,9 @@ impl LgtJvmSupport {
             return Err(JvmSupport::to_wie_err(&jvm, error).await);
         }
 
-        let context = CletWrapperContext { core: core.clone() };
-        for proto in [CletWrapper::as_proto(), CletWrapperCard::as_proto()] {
-            let class = match implementation.define_class_rust(&jvm, proto, context.clone()).await {
-                Ok(class) => class,
-                Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
-            };
-            jvm.register_class(class, None).await.unwrap();
+        let context = LgtCletContext { core: core.clone() };
+        if let Err(error) = clet::register(&jvm, &implementation, Arc::new(context)).await {
+            return Err(JvmSupport::to_wie_err(&jvm, error).await);
         }
 
         Ok(jvm)

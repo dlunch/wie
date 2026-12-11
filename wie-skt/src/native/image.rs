@@ -10,18 +10,18 @@ use wie_util::{ByteWrite, Result, WieError};
 
 // DAF links text at zero and writable data at 0x01001000. Move both by the
 // same amount so that the null page stays unmapped and relative references hold.
-const IMAGE_BASE: u32 = 0x100000;
+pub const IMAGE_BASE: u32 = 0x100000;
 const DATA_BASE: u32 = IMAGE_BASE + 0x01001000;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct CletFunctions {
-    pub start: u32,
-    pub destroy: u32,
-    pub pause: u32,
-    pub resume: u32,
-    pub paint: u32,
-    pub event: u32,
+    pub start_clet: u32,
+    pub destroy_clet: u32,
+    pub pause_clet: u32,
+    pub resume_clet: u32,
+    pub paint_clet: u32,
+    pub handle_clet_event: u32,
 }
 
 #[repr(C)]
@@ -135,62 +135,77 @@ fn load_resources(system: &System, resources: &[u8]) -> Option<()> {
 }
 
 pub fn load(core: &mut ArmCore, system: &System, data: &[u8], api_root: u32) -> Result<CletFunctions> {
-    let invalid = || WieError::FatalError("Invalid SKT DAF image".into());
     // Some installations prepend a 32-byte envelope with its size in the first word.
     let data = if data.starts_with(&32u32.to_le_bytes()) {
-        data.get(32..).ok_or_else(invalid)?
+        data.get(32..).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?
     } else {
         data
     };
-    let (header, sections) = data.split_at_checked(size_of::<DafHeader>()).ok_or_else(invalid)?;
+    let (header, sections) = data
+        .split_at_checked(size_of::<DafHeader>())
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
     let header: DafHeader = pod_read_unaligned(header);
     if u32::from_le(header.header_size) as usize != size_of::<DafHeader>() {
-        return Err(invalid());
+        return Err(WieError::FatalError("Invalid SKT DAF image".into()));
     }
-    let (code, sections) = sections.split_at_checked(u32::from_le(header.code_size) as usize).ok_or_else(invalid)?;
-    let (data, sections) = sections.split_at_checked(u32::from_le(header.data_size) as usize).ok_or_else(invalid)?;
+    let (code, sections) = sections
+        .split_at_checked(u32::from_le(header.code_size) as usize)
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let (data, sections) = sections
+        .split_at_checked(u32::from_le(header.data_size) as usize)
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
     let (relocations, sections) = sections
         .split_at_checked(u32::from_le(header.relocation_size) as usize)
-        .ok_or_else(invalid)?;
-    let sections = sections.get(u32::from_le(header.extra_size) as usize..).ok_or_else(invalid)?;
-    let resources = sections.get(..u32::from_le(header.resource_size) as usize).ok_or_else(invalid)?;
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let sections = sections
+        .get(u32::from_le(header.extra_size) as usize..)
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let resources = sections
+        .get(..u32::from_le(header.resource_size) as usize)
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
 
-    let (sizes, streams) = relocations.split_at_checked(size_of::<RelocationHeader>()).ok_or_else(invalid)?;
+    let (sizes, streams) = relocations
+        .split_at_checked(size_of::<RelocationHeader>())
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
     let sizes: RelocationHeader = pod_read_unaligned(sizes);
     let (code_stream, streams) = streams
         .split_at_checked(u32::from_le(sizes.code_stream_size) as usize)
-        .ok_or_else(invalid)?;
-    let data_stream = streams.get(..u32::from_le(sizes.data_stream_size) as usize).ok_or_else(invalid)?;
-    let code = relocate(code, code_stream).ok_or_else(invalid)?;
-    let mut data = relocate(data, data_stream).ok_or_else(invalid)?;
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let data_stream = streams
+        .get(..u32::from_le(sizes.data_stream_size) as usize)
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let code = relocate(code, code_stream).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
+    let mut data = relocate(data, data_stream).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
 
-    let ptr = data.first_chunk_mut::<4>().ok_or_else(invalid)?;
+    let ptr = data
+        .first_chunk_mut::<4>()
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
     if u32::from_le_bytes(*ptr) != 0xcafe_cafe {
-        return Err(invalid());
+        return Err(WieError::FatalError("Invalid SKT DAF image".into()));
     }
     *ptr = api_root.to_le_bytes();
     let writable_size = u32::from_le(header.data_size)
         .checked_add(u32::from_le(header.bss_size))
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
     if code.len() > (DATA_BASE - IMAGE_BASE) as usize || writable_size > HEAP_BASE - DATA_BASE {
-        return Err(invalid());
+        return Err(WieError::FatalError("Invalid SKT DAF image".into()));
     }
     let mut functions = header.functions;
     for entry in [
-        &mut functions.start,
-        &mut functions.destroy,
-        &mut functions.pause,
-        &mut functions.resume,
-        &mut functions.paint,
-        &mut functions.event,
+        &mut functions.start_clet,
+        &mut functions.destroy_clet,
+        &mut functions.pause_clet,
+        &mut functions.resume_clet,
+        &mut functions.paint_clet,
+        &mut functions.handle_clet_event,
     ] {
         let linked = u32::from_le(*entry);
         if (linked & !1) as usize >= code.len() {
-            return Err(invalid());
+            return Err(WieError::FatalError("Invalid SKT DAF image".into()));
         }
         *entry = IMAGE_BASE + linked;
     }
-    load_resources(system, resources).ok_or_else(invalid)?;
+    load_resources(system, resources).ok_or_else(|| WieError::FatalError("Invalid SKT DAF image".into()))?;
     core.load(&code, IMAGE_BASE, code.len())?;
     core.map(DATA_BASE, writable_size)?;
     core.write_bytes(DATA_BASE, &data)?;
@@ -223,7 +238,7 @@ mod tests {
             bss_size: 4,
             relocation_size: relocations.len() as u32,
             functions: CletFunctions {
-                start: 1,
+                start_clet: 1,
                 ..CletFunctions::zeroed()
             },
             ..DafHeader::zeroed()
@@ -232,7 +247,7 @@ mod tests {
         let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let mut core = ArmCore::new(Options::default())?;
         let functions = load(&mut core, &system, &image, 1)?;
-        let result: u32 = core.run_function_sync(functions.start, &[], |_, _| unreachable!())?;
+        let result: u32 = core.run_function_sync(functions.start_clet, &[], |_, _| unreachable!())?;
         assert_eq!(result, 42);
         Ok(())
     }

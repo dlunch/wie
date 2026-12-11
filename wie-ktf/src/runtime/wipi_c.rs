@@ -50,8 +50,8 @@ mod tests {
     use jvm::ClassInstance;
     use test_utils::TestPlatform;
     use wipi_types::{
-        ktf::wipic::{WIPICGraphicsInterface, WIPICInterface},
-        wipic::WIPICFramebuffer,
+        ktf::wipic::WIPICInterface,
+        wipic::{WIPICFramebuffer, WIPICGraphicsInterface},
     };
 
     use wie_backend::{DefaultTaskRunner, Options, System};

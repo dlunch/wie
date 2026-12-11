@@ -26,7 +26,7 @@ pub fn wmr_icon(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 // Both the installation descriptor and the registry encode strings with a byte count, without padding.
-fn field<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+fn read_counted_string<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
     let (len, data) = input.split_first_chunk()?;
     let (value, rest) = data.split_at_checked(u32::from_le_bytes(*len) as usize)?;
     *input = rest;
@@ -41,48 +41,48 @@ struct RegistryHeader {
     reserved: u32,
 }
 
-fn registration(mut input: &[u8]) -> Option<(&str, Cow<'_, str>)> {
+fn parse_registration(mut input: &[u8]) -> Option<(&str, Cow<'_, str>)> {
     let (header, rest) = input.split_at_checked(size_of::<RegistryHeader>())?;
     let header: RegistryHeader = pod_read_unaligned(header);
     input = rest;
-    if u32::from_le(header.count) != 1 || field(&mut input)? != b"CONTENT" {
+    if u32::from_le(header.count) != 1 || read_counted_string(&mut input)? != b"CONTENT" {
         return None;
     }
-    let pid = str::from_utf8(field(&mut input)?).ok()?;
-    if field(&mut input)? != b"application/x-wipi-app" {
+    let pid = str::from_utf8(read_counted_string(&mut input)?).ok()?;
+    if read_counted_string(&mut input)? != b"application/x-wipi-app" {
         return None;
     }
-    field(&mut input)?;
+    read_counted_string(&mut input)?;
     let (count, rest) = input.split_first_chunk()?;
     if u32::from_le_bytes(*count) == 0 {
         return None;
     }
     input = rest;
-    let (title, _) = EUC_KR.decode_without_bom_handling(field(&mut input)?);
+    let (title, _) = EUC_KR.decode_without_bom_handling(read_counted_string(&mut input)?);
     Some((pid, title))
 }
 
-fn download_url(mut input: &[u8]) -> Option<&str> {
+fn parse_download_url(mut input: &[u8]) -> Option<&str> {
     let (flags, rest) = input.split_first_chunk()?;
     input = rest;
     match u32::from_le_bytes(*flags) {
         0 => {}
         0x10000 => {
-            field(&mut input)?;
-            field(&mut input)?;
+            read_counted_string(&mut input)?;
+            read_counted_string(&mut input)?;
         }
         _ => return None,
     }
     // The four fixed words precede the descriptor's timestamp and length-prefixed media fields.
     input = input.get(size_of::<[u32; 4]>()..)?;
-    field(&mut input)?;
-    if field(&mut input)? != b"application/x-wipi-app" || field(&mut input)? != b"daf" {
+    read_counted_string(&mut input)?;
+    if read_counted_string(&mut input)? != b"application/x-wipi-app" || read_counted_string(&mut input)? != b"daf" {
         return None;
     }
-    field(&mut input)?; // Version
+    read_counted_string(&mut input)?; // Version
     input = input.get(size_of::<[u32; 3]>()..)?;
-    field(&mut input)?; // Descriptor URL
-    str::from_utf8(field(&mut input)?).ok()
+    read_counted_string(&mut input)?; // Descriptor URL
+    str::from_utf8(read_counted_string(&mut input)?).ok()
 }
 
 pub struct SktNativeArchive<'a> {
@@ -102,12 +102,12 @@ impl<'a> SktNativeArchive<'a> {
         let descriptor = files
             .get(&format!("{stem}.mod"))
             .ok_or_else(|| WieError::FatalError("Missing SKT DAF descriptor".into()))?;
-        let url = download_url(descriptor).ok_or_else(|| WieError::FatalError("Invalid SKT DAF descriptor".into()))?;
+        let url = parse_download_url(descriptor).ok_or_else(|| WieError::FatalError("Invalid SKT DAF descriptor".into()))?;
         let registry_name = stem
             .rsplit_once('/')
             .map_or_else(|| String::from("registry.dat"), |(dir, _)| format!("{dir}/registry.dat"));
         let (pid, title) = if let Some(registry) = files.get(&registry_name) {
-            let (pid, title) = registration(registry).ok_or_else(|| WieError::FatalError("Invalid SKT content registry".into()))?;
+            let (pid, title) = parse_registration(registry).ok_or_else(|| WieError::FatalError("Invalid SKT content registry".into()))?;
             (pid, Some(title))
         } else {
             // Retail SKT download URLs carry the program name in the SMF filename.

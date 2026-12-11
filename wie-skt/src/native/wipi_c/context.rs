@@ -1,7 +1,8 @@
-use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use core::mem::offset_of;
 
 use bytemuck::{Pod, Zeroable};
+use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
 
 use wie_backend::{Event, Instant, System};
@@ -9,35 +10,26 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{WIPICContext, WIPICMethodBody};
 
-// Carrier-owned words in the ARM core's per-application global page.
-#[repr(C)]
-struct NativeGlobals {
-    shared_buffers: u32,
-    clone_framebuffer: u32,
-}
-
-const GLOBALS: u32 = 0x7fff2000;
-pub const SHARED_BUFFERS: u32 = GLOBALS + offset_of!(NativeGlobals, shared_buffers) as u32;
-pub const CLONE_FRAMEBUFFER: u32 = GLOBALS + offset_of!(NativeGlobals, clone_framebuffer) as u32;
+pub const CLONE_FRAMEBUFFER_PTR: u32 = 0x7fff2000;
 
 // The handset handle is the word immediately before the payload. MC_GETDPTR
 // dereferences it, and native callers can also address the following bytes inline.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Allocation {
+struct AllocationHeader {
     size: u32,
-    data: u32,
+    ptr_data: u32,
 }
 
 #[derive(Clone)]
-pub struct SktContext {
+pub struct SktWIPICContext {
     pub core: ArmCore,
     pub system: System,
-    pub phone_number: String,
+    pub jvm: Jvm,
 }
 
 #[async_trait::async_trait]
-impl WIPICContext for SktContext {
+impl WIPICContext for SktWIPICContext {
     async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
         Ok(None)
     }
@@ -47,26 +39,26 @@ impl WIPICContext for SktContext {
     }
 
     fn alloc(&mut self, size: u32) -> Result<WIPICIndirectPtr> {
-        let header = size_of::<Allocation>() as u32;
+        let header = size_of::<AllocationHeader>() as u32;
         let total = size.checked_add(header).ok_or(WieError::AllocationFailure)?;
         let ptr = Allocator::alloc(&mut self.core, total)?;
         write_generic(
             &mut self.core,
             ptr,
-            Allocation {
-                data: ptr + header,
+            AllocationHeader {
+                ptr_data: ptr + header,
                 size: total,
             },
         )?;
-        Ok(WIPICIndirectPtr(ptr + offset_of!(Allocation, data) as u32))
+        Ok(WIPICIndirectPtr(ptr + offset_of!(AllocationHeader, ptr_data) as u32))
     }
 
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
         let ptr = memory
             .0
-            .checked_sub(offset_of!(Allocation, data) as u32)
+            .checked_sub(offset_of!(AllocationHeader, ptr_data) as u32)
             .ok_or(WieError::InvalidMemoryAccess(memory.0))?;
-        let allocation: Allocation = read_generic(&self.core, ptr)?;
+        let allocation: AllocationHeader = read_generic(&self.core, ptr)?;
         Allocator::free(&mut self.core, ptr, allocation.size)
     }
 
@@ -88,16 +80,25 @@ impl WIPICContext for SktContext {
 
     fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()> {
         let mut context = self.clone();
-        let task = self.core.run_in_thread(move || async move {
+        self.system.spawn(move || async move {
             callback.call(&mut context, &[]).await?;
             Ok(())
-        })?;
-        self.system.spawn(move || task);
+        });
         Ok(())
     }
 
     async fn java_property(&self, name: &str) -> Result<Option<String>> {
-        Ok((name == "wie.phoneNumber").then(|| self.phone_number.clone()))
+        let name = JavaLangString::from_rust_string(&self.jvm, name).await.unwrap();
+        let value: Option<Arc<dyn ClassInstance>> = self
+            .jvm
+            .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (name,))
+            .await
+            .unwrap();
+
+        Ok(match value {
+            Some(value) => Some(JavaLangString::to_rust_string(&self.jvm, &value).await.unwrap()),
+            None => None,
+        })
     }
 
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
@@ -136,13 +137,13 @@ impl WIPICContext for SktContext {
     }
 }
 
-impl ByteRead for SktContext {
+impl ByteRead for SktWIPICContext {
     fn read_bytes(&self, address: u32, result: &mut [u8]) -> Result<usize> {
         self.core.read_bytes(address, result)
     }
 }
 
-impl ByteWrite for SktContext {
+impl ByteWrite for SktWIPICContext {
     fn write_bytes(&mut self, address: u32, data: &[u8]) -> Result<()> {
         self.core.write_bytes(address, data)
     }
