@@ -1,0 +1,100 @@
+use alloc::vec::Vec;
+
+use glam::{Mat4, Quat, Vec3, Vec4};
+use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm_class_proto::{java_class, java_methods};
+
+use wie_jvm_support::WieJvmContext;
+
+use crate::classes::javax::microedition::m3g::Transform;
+
+// abstract class javax.microedition.m3g.Transformable
+#[java_class(
+    name = "javax/microedition/m3g/Transformable",
+    extends = "javax/microedition/m3g/Object3D",
+    public,
+    abstract
+)]
+pub struct Transformable {
+    #[field(private)]
+    translation: ClassInstanceRef<Array<f32>>,
+    #[field(private)]
+    orientation: ClassInstanceRef<Array<f32>>,
+    #[field(private)]
+    matrix: ClassInstanceRef<Array<f32>>,
+}
+
+#[java_methods]
+impl Transformable {
+    #[method(constructor)]
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::<init>({this:?})");
+
+        jvm.invoke_special(&this, "javax/microedition/m3g/Object3D", "<init>", "()V", ()).await
+    }
+
+    #[method(public)]
+    async fn set_translation(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, tx: f32, ty: f32, tz: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::setTranslation({this:?}, {tx}, {ty}, {tz})");
+
+        let xyz = jvm.instantiate_array("F", 3).await?;
+        jvm.store_array(&xyz, 0, [tx, ty, tz]).await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Transformable", "translation", "[F", xyz)
+            .await
+    }
+
+    #[method(public)]
+    async fn set_orientation(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, angle: f32, ax: f32, ay: f32, az: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::setOrientation({this:?}, {angle}, {ax}, {ay}, {az})");
+
+        let rotation = Transform::rotation(jvm, angle, Vec3::new(ax, ay, az)).await?;
+        let quat = jvm.instantiate_array("F", 4).await?;
+        jvm.store_array(&quat, 0, rotation.to_array()).await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Transformable", "orientation", "[F", quat)
+            .await
+    }
+
+    #[method(public)]
+    async fn set_transform(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, transform: ClassInstanceRef<Transform>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::setTransform({this:?}, {transform:?})");
+
+        if transform.is_null() {
+            return jvm
+                .put_field(
+                    &this,
+                    "javax/microedition/m3g/Transformable",
+                    "matrix",
+                    "[F",
+                    ClassInstanceRef::<Array<f32>>::new(None),
+                )
+                .await;
+        }
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        let matrix = Transform::matrix(jvm, &array).await?;
+        if jvm.is_instance(&**this, "javax/microedition/m3g/Node") && matrix.row(3) != Vec4::W {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "non-affine transform").await);
+        }
+        let copy = jvm.instantiate_array("F", 16).await?;
+        jvm.store_array(&copy, 0, matrix.transpose().to_cols_array()).await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Transformable", "matrix", "[F", copy).await
+    }
+
+    pub async fn composite<T: Sync>(jvm: &Jvm, this: &ClassInstanceRef<T>) -> JvmResult<Mat4> {
+        let translation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
+        let orientation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
+        let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "matrix", "[F").await?;
+        let mut result = Mat4::IDENTITY;
+        if !translation.is_null() {
+            let xyz: Vec<f32> = jvm.load_array(&translation, 0, 3).await?;
+            result = Mat4::from_translation(Vec3::from_slice(&xyz));
+        }
+        if !orientation.is_null() {
+            let rotation: Vec<f32> = jvm.load_array(&orientation, 0, 4).await?;
+            result *= Mat4::from_quat(Quat::from_slice(&rotation));
+        }
+        if !matrix.is_null() {
+            result *= Transform::matrix(jvm, &matrix).await?;
+        }
+        Ok(result)
+    }
+}
