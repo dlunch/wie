@@ -3,13 +3,13 @@ use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable, cast_slice};
 
-use wie_backend::canvas::{Canvas, Color, Image, ImageBufferCanvas, PixelType, Rgb565Pixel, VecImageBuffer};
+use wie_backend::canvas::{Color, Image, PixelType, Rgb565Pixel, VecImageBuffer};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 
 use crate::{
     Context, Method,
-    display::{blit, read_bitmap_data},
+    display::read_bitmap_data,
     sdk::{EBADPARM, ECLASSNOTSUPPORT, ENOMEMORY, EUNSUPPORTED, SUCCESS},
 };
 
@@ -55,10 +55,16 @@ impl Bitmap {
     // Rows are 32-bit aligned, and the pixel array follows the record in the same allocation.
     pub fn alloc(core: &mut ArmCore, vt: u32, width: u16, height: u16, depth: u8, color_scheme: u8) -> Result<Option<u32>> {
         let pitch = (u32::from(width) * u32::from(depth)).div_ceil(32) * 4;
-        let size = pitch
+        // IDIB stores the pitch as int16, so wider rows cannot be represented.
+        let Ok(stored_pitch) = i16::try_from(pitch) else {
+            return Ok(None);
+        };
+        let Some(size) = pitch
             .checked_mul(u32::from(height))
             .and_then(|n| n.checked_add(size_of::<Bitmap>() as u32))
-            .ok_or(WieError::AllocationFailure)?;
+        else {
+            return Ok(None);
+        };
         let address = match Allocator::alloc(core, size) {
             Err(WieError::AllocationFailure) => return Ok(None),
             result => result?,
@@ -70,7 +76,7 @@ impl Bitmap {
                 pixels,
                 width,
                 height,
-                pitch: pitch as i16,
+                pitch: stored_pitch,
                 depth,
                 color_scheme,
                 ..Zeroable::zeroed()
@@ -118,10 +124,6 @@ impl Dib {
             raw.truncate(width * height);
         }
         Ok(VecImageBuffer::from_raw(width as u32, height as u32, raw))
-    }
-
-    pub fn canvas(&self, core: &ArmCore) -> Result<ImageBufferCanvas<VecImageBuffer<Rgb565Pixel>>> {
-        Ok(ImageBufferCanvas::new(self.image(core)?))
     }
 
     pub fn write_image(&self, core: &mut ArmCore, image: &dyn Image) -> Result<()> {
@@ -189,7 +191,7 @@ async fn native_to_rgb(_: &mut ArmCore, _: &mut Context, this: u32, color: u32) 
     Ok(u32::from_le_bytes([0, color.r, color.g, color.b]))
 }
 
-stub!(draw_pixel, "IBITMAP_DrawPixel", (this, x, y, color, operation), 0);
+stub!(draw_pixel, "IBITMAP_DrawPixel", (this, x, y, color, operation), EUNSUPPORTED);
 
 async fn get_pixel(core: &mut ArmCore, _: &mut Context, this: u32, x: u32, y: u32, out: u32) -> Result<u32> {
     tracing::debug!("IBITMAP_GetPixel({this:#x}, {x:#x}, {y:#x}, {out:#x})");
@@ -205,41 +207,28 @@ async fn get_pixel(core: &mut ArmCore, _: &mut Context, this: u32, x: u32, y: u3
     Ok(SUCCESS)
 }
 
-stub!(set_pixels, "IBITMAP_SetPixels", (this, count, points, color, operation), 0);
-stub!(draw_hscanline, "IBITMAP_DrawHScanline", (this, y, x_min, x_max, color, operation), 0);
-stub!(fill_rect, "IBITMAP_FillRect", (this, rect, color, operation), 0);
+stub!(set_pixels, "IBITMAP_SetPixels", (this, count, points, color, operation), EUNSUPPORTED);
+stub!(
+    draw_hscanline,
+    "IBITMAP_DrawHScanline",
+    (this, y, x_min, x_max, color, operation),
+    EUNSUPPORTED
+);
+stub!(fill_rect, "IBITMAP_FillRect", (this, rect, color, operation), EUNSUPPORTED);
 
-#[allow(clippy::too_many_arguments)]
-async fn blt_in(
-    core: &mut ArmCore,
-    _: &mut Context,
-    this: u32,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    source: u32,
-    src_x: u32,
-    src_y: u32,
-    operation: u32,
-) -> Result<u32> {
-    tracing::debug!("IBITMAP_BltIn({this:#x}, {x:#x}, {y:#x}, {width:#x}, {height:#x}, {source:#x}, {src_x:#x}, {src_y:#x}, {operation:#x})");
-    let target: Dib = read_generic(core, this)?;
-    let source: Dib = read_generic(core, source)?;
-    let mut canvas = target.canvas(core)?;
-    blit(
-        &mut canvas,
-        &source.image(core)?,
-        (x as i32, y as i32),
-        (src_x as i32, src_y as i32),
-        ((width as i32).max(0) as u32, (height as i32).max(0) as u32),
-        operation,
-    );
-    target.write_image(core, canvas.image())?;
-    Ok(SUCCESS)
-}
+stub!(
+    blt_in,
+    "IBITMAP_BltIn",
+    (this, x, y, width, height, source, src_x, src_y, operation),
+    EUNSUPPORTED
+);
 
-stub!(blt_out, "IBITMAP_BltOut", (this, x, y, width, height, target, src_x, src_y, operation), 0);
+stub!(
+    blt_out,
+    "IBITMAP_BltOut",
+    (this, x, y, width, height, target, src_x, src_y, operation),
+    EUNSUPPORTED
+);
 
 async fn get_info(core: &mut ArmCore, _: &mut Context, this: u32, info: u32, size: u32) -> Result<u32> {
     tracing::debug!("IBITMAP_GetInfo({this:#x}, {info:#x}, {size:#x})");

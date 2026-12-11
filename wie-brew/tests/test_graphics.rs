@@ -6,7 +6,7 @@ use wie_brew::BrewEmulator;
 use wie_util::Result;
 
 #[test]
-fn filled_rectangle_is_drawn_to_screen_bitmap() -> Result<()> {
+fn offscreen_rectangle_is_blitted_to_display() -> Result<()> {
     let files = extract_zip(include_bytes!("data/graphics.zip"))?;
     let pixels = Arc::new(Mutex::new(Vec::new()));
     let painted = pixels.clone();

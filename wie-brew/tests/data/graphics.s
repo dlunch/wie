@@ -44,9 +44,22 @@ handle_event:
     push {r4, r5, r6, lr}
     cmp r1, #0
     bne handled
-    @ The start event provides the display. Draw a framed, filled rectangle with IGraphics and update.
+    @ The start event provides the display. Draw a framed, filled rectangle with IGraphics into an
+    @ offscreen bitmap compatible with the device bitmap, blit it to the display and update.
     mov r5, r0
     ldr r4, [r3, #8]
+    mov r0, r4
+    adr r1, device
+    ldr ip, [r0]
+    ldr ip, [ip, #64]
+    blx ip
+    ldr r0, device
+    adr r1, offscreen
+    mov r2, #4
+    mov r3, #4
+    ldr ip, [r0]
+    ldr ip, [ip, #52]
+    blx ip
     ldr r0, [r5, #4]
     ldr r1, graphics_id
     adr r2, graphics
@@ -54,6 +67,11 @@ handle_event:
     ldr ip, [ip, #8]
     blx ip
     ldr r6, graphics
+    mov r0, r6
+    ldr r1, offscreen
+    ldr ip, [r0]
+    ldr ip, [ip, #152]
+    blx ip
     mov r0, r6
     mov r1, #0
     mov r2, #255
@@ -84,6 +102,24 @@ handle_event:
     ldr ip, [r0]
     ldr ip, [ip, #88]
     blx ip
+    sub sp, sp, #24
+    mov r0, #4
+    str r0, [sp]
+    ldr r0, offscreen
+    str r0, [sp, #4]
+    mov r0, #0
+    str r0, [sp, #8]
+    str r0, [sp, #12]
+    mov r0, #2
+    str r0, [sp, #16]
+    mov r0, r4
+    mov r1, #0
+    mov r2, #0
+    mov r3, #4
+    ldr ip, [r0]
+    ldr ip, [ip, #24]
+    blx ip
+    add sp, sp, #24
     mov r0, r4
     mov r1, #0
     ldr ip, [r0]
@@ -108,6 +144,8 @@ module:       .space 4
 module_table: .space 16
 applet:       .space 8
 applet_table: .space 12
+device:       .space 4
+offscreen:    .space 4
 graphics:     .space 4
 graphics_id:  .word 0x01002001
 rectangle:    .short 0, 0, 4, 4

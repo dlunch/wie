@@ -2,7 +2,7 @@ use core::mem::{replace, size_of};
 
 use bytemuck::{Pod, Zeroable};
 
-use wie_backend::canvas::{Canvas, Clip, Color};
+use wie_backend::canvas::{Canvas, Clip, Color, ImageBufferCanvas};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, read_generic, write_generic};
 
@@ -74,8 +74,7 @@ struct Pen {
 pub fn new(core: &mut ArmCore, vt: u32, display: u32) -> Result<u32> {
     // A new IGraphics renders to the screen bitmap and holds a reference to its destination.
     let destination = read_generic::<Display, _>(core, display)?.device;
-    Bitmap::retain(core, destination)?;
-    allocate(
+    let address = allocate(
         core,
         Graphics {
             object: Object { vt, refs: 1 },
@@ -85,14 +84,16 @@ pub fn new(core: &mut ArmCore, vt: u32, display: u32) -> Result<u32> {
             clip: Zeroable::zeroed(),
             destination,
         },
-    )
+    )?;
+    Bitmap::retain(core, destination)?;
+    Ok(address)
 }
 
 impl Graphics {
     fn draw(core: &mut ArmCore, this: u32, paint: impl FnOnce(&mut dyn Canvas, Clip, Pen)) -> Result<u32> {
         let graphics: Graphics = read_generic(core, this)?;
         let dib: Dib = read_generic(core, graphics.destination)?;
-        let mut canvas = dib.canvas(core)?;
+        let mut canvas = ImageBufferCanvas::new(dib.image(core)?);
         let clip = match graphics.clip.kind {
             CLIPPING_RECT => graphics.clip.rect.into(),
             _ => Clip {
@@ -120,8 +121,9 @@ impl Graphics {
 fn paint_ellipse(canvas: &mut dyn Canvas, clip: Clip, pen: Pen, (cx, cy): (i16, i16), (rx, ry): (i16, i16)) {
     let x = i32::from(cx) - i32::from(rx);
     let y = i32::from(cy) - i32::from(ry);
-    let width = rx.max(0) as u32 * 2;
-    let height = ry.max(0) as u32 * 2;
+    // The rasterizer's extent counts pixels inclusively, so a radius r spans 2r + 1 pixels.
+    let width = rx.max(0) as u32 * 2 + 1;
+    let height = ry.max(0) as u32 * 2 + 1;
     if let Some(fill) = pen.fill {
         canvas.fill_arc(x, y, width, height, 0, 360, fill, clip);
     }
@@ -215,7 +217,10 @@ async fn set_fill_mode(core: &mut ArmCore, _: &mut Context, this: u32, enabled: 
     Ok(graphics.fill)
 }
 
-stub!(get_fill_mode, "IGRAPHICS_GetFillMode", (this), 0);
+async fn get_fill_mode(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
+    tracing::debug!("IGRAPHICS_GetFillMode({this:#x})");
+    Ok(read_generic::<Graphics, _>(core, this)?.fill)
+}
 
 async fn set_fill_color(core: &mut ArmCore, _: &mut Context, this: u32, red: u32, green: u32, blue: u32, alpha: u32) -> Result<u32> {
     tracing::debug!("IGRAPHICS_SetFillColor({this:#x}, {red:#x}, {green:#x}, {blue:#x}, {alpha:#x})");
@@ -239,13 +244,20 @@ async fn set_clip(core: &mut ArmCore, _: &mut Context, this: u32, shape: u32, fl
         tracing::warn!("stub IGRAPHICS_SetClip shape {}", clip.kind);
         return Ok(0);
     }
+    if flags != 0 {
+        tracing::warn!("stub IGRAPHICS_SetClip flags {flags:#x}");
+    }
     let mut graphics: Graphics = read_generic(core, this)?;
     graphics.clip = clip;
     write_generic(core, this, graphics)?;
     Ok(1)
 }
 
-stub!(get_clip, "IGRAPHICS_GetClip", (this, shape), 0);
+async fn get_clip(core: &mut ArmCore, _: &mut Context, this: u32, shape: u32) -> Result<u32> {
+    tracing::debug!("IGRAPHICS_GetClip({this:#x}, {shape:#x})");
+    write_generic(core, shape, read_generic::<Graphics, _>(core, this)?.clip)?;
+    Ok(1)
+}
 
 stub!(set_viewport, "IGRAPHICS_SetViewport", (this, rect, flags), 0);
 

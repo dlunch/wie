@@ -185,7 +185,7 @@ pub fn new(core: &mut ArmCore, system: &System, vtable: u32, bitmap_vtable: u32)
 
 impl Display {
     pub fn canvas(&self, core: &ArmCore) -> Result<ImageBufferCanvas<VecImageBuffer<Rgb565Pixel>>> {
-        read_generic::<Dib, _>(core, self.destination)?.canvas(core)
+        Ok(ImageBufferCanvas::new(read_generic::<Dib, _>(core, self.destination)?.image(core)?))
     }
 
     pub fn write_image(&self, core: &mut ArmCore, image: &dyn Image) -> Result<()> {
@@ -205,11 +205,12 @@ impl Display {
 
     fn rect(&self, core: &ArmCore, ptr: u32) -> Result<Clip> {
         if ptr == 0 {
+            let destination: Dib = read_generic(core, self.destination)?;
             return Ok(Clip {
                 x: 0,
                 y: 0,
-                width: self.lcd.width.into(),
-                height: self.lcd.height.into(),
+                width: destination.width.into(),
+                height: destination.height.into(),
             });
         }
         Ok(read_generic::<Rect, _>(core, ptr)?.into())
@@ -253,12 +254,16 @@ fn load_bitmap(core: &ArmCore, address: u32) -> Result<Option<Box<dyn Image>>> {
     Ok(decode_image(&data).ok())
 }
 
-fn read_device_bitmap(core: &ArmCore, address: u32) -> Result<Option<Box<dyn Image>>> {
+// Sources are IBitmap objects (BREW 1.2+), Windows BMP images, or the KTF CONVERTBMP record.
+fn read_device_bitmap(core: &ArmCore, address: u32, bitmap_vtable: u32) -> Result<Option<Box<dyn Image>>> {
     if address == 0 {
         return Ok(None);
     }
     if read_generic::<[u8; 2], _>(core, address)? == *b"BM" {
         return load_bitmap(core, address);
+    }
+    if read_generic::<u32, _>(core, address)? == bitmap_vtable {
+        return Ok(Some(Box::new(read_generic::<Dib, _>(core, address)?.image(core)?)));
     }
     let bitmap: DeviceBitmap = read_generic(core, address)?;
     tracing::trace!("Device bitmap {address:#x}, {}x{}", bitmap.width, bitmap.height);
@@ -546,10 +551,11 @@ async fn bit_blt(
     operation: u32,
 ) -> Result<()> {
     tracing::debug!("IDISPLAY_BitBlt({this:#x}, {x:#x}, {y:#x}, {width:#x}, {height:#x}, {bitmap:#x}, {src_x:#x}, {src_y:#x}, {operation:#x})");
-    let Some(source) = read_device_bitmap(core, bitmap)? else {
+    let display: Display = read_generic(core, this)?;
+    let bitmap_vtable = read_generic::<Dib, _>(core, display.device)?.vt;
+    let Some(source) = read_device_bitmap(core, bitmap, bitmap_vtable)? else {
         return Ok(());
     };
-    let display: Display = read_generic(core, this)?;
     let mut canvas = display.canvas(core)?;
     blit(
         &mut canvas,
@@ -565,6 +571,10 @@ async fn bit_blt(
 async fn update(core: &mut ArmCore, ctx: &mut Context, this: u32, defer: u32) -> Result<()> {
     tracing::debug!("IDISPLAY_Update({this:#x}, {defer:#x})");
     let display: Display = read_generic(core, this)?;
+    // Since BREW 2.1, Update does nothing while drawing targets an offscreen bitmap.
+    if display.destination != display.device {
+        return Ok(());
+    }
     let image = read_generic::<Dib, _>(core, display.device)?.image(core)?;
     ctx.system.platform().screen().paint(&image);
     Ok(())
