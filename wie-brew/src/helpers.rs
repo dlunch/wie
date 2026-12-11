@@ -465,7 +465,7 @@ stub!(oemstr_size, "OEMSTRSIZE", (src), 0);
 
 async fn get_aee_version(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, flags: u32) -> Result<u32> {
     tracing::debug!("GETAEEVERSION({dst:#x}, {capacity:#x}, {flags:#x})");
-    let version = "1.1.0.0";
+    let version = "2.1.0.0";
     if dst != 0 && (capacity as i32) > 0 {
         if flags & GAV_LATIN1 != 0 {
             let len = version.len().min(capacity as usize - 1);
@@ -474,7 +474,7 @@ async fn get_aee_version(core: &mut ArmCore, _: &mut Context, dst: u32, capacity
             write_wide(core, dst, capacity, version.encode_utf16())?;
         }
     }
-    Ok(0x0101_0000)
+    Ok(0x0201_0000)
 }
 
 async fn atoi(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
