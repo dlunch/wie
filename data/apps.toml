@@ -43,3 +43,9 @@ screen_size = [101, 80]
 name = "GP Pinball"
 vendor = "Mr. Goodliving Ltd."
 screen_size = [101, 80]
+
+[[j2me]]
+# The bitmap font expects glyph bytes to keep their values when decoded.
+name = "Die_Hard_RoS_S60"
+vendor = "Mobile Scope AG"
+encoding = "ISO-8859-1"

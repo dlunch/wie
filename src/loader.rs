@@ -6,7 +6,7 @@ use std::{
 use serde::Deserialize;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use wie_backend::{Emulator, Options, Platform, extract_zip};
+use wie_backend::{Emulator, J2meEncoding, Options, Platform, extract_zip};
 use wie_brew::BrewEmulator;
 use wie_gnex::GnexEmulator;
 use wie_j2me::{J2MEEmulator, J2MESuite};
@@ -187,7 +187,8 @@ struct App {
 struct J2meApp {
     name: String,
     vendor: String,
-    screen_size: (u32, u32),
+    screen_size: Option<(u32, u32)>,
+    encoding: Option<J2meEncoding>,
 }
 
 fn app_options(pid: &str, mut options: Options) -> Options {
@@ -200,15 +201,12 @@ fn app_options(pid: &str, mut options: Options) -> Options {
 }
 
 fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
-    if options.screen_size.is_none()
-        && let Some((name, vendor)) = suite.identity()
-    {
+    if let Some((name, vendor)) = suite.identity() {
         let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
-        options.screen_size = apps
-            .j2me
-            .into_iter()
-            .find(|app| app.name == name && app.vendor == vendor)
-            .map(|app| app.screen_size);
+        if let Some(app) = apps.j2me.into_iter().find(|app| app.name == name && app.vendor == vendor) {
+            options.screen_size = options.screen_size.or(app.screen_size);
+            options.j2me_encoding = options.j2me_encoding.or(app.encoding);
+        }
     }
     options
 }

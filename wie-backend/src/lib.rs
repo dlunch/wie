@@ -31,6 +31,8 @@ pub use self::{
 
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 
+use serde::Deserialize;
+
 use wie_core_arm_aot::CompiledExecutor;
 use wie_util::{Result, WieError};
 
@@ -53,11 +55,20 @@ pub type ProfileCallback = Box<dyn FnMut(Vec<ProfileSample>) + Send + Sync>;
 
 pub const DEFAULT_PHONE_NUMBER: &str = "01000000000";
 
+#[derive(Deserialize)]
+pub enum J2meEncoding {
+    #[serde(rename = "EUC-KR")]
+    EucKr,
+    #[serde(rename = "ISO-8859-1")]
+    Iso8859_1,
+}
+
 #[derive(Default)]
 pub struct Options {
     /// `None` reports `DEFAULT_PHONE_NUMBER`.
     pub phone_number: Option<String>,
     pub screen_size: Option<(u32, u32)>,
+    pub j2me_encoding: Option<J2meEncoding>,
     pub enable_gdbserver: bool,
     pub aot: Option<Box<dyn CompiledExecutor>>,
     pub profile: Option<ProfileCallback>,
