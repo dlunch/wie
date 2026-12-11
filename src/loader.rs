@@ -194,7 +194,7 @@ struct J2meApp {
 
 #[derive(Deserialize)]
 struct J2meOta {
-    jar_url_prefix: String,
+    jar_url_contains: String,
     encoding: J2meEncoding,
 }
 
@@ -221,7 +221,7 @@ fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
         options.j2me_encoding = apps
             .j2me_ota
             .into_iter()
-            .find(|source| url.starts_with(&source.jar_url_prefix))
+            .find(|source| url.contains(&source.jar_url_contains))
             .map(|source| source.encoding);
     }
     options

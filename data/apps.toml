@@ -46,5 +46,5 @@ screen_size = [101, 80]
 
 [[j2me_ota]]
 # LGT ez-java downloads expect the Korean handset's default encoding.
-jar_url_prefix = "http://211.60.220.199:80/ezjava/"
+jar_url_contains = "ezjava"
 encoding = "EUC-KR"
