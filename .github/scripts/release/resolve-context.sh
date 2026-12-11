@@ -42,15 +42,15 @@ else
   exit 1
 fi
 
-tauri_config=$(jq -c --arg version "$app_version" --arg url "$frontend_url" --argjson updater_artifacts "$updater_artifacts" '
-  {version: $version, build: {frontendDist: $url}, bundle: {createUpdaterArtifacts: $updater_artifacts}, app: {security: {capabilities: .app.security.capabilities}}}
+# App Store Connect needs a CFBundleVersion that grows with every upload of the same app version.
+tauri_config=$(jq -c --arg version "$app_version" --arg url "$frontend_url" --argjson updater_artifacts "$updater_artifacts" --arg bundle_version "$GITHUB_RUN_NUMBER" '
+  {version: $version, build: {frontendDist: $url}, bundle: {createUpdaterArtifacts: $updater_artifacts, iOS: {bundleVersion: $bundle_version}}, app: {security: {capabilities: .app.security.capabilities}}}
   | .app.security.capabilities[0].remote.urls = [$url + "*"]
 ' wie-app/tauri.conf.json)
 
 {
   echo "asset_identity=$asset_identity"
   echo "channel=$channel"
-  echo "run_number=$GITHUB_RUN_NUMBER"
   echo "should_build=$should_build"
   echo "target_sha=$target_sha"
   echo "tauri_config=$tauri_config"

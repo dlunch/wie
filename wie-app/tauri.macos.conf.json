@@ -1,5 +1,8 @@
 {
   "bundle": {
+    "macOS": {
+      "entitlements": "Entitlements.plist"
+    },
     "resources": {
       "gen/apple/Sources/PrivacyInfo.xcprivacy": "PrivacyInfo.xcprivacy"
     }
