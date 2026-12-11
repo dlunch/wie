@@ -35,6 +35,9 @@ use spin::Mutex;
 use tauri::{LogicalSize, PhysicalSize};
 use tauri::{WebviewWindow, WindowEvent};
 
+#[cfg(target_os = "android")]
+use crate::android::with_webview_jni;
+
 use wie_backend::{Screen, canvas::Image};
 use wie_util::{Result as WieResult, WieError};
 
@@ -46,6 +49,8 @@ const APP_HEIGHT: f64 = 480.0;
 const CONTROLS_HEIGHT: f64 = 260.0;
 
 thread_local! {
+    // Android's TLS macro expands even a const initializer into a non-const function.
+    #[cfg_attr(target_os = "android", allow(clippy::missing_const_for_thread_local))]
     static VIEW: RefCell<Option<Rc<UiView>>> = const { RefCell::new(None) };
 }
 
@@ -150,10 +155,10 @@ impl NativeView {
                 }
             }
             #[cfg(target_os = "android")]
-            webview.jni_handle().exec(move |env, activity, webview| {
+            with_webview_jni(webview, move |env, activity, webview| {
                 let result = platform::View::new(env, activity, webview).map(install);
                 if let Err(error) = result {
-                    let _ = env.exception_clear();
+                    env.exception_clear();
                     errors.lock().error = Some(format!("{error:#}"));
                 }
             });

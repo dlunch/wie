@@ -60,3 +60,9 @@ jobs:
         run: |
           rustup target add aarch64-apple-ios
           cargo clippy -p wie-app --target aarch64-apple-ios -- -D warnings
+
+      - name: Lint Android app
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        run: |
+          rustup target add aarch64-linux-android
+          PATH="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH" cargo clippy -p wie-app --target aarch64-linux-android -- -D warnings
