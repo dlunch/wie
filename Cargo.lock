@@ -7869,7 +7869,7 @@ dependencies = [
  "block2 0.6.2",
  "futures",
  "gtk",
- "jni 0.22.4",
+ "jni 0.21.1",
  "log",
  "midly",
  "ndk",
