@@ -19,7 +19,7 @@ fn configured_encoding_reaches_midlet() -> Result<()> {
     });
     let suite = J2MESuite::from_jar("encoding-probe.jar".into(), include_bytes!("data/encoding-probe.jar").to_vec())?;
     let options = Options {
-        j2me_encoding: Some(J2meEncoding::Iso8859_1),
+        j2me_encoding: Some(J2meEncoding::EucKr),
         ..Default::default()
     };
     let mut emulator = J2MEEmulator::new(Box::new(platform), suite, options)?;

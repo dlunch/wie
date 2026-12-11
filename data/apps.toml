@@ -1,4 +1,4 @@
-# Handset compatibility settings keyed by PID or MIDlet suite identity.
+# Handset compatibility settings keyed by PID, MIDlet suite identity, or OTA source.
 
 [[app]]
 # Downloads its game data again unless the handset has no phone number.
@@ -44,8 +44,7 @@ name = "GP Pinball"
 vendor = "Mr. Goodliving Ltd."
 screen_size = [101, 80]
 
-[[j2me]]
-# The bitmap font expects glyph bytes to keep their values when decoded.
-name = "Die_Hard_RoS_S60"
-vendor = "Mobile Scope AG"
-encoding = "ISO-8859-1"
+[[j2me_ota]]
+# LGT ez-java downloads expect the Korean handset's default encoding.
+jar_url_prefix = "http://211.60.220.199:80/ezjava/"
+encoding = "EUC-KR"

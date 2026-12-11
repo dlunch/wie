@@ -116,10 +116,13 @@ impl J2MESuite {
     }
 
     pub fn identity(&self) -> Option<(&str, &str)> {
-        let properties = &self.descriptor.properties;
-        let name = properties.get("MIDlet-Name")?;
-        let vendor = properties.get("MIDlet-Vendor")?;
+        let name = self.property("MIDlet-Name")?;
+        let vendor = self.property("MIDlet-Vendor")?;
         Some((name, vendor))
+    }
+
+    pub fn property(&self, key: &str) -> Option<&str> {
+        self.descriptor.properties.get(key).map(String::as_str)
     }
 }
 
@@ -145,7 +148,7 @@ impl J2MEEmulator {
 
         let system_clone = system.clone();
         let phone_number = options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
-        let encoding = options.j2me_encoding.unwrap_or(J2meEncoding::EucKr);
+        let encoding = options.j2me_encoding.unwrap_or(J2meEncoding::Iso8859_1);
 
         system.spawn(async move || {
             Self::do_start(

@@ -174,6 +174,7 @@ const APPS_TOML: &str = include_str!("../data/apps.toml");
 struct Apps {
     app: Vec<App>,
     j2me: Vec<J2meApp>,
+    j2me_ota: Vec<J2meOta>,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +192,12 @@ struct J2meApp {
     encoding: Option<J2meEncoding>,
 }
 
+#[derive(Deserialize)]
+struct J2meOta {
+    jar_url_prefix: String,
+    encoding: J2meEncoding,
+}
+
 fn app_options(pid: &str, mut options: Options) -> Options {
     let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
     if let Some(app) = apps.app.into_iter().find(|app| app.pid == pid) {
@@ -201,12 +208,21 @@ fn app_options(pid: &str, mut options: Options) -> Options {
 }
 
 fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
-    if let Some((name, vendor)) = suite.identity() {
-        let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
-        if let Some(app) = apps.j2me.into_iter().find(|app| app.name == name && app.vendor == vendor) {
-            options.screen_size = options.screen_size.or(app.screen_size);
-            options.j2me_encoding = options.j2me_encoding.or(app.encoding);
-        }
+    let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
+    if let Some((name, vendor)) = suite.identity()
+        && let Some(app) = apps.j2me.into_iter().find(|app| app.name == name && app.vendor == vendor)
+    {
+        options.screen_size = options.screen_size.or(app.screen_size);
+        options.j2me_encoding = options.j2me_encoding.or(app.encoding);
+    }
+    if options.j2me_encoding.is_none()
+        && let Some(url) = suite.property("MIDlet-Jar-URL")
+    {
+        options.j2me_encoding = apps
+            .j2me_ota
+            .into_iter()
+            .find(|source| url.starts_with(&source.jar_url_prefix))
+            .map(|source| source.encoding);
     }
     options
 }
