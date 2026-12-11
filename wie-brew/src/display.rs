@@ -62,7 +62,7 @@ const RGB565_MASK_COLOR: u16 = 0xf81f;
 pub struct Display {
     object: Object,
     colors: [u32; 17],
-    destination: u32,
+    pub destination: u32,
     reserved: [u32; 3],
     // BREW 2.x direct-LCD clients read the width at offset 0x5c and the device IDIB at 0x60, then pixels from its pBmp.
     width: u16,
