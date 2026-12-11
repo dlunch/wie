@@ -6,20 +6,20 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use jni::{
-    JNIEnv, JavaVM,
-    objects::{GlobalRef, JObject, JValue},
+    Env, EnvUnowned, JavaVM, jni_sig, jni_str,
+    objects::{Global, JClass, JObject, JValue},
     sys::jint,
 };
 use ndk::native_window::NativeWindow;
 use raw_window_handle::DisplayHandle;
 use softbuffer::{Context, Surface};
-use tauri::wry::prelude::find_class;
 
 use super::{Frame, VIEW, report_error};
+use crate::android::with_scoped_jni;
 
 pub(super) struct View {
     vm: JavaVM,
-    helper: GlobalRef,
+    helper: Global<JObject<'static>>,
     surface: RefCell<Option<Surface<DisplayHandle<'static>, NativeWindow>>>,
     size: Cell<(u32, u32)>,
     frame: RefCell<Option<Frame>>,
@@ -27,11 +27,20 @@ pub(super) struct View {
 }
 
 impl View {
-    pub(super) fn new(env: &mut JNIEnv<'_>, activity: &JObject<'_>, webview: &JObject<'_>) -> Result<Rc<Self>> {
-        let class = find_class(env, activity, "net/dlunch/wie/screen/NativeScreenView".into())?;
+    pub(super) fn new(env: &mut Env<'_>, activity: &JObject<'_>, webview: &JObject<'_>) -> Result<Rc<Self>> {
+        let name = env.new_string("net.dlunch.wie.screen.NativeScreenView")?;
+        let class = env
+            .call_method(
+                activity,
+                jni_str!("getAppClass"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        let class = env.cast_local::<JClass>(class)?;
         let helper = env.new_object(
             class,
-            "(Landroid/app/Activity;Landroid/webkit/WebView;)V",
+            jni_sig!("(Landroid/app/Activity;Landroid/webkit/WebView;)V"),
             &[activity.into(), webview.into()],
         )?;
         Ok(Rc::new(Self {
@@ -50,12 +59,13 @@ impl View {
             self.surface.take();
             self.frame.take();
         }
-        let mut env = self.vm.attach_current_thread()?;
-        if let Err(error) = env.call_method(&self.helper, "setPlaying", "(Z)V", &[JValue::Bool(playing.into())]) {
-            env.exception_clear()?;
-            return Err(error.into());
-        }
-        Ok(())
+        with_scoped_jni(&self.vm, |env| {
+            if let Err(error) = env.call_method(&self.helper, jni_str!("setPlaying"), jni_sig!("(Z)V"), &[JValue::Bool(playing)]) {
+                env.exception_clear();
+                return Err(error.into());
+            }
+            Ok(())
+        })
     }
 
     pub(super) fn present(&self, frame: Frame) -> Result<()> {
@@ -80,13 +90,13 @@ impl View {
         buffer.present().map_err(|error| anyhow!(error.to_string()))
     }
 
-    fn surface_changed(&self, env: &JNIEnv<'_>, surface: &JObject<'_>, width: u32, height: u32) -> Result<()> {
+    fn surface_changed(&self, env: &EnvUnowned<'_>, surface: &JObject<'_>, width: u32, height: u32) -> Result<()> {
         self.surface.take();
         if !self.playing.get() {
             return Ok(());
         }
         let window =
-            unsafe { NativeWindow::from_surface(env.get_raw(), surface.as_raw()) }.ok_or_else(|| anyhow!("Android surface is unavailable"))?;
+            unsafe { NativeWindow::from_surface(env.as_raw().cast(), surface.as_raw()) }.ok_or_else(|| anyhow!("Android surface is unavailable"))?;
         let context = Context::new(DisplayHandle::android()).map_err(|error| anyhow!(error.to_string()))?;
         let surface = Surface::new(&context, window).map_err(|error| anyhow!(error.to_string()))?;
         self.surface.replace(Some(surface));
@@ -98,14 +108,13 @@ impl View {
         self.playing.set(false);
         self.surface.take();
         self.frame.take();
-        let result = (|| -> Result<()> {
-            let mut env = self.vm.attach_current_thread()?;
-            if let Err(error) = env.call_method(&self.helper, "close", "()V", &[]) {
-                env.exception_clear()?;
+        let result = with_scoped_jni(&self.vm, |env| {
+            if let Err(error) = env.call_method(&self.helper, jni_str!("close"), jni_sig!("()V"), &[]) {
+                env.exception_clear();
                 return Err(error.into());
             }
             Ok(())
-        })();
+        });
         if let Err(error) = result {
             log::error!("Native screen cleanup failed: {error:#}");
         }
@@ -114,7 +123,7 @@ impl View {
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_net_dlunch_wie_screen_NativeScreenView_nativeSurfaceChanged(
-    env: JNIEnv<'_>,
+    env: EnvUnowned<'_>,
     _helper: JObject<'_>,
     surface: JObject<'_>,
     width: jint,
@@ -129,7 +138,7 @@ extern "system" fn Java_net_dlunch_wie_screen_NativeScreenView_nativeSurfaceChan
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_net_dlunch_wie_screen_NativeScreenView_nativeSurfaceDestroyed(_env: JNIEnv<'_>, _helper: JObject<'_>) {
+extern "system" fn Java_net_dlunch_wie_screen_NativeScreenView_nativeSurfaceDestroyed(_env: EnvUnowned<'_>, _helper: JObject<'_>) {
     // This callback must release every ANativeWindow reference before returning to Android.
     let view = VIEW.with_borrow(Clone::clone);
     if let Some(view) = view {
