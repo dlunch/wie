@@ -58,6 +58,7 @@ pub struct Options {
     /// `None` reports `DEFAULT_PHONE_NUMBER`.
     pub phone_number: Option<String>,
     pub screen_size: Option<(u32, u32)>,
+    pub j2me_encoding: Option<String>,
     pub enable_gdbserver: bool,
     pub aot: Option<Box<dyn CompiledExecutor>>,
     pub profile: Option<ProfileCallback>,

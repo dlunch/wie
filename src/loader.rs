@@ -173,7 +173,7 @@ const APPS_TOML: &str = include_str!("../data/apps.toml");
 #[derive(Deserialize)]
 struct Apps {
     app: Vec<App>,
-    j2me: Vec<J2meApp>,
+    j2me: Vec<J2meFilter>,
 }
 
 #[derive(Deserialize)]
@@ -183,11 +183,14 @@ struct App {
     screen_size: Option<(u32, u32)>,
 }
 
+// Applies to every suite whose descriptor satisfies all the conditions the entry sets.
 #[derive(Deserialize)]
-struct J2meApp {
-    name: String,
-    vendor: String,
-    screen_size: (u32, u32),
+struct J2meFilter {
+    name: Option<String>,
+    vendor: Option<String>,
+    jar_url_contains: Option<String>,
+    screen_size: Option<(u32, u32)>,
+    encoding: Option<String>,
 }
 
 fn app_options(pid: &str, mut options: Options) -> Options {
@@ -200,15 +203,23 @@ fn app_options(pid: &str, mut options: Options) -> Options {
 }
 
 fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
-    if options.screen_size.is_none()
-        && let Some((name, vendor)) = suite.identity()
-    {
-        let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
-        options.screen_size = apps
-            .j2me
-            .into_iter()
-            .find(|app| app.name == name && app.vendor == vendor)
-            .map(|app| app.screen_size);
+    let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
+    let name = suite.property("MIDlet-Name");
+    let vendor = suite.property("MIDlet-Vendor");
+    let jar_url = suite.property("MIDlet-Jar-URL");
+    // Earlier entries take precedence over later ones.
+    for filter in apps.j2me {
+        let matches = filter.name.as_deref().is_none_or(|expected| name == Some(expected))
+            && filter.vendor.as_deref().is_none_or(|expected| vendor == Some(expected))
+            && filter
+                .jar_url_contains
+                .as_deref()
+                .is_none_or(|part| jar_url.is_some_and(|url| url.contains(part)));
+        if !matches {
+            continue;
+        }
+        options.screen_size = options.screen_size.or(filter.screen_size);
+        options.j2me_encoding = options.j2me_encoding.or(filter.encoding);
     }
     options
 }

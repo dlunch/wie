@@ -1,4 +1,4 @@
-# Handset compatibility settings keyed by PID or MIDlet suite identity.
+# Handset compatibility settings keyed by PID or MIDlet suite descriptor.
 
 [[app]]
 # Downloads its game data again unless the handset has no phone number.
@@ -43,3 +43,8 @@ screen_size = [101, 80]
 name = "GP Pinball"
 vendor = "Mr. Goodliving Ltd."
 screen_size = [101, 80]
+
+[[j2me]]
+# LGT ez-java downloads expect the Korean handset's default encoding.
+jar_url_contains = "ezjava"
+encoding = "EUC-KR"
