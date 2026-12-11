@@ -4,7 +4,7 @@ mod context;
 pub(super) mod graphics;
 mod uic;
 
-use jvm::{Jvm, runtime::JavaLangString};
+use jvm::{Jvm, Result as JvmResult, runtime::JavaLangString};
 use wipi_types::{lgt::CletFunctions, wipic::WIPICError};
 
 use wie_backend::System;
@@ -225,14 +225,14 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
     let functions: CletFunctions = read_generic(core, function_table)?;
 
     write_generic(core, CLET_FUNCTIONS, functions)?;
-    let result = async {
-        let main_class = JavaLangString::from_rust_string(jvm, "net/wie/CletWrapper").await?;
-        let args = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
-        jvm.store_array(&args, 0, vec![main_class]).await?;
-        jvm.invoke_static::<_, ()>("org/kwis/msp/lcdui/Main", "startClet", "([Ljava/lang/String;)V", (args,))
-            .await
-    }
-    .await;
+
+    let main_class_name = JavaLangString::from_rust_string(jvm, "net/wie/CletWrapper").await.unwrap();
+    let args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
+    jvm.store_array(&args_array, 0, vec![main_class_name]).await.unwrap();
+
+    let result: JvmResult<()> = jvm
+        .invoke_static("org/kwis/msp/lcdui/Main", "startClet", "([Ljava/lang/String;)V", (args_array,))
+        .await;
 
     if let Err(x) = result {
         return Err(JvmSupport::to_wie_err(jvm, x).await);

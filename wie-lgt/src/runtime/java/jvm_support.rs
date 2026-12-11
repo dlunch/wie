@@ -56,16 +56,12 @@ impl LgtJvmSupport {
         }
 
         let context: Arc<dyn CletContext> = Arc::new(LgtCletContext { core: core.clone() });
-        if let Err(error) = async {
-            for proto in [CletWrapper::as_proto(), CletWrapperCard::as_proto()] {
-                let class = implementation.define_class_rust(&jvm, proto, context.clone()).await?;
-                jvm.register_class(class, None).await?;
-            }
-            Ok(())
-        }
-        .await
-        {
-            return Err(JvmSupport::to_wie_err(&jvm, error).await);
+        for proto in [CletWrapper::as_proto(), CletWrapperCard::as_proto()] {
+            let class = match implementation.define_class_rust(&jvm, proto, context.clone()).await {
+                Ok(class) => class,
+                Err(error) => return Err(JvmSupport::to_wie_err(&jvm, error).await),
+            };
+            jvm.register_class(class, None).await.unwrap();
         }
 
         Ok(jvm)
