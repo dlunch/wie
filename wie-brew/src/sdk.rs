@@ -33,8 +33,10 @@ pub const AVK_VOLUME_DOWN: u32 = 0xe048;
 
 pub const SUCCESS: u32 = 0;
 pub const EFAILED: u32 = 1;
+pub const ENOMEMORY: u32 = 2;
 pub const ECLASSNOTSUPPORT: u32 = 3;
 pub const EINVALIDTIME: u32 = 9;
+pub const EUNSUPPORTED: u32 = 20;
 
 pub const AEECLSID_DISPLAY: u32 = 0x01001001;
 pub const AEECLSID_HEAP: u32 = 0x01001002;

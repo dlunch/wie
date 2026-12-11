@@ -34,9 +34,8 @@ pub struct Shell {
     pub applet: u32,
     pub closing: u32,
     pub timers: u32,
-    pub tables: [u32; 17],
+    pub tables: [u32; 18],
     pub dns: net_mgr::DnsThunks,
-    padding: u32,
 }
 
 #[repr(C)]

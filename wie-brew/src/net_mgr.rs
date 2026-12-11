@@ -60,8 +60,8 @@ pub struct DnsThunks {
 }
 
 pub fn register_callbacks(core: &mut ArmCore, ctx: &Context) -> Result<DnsThunks> {
-    const DNS_CANCEL: u32 = 17;
-    const DNS_COMPLETE: u32 = 18;
+    const DNS_CANCEL: u32 = 18;
+    const DNS_COMPLETE: u32 = 19;
     core.register_svc_handler(DNS_CANCEL, cancel_dns, ctx)?;
     core.register_svc_handler(DNS_COMPLETE, complete_dns, ctx)?;
     Ok(DnsThunks {

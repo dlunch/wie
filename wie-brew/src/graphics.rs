@@ -65,6 +65,12 @@ pub const METHODS: &[Method] = methods![
     stretch_blt,
     set_algorithm_hint,
     get_algorithm_hint,
+    set_destination,
+    get_destination,
+    set_stroke_style,
+    get_stroke_style,
+    draw_elliptical_arc,
+    draw_round_rectangle,
 ];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
@@ -166,3 +172,15 @@ stub!(stretch_blt, "IGRAPHICS_StretchBlt", (this, x, y, width, height, bitmap, o
 stub!(set_algorithm_hint, "IGRAPHICS_SetAlgorithmHint", (this, hint));
 
 stub!(get_algorithm_hint, "IGRAPHICS_GetAlgorithmHint", (this), 0);
+
+stub!(set_destination, "IGRAPHICS_SetDestination", (this, bitmap), 0);
+
+stub!(get_destination, "IGRAPHICS_GetDestination", (this), 0);
+
+stub!(set_stroke_style, "IGRAPHICS_SetStrokeStyle", (this, style), 0);
+
+stub!(get_stroke_style, "IGRAPHICS_GetStrokeStyle", (this), 0);
+
+stub!(draw_elliptical_arc, "IGRAPHICS_DrawEllipticalArc", (this, rect, start, sweep), 0);
+
+stub!(draw_round_rectangle, "IGRAPHICS_DrawRoundRectangle", (this, rect, width, height), 0);

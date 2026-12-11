@@ -29,6 +29,7 @@ macro_rules! stub {
 
 mod archive;
 mod billing;
+mod bitmap;
 mod display;
 mod file;
 mod file_mgr;
@@ -76,6 +77,7 @@ const KTF_SYSTEM: u32 = 13;
 const GRAPHICS: u32 = 14;
 const TEXT: u32 = 15;
 const TAPI: u32 = 16;
+const BITMAP: u32 = 17;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -198,6 +200,7 @@ impl BrewEmulator {
             (GRAPHICS, graphics::METHODS),
             (TEXT, text_ctl::METHODS),
             (TAPI, tapi::METHODS),
+            (BITMAP, bitmap::METHODS),
         ] {
             state.tables[category as usize] = table(&mut core, category, methods, &ctx)?;
         }
@@ -206,7 +209,7 @@ impl BrewEmulator {
             vt: state.tables[SHELL as usize],
             refs: 1,
         };
-        state.display = display::new(&mut core, &system, state.tables[DISPLAY as usize])?;
+        state.display = display::new(&mut core, &system, state.tables[DISPLAY as usize], state.tables[BITMAP as usize])?;
         write_generic(&mut core, shell, state)?;
         let prefix = ModulePrefix {
             version: AEESTDLIB_VER,
