@@ -18,12 +18,13 @@ use wie_backend::{
 };
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
-use wipi_types::{
-    ktf::wipic::{WIPICGraphicsContext, WIPICImage},
-    wipic::{WIPICDisplayInfo, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord},
-};
+use wipi_types::wipic::{WIPICDisplayInfo, WIPICError, WIPICFramebuffer, WIPICGraphicsContext, WIPICImage, WIPICIndirectPtr, WIPICWord};
 
-use crate::{context::WIPICContext, globals::SCREEN_FRAMEBUFFER_PTR};
+use crate::{
+    WIPICMethodResult,
+    context::WIPICContext,
+    globals::{CLONE_FRAMEBUFFER_PTR, SCREEN_FRAMEBUFFER_PTR},
+};
 
 use self::grp_context::WIPICGraphicsContextIdx;
 
@@ -52,6 +53,28 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWor
     tracing::debug!("MC_grpGetScreenFrameBuffer({a0:#x})");
 
     screen_framebuffer(context).await
+}
+
+pub async fn set_clone_screen_framebuffer(context: &mut dyn WIPICContext, screen: u32, ptr_framebuffer: u32) -> WIPICMethodResult<i32> {
+    tracing::debug!("OEMC_grpSetCloneScreenFrameBuffer({screen}, {ptr_framebuffer:#x})");
+    if screen != 0 || ptr_framebuffer == 0 {
+        return Err(WIPICError::Invalid.into());
+    }
+    let mut clone_framebuffer = read_generic::<u32, _>(context, CLONE_FRAMEBUFFER_PTR)?;
+    if clone_framebuffer == 0 {
+        let source = screen_framebuffer(context).await?;
+        let record: WIPICFramebuffer = read_generic(context, context.data_ptr(source)?)?;
+        let image = FrameBuffer(record).image(context)?;
+        let result = FrameBuffer::from_image(context, &*image).and_then(|framebuffer| framebuffer.into_handle(context));
+        clone_framebuffer = match result {
+            Ok(handle) => handle.0,
+            Err(WieError::AllocationFailure) => return Err(WIPICError::NoMemory.into()),
+            Err(error) => return Err(error.into()),
+        };
+        write_generic(context, CLONE_FRAMEBUFFER_PTR, clone_framebuffer)?;
+    }
+    write_generic(context, ptr_framebuffer, clone_framebuffer)?;
+    Ok(0)
 }
 
 async fn screen_framebuffer(context: &mut dyn WIPICContext) -> Result<WIPICIndirectPtr> {

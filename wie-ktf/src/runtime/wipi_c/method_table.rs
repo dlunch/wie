@@ -1,8 +1,8 @@
 use alloc::{format, vec, vec::Vec};
 
 use wipi_types::{
-    ktf::wipic::{WIPICFsInterface, WIPICGraphicsInterface, WIPICKnlInterface},
-    wipic::{WIPICError, WIPICWord},
+    ktf::wipic::WIPICFsInterface,
+    wipic::{WIPICError, WIPICGraphicsInterface, WIPICKnlInterface, WIPICWord},
 };
 
 use wie_core_arm::ArmCore;

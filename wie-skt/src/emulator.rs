@@ -19,6 +19,8 @@ use wie_backend::{
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
 use wie_util::{Result, WieError};
 
+use crate::archive::wmr_icon;
+
 pub struct SktEmulator {
     system: System,
 }
@@ -76,16 +78,12 @@ impl SktEmulator {
     }
 
     pub fn archive_icon(files: &BTreeMap<String, Vec<u8>>) -> Option<Vec<u8>> {
-        if let Some(icon) = files.iter().find(|(filename, _)| filename.ends_with(".wmr")).and_then(|(_, wmr)| {
-            if !wmr.starts_with(b"\xad\xde\xce\xfa") {
-                return None;
-            }
-
-            let icon_size = u32::from_le_bytes(wmr.get(12..16)?.try_into().ok()?) as usize;
-            let icon = wmr.get(16..16usize.checked_add(icon_size)?)?;
-            icon.starts_with(b"BM").then(|| icon.to_vec())
-        }) {
-            return Some(icon);
+        if let Some(icon) = files
+            .iter()
+            .find(|(filename, _)| filename.ends_with(".wmr"))
+            .and_then(|(_, wmr)| wmr_icon(wmr))
+        {
+            return Some(icon.to_vec());
         }
 
         let (_, resource) = files.iter().find(|(filename, _)| filename.ends_with(".res"))?;

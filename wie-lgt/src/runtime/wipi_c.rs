@@ -10,7 +10,7 @@ use wipi_types::{lgt::CletFunctions, wipic::WIPICError};
 use wie_backend::System;
 use wie_core_arm::{ArmCore, EmulatedFunction, ResultWriter, SvcId};
 use wie_jvm_support::JvmSupport;
-use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
+use wie_util::{Result, read_generic, write_generic, write_null_terminated_string_bytes};
 use wie_wipi_c::{
     MethodImpl, WIPICContext, WIPICMethodResult as SharedWIPICMethodResult,
     api::{fs, graphics as shared_graphics, im, kernel, media, misc, net, phone, serial, term_res, uic as shared_uic, util},
@@ -18,7 +18,7 @@ use wie_wipi_c::{
 
 use context::LgtWIPICContext;
 
-use crate::runtime::{SVC_CATEGORY_WIPIC, svc_ids::WIPICSvcId};
+use crate::runtime::{SVC_CATEGORY_WIPIC, globals::CLET_FUNCTIONS, svc_ids::WIPICSvcId};
 
 async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), id: SvcId) -> Result<()> {
     let _frame = jvm.push_native_frame(&[]);
@@ -224,24 +224,7 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
     graphics::set_use_annunciator(core, a1)?;
     let functions: CletFunctions = read_generic(core, function_table)?;
 
-    jvm.put_static_field("net/wie/CletWrapper", "startClet", "I", functions.start_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "pauseClet", "I", functions.pause_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "resumeClet", "I", functions.resume_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "destroyClet", "I", functions.destroy_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "paintClet", "I", functions.paint_clet as i32)
-        .await
-        .unwrap();
-    jvm.put_static_field("net/wie/CletWrapper", "handleCletEvent", "I", functions.handle_clet_event as i32)
-        .await
-        .unwrap();
+    write_generic(core, CLET_FUNCTIONS, functions)?;
 
     let main_class_name = JavaLangString::from_rust_string(jvm, "net/wie/CletWrapper").await.unwrap();
     let args_array = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();

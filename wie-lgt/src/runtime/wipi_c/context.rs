@@ -194,7 +194,11 @@ impl ByteWrite for LgtWIPICContext {
 #[cfg(test)]
 mod tests {
     use alloc::{boxed::Box, format, string::ToString, sync::Arc};
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::{
+        mem::offset_of,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+    use wipi_types::lgt::CletFunctions;
 
     use test_utils::TestPlatform;
     use wie_backend::{DefaultTaskRunner, System};
@@ -204,7 +208,7 @@ mod tests {
     use wie_wipi_c::api::kernel;
 
     use super::LgtWIPICContext;
-    use crate::runtime::LgtJvmSupport;
+    use crate::runtime::{LgtJvmSupport, globals::CLET_FUNCTIONS};
 
     #[test]
     fn callback_fault_diagnostics_survive_java_exception_restoration() -> Result<()> {
@@ -245,9 +249,11 @@ mod tests {
                             .unwrap_err()
                     } else {
                         let card = jvm.instantiate_class("net/wie/CletWrapperCard").await.unwrap();
-                        jvm.put_field(&card, "net/wie/CletWrapperCard", "handleCletEvent", "I", (callback + 1) as i32)
-                            .await
-                            .unwrap();
+                        write_generic(
+                            &mut core,
+                            CLET_FUNCTIONS + offset_of!(CletFunctions, handle_clet_event) as u32,
+                            callback + 1,
+                        )?;
                         jvm.invoke_virtual::<_, ()>(&card, "net/wie/CletWrapperCard", "notifyEvent", "(III)V", (0, 0, 0))
                             .await
                             .unwrap_err()

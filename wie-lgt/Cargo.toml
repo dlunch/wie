@@ -19,7 +19,6 @@ toml = { workspace = true }
 tracing = { workspace = true }
 
 elf = { version = "^0.8" }
-jiff = { version = "^1.0", default-features = false }
 
 jvm = { workspace = true }
 jvm-class-proto = { workspace = true }

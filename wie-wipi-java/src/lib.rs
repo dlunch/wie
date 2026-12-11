@@ -3,6 +3,9 @@
 extern crate alloc;
 
 pub mod classes;
+mod context;
+
+pub use context::CletContext;
 
 use wie_jvm_support::WieJavaClassProto;
 

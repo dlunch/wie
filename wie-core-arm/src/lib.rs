@@ -8,6 +8,7 @@ mod core;
 mod engine;
 mod function;
 mod gdb;
+pub mod stdlib;
 mod thread;
 mod thread_wrapper;
 

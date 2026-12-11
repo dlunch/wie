@@ -13,13 +13,17 @@ encoding_rs = { workspace = true }
 tracing = { workspace = true }
 
 wie-backend = { workspace = true }
+wie-core-arm = { workspace = true }
 wie-jvm-support = { workspace = true }
 wie-midp = { workspace = true }
 wie-skvm = { workspace = true }
 wie-util = { workspace = true }
+wie-wipi-c = { workspace = true }
 wie-wipi-java = { workspace = true }
 
 jvm = { workspace = true }
+wipi-types = { workspace = true, features = ["skt"] }
 
 [dev-dependencies]
+test-utils = { workspace = true }
 zip = { workspace = true }
