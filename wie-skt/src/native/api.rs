@@ -1,9 +1,11 @@
+mod table;
+
 use alloc::{format, string::String, vec};
 use core::mem::{offset_of, size_of, size_of_val};
 
 use wipi_types::{
     ktf::wipic::{WIPICGraphicsInterface, WIPICKnlInterface},
-    wipic::{WIPICError, WIPICFramebuffer},
+    wipic::{TargetPtr, WIPICError, WIPICFramebuffer},
 };
 
 use wie_backend::System;
@@ -21,57 +23,69 @@ use super::{
     shared_buffer,
 };
 
+use self::table::{
+    DatabaseTable, FilesystemTable, GraphicsTable, IoTable, KernelTable, LinkTable, MediaTable, MiscTable, NetworkTable, PhoneTable, ReservedTable,
+    SerialTable, StdlibTable, TerminalResourcesTable, UiTable, UtilTable,
+};
+
 const SVC_CATEGORY: u32 = 1;
 const SVC_STDLIB: u32 = 2;
 
-// TApiLinkTable in SKT's ApiLink.h has fourteen basic API groups, libc, then sixty extension pointers.
-#[repr(C)]
-struct LinkTable {
-    kernel: u32,
-    basic: [u32; 13],
-    stdlib: u32,
-    extensions: [u32; 60],
+macro_rules! slot {
+    ($layout:ty, $($field:ident).+) => { offset_of!($layout, $($field).+) / size_of::<TargetPtr>() };
 }
 
-const KERNEL: usize = offset_of!(LinkTable, kernel) / size_of::<u32>();
-const STDLIB: usize = offset_of!(LinkTable, stdlib) / size_of::<u32>();
-const PRINTK: usize = offset_of!(WIPICKnlInterface, printk) / size_of::<u32>();
-const SPRINTK: usize = offset_of!(WIPICKnlInterface, sprintk) / size_of::<u32>();
+const KERNEL: usize = slot!(LinkTable, kernel);
+const STDLIB: usize = slot!(LinkTable, stdlib);
+const PRINTK: usize = slot!(KernelTable, common.printk);
+const SPRINTK: usize = slot!(KernelTable, common.sprintk);
 
 type Method = (usize, usize, fn() -> WIPICMethodBody);
 
-// ApiLink.h uses these standard function offsets on both carriers. The outer table and OEM extensions are carrier-specific.
 macro_rules! methods {
     ($layout:ty, $api:ident, $($field:ident / $argc:literal $(=> $body:path)?),* $(,)?) => {
-        &[$((offset_of!($layout, $field) / size_of::<u32>(), $argc, || methods!(@body $api::$field $(=> $body)?).into_body())),*]
+        &[$((slot!($layout, $field), $argc, || methods!(@body $api::$field $(=> $body)?).into_body())),*]
     };
     (@body $default:path => $override:path) => { $override };
     (@body $default:path) => { $default };
 }
 
 struct Api {
+    root_slot: usize,
     name: &'static str,
     slots: usize,
     methods: &'static [Method],
 }
 
-// The SDK's TApiLinkTable starts with pointers to these independently sized function tables.
+macro_rules! api {
+    ($field:ident, $layout:ty, $name:literal, $methods:expr) => {
+        Api {
+            root_slot: slot!(LinkTable, $field),
+            slots: size_of::<$layout>() / size_of::<TargetPtr>(),
+            name: $name,
+            methods: $methods,
+        }
+    };
+}
+
 const CORE_APIS: &[Api] = &[
-    Api {
-        name: "kernel",
-        slots: 109,
-        methods: methods!(WIPICKnlInterface, kernel,
+    api!(
+        kernel,
+        KernelTable,
+        "kernel",
+        methods!(WIPICKnlInterface, kernel,
             exit / 1, get_cur_program_id / 0,
             create_shared_buf / 2 => shared_buffer::create, destroy_shared_buf / 1 => shared_buffer::destroy,
             get_shared_buf / 1 => shared_buffer::get, alloc / 1, calloc / 1, free / 1,
             get_total_memory / 0, get_free_memory / 0, def_timer / 2, set_timer / 4, unset_timer / 1,
             current_time / 0, get_system_property / 3, get_resource_id / 2, get_resource / 3,
-        ),
-    },
-    Api {
-        name: "graphics",
-        slots: 80,
-        methods: methods!(WIPICGraphicsInterface, graphics,
+        )
+    ),
+    api!(
+        graphics,
+        GraphicsTable,
+        "graphics",
+        methods!(WIPICGraphicsInterface, graphics,
             get_image_property / 2, get_image_framebuffer / 1, get_screen_framebuffer / 1,
             destroy_offscreen_framebuffer / 1, create_offscreen_framebuffer / 2, init_context / 1,
             set_context / 3, get_context / 3, put_pixel / 4, draw_line / 6, draw_rect / 6, fill_rect / 6,
@@ -79,115 +93,68 @@ const CORE_APIS: &[Api] = &[
             get_rgb_from_pixel / 4, get_display_info / 2, repaint / 5, get_font / 3, get_font_height / 1,
             get_font_ascent / 1, get_font_descent / 1, get_string_width / 3, create_image / 4,
             destroy_image / 1, post_event / 4, set_clone_screen_framebuffer / 2 => set_clone_screen_framebuffer,
-        ),
-    },
-    Api {
-        name: "database",
-        slots: 13,
-        methods: &[],
-    },
-    Api {
-        name: "filesystem",
-        slots: 21,
-        methods: &[
-            (0, 3, || fs::open.into_body()),
-            (1, 3, || fs::read.into_body()),
-            (2, 3, || fs::write.into_body()),
-            (3, 1, || fs::close.into_body()),
-            (4, 3, || fs::seek.into_body()),
-            (6, 2, || fs::remove.into_body()),
-            (15, 2, || fs::exists.into_body()),
-            (16, 1, || fs::tell.into_body()),
-        ],
-    },
-    Api {
-        name: "misc",
-        slots: 9,
-        methods: &[(0, 4, || misc::back_light.into_body())],
-    },
-    Api {
-        name: "network",
-        slots: 43,
-        methods: &[],
-    },
-    Api {
-        name: "util",
-        slots: 15,
-        methods: &[],
-    },
-    Api {
-        name: "media",
-        slots: 64,
-        methods: &[
-            (0, 3, || media::clip_create.into_body()),
-            (1, 1, || media::clip_free.into_body()),
-            (3, 3, || media::clip_get_type.into_body()),
-            (4, 3, || media::clip_put_data.into_body()),
-            (8, 3, || media::clip_get_data.into_body()),
-            (10, 1, || media::clip_clear_data.into_body()),
-            (11, 2, || media::clip_set_position.into_body()),
-            (12, 1, || media::clip_get_volume.into_body()),
-            (13, 2, || media::clip_set_volume.into_body()),
-            (14, 2, || media::play.into_body()),
-            (15, 1, || media::pause.into_body()),
-            (16, 1, || media::resume.into_body()),
-            (17, 1, || media::stop.into_body()),
-            (18, 1, || media::record.into_body()),
-            (19, 0, || media::get_volume.into_body()),
-            (20, 1, || media::set_volume.into_body()),
-            (21, 2, || media::vibrator.into_body()),
-            (24, 2, || media::set_mute_state.into_body()),
-            (25, 1, || media::get_mute_state.into_body()),
-            (26, 4, || media::clip_get_info.into_body()),
-        ],
-    },
-    Api {
-        name: "UI",
-        slots: 46,
-        methods: &[],
-    },
-    Api {
-        name: "serial",
-        slots: 6,
-        methods: &[],
-    },
-    Api {
-        name: "phone",
-        slots: 12,
-        methods: &[],
-    },
-    Api {
-        name: "terminal resources",
-        slots: 28,
-        methods: &[],
-    },
-    Api {
-        name: "IO",
-        slots: 10,
-        methods: &[],
-    },
-    Api {
-        name: "reserved",
-        slots: 1,
-        methods: &[],
-    },
-    Api {
-        name: "standard library",
-        slots: 33,
-        methods: &[],
-    },
+        )
+    ),
+    api!(database, DatabaseTable, "database", &[]),
+    api!(
+        filesystem,
+        FilesystemTable,
+        "filesystem",
+        methods!(FilesystemTable, fs,
+            open / 3, read / 3, write / 3, close / 1, seek / 3, remove / 2, is_exist / 2 => fs::exists, tell / 1,
+        )
+    ),
+    api!(misc, MiscTable, "misc", methods!(MiscTable, misc, back_light / 4)),
+    api!(network, NetworkTable, "network", &[]),
+    api!(util, UtilTable, "util", &[]),
+    api!(
+        media,
+        MediaTable,
+        "media",
+        methods!(
+            MediaTable,
+            media,
+            clip_create / 3,
+            clip_free / 1,
+            clip_get_type / 3,
+            clip_put_data / 3,
+            clip_get_data / 3,
+            clip_clear_data / 1,
+            clip_set_position / 2,
+            clip_get_volume / 1,
+            clip_set_volume / 2,
+            play / 2,
+            pause / 1,
+            resume / 1,
+            stop / 1,
+            record / 1,
+            get_volume / 0,
+            set_volume / 1,
+            vibrator / 2,
+            set_mute_state / 2,
+            get_mute_state / 1,
+            clip_get_info / 4,
+        )
+    ),
+    api!(ui, UiTable, "UI", &[]),
+    api!(serial, SerialTable, "serial", &[]),
+    api!(phone, PhoneTable, "phone", &[]),
+    api!(terminal_resources, TerminalResourcesTable, "terminal resources", &[]),
+    api!(io, IoTable, "IO", &[]),
+    api!(reserved54, ReservedTable, "reserved", &[]),
+    api!(stdlib, StdlibTable, "standard library", &[]),
 ];
 
 pub fn install(core: &mut ArmCore, system: System, phone_number: String) -> Result<u32> {
     core.register_svc_handler(SVC_CATEGORY, handle_api, &(system, phone_number))?;
 
     // The remaining root slots hold optional extension tables.
-    let mut tables = [0u32; size_of::<LinkTable>() / size_of::<u32>()];
+    let mut tables = [0u32; size_of::<LinkTable>() / size_of::<TargetPtr>()];
     core.register_svc_handler(SVC_STDLIB, handle_stdlib, &())?;
     for (group, api) in CORE_APIS.iter().enumerate() {
         let mut entries = vec![0u32; api.slots];
         for (slot, entry) in entries.iter_mut().enumerate() {
-            *entry = if group == STDLIB {
+            *entry = if api.root_slot == STDLIB {
                 core.make_svc_stub(SVC_STDLIB, slot as u32)?
             } else {
                 core.make_svc_stub(SVC_CATEGORY, ((group as u32) << 16) | slot as u32)?
@@ -195,7 +162,7 @@ pub fn install(core: &mut ArmCore, system: System, phone_number: String) -> Resu
         }
         let address = Allocator::alloc(core, size_of_val(entries.as_slice()) as u32)?;
         core.write_bytes(address, bytemuck::cast_slice(&entries))?;
-        tables[group] = address;
+        tables[api.root_slot] = address;
     }
     let address = Allocator::alloc(core, size_of_val(&tables) as u32)?;
     core.write_bytes(address, bytemuck::cast_slice(&tables))?;
@@ -209,7 +176,7 @@ async fn handle_api(core: &mut ArmCore, state: &mut (System, String), id: SvcId)
         .get(group)
         .ok_or_else(|| WieError::Unimplemented(format!("SKT WIPI-C table {group}")))?;
     let slot = id.0 as u16 as usize;
-    if group == KERNEL && matches!(slot, PRINTK | SPRINTK) {
+    if api.root_slot == KERNEL && matches!(slot, PRINTK | SPRINTK) {
         // A variadic call can reach the guest stack after R0–R3. Read only arguments requested by the format.
         let format_index = usize::from(slot == SPRINTK);
         let ptr_format = core.read_param(format_index)?;
@@ -251,16 +218,16 @@ async fn handle_api(core: &mut ArmCore, state: &mut (System, String), id: SvcId)
 
 async fn handle_stdlib(core: &mut ArmCore, _: &mut (), id: SvcId) -> Result<()> {
     let (_, lr) = core.read_pc_lr()?;
-    match id.0 {
-        0 => EmulatedFunction::call(&stdlib::strcpy, core, &mut ()).await?.write(core, lr),
-        1 => EmulatedFunction::call(&stdlib::strncpy, core, &mut ()).await?.write(core, lr),
-        2 => EmulatedFunction::call(&stdlib::strcat, core, &mut ()).await?.write(core, lr),
-        4 => EmulatedFunction::call(&stdlib::strcmp, core, &mut ()).await?.write(core, lr),
-        11 => EmulatedFunction::call(&stdlib::strstr, core, &mut ()).await?.write(core, lr),
-        12 => EmulatedFunction::call(&stdlib::strlen, core, &mut ()).await?.write(core, lr),
-        14 => EmulatedFunction::call(&stdlib::memcpy, core, &mut ()).await?.write(core, lr),
-        15 => EmulatedFunction::call(&stdlib::memmove, core, &mut ()).await?.write(core, lr),
-        18 => EmulatedFunction::call(&stdlib::memset, core, &mut ()).await?.write(core, lr),
+    match id.0 as usize {
+        slot if slot == slot!(StdlibTable, strcpy) => EmulatedFunction::call(&stdlib::strcpy, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, strncpy) => EmulatedFunction::call(&stdlib::strncpy, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, strcat) => EmulatedFunction::call(&stdlib::strcat, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, strcmp) => EmulatedFunction::call(&stdlib::strcmp, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, strstr) => EmulatedFunction::call(&stdlib::strstr, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, strlen) => EmulatedFunction::call(&stdlib::strlen, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, memcpy) => EmulatedFunction::call(&stdlib::memcpy, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, memmove) => EmulatedFunction::call(&stdlib::memmove, core, &mut ()).await?.write(core, lr),
+        slot if slot == slot!(StdlibTable, memset) => EmulatedFunction::call(&stdlib::memset, core, &mut ()).await?.write(core, lr),
         slot => {
             let registers = [core.read_param(0)?, core.read_param(1)?, core.read_param(2)?, core.read_param(3)?];
             tracing::warn!("stub SKT WIPI-C standard library slot {slot}, r0-r3={registers:#x?}");
