@@ -113,10 +113,10 @@ pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWo
     Ok(0)
 }
 
-pub async fn set_system_property(_context: &mut dyn WIPICContext, ptr_id: WIPICWord, ptr_value: WIPICWord) -> Result<()> {
+pub async fn set_system_property(_context: &mut dyn WIPICContext, ptr_id: WIPICWord, ptr_value: WIPICWord) -> Result<i32> {
     tracing::warn!("stub MC_knlSetSystemProperty({ptr_id:#x}, {ptr_value:#x})");
 
-    Ok(())
+    Ok(0)
 }
 
 pub async fn def_timer(context: &mut dyn WIPICContext, ptr_timer: WIPICWord, fn_callback: WIPICWord) -> Result<()> {

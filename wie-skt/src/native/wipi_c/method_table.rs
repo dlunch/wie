@@ -635,7 +635,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICKernelMethodId::UnsetTimer => kernel::unset_timer.into_body(),
             WIPICKernelMethodId::CurrentTime => kernel::current_time.into_body(),
             WIPICKernelMethodId::GetSystemProperty => kernel::get_system_property.into_body(),
-            WIPICKernelMethodId::SetSystemProperty => gen_stub(function_id, "MC_knlSetSystemProperty"),
+            WIPICKernelMethodId::SetSystemProperty => kernel::set_system_property.into_body(),
             WIPICKernelMethodId::GetResourceId => kernel::get_resource_id.into_body(),
             WIPICKernelMethodId::GetResource => kernel::get_resource.into_body(),
             WIPICKernelMethodId::Reserved1 => gen_stub(function_id, "MC_knlReserved1"),
