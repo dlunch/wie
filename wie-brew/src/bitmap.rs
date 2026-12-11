@@ -10,7 +10,7 @@ use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 use crate::{
     Context, Method,
     display::{blit, read_bitmap_data},
-    sdk::{ECLASSNOTSUPPORT, ENOMEMORY, SUCCESS},
+    sdk::{EBADPARM, ECLASSNOTSUPPORT, ENOMEMORY, EUNSUPPORTED, SUCCESS},
 };
 
 const AEEIID_IBITMAP: u32 = 0x01001021;
@@ -190,7 +190,21 @@ async fn native_to_rgb(_: &mut ArmCore, _: &mut Context, this: u32, color: u32) 
 }
 
 stub!(draw_pixel, "IBITMAP_DrawPixel", (this, x, y, color, operation), 0);
-stub!(get_pixel, "IBITMAP_GetPixel", (this, x, y, color), 0);
+
+async fn get_pixel(core: &mut ArmCore, _: &mut Context, this: u32, x: u32, y: u32, out: u32) -> Result<u32> {
+    tracing::debug!("IBITMAP_GetPixel({this:#x}, {x:#x}, {y:#x}, {out:#x})");
+    let dib: Dib = read_generic(core, this)?;
+    if dib.depth != 16 {
+        return Ok(EUNSUPPORTED);
+    }
+    if x >= u32::from(dib.width) || y >= u32::from(dib.height) {
+        return Ok(EBADPARM);
+    }
+    let pixel: u16 = read_generic(core, dib.pixels + y * dib.pitch as u32 + x * size_of::<u16>() as u32)?;
+    write_generic(core, out, u32::from(pixel))?;
+    Ok(SUCCESS)
+}
+
 stub!(set_pixels, "IBITMAP_SetPixels", (this, count, points, color, operation), 0);
 stub!(draw_hscanline, "IBITMAP_DrawHScanline", (this, y, x_min, x_max, color, operation), 0);
 stub!(fill_rect, "IBITMAP_FillRect", (this, rect, color, operation), 0);

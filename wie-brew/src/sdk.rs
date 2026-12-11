@@ -1,3 +1,7 @@
+use bytemuck::{Pod, Zeroable};
+
+use wie_backend::canvas::Clip;
+
 pub const AEESTDLIB_VER: u32 = 0x0001_0000;
 
 pub const EVT_APP_START: u32 = 0;
@@ -36,6 +40,7 @@ pub const EFAILED: u32 = 1;
 pub const ENOMEMORY: u32 = 2;
 pub const ECLASSNOTSUPPORT: u32 = 3;
 pub const EINVALIDTIME: u32 = 9;
+pub const EBADPARM: u32 = 14;
 pub const EUNSUPPORTED: u32 = 20;
 
 pub const AEECLSID_DISPLAY: u32 = 0x01001001;
@@ -56,3 +61,24 @@ pub const AEE_NET_ESOCKNOSUPPORT: u32 = 0x207;
 pub const AEE_NET_ENOTCONN: u32 = 0x210;
 pub const AEE_NET_ENETDOWN: u32 = 0x216;
 pub const AEE_SOCK_DGRAM: u32 = 1;
+
+// AEERect
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub struct Rect {
+    pub x: i16,
+    pub y: i16,
+    pub dx: i16,
+    pub dy: i16,
+}
+
+impl From<Rect> for Clip {
+    fn from(rect: Rect) -> Self {
+        Clip {
+            x: rect.x.into(),
+            y: rect.y.into(),
+            width: rect.dx.max(0) as u32,
+            height: rect.dy.max(0) as u32,
+        }
+    }
+}

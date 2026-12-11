@@ -153,7 +153,9 @@ const CLASSES: &[(u32, Constructor)] = &[
             },
         )
     }),
-    (AEECLSID_GRAPHICS, |core, state, _| graphics::new(core, state.tables[GRAPHICS as usize])),
+    (AEECLSID_GRAPHICS, |core, state, _| {
+        graphics::new(core, state.tables[GRAPHICS as usize], state.display)
+    }),
     (AEECLSID_TEXTCTL, |core, state, shell| {
         text_ctl::new(core, state.tables[TEXT as usize], shell)
     }),

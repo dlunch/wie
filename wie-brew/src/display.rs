@@ -17,7 +17,7 @@ use crate::{
     Context, Method, Object,
     bitmap::{Bitmap, Dib, IDIB_COLORSCHEME_565},
     helpers,
-    sdk::{ENOMEMORY, EUNSUPPORTED, SUCCESS},
+    sdk::{ENOMEMORY, EUNSUPPORTED, Rect, SUCCESS},
 };
 
 const RGB_NONE: u32 = u32::MAX;
@@ -67,7 +67,7 @@ pub struct Display {
     // BREW 2.x direct-LCD clients read the width at offset 0x5c and the device IDIB at 0x60, then pixels from its pBmp.
     width: u16,
     reserved2: u16,
-    device: u32,
+    pub device: u32,
     reserved3: [u32; 3],
     // Direct-LCD clients load this field at offset 0x70, then read width at +4 and pixels at +12.
     bitmap: u32,
@@ -82,15 +82,6 @@ struct ScreenBitmap {
     height: u16,
     reserved2: u32,
     pixels: u32,
-}
-
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-struct Rect {
-    x: i16,
-    y: i16,
-    dx: i16,
-    dy: i16,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -221,13 +212,7 @@ impl Display {
                 height: self.lcd.height.into(),
             });
         }
-        let rect: Rect = read_generic(core, ptr)?;
-        Ok(Clip {
-            x: rect.x.into(),
-            y: rect.y.into(),
-            width: rect.dx.max(0) as u32,
-            height: rect.dy.max(0) as u32,
-        })
+        Ok(read_generic::<Rect, _>(core, ptr)?.into())
     }
 
     fn color(&self, value: u32, default: usize) -> Color {
