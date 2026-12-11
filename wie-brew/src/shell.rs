@@ -34,9 +34,8 @@ pub struct Shell {
     pub applet: u32,
     pub closing: u32,
     pub timers: u32,
-    pub tables: [u32; 17],
+    pub tables: [u32; 18],
     pub dns: net_mgr::DnsThunks,
-    padding: u32,
 }
 
 #[repr(C)]
@@ -154,7 +153,9 @@ const CLASSES: &[(u32, Constructor)] = &[
             },
         )
     }),
-    (AEECLSID_GRAPHICS, |core, state, _| graphics::new(core, state.tables[GRAPHICS as usize])),
+    (AEECLSID_GRAPHICS, |core, state, _| {
+        graphics::new(core, state.tables[GRAPHICS as usize], state.display)
+    }),
     (AEECLSID_TEXTCTL, |core, state, shell| {
         text_ctl::new(core, state.tables[TEXT as usize], shell)
     }),
