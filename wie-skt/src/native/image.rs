@@ -1,4 +1,4 @@
-use alloc::{format, vec::Vec};
+use alloc::vec::Vec;
 use core::mem::size_of;
 
 use bytemuck::{Pod, Zeroable, pod_read_unaligned};
@@ -6,7 +6,7 @@ use encoding_rs::EUC_KR;
 
 use wie_backend::System;
 use wie_core_arm::ArmCore;
-use wie_util::{ByteWrite, Result, WieError};
+use wie_util::{ByteWrite, Result};
 
 // DAF links text at zero and writable data at 0x01001000. Move both by the
 // same amount so that the null page stays unmapped and relative references hold.
@@ -50,7 +50,7 @@ struct RelocationHeader {
     data_stream_size: u32,
 }
 
-fn relocate(image: &[u8], mut stream: &[u8]) -> Result<Vec<u8>> {
+fn relocate(image: &[u8], mut stream: &[u8]) -> Vec<u8> {
     let mut image = image.to_vec();
     let mut offset = 0usize;
     while let Some((&tag, rest)) = stream.split_first() {
@@ -60,7 +60,11 @@ fn relocate(image: &[u8], mut stream: &[u8]) -> Result<Vec<u8>> {
             0x20 => (usize::from(tag & 0x0f), 1),
             0x30 => (usize::from(tag & 0x0f), 2),
             0x80 => (usize::from(tag & 0x0f), 3),
-            _ => return Err(WieError::Unimplemented(format!("SKT DAF relocation tag {tag:#x}"))),
+            _ => {
+                tracing::warn!("Unknown SKT DAF relocation tag {tag:#x}");
+                stream = rest;
+                continue;
+            }
         };
         let (low, rest) = rest.split_at(extra);
         stream = rest;
@@ -74,7 +78,7 @@ fn relocate(image: &[u8], mut stream: &[u8]) -> Result<Vec<u8>> {
             image[word].copy_from_slice(&(linked + IMAGE_BASE).to_le_bytes());
         }
     }
-    Ok(image)
+    image
 }
 
 #[repr(C)]
@@ -101,13 +105,13 @@ struct ResourceEntry {
     size: u32,
 }
 
-fn load_resources(system: &System, resources: &[u8]) -> Result<()> {
+fn load_resources(system: &System, resources: &[u8]) {
     if resources.is_empty() {
-        return Ok(());
+        return;
     }
     let directory: ResourceDirectory = pod_read_unaligned(&resources[..size_of::<ResourceDirectory>()]);
     if u32::from_le(directory.locale_count) != 1 {
-        return Err(WieError::Unimplemented("SKT DAF resources for several locales".into()));
+        tracing::warn!("SKT DAF has {} resource locales, loading the first", u32::from_le(directory.locale_count));
     }
     let locale = &resources[u32::from_le(directory.locale_offset) as usize..];
     let index: ResourceIndex = pod_read_unaligned(&locale[..size_of::<ResourceIndex>()]);
@@ -125,7 +129,6 @@ fn load_resources(system: &System, resources: &[u8]) -> Result<()> {
         let data = &payload[u32::from_le(entry.offset) as usize..][..u32::from_le(entry.size) as usize];
         system.filesystem().add_virtual(&name, data.to_vec());
     }
-    Ok(())
 }
 
 pub fn load(core: &mut ArmCore, system: &System, data: &[u8], api_root: u32) -> Result<CletFunctions> {
@@ -142,8 +145,8 @@ pub fn load(core: &mut ArmCore, system: &System, data: &[u8], api_root: u32) -> 
     let sizes: RelocationHeader = pod_read_unaligned(sizes);
     let (code_stream, streams) = streams.split_at(u32::from_le(sizes.code_stream_size) as usize);
     let data_stream = &streams[..u32::from_le(sizes.data_stream_size) as usize];
-    let code = relocate(code, code_stream)?;
-    let mut data = relocate(data, data_stream)?;
+    let code = relocate(code, code_stream);
+    let mut data = relocate(data, data_stream);
     // The first writable word is a placeholder for the API root.
     data[..size_of::<u32>()].copy_from_slice(&api_root.to_le_bytes());
 
@@ -158,7 +161,7 @@ pub fn load(core: &mut ArmCore, system: &System, data: &[u8], api_root: u32) -> 
     ] {
         *entry = IMAGE_BASE + u32::from_le(*entry);
     }
-    load_resources(system, resources)?;
+    load_resources(system, resources);
     core.load(&code, IMAGE_BASE, code.len())?;
     core.map(DATA_BASE, u32::from_le(header.data_size) + u32::from_le(header.bss_size))?;
     core.write_bytes(DATA_BASE, &data)?;
