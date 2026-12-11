@@ -2,7 +2,7 @@ use core::mem::{replace, size_of};
 
 use bytemuck::{Pod, Zeroable};
 
-use wie_backend::canvas::{Canvas, Clip, Color, ImageBufferCanvas};
+use wie_backend::canvas::{Canvas, Clip, Color, Image, ImageBufferCanvas, Rasterizer, Rgb565Pixel, VecImageBuffer};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, read_generic, write_generic};
 
@@ -23,7 +23,7 @@ struct Graphics {
     object: Object,
     color: u32,
     fill_color: u32,
-    fill: u32,
+    fill_mode: u32,
     clip: ClipShape,
     destination: u32,
 }
@@ -66,21 +66,16 @@ struct Ellipse {
     wy: i16,
 }
 
-struct Pen {
-    outline: Color,
-    fill: Option<Color>,
-}
-
 pub fn new(core: &mut ArmCore, vt: u32, display: u32) -> Result<u32> {
     // A new IGraphics renders to the screen bitmap and holds a reference to its destination.
-    let destination = read_generic::<Display, _>(core, display)?.device;
+    let destination = read_generic::<Display, _>(core, display)?.device_bitmap;
     let address = allocate(
         core,
         Graphics {
             object: Object { vt, refs: 1 },
             color: 0,
             fill_color: 0,
-            fill: 0,
+            fill_mode: 0,
             clip: Zeroable::zeroed(),
             destination,
         },
@@ -90,44 +85,47 @@ pub fn new(core: &mut ArmCore, vt: u32, display: u32) -> Result<u32> {
 }
 
 impl Graphics {
-    fn draw(core: &mut ArmCore, this: u32, paint: impl FnOnce(&mut dyn Canvas, Clip, Pen)) -> Result<u32> {
-        let graphics: Graphics = read_generic(core, this)?;
-        let dib: Dib = read_generic(core, graphics.destination)?;
-        let mut canvas = ImageBufferCanvas::new(dib.image(core)?);
-        let clip = match graphics.clip.kind {
-            CLIPPING_RECT => graphics.clip.rect.into(),
-            _ => Clip {
-                x: 0,
-                y: 0,
-                width: dib.width.into(),
-                height: dib.height.into(),
-            },
-        };
-        // Colors keep the RGBVAL byte order, with alpha in the low byte.
+    fn canvas(&self, core: &ArmCore) -> Result<ImageBufferCanvas<VecImageBuffer<Rgb565Pixel>>> {
+        Ok(ImageBufferCanvas::new(read_generic::<Dib, _>(core, self.destination)?.image(core)?))
+    }
+
+    fn write_image(&self, core: &mut ArmCore, image: &dyn Image) -> Result<()> {
+        read_generic::<Dib, _>(core, self.destination)?.write_image(core, image)
+    }
+
+    fn clip(&self, canvas: &dyn Canvas) -> Clip {
+        if self.clip.kind == CLIPPING_RECT {
+            return self.clip.rect.into();
+        }
+        Clip {
+            x: 0,
+            y: 0,
+            width: canvas.image().width(),
+            height: canvas.image().height(),
+        }
+    }
+
+    // Returns the foreground color and, while the fill mode is on, the fill color.
+    // Colors keep the RGBVAL byte order, with alpha in the low byte.
+    fn colors(&self) -> (Color, Option<Color>) {
         let color = |value: u32| {
             let [_, r, g, b] = value.to_le_bytes();
             Color { a: 255, r, g, b }
         };
-        let pen = Pen {
-            outline: color(graphics.color),
-            fill: (graphics.fill != 0).then(|| color(graphics.fill_color)),
-        };
-        paint(&mut canvas, clip, pen);
-        dib.write_image(core, canvas.image())?;
-        Ok(SUCCESS)
+        (color(self.color), (self.fill_mode != 0).then(|| color(self.fill_color)))
     }
 }
 
-fn paint_ellipse(canvas: &mut dyn Canvas, clip: Clip, pen: Pen, (cx, cy): (i16, i16), (rx, ry): (i16, i16)) {
+fn paint_ellipse(canvas: &mut dyn Canvas, clip: Clip, foreground: Color, fill: Option<Color>, (cx, cy): (i16, i16), (rx, ry): (i16, i16)) {
     let x = i32::from(cx) - i32::from(rx);
     let y = i32::from(cy) - i32::from(ry);
     // The rasterizer's extent counts pixels inclusively, so a radius r spans 2r + 1 pixels.
     let width = rx.max(0) as u32 * 2 + 1;
     let height = ry.max(0) as u32 * 2 + 1;
-    if let Some(fill) = pen.fill {
+    if let Some(fill) = fill {
         canvas.fill_arc(x, y, width, height, 0, 360, fill, clip);
     }
-    canvas.draw_arc(x, y, width, height, 0, 360, pen.outline, clip);
+    canvas.draw_arc(x, y, width, height, 0, 360, foreground, clip);
 }
 
 pub const METHODS: &[Method] = methods![
@@ -212,14 +210,14 @@ async fn set_fill_mode(core: &mut ArmCore, _: &mut Context, this: u32, enabled: 
     tracing::debug!("IGRAPHICS_SetFillMode({this:#x}, {enabled:#x})");
     let mut graphics: Graphics = read_generic(core, this)?;
     // Values other than TRUE turn the fill mode off.
-    graphics.fill = u32::from(enabled == 1);
+    graphics.fill_mode = u32::from(enabled == 1);
     write_generic(core, this, graphics)?;
-    Ok(graphics.fill)
+    Ok(graphics.fill_mode)
 }
 
 async fn get_fill_mode(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
     tracing::debug!("IGRAPHICS_GetFillMode({this:#x})");
-    Ok(read_generic::<Graphics, _>(core, this)?.fill)
+    Ok(read_generic::<Graphics, _>(core, this)?.fill_mode)
 }
 
 async fn set_fill_color(core: &mut ArmCore, _: &mut Context, this: u32, red: u32, green: u32, blue: u32, alpha: u32) -> Result<u32> {
@@ -276,28 +274,46 @@ stub!(draw_point, "IGRAPHICS_DrawPoint", (this, point), 0);
 async fn draw_line(core: &mut ArmCore, _: &mut Context, this: u32, line: u32) -> Result<u32> {
     tracing::debug!("IGRAPHICS_DrawLine({this:#x}, {line:#x})");
     let line: Line = read_generic(core, line)?;
-    Graphics::draw(core, this, |canvas, clip, pen| {
-        canvas.draw_line(line.sx.into(), line.sy.into(), line.ex.into(), line.ey.into(), pen.outline, clip)
-    })
+    let graphics: Graphics = read_generic(core, this)?;
+    let mut canvas = graphics.canvas(core)?;
+    let (foreground, _) = graphics.colors();
+    canvas.draw_line(
+        line.sx.into(),
+        line.sy.into(),
+        line.ex.into(),
+        line.ey.into(),
+        foreground,
+        graphics.clip(&canvas),
+    );
+    graphics.write_image(core, canvas.image())?;
+    Ok(SUCCESS)
 }
 
 async fn draw_rect(core: &mut ArmCore, _: &mut Context, this: u32, rect: u32) -> Result<u32> {
     tracing::debug!("IGRAPHICS_DrawRect({this:#x}, {rect:#x})");
     let rect: Clip = read_generic::<Rect, _>(core, rect)?.into();
-    Graphics::draw(core, this, |canvas, clip, pen| {
-        if let Some(fill) = pen.fill {
-            canvas.fill_rect(rect.x, rect.y, rect.width, rect.height, fill, clip);
-        }
-        canvas.draw_rect(rect.x, rect.y, rect.width, rect.height, pen.outline, clip);
-    })
+    let graphics: Graphics = read_generic(core, this)?;
+    let mut canvas = graphics.canvas(core)?;
+    let clip = graphics.clip(&canvas);
+    let (foreground, fill) = graphics.colors();
+    if let Some(fill) = fill {
+        canvas.fill_rect(rect.x, rect.y, rect.width, rect.height, fill, clip);
+    }
+    canvas.draw_rect(rect.x, rect.y, rect.width, rect.height, foreground, clip);
+    graphics.write_image(core, canvas.image())?;
+    Ok(SUCCESS)
 }
 
 async fn draw_circle(core: &mut ArmCore, _: &mut Context, this: u32, circle: u32) -> Result<u32> {
     tracing::debug!("IGRAPHICS_DrawCircle({this:#x}, {circle:#x})");
     let circle: Circle = read_generic(core, circle)?;
-    Graphics::draw(core, this, |canvas, clip, pen| {
-        paint_ellipse(canvas, clip, pen, (circle.cx, circle.cy), (circle.r, circle.r))
-    })
+    let graphics: Graphics = read_generic(core, this)?;
+    let mut canvas = graphics.canvas(core)?;
+    let clip = graphics.clip(&canvas);
+    let (foreground, fill) = graphics.colors();
+    paint_ellipse(&mut canvas, clip, foreground, fill, (circle.cx, circle.cy), (circle.r, circle.r));
+    graphics.write_image(core, canvas.image())?;
+    Ok(SUCCESS)
 }
 
 stub!(draw_arc, "IGRAPHICS_DrawArc", (this, arc), 0);
@@ -307,9 +323,13 @@ stub!(draw_pie, "IGRAPHICS_DrawPie", (this, pie), 0);
 async fn draw_ellipse(core: &mut ArmCore, _: &mut Context, this: u32, ellipse: u32) -> Result<u32> {
     tracing::debug!("IGRAPHICS_DrawEllipse({this:#x}, {ellipse:#x})");
     let ellipse: Ellipse = read_generic(core, ellipse)?;
-    Graphics::draw(core, this, |canvas, clip, pen| {
-        paint_ellipse(canvas, clip, pen, (ellipse.cx, ellipse.cy), (ellipse.wx, ellipse.wy))
-    })
+    let graphics: Graphics = read_generic(core, this)?;
+    let mut canvas = graphics.canvas(core)?;
+    let clip = graphics.clip(&canvas);
+    let (foreground, fill) = graphics.colors();
+    paint_ellipse(&mut canvas, clip, foreground, fill, (ellipse.cx, ellipse.cy), (ellipse.wx, ellipse.wy));
+    graphics.write_image(core, canvas.image())?;
+    Ok(SUCCESS)
 }
 
 stub!(draw_triangle, "IGRAPHICS_DrawTriangle", (this, triangle), 0);
@@ -338,7 +358,7 @@ async fn set_destination(core: &mut ArmCore, ctx: &mut Context, this: u32, bitma
     tracing::debug!("IGRAPHICS_SetDestination({this:#x}, {bitmap:#x})");
     let bitmap = if bitmap == 0 {
         let state: Shell = read_generic(core, ctx.shell)?;
-        read_generic::<Display, _>(core, state.display)?.device
+        read_generic::<Display, _>(core, state.display)?.device_bitmap
     } else {
         bitmap
     };

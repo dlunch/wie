@@ -109,7 +109,7 @@ async fn draw(core: &mut ArmCore, ctx: &mut Context, this: u32, x: u32, y: u32) 
     );
     display.write_image(core, canvas.image())?;
     // Only the device bitmap is presented; an offscreen destination reaches the screen through a blit.
-    if image.offscreen == 0 && display.destination == display.device {
+    if image.offscreen == 0 && display.destination == display.device_bitmap {
         ctx.system.platform().screen().paint(canvas.image());
     }
     Ok(())

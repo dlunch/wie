@@ -15,7 +15,7 @@ use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generi
 
 use crate::{
     Context, Method, Object,
-    bitmap::{Bitmap, Dib, IDIB_COLORSCHEME_565},
+    bitmap::{self, Bitmap, Dib, IDIB_COLORSCHEME_565},
     helpers,
     sdk::{ENOMEMORY, EUNSUPPORTED, Rect, SUCCESS},
 };
@@ -67,7 +67,7 @@ pub struct Display {
     // BREW 2.x direct-LCD clients read the width at offset 0x5c and the device IDIB at 0x60, then pixels from its pBmp.
     width: u16,
     reserved2: u16,
-    pub device: u32,
+    pub device_bitmap: u32,
     reserved3: [u32; 3],
     // Direct-LCD clients load this field at offset 0x70, then read width at +4 and pixels at +12.
     bitmap: u32,
@@ -149,22 +149,22 @@ pub fn read_bitmap_data<P: Pod>(core: &ArmCore, address: u32, width: u32, height
     Ok(raw)
 }
 
-pub fn new(core: &mut ArmCore, system: &System, vtable: u32, bitmap_vtable: u32) -> Result<u32> {
+pub fn new(core: &mut ArmCore, system: &System, vtable: u32, bitmap_vt: u32) -> Result<u32> {
     let screen = system.platform().screen();
     let width = u16::try_from(screen.width()).map_err(|_| WieError::AllocationFailure)?;
     let height = u16::try_from(screen.height()).map_err(|_| WieError::AllocationFailure)?;
-    let device = Bitmap::alloc(core, bitmap_vtable, width, height, 16, IDIB_COLORSCHEME_565)?.ok_or(WieError::AllocationFailure)?;
+    let device_bitmap = bitmap::new(core, bitmap_vt, width, height, 16, IDIB_COLORSCHEME_565)?.ok_or(WieError::AllocationFailure)?;
     // The display holds one reference as its device bitmap and one as its destination.
-    Bitmap::retain(core, device)?;
-    let dib: Dib = read_generic(core, device)?;
+    Bitmap::retain(core, device_bitmap)?;
+    let dib: Dib = read_generic(core, device_bitmap)?;
     let address = Allocator::alloc(core, size_of::<Display>() as u32)?;
     let display = Display {
         object: Object { vt: vtable, refs: 1 },
-        destination: device,
+        destination: device_bitmap,
         reserved: [0; 3],
         width,
         reserved2: 0,
-        device,
+        device_bitmap,
         reserved3: [0; 3],
         bitmap: address + offset_of!(Display, lcd) as u32,
         lcd: ScreenBitmap {
@@ -197,7 +197,7 @@ impl Display {
         if refs == 0 {
             let display: Display = read_generic(core, address)?;
             Bitmap::release(core, display.destination)?;
-            Bitmap::release(core, display.device)?;
+            Bitmap::release(core, display.device_bitmap)?;
             Allocator::free(core, address, size_of::<Display>() as u32)?;
         }
         Ok(refs)
@@ -255,14 +255,14 @@ fn load_bitmap(core: &ArmCore, address: u32) -> Result<Option<Box<dyn Image>>> {
 }
 
 // Sources are IBitmap objects (BREW 1.2+), Windows BMP images, or the KTF CONVERTBMP record.
-fn read_device_bitmap(core: &ArmCore, address: u32, bitmap_vtable: u32) -> Result<Option<Box<dyn Image>>> {
+fn read_device_bitmap(core: &ArmCore, address: u32, bitmap_vt: u32) -> Result<Option<Box<dyn Image>>> {
     if address == 0 {
         return Ok(None);
     }
     if read_generic::<[u8; 2], _>(core, address)? == *b"BM" {
         return load_bitmap(core, address);
     }
-    if read_generic::<u32, _>(core, address)? == bitmap_vtable {
+    if read_generic::<u32, _>(core, address)? == bitmap_vt {
         return Ok(Some(Box::new(read_generic::<Dib, _>(core, address)?.image(core)?)));
     }
     let bitmap: DeviceBitmap = read_generic(core, address)?;
@@ -552,8 +552,8 @@ async fn bit_blt(
 ) -> Result<()> {
     tracing::debug!("IDISPLAY_BitBlt({this:#x}, {x:#x}, {y:#x}, {width:#x}, {height:#x}, {bitmap:#x}, {src_x:#x}, {src_y:#x}, {operation:#x})");
     let display: Display = read_generic(core, this)?;
-    let bitmap_vtable = read_generic::<Dib, _>(core, display.device)?.vt;
-    let Some(source) = read_device_bitmap(core, bitmap, bitmap_vtable)? else {
+    let bitmap_vt = read_generic::<Dib, _>(core, display.device_bitmap)?.vt;
+    let Some(source) = read_device_bitmap(core, bitmap, bitmap_vt)? else {
         return Ok(());
     };
     let mut canvas = display.canvas(core)?;
@@ -572,10 +572,10 @@ async fn update(core: &mut ArmCore, ctx: &mut Context, this: u32, defer: u32) ->
     tracing::debug!("IDISPLAY_Update({this:#x}, {defer:#x})");
     let display: Display = read_generic(core, this)?;
     // Since BREW 2.1, Update does nothing while drawing targets an offscreen bitmap.
-    if display.destination != display.device {
+    if display.destination != display.device_bitmap {
         return Ok(());
     }
-    let image = read_generic::<Dib, _>(core, display.device)?.image(core)?;
+    let image = read_generic::<Dib, _>(core, display.device_bitmap)?.image(core)?;
     ctx.system.platform().screen().paint(&image);
     Ok(())
 }
@@ -635,8 +635,8 @@ async fn draw_frame(core: &mut ArmCore, _: &mut Context, this: u32, rect_ptr: u3
 async fn create_dib_bitmap(core: &mut ArmCore, _: &mut Context, this: u32, out: u32, depth: u32, width: u32, height: u32) -> Result<u32> {
     tracing::debug!("IDISPLAY_CreateDIBitmap({this:#x}, {out:#x}, {depth:#x}, {width:#x}, {height:#x})");
     let display: Display = read_generic(core, this)?;
-    let vtable = read_generic::<Dib, _>(core, display.device)?.vt;
-    let Some(bitmap) = Bitmap::alloc(core, vtable, width as u16, height as u16, depth as u8, 0)? else {
+    let vt = read_generic::<Dib, _>(core, display.device_bitmap)?.vt;
+    let Some(bitmap) = bitmap::new(core, vt, width as u16, height as u16, depth as u8, 0)? else {
         write_generic(core, out, 0u32)?;
         return Ok(ENOMEMORY);
     };
@@ -647,7 +647,7 @@ async fn create_dib_bitmap(core: &mut ArmCore, _: &mut Context, this: u32, out: 
 async fn set_destination(core: &mut ArmCore, _: &mut Context, this: u32, bitmap: u32) -> Result<u32> {
     tracing::debug!("IDISPLAY_SetDestination({this:#x}, {bitmap:#x})");
     let mut display: Display = read_generic(core, this)?;
-    let bitmap = if bitmap == 0 { display.device } else { bitmap };
+    let bitmap = if bitmap == 0 { display.device_bitmap } else { bitmap };
     Bitmap::retain(core, bitmap)?;
     Bitmap::release(core, display.destination)?;
     display.destination = bitmap;
@@ -665,8 +665,8 @@ async fn get_destination(core: &mut ArmCore, _: &mut Context, this: u32) -> Resu
 async fn get_device_bitmap(core: &mut ArmCore, _: &mut Context, this: u32, out: u32) -> Result<u32> {
     tracing::debug!("IDISPLAY_GetDeviceBitmap({this:#x}, {out:#x})");
     let display: Display = read_generic(core, this)?;
-    Bitmap::retain(core, display.device)?;
-    write_generic(core, out, display.device)?;
+    Bitmap::retain(core, display.device_bitmap)?;
+    write_generic(core, out, display.device_bitmap)?;
     Ok(SUCCESS)
 }
 

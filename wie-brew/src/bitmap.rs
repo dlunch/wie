@@ -51,44 +51,44 @@ struct BitmapInfo {
     depth: u32,
 }
 
-impl Bitmap {
-    // Rows are 32-bit aligned, and the pixel array follows the record in the same allocation.
-    pub fn alloc(core: &mut ArmCore, vt: u32, width: u16, height: u16, depth: u8, color_scheme: u8) -> Result<Option<u32>> {
-        let pitch = (u32::from(width) * u32::from(depth)).div_ceil(32) * 4;
-        // IDIB stores the pitch as int16, so wider rows cannot be represented.
-        let Ok(stored_pitch) = i16::try_from(pitch) else {
-            return Ok(None);
-        };
-        let Some(size) = pitch
-            .checked_mul(u32::from(height))
-            .and_then(|n| n.checked_add(size_of::<Bitmap>() as u32))
-        else {
-            return Ok(None);
-        };
-        let address = match Allocator::alloc(core, size) {
-            Err(WieError::AllocationFailure) => return Ok(None),
-            result => result?,
-        };
-        let pixels = address + size_of::<Bitmap>() as u32;
-        let bitmap = Bitmap {
-            dib: Dib {
-                vt,
-                pixels,
-                width,
-                height,
-                pitch: stored_pitch,
-                depth,
-                color_scheme,
-                ..Zeroable::zeroed()
-            },
-            refs: 1,
-            size,
-        };
-        write_generic(core, address, bitmap)?;
-        core.fill_bytes(pixels, 0, size - size_of::<Bitmap>() as u32)?;
-        Ok(Some(address))
-    }
+// Rows are 32-bit aligned, and the pixel array follows the record in the same allocation.
+pub fn new(core: &mut ArmCore, vt: u32, width: u16, height: u16, depth: u8, color_scheme: u8) -> Result<Option<u32>> {
+    let stride = (u32::from(width) * u32::from(depth)).div_ceil(32) * 4;
+    // IDIB stores the pitch as int16, so wider rows cannot be represented.
+    let Ok(pitch) = i16::try_from(stride) else {
+        return Ok(None);
+    };
+    let Some(size) = stride
+        .checked_mul(u32::from(height))
+        .and_then(|n| n.checked_add(size_of::<Bitmap>() as u32))
+    else {
+        return Ok(None);
+    };
+    let address = match Allocator::alloc(core, size) {
+        Err(WieError::AllocationFailure) => return Ok(None),
+        result => result?,
+    };
+    let pixels = address + size_of::<Bitmap>() as u32;
+    let bitmap = Bitmap {
+        dib: Dib {
+            vt,
+            pixels,
+            width,
+            height,
+            pitch,
+            depth,
+            color_scheme,
+            ..Zeroable::zeroed()
+        },
+        refs: 1,
+        size,
+    };
+    write_generic(core, address, bitmap)?;
+    core.fill_bytes(pixels, 0, size - size_of::<Bitmap>() as u32)?;
+    Ok(Some(address))
+}
 
+impl Bitmap {
     pub fn retain(core: &mut ArmCore, address: u32) -> Result<u32> {
         let ptr = address + offset_of!(Bitmap, refs) as u32;
         let refs = read_generic::<u32, _>(core, ptr)? + 1;
@@ -245,7 +245,7 @@ async fn get_info(core: &mut ArmCore, _: &mut Context, this: u32, info: u32, siz
 async fn create_compatible_bitmap(core: &mut ArmCore, _: &mut Context, this: u32, out: u32, width: u32, height: u32) -> Result<u32> {
     tracing::debug!("IBITMAP_CreateCompatibleBitmap({this:#x}, {out:#x}, {width:#x}, {height:#x})");
     let dib: Dib = read_generic(core, this)?;
-    let Some(bitmap) = Bitmap::alloc(core, dib.vt, width as u16, height as u16, dib.depth, dib.color_scheme)? else {
+    let Some(bitmap) = new(core, dib.vt, width as u16, height as u16, dib.depth, dib.color_scheme)? else {
         write_generic(core, out, 0u32)?;
         return Ok(ENOMEMORY);
     };
