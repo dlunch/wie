@@ -73,15 +73,15 @@ fn parse_download_url(mut input: &[u8]) -> Option<&str> {
 pub struct SktNativeArchive<'a> {
     pub pid: &'a str,
     pub title: Option<Cow<'a, str>>,
-    pub image: &'a [u8],
+    pub daf: &'a [u8],
     pub icon: Option<&'a [u8]>,
 }
 
 impl<'a> SktNativeArchive<'a> {
     pub fn parse(files: &'a BTreeMap<String, Vec<u8>>) -> Result<Self> {
-        let mut images = files.iter().filter_map(|(name, data)| Some((name.strip_suffix(".daf")?, data)));
-        let (stem, image) = images.next().ok_or_else(|| WieError::FatalError("Missing SKT DAF".into()))?;
-        if images.next().is_some() {
+        let mut dafs = files.iter().filter_map(|(name, data)| Some((name.strip_suffix(".daf")?, data)));
+        let (stem, daf) = dafs.next().ok_or_else(|| WieError::FatalError("Missing SKT DAF".into()))?;
+        if dafs.next().is_some() {
             return Err(WieError::FatalError("Expected one SKT DAF application".into()));
         }
         let descriptor = files
@@ -105,6 +105,6 @@ impl<'a> SktNativeArchive<'a> {
             (name, None)
         };
         let icon = files.get(&format!("{stem}.wmr")).and_then(|wmr| wmr_icon(wmr));
-        Ok(Self { pid, title, image, icon })
+        Ok(Self { pid, title, daf, icon })
     }
 }

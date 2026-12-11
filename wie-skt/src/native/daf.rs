@@ -1,8 +1,7 @@
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use core::mem::size_of;
 
 use bytemuck::{Pod, Zeroable, pod_read_unaligned};
-use encoding_rs::EUC_KR;
 
 use wie_backend::System;
 use wie_core_arm::ArmCore;
@@ -10,8 +9,8 @@ use wie_util::{ByteWrite, Result};
 
 // DAF links text at zero and writable data at 0x01001000. Move both by the
 // same amount so that the null page stays unmapped and relative references hold.
-pub const IMAGE_BASE: u32 = 0x100000;
-const DATA_BASE: u32 = IMAGE_BASE + 0x01001000;
+pub const CODE_BASE: u32 = 0x100000;
+const DATA_BASE: u32 = CODE_BASE + 0x01001000;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -50,8 +49,8 @@ struct RelocationHeader {
     data_stream_size: u32,
 }
 
-fn relocate(image: &[u8], mut stream: &[u8]) -> Vec<u8> {
-    let mut image = image.to_vec();
+fn relocate(section: &[u8], mut stream: &[u8]) -> Vec<u8> {
+    let mut section = section.to_vec();
     let mut offset = 0usize;
     while let Some((&tag, rest)) = stream.split_first() {
         // Deltas are big-endian, with their width and target section in the first byte.
@@ -74,11 +73,11 @@ fn relocate(image: &[u8], mut stream: &[u8]) -> Vec<u8> {
         offset += delta;
         if tag & 0x80 == 0 {
             let word = offset..offset + size_of::<u32>();
-            let linked = u32::from_le(pod_read_unaligned(&image[word.clone()]));
-            image[word].copy_from_slice(&(linked + IMAGE_BASE).to_le_bytes());
+            let linked = u32::from_le(pod_read_unaligned(&section[word.clone()]));
+            section[word].copy_from_slice(&(linked + CODE_BASE).to_le_bytes());
         }
     }
-    image
+    section
 }
 
 #[repr(C)]
@@ -125,7 +124,7 @@ fn load_resources(system: &System, resources: &[u8]) {
         .map(|entry| pod_read_unaligned::<ResourceEntry>(entry))
         .filter(|entry| entry.offset != 0 || entry.size != 0);
     for (entry, name) in entries.zip(names.split(|&byte| byte == 0)) {
-        let (name, _) = EUC_KR.decode_without_bom_handling(name);
+        let name = String::from_utf8_lossy(name);
         let data = &payload[u32::from_le(entry.offset) as usize..][..u32::from_le(entry.size) as usize];
         system.filesystem().add_virtual(&name, data.to_vec());
     }
@@ -159,10 +158,10 @@ pub fn load(core: &mut ArmCore, system: &System, data: &[u8], api_root: u32) -> 
         &mut functions.paint_clet,
         &mut functions.handle_clet_event,
     ] {
-        *entry = IMAGE_BASE + u32::from_le(*entry);
+        *entry = CODE_BASE + u32::from_le(*entry);
     }
     load_resources(system, resources);
-    core.load(&code, IMAGE_BASE, code.len())?;
+    core.load(&code, CODE_BASE, code.len())?;
     core.map(DATA_BASE, u32::from_le(header.data_size) + u32::from_le(header.bss_size))?;
     core.write_bytes(DATA_BASE, &data)?;
     Ok(functions)
@@ -199,10 +198,10 @@ mod tests {
             },
             ..DafHeader::zeroed()
         };
-        let image = [bytemuck::bytes_of(&header), &code, &data, &relocations].concat();
+        let daf = [bytemuck::bytes_of(&header), &code, &data, &relocations].concat();
         let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let mut core = ArmCore::new(Options::default())?;
-        let functions = load(&mut core, &system, &image, 1)?;
+        let functions = load(&mut core, &system, &daf, 1)?;
         let result: u32 = core.run_function_sync(functions.start_clet, &[], |_, _| unreachable!())?;
         assert_eq!(result, 42);
         Ok(())

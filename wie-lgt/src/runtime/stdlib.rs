@@ -1,18 +1,19 @@
 use alloc::format;
-use core::{cmp::Ordering, iter::from_fn};
-use jiff::{Timestamp, tz::Offset};
+use core::iter::from_fn;
 
 use wie_backend::System;
 use wie_core_arm::{
     Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId,
-    stdlib::{memcpy, memmove, memset, strcat, strcmp, strcpy, strlen, strncpy, strstr},
+    stdlib::{
+        atoi, localtime, memchr, memcmp, memcpy, memmove, memset, strcat, strchr, strcmp, strcpy, strlen, strncat, strncmp, strncpy, strstr, strtok,
+        strtol, time,
+    },
 };
 use wie_util::{
-    ByteRead, Result, WieError, read_generic, read_null_terminated_string_bytes, sprintf as format_sprintf, write_generic,
-    write_null_terminated_string_bytes,
+    Result, WieError, read_generic, read_null_terminated_string_bytes, sprintf as format_sprintf, write_generic, write_null_terminated_string_bytes,
 };
 
-use crate::runtime::{SVC_CATEGORY_STDLIB, globals::STRTOK_STATE, svc_ids::StdlibSvcId};
+use crate::runtime::{SVC_CATEGORY_STDLIB, svc_ids::StdlibSvcId};
 
 pub fn register_stdlib_svc_handler(core: &mut ArmCore, system: &System) -> Result<()> {
     async fn handle_stdlib_svc(core: &mut ArmCore, system: &mut System, id: SvcId) -> Result<()> {
@@ -131,208 +132,6 @@ async fn vsprintf(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_format: u32,
     Ok(result.len() as u32)
 }
 
-const COPY_CHUNK: usize = 4096;
-
-async fn memcmp(core: &mut ArmCore, _: &mut (), ptr_first: u32, ptr_second: u32, len: u32) -> Result<u32> {
-    let mut first = [0; COPY_CHUNK];
-    let mut second = [0; COPY_CHUNK];
-    let mut offset = 0;
-    while offset < len {
-        let chunk = ((len - offset) as usize).min(COPY_CHUNK);
-        core.read_bytes(ptr_first.wrapping_add(offset), &mut first[..chunk])?;
-        core.read_bytes(ptr_second.wrapping_add(offset), &mut second[..chunk])?;
-        let result = first[..chunk].cmp(&second[..chunk]);
-        if result != Ordering::Equal {
-            return Ok(result as u32);
-        }
-        offset += chunk as u32;
-    }
-    Ok(0)
-}
-
-async fn memchr(core: &mut ArmCore, _: &mut (), ptr: u32, value: u32, len: u32) -> Result<u32> {
-    let mut buf = [0; COPY_CHUNK];
-    let mut offset = 0;
-    while offset < len {
-        let chunk = ((len - offset) as usize).min(COPY_CHUNK);
-        core.read_bytes(ptr.wrapping_add(offset), &mut buf[..chunk])?;
-        if let Some(index) = buf[..chunk].iter().position(|byte| *byte == value as u8) {
-            return Ok(ptr.wrapping_add(offset).wrapping_add(index as u32));
-        }
-        offset += chunk as u32;
-    }
-    Ok(0)
-}
-
-async fn strncat(core: &mut ArmCore, _: &mut (), ptr_dst: u32, ptr_src: u32, size: u32) -> Result<u32> {
-    tracing::debug!("strncat({ptr_dst:#x}, {ptr_src:#x}, {size:#x})");
-
-    let dst_len = read_null_terminated_string_bytes(core, ptr_dst)?.len() as u32;
-    let mut copied = 0;
-    while copied < size {
-        let byte: u8 = read_generic(core, ptr_src.wrapping_add(copied))?;
-        if byte == 0 {
-            break;
-        }
-        write_generic(core, ptr_dst.wrapping_add(dst_len).wrapping_add(copied), byte)?;
-        copied += 1;
-    }
-    write_generic(core, ptr_dst.wrapping_add(dst_len).wrapping_add(copied), 0u8)?;
-
-    Ok(ptr_dst)
-}
-
-async fn strncmp(core: &mut ArmCore, _: &mut (), ptr_str1: u32, ptr_str2: u32, size: u32) -> Result<u32> {
-    tracing::debug!("strncmp({ptr_str1:#x}, {ptr_str2:#x}, {size:#x})");
-
-    for offset in 0..size {
-        let first: u8 = read_generic(core, ptr_str1.wrapping_add(offset))?;
-        let second: u8 = read_generic(core, ptr_str2.wrapping_add(offset))?;
-        if first != second || first == 0 {
-            return Ok((i32::from(first) - i32::from(second)) as u32);
-        }
-    }
-
-    Ok(0)
-}
-
-async fn strchr(core: &mut ArmCore, _: &mut (), mut ptr_str: u32, character: u32) -> Result<u32> {
-    loop {
-        let byte: u8 = read_generic(core, ptr_str)?;
-        if byte == character as u8 {
-            return Ok(ptr_str);
-        }
-        if byte == 0 {
-            return Ok(0);
-        }
-        ptr_str = ptr_str.wrapping_add(1);
-    }
-}
-
-async fn strtok(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_delimiters: u32) -> Result<u32> {
-    let mut cursor = if ptr_str == 0 { read_generic(core, STRTOK_STATE)? } else { ptr_str };
-    let delimiters = read_null_terminated_string_bytes(core, ptr_delimiters)?;
-    let mut token = 0;
-    while cursor != 0 {
-        let byte: u8 = read_generic(core, cursor)?;
-        if byte == 0 {
-            cursor = 0;
-            break;
-        }
-        if delimiters.contains(&byte) {
-            if token != 0 {
-                write_generic(core, cursor, 0u8)?;
-                cursor = cursor.wrapping_add(1);
-                break;
-            }
-        } else if token == 0 {
-            token = cursor;
-        }
-        cursor = cursor.wrapping_add(1);
-    }
-    write_generic(core, STRTOK_STATE, cursor)?;
-    Ok(token)
-}
-
-async fn atoi(core: &mut ArmCore, _: &mut (), ptr_str: u32) -> Result<u32> {
-    tracing::debug!("atoi({ptr_str:#x})");
-
-    let bytes = read_null_terminated_string_bytes(core, ptr_str)?;
-    let (value, _) = parse_signed_integer(&bytes, 10);
-    Ok(value)
-}
-
-async fn strtol(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_end: u32, base: u32) -> Result<u32> {
-    tracing::debug!("strtol({ptr_str:#x}, {ptr_end:#x}, {base})");
-
-    if ptr_end != 0 {
-        write_generic(core, ptr_end, ptr_str)?;
-    }
-    // shortcut: errno has no identified guest ABI; report EINVAL/ERANGE once that ABI is known.
-    if base != 0 && !(2..=36).contains(&base) {
-        return Ok(0);
-    }
-    let bytes = read_null_terminated_string_bytes(core, ptr_str)?;
-    let (value, consumed) = parse_signed_integer(&bytes, base);
-    if ptr_end != 0 && consumed != 0 {
-        write_generic(core, ptr_end, ptr_str.wrapping_add(consumed as u32))?;
-    }
-    Ok(value)
-}
-
-fn parse_signed_integer(bytes: &[u8], mut base: u32) -> (u32, usize) {
-    let mut offset = 0;
-    while matches!(bytes.get(offset), Some(b' ' | b'\t'..=b'\r')) {
-        offset += 1;
-    }
-    let negative = bytes.get(offset) == Some(&b'-');
-    if matches!(bytes.get(offset), Some(b'+' | b'-')) {
-        offset += 1;
-    }
-    if (base == 0 || base == 16)
-        && bytes.get(offset) == Some(&b'0')
-        && matches!(bytes.get(offset + 1), Some(b'x' | b'X'))
-        && bytes.get(offset + 2).is_some_and(u8::is_ascii_hexdigit)
-    {
-        base = 16;
-        offset += 2;
-    } else if base == 0 {
-        base = if bytes.get(offset) == Some(&b'0') { 8 } else { 10 };
-    }
-
-    let start = offset;
-    let limit = if negative { 0x8000_0000 } else { 0x7fff_ffff };
-    let mut value = 0u32;
-    while let Some(&byte) = bytes.get(offset) {
-        let Some(digit) = char::from(byte).to_digit(base) else {
-            break;
-        };
-        value = value.saturating_mul(base).saturating_add(digit).min(limit);
-        offset += 1;
-    }
-    let consumed = if offset == start { 0 } else { offset };
-    (if negative { value.wrapping_neg() } else { value }, consumed)
-}
-
-async fn time(core: &mut ArmCore, system: &mut System, ptr_time: u32) -> Result<u32> {
-    let epoch_seconds = (system.platform().now().raw() / 1000) as u32;
-    tracing::debug!("time({ptr_time:#x}) -> {epoch_seconds}");
-
-    if ptr_time != 0 {
-        write_generic(core, ptr_time, epoch_seconds)?;
-    }
-
-    Ok(epoch_seconds)
-}
-
-// TODO is this method better suit on wie_backend?
-async fn localtime(core: &mut ArmCore, _: &mut (), ptr_time: u32) -> Result<u32> {
-    tracing::debug!("localtime({ptr_time:#x})");
-
-    // TODO we need static buffer
-    let result = Allocator::alloc(core, 0x2c)?;
-    let time: u32 = read_generic(core, ptr_time)?;
-
-    // TODO kst only for now
-    let kst = Offset::constant(9);
-    let dt = kst.to_datetime(Timestamp::from_second(time.into()).unwrap());
-
-    // TODO tm struct
-    write_generic(core, result, dt.second() as u32)?;
-    write_generic(core, result + 0x04, dt.minute() as u32)?;
-    write_generic(core, result + 0x08, dt.hour() as u32)?;
-    write_generic(core, result + 0x0c, dt.day() as u32)?;
-    write_generic(core, result + 0x10, (dt.month() as u32) - 1)?; // months since January
-    write_generic(core, result + 0x14, (dt.year() as u32) - 1900)?; // years since 1900
-    write_generic(core, result + 0x18, dt.weekday().to_sunday_zero_offset() as u32)?; // days since Sunday
-    write_generic(core, result + 0x1c, dt.day_of_year() as u32)?; // days since January 1
-    write_generic(core, result + 0x20, 0u32)?; // DST flag
-    write_generic(core, result + 0x24, kst.seconds() as u32)?; // timezone offset in seconds
-    write_generic(core, result + 0x28, 0u32)?; // timezone abbreviation ptr
-
-    Ok(result)
-}
-
 async fn unk2(_core: &mut ArmCore, _: &mut (), a0: u32) -> Result<()> {
     tracing::warn!("unk2({a0:#x})");
 
@@ -367,7 +166,7 @@ mod tests {
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
-    use super::{STRTOK_STATE, memcpy, memset, rand, register_stdlib_svc_handler, srand, strcpy, strlen};
+    use super::{memcpy, memset, rand, register_stdlib_svc_handler, srand, strcpy, strlen};
     use crate::runtime::{SVC_CATEGORY_STDLIB, svc_ids::StdlibSvcId};
 
     fn stdlib_core() -> Result<ArmCore> {
@@ -573,7 +372,6 @@ mod tests {
         core.write_bytes(0x11000, b",;\0;:\0,\0\0")?;
         assert_eq!(core.run_function::<u32>(tokenize, &[0x10000, 0x11000]).now_or_never().unwrap()?, 0x10001);
         assert_eq!(read_null_terminated_string_bytes(&core, 0x10001)?, b"one");
-        assert_eq!(read_generic::<u32, _>(&core, STRTOK_STATE)?, 0x10005);
 
         let mut resumed = core.clone();
         assert_eq!(resumed.run_function::<u32>(tokenize, &[0, 0x11003]).now_or_never().unwrap()?, 0x10006);

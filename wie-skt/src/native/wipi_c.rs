@@ -70,7 +70,7 @@ mod tests {
         system.spawn(async move || {
             let jvm = JvmSupport::new_jvm(&system_clone, None, Box::new([]), &[], RustJavaJvmImplementation).await?;
             register_wipic_svc_handler(&mut core_clone, &system_clone, &jvm)?;
-            stdlib::register_stdlib_svc_handler(&mut core_clone)?;
+            stdlib::register_stdlib_svc_handler(&mut core_clone, &system_clone)?;
             interface::install_wipic_interfaces(&mut core_clone, root)?;
             let kernel: u32 = read_generic(&core_clone, root + offset_of!(ApiLinkTable, kernel) as u32)?;
             let query: u32 = read_generic(&core_clone, kernel + offset_of!(KnlApiLinkTable, common.get_platform_version) as u32)?;

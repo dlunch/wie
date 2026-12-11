@@ -1,26 +1,24 @@
-use alloc::string::ToString;
+use alloc::{string::ToString, vec};
 
 mod context;
 pub(super) mod graphics;
 mod uic;
 
-use jvm::Jvm;
+use jvm::{Jvm, runtime::JavaLangString};
 use wipi_types::{lgt::CletFunctions, wipic::WIPICError};
 
 use wie_backend::System;
 use wie_core_arm::{ArmCore, EmulatedFunction, ResultWriter, SvcId};
 use wie_jvm_support::JvmSupport;
-use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
+use wie_util::{Result, read_generic, write_generic, write_null_terminated_string_bytes};
 use wie_wipi_c::{
     MethodImpl, WIPICContext, WIPICMethodResult as SharedWIPICMethodResult,
     api::{fs, graphics as shared_graphics, im, kernel, media, misc, net, phone, serial, term_res, uic as shared_uic, util},
 };
 
-use wie_wipi_java::classes::net::wie::clet::Clet;
-
 use context::LgtWIPICContext;
 
-use crate::runtime::{SVC_CATEGORY_WIPIC, svc_ids::WIPICSvcId};
+use crate::runtime::{SVC_CATEGORY_WIPIC, globals::CLET_FUNCTIONS, svc_ids::WIPICSvcId};
 
 async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), id: SvcId) -> Result<()> {
     let _frame = jvm.push_native_frame(&[]);
@@ -226,15 +224,15 @@ async fn clet_register(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), fu
     graphics::set_use_annunciator(core, a1)?;
     let functions: CletFunctions = read_generic(core, function_table)?;
 
-    let clet = Clet {
-        start_clet: functions.start_clet,
-        pause_clet: functions.pause_clet,
-        resume_clet: functions.resume_clet,
-        destroy_clet: functions.destroy_clet,
-        paint_clet: functions.paint_clet,
-        handle_clet_event: functions.handle_clet_event,
-    };
-    let result = clet.launch(jvm).await;
+    write_generic(core, CLET_FUNCTIONS, functions)?;
+    let result = async {
+        let main_class = JavaLangString::from_rust_string(jvm, "net/wie/CletWrapper").await?;
+        let args = jvm.instantiate_array("Ljava/lang/String;", 1).await?;
+        jvm.store_array(&args, 0, vec![main_class]).await?;
+        jvm.invoke_static::<_, ()>("org/kwis/msp/lcdui/Main", "startClet", "([Ljava/lang/String;)V", (args,))
+            .await
+    }
+    .await;
 
     if let Err(x) = result {
         return Err(JvmSupport::to_wie_err(jvm, x).await);
