@@ -47,7 +47,7 @@ pub fn triangle(target: &mut Target, vertices: [ScreenVertex; 3], state: &Fragme
         let slope = (q - p).as_vec2() * (z.z - z.x) - (r - p).as_vec2() * (z.y - z.x);
         bias += factor * slope.abs().max_element() * SUBPIXEL as f32 / area as f32;
     }
-    target.draw_rows(columns, rows, |left, y, row, depths, has_alpha| {
+    target.draw_rows(columns, rows, |left, y, row, mut depths, has_alpha| {
         for (i, pixel) in row.iter_mut().enumerate() {
             let center = I64Vec2::new(left as i64 + i as i64, y as i64) * SUBPIXEL + SUBPIXEL / 2;
             let weights = edges.map(|e| edge(e, center));
@@ -56,7 +56,10 @@ pub fn triangle(target: &mut Target, vertices: [ScreenVertex; 3], state: &Fragme
             }
             let bary = Vec3::from_array(weights.map(|w| w as f32)) / area as f32;
             let depth = (bary.dot(z) + bias).clamp(0.0, 1.0);
-            if state.depth_test && depth > depths[i] {
+            if state.depth_test
+                && let Some(buffer) = &depths
+                && depth > buffer[i]
+            {
                 continue;
             }
             let perspective = bary * inv_w;
@@ -79,8 +82,10 @@ pub fn triangle(target: &mut Target, vertices: [ScreenVertex; 3], state: &Fragme
             if src.w < state.alpha_threshold {
                 continue;
             }
-            if state.depth_write {
-                depths[i] = depth;
+            if state.depth_write
+                && let Some(buffer) = &mut depths
+            {
+                buffer[i] = depth;
             }
             let dst = Vec4::from(*pixel);
             let (sf, df) = state.blend;
