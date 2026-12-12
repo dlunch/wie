@@ -7,6 +7,7 @@ mod database;
 mod executor;
 pub mod midi;
 mod platform;
+pub mod render;
 mod screen;
 mod storage_request;
 mod system;
