@@ -354,7 +354,10 @@ impl Graphics3D {
             .await?;
         Self::store_viewport(jvm, &this, viewport).await?;
         if depth_buffer {
-            let depth = jvm.instantiate_array("F", (clip.width * clip.height) as usize).await?;
+            let len = (clip.width * clip.height) as usize;
+            let depth = jvm.instantiate_array("F", len).await?;
+            // Initial depth is unspecified. Use the default clear value for immediate draws without a clear.
+            jvm.store_array(&depth, 0, vec![1.0f32; len]).await?;
             jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "depth", "[F", depth).await?;
         }
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "clipX", "I", clip.x).await?;
