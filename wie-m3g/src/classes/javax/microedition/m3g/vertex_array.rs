@@ -81,6 +81,18 @@ impl VertexArray {
         count: i32,
         values: ClassInstanceRef<Array<T>>,
     ) -> JvmResult<()> {
+        let (array, offset, length) = Self::range(jvm, this, first, count, &values).await?;
+        let data: Vec<T> = jvm.load_array(&values, 0, length).await?;
+        jvm.store_array(&array, offset, data.into_iter().map(Into::<i16>::into)).await
+    }
+
+    async fn range<T: ArrayElement + Send + Sync>(
+        jvm: &Jvm,
+        this: &ClassInstanceRef<Self>,
+        first: i32,
+        count: i32,
+        values: &ClassInstanceRef<Array<T>>,
+    ) -> JvmResult<(ClassInstanceRef<Array<i16>>, usize, usize)> {
         if values.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "values").await);
         }
@@ -90,16 +102,14 @@ impl VertexArray {
         }
         let components: i32 = jvm.get_field(this, "javax/microedition/m3g/VertexArray", "components", "I").await?;
         let total: i32 = jvm.get_field(this, "javax/microedition/m3g/VertexArray", "count", "I").await?;
-        if count < 0 || count as i64 * components as i64 > jvm.array_length(&values).await? as i64 {
+        if count < 0 || count as i64 * components as i64 > jvm.array_length(values).await? as i64 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "vertex count").await);
         }
         if first < 0 || first > total - count {
             return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "vertex range").await);
         }
-        let data: Vec<T> = jvm.load_array(&values, 0, (count * components) as usize).await?;
         let array: ClassInstanceRef<Array<i16>> = jvm.get_field(this, "javax/microedition/m3g/VertexArray", "values", "[S").await?;
-        jvm.store_array(&array, (first * components) as usize, data.into_iter().map(Into::<i16>::into))
-            .await
+        Ok((array, (first * components) as usize, (count * components) as usize))
     }
 
     pub async fn decode(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<Vec3>> {
@@ -110,5 +120,58 @@ impl VertexArray {
             .chunks_exact(components as usize)
             .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v.get(2).copied().unwrap_or_default() as f32))
             .collect())
+    }
+
+    #[method(public)]
+    async fn get_vertex_count(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.VertexArray::getVertexCount({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/VertexArray", "count", "I").await
+    }
+
+    #[method(public)]
+    async fn get_component_count(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.VertexArray::getComponentCount({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/VertexArray", "components", "I").await
+    }
+
+    #[method(public)]
+    async fn get_component_type(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.VertexArray::getComponentType({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/VertexArray", "componentSize", "I").await
+    }
+
+    #[method(public)]
+    async fn get(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        first: i32,
+        count: i32,
+        values: ClassInstanceRef<Array<i16>>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.VertexArray::get({this:?}, {first}, {count}, {values:?})");
+
+        let (array, offset, length) = Self::range(jvm, &this, first, count, &values).await?;
+        let data: Vec<i16> = jvm.load_array(&array, offset, length).await?;
+        jvm.store_array(&values, 0, data).await
+    }
+
+    #[method(name = "get", public)]
+    async fn get_bytes(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        first: i32,
+        count: i32,
+        values: ClassInstanceRef<Array<i8>>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.VertexArray::get({this:?}, {first}, {count}, {values:?})");
+
+        let (array, offset, length) = Self::range(jvm, &this, first, count, &values).await?;
+        let data: Vec<i16> = jvm.load_array(&array, offset, length).await?;
+        jvm.store_array(&values, 0, data.into_iter().map(|v| v as i8)).await
     }
 }
