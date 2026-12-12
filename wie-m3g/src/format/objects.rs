@@ -88,15 +88,13 @@ impl Reader<'_> {
             Image2D::RGBA => 4,
             _ => return Err(Invalid),
         };
-        let step = if palette.is_empty() { stride } else { 1 };
-        if width <= 0
-            || height <= 0
-            || width.checked_mul(height).and_then(|n| n.checked_mul(step as i32)) != Some(pixels.len() as i32)
-            || palette.len() > 256 * stride
-            || !palette.len().is_multiple_of(stride)
-        {
+        let palette = &palette[..palette.len().min(256 * stride)];
+        if width <= 0 || height <= 0 || !palette.len().is_multiple_of(stride) {
             return Err(Invalid);
         }
+        let step = if palette.is_empty() { stride } else { 1 };
+        let len = width.checked_mul(height).and_then(|n| n.checked_mul(step as i32)).ok_or(Invalid)?;
+        let pixels = pixels.get(..len as usize).ok_or(Invalid)?;
         // Some indexed images use a zero-filled fourth byte for the entire opaque palette.
         let opaque = format == Image2D::RGBA && !palette.is_empty() && palette.chunks_exact(stride).all(|entry| entry[3] == 0);
         let mut colors = Vec::new();
@@ -187,7 +185,6 @@ impl Objects<'_> {
             22 => "javax/microedition/m3g/World",
             _ => {
                 tracing::warn!("Skipping unsupported M3G object type {tag}");
-                r.0 = &[];
                 return Ok(Object::new(None));
             }
         };
@@ -570,9 +567,6 @@ impl Objects<'_> {
                     let values = [r.float()?, r.float()?, r.float()?];
                     // Some exporters fill all three bias slots even for two-component coordinates.
                     // setTexCoords consumes just the components present in the array.
-                    if coords.is_null() {
-                        return Err(Invalid);
-                    }
                     jvm.store_array(&bias, 0, values).await?;
                     let _: () = jvm
                         .invoke_virtual(

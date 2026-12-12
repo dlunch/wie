@@ -7,7 +7,6 @@ description.workspace = true
 repository.workspace = true
 
 [dependencies]
-adler2 = { version = "^2", default-features = false }
 glam = { workspace = true }
 libm = { version = "^0.2" }
 miniz_oxide = { version = "^0.9" }

@@ -1,8 +1,8 @@
 mod objects;
 
 use alloc::{borrow::Cow, boxed::Box, format, string::String, vec, vec::Vec};
+use core::ffi::CStr;
 
-use adler2::adler32_slice;
 use jvm::{ClassInstanceRef, JavaError, Jvm, runtime::JavaIoInputStream};
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 
@@ -78,34 +78,18 @@ impl<'a> Reader<'a> {
         self.0.split_off(..len).ok_or(Invalid)
     }
 
-    fn string(&mut self) -> Result<&'a str> {
-        let (0, bytes) = self.0.split_last().ok_or(Invalid)? else {
-            return Err(Invalid);
-        };
-        if bytes.contains(&0) {
-            return Err(Invalid);
-        }
-        core::str::from_utf8(bytes).map_err(|_| Invalid)
-    }
-
     fn section(&mut self) -> Result<Cow<'a, [u8]>> {
-        let start = self.0;
         let compression = self.byte()?;
         let len = self.uint()?;
         let size = self.uint()?;
         let payload = self.0.split_off(..len.checked_sub(13).ok_or(Invalid)?).ok_or(Invalid)?;
-        if self.uint()? != adler32_slice(&start[..len - 4]) as usize {
-            return Err(Invalid);
+        self.uint()?; // Section checksum
+        match compression {
+            0 | 1 if size == 0 => Ok(Cow::Borrowed(&[])),
+            0 => Ok(Cow::Borrowed(payload)),
+            1 => Ok(Cow::Owned(decompress_to_vec_zlib_with_limit(payload, size).map_err(|_| Invalid)?)),
+            _ => Err(Invalid),
         }
-        let data = match compression {
-            0 => Cow::Borrowed(payload),
-            1 => Cow::Owned(decompress_to_vec_zlib_with_limit(payload, size).map_err(|_| Invalid)?),
-            _ => return Err(Invalid),
-        };
-        if data.len() != size {
-            return Err(Invalid);
-        }
-        Ok(data)
     }
 
     fn header(data: &'a [u8]) -> Result<(Self, bool)> {
@@ -122,7 +106,7 @@ impl<'a> Reader<'a> {
         let external = header.boolean()?;
         let size = header.uint()?;
         header.uint()?; // Approximate content size is only a download hint.
-        header.string()?;
+        CStr::from_bytes_until_nul(header.0).map_err(|_| Invalid)?;
         let offset = data.len() - file.0.len();
         Ok((Reader(data.get(offset..size).ok_or(Invalid)?), external))
     }
@@ -225,7 +209,7 @@ pub async fn decode(jvm: &Jvm, data: &[u8], stack: &mut Vec<String>) -> Result<V
                 if tag != 255 {
                     return Err(Invalid);
                 }
-                let path = record.string()?;
+                let path = CStr::from_bytes_until_nul(record.0).map_err(|_| Invalid)?.to_str().map_err(|_| Invalid)?;
                 if stack.is_empty() && !path.contains(':') {
                     return Err(Invalid);
                 }
@@ -235,11 +219,7 @@ pub async fn decode(jvm: &Jvm, data: &[u8], stack: &mut Vec<String>) -> Result<V
                 if matches!(tag, 0 | 255) {
                     return Err(Invalid);
                 }
-                let object = objects.construct(tag, &mut record).await?;
-                if !record.0.is_empty() {
-                    return Err(Invalid);
-                }
-                object
+                objects.construct(tag, &mut record).await?
             };
             objects.entries.push((object, true));
         }
