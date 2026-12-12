@@ -197,10 +197,7 @@ impl Background {
                 let sx = sample(x, viewport.width, crop_x, width, source.width(), mode_x);
                 let sy = sample(y, viewport.height, crop_y, height, source.height(), mode_y);
                 match (sx, sy) {
-                    (Some(sx), Some(sy)) => {
-                        let pixel = pixels[sy * source.width() as usize + sx];
-                        if pixel.a == 255 { pixel } else { pixel.blend_over(color, 256) }
-                    }
+                    (Some(sx), Some(sy)) => pixels[sy * source.width() as usize + sx],
                     _ => color,
                 }
             }),
