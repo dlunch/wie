@@ -190,7 +190,7 @@ impl Target<'_> {
         }
         for y in top..bottom {
             let mut row = self.canvas.image().get_pixels(left, y, (right - left) as u32);
-            let offset = y as usize * self.canvas.image().width() as usize + left as usize;
+            let offset = (y - self.clip.y) as usize * self.clip.width as usize + (left - self.clip.x) as usize;
             for (i, pixel) in row.iter_mut().enumerate() {
                 let center = I64Vec2::new(left as i64 + i as i64, y as i64) * SUBPIXEL + SUBPIXEL / 2;
                 let weights = edges.map(|e| edge(e, center));
@@ -199,7 +199,10 @@ impl Target<'_> {
                 }
                 let bary = Vec3::from_array(weights.map(|w| w as f32)) / area as f32;
                 let depth = (bary.dot(z) + bias).clamp(0.0, 1.0);
-                if state.depth_test && depth > self.depth[offset + i] {
+                if state.depth_test
+                    && let Some(buffer) = &self.depth
+                    && depth > buffer[offset + i]
+                {
                     continue;
                 }
                 let perspective = bary * inv_w;
@@ -222,8 +225,10 @@ impl Target<'_> {
                 if src.w < state.alpha_threshold {
                     continue;
                 }
-                if state.depth_write {
-                    self.depth[offset + i] = depth;
+                if state.depth_write
+                    && let Some(buffer) = &mut self.depth
+                {
+                    buffer[offset + i] = depth;
                 }
                 let dst = Vec4::from(*pixel);
                 let (sf, df) = state.blend;

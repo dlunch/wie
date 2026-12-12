@@ -150,8 +150,9 @@ pub fn draw(target: &mut Target, vertices: &[Vertex], triangles: &[[usize; 3]], 
         .collect();
 
     let viewport = target.viewport;
-    let scale = Vec3::new(viewport.width as f32, -(viewport.height as f32), 1.0) * 0.5;
-    let origin = Vec3::new(viewport.x as f32, viewport.y as f32, 0.0) + scale.abs();
+    let (near, far) = target.depth_range;
+    let scale = Vec3::new(viewport.width as f32, -(viewport.height as f32), far - near) * 0.5;
+    let origin = Vec3::new(viewport.x as f32 + scale.x, viewport.y as f32 - scale.y, near + scale.z);
     let project = |v: ClipVertex| {
         let inv_w = v.position.w.recip();
         ScreenVertex {

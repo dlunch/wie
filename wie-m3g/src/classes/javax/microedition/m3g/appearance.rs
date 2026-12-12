@@ -71,6 +71,37 @@ impl Appearance {
     }
 
     #[method(public)]
+    async fn get_compositing_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<CompositingMode>> {
+        tracing::debug!("javax.microedition.m3g.Appearance::getCompositingMode({this:?})");
+
+        jvm.get_field(
+            &this,
+            "javax/microedition/m3g/Appearance",
+            "mode",
+            "Ljavax/microedition/m3g/CompositingMode;",
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn get_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, index: i32) -> JvmResult<ClassInstanceRef<Texture2D>> {
+        tracing::debug!("javax.microedition.m3g.Appearance::getTexture({this:?}, {index})");
+
+        if index as usize >= TEXTURE_UNITS {
+            return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "texture unit").await);
+        }
+        let textures: ClassInstanceRef<Array<Texture2D>> = jvm
+            .get_field(
+                &this,
+                "javax/microedition/m3g/Appearance",
+                "textures",
+                "[Ljavax/microedition/m3g/Texture2D;",
+            )
+            .await?;
+        Ok(jvm.load_array(&textures, index as usize, 1).await?.remove(0))
+    }
+
+    #[method(public)]
     async fn set_texture(
         jvm: &Jvm,
         _: &mut WieJvmContext,

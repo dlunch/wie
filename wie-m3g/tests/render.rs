@@ -2,7 +2,7 @@ use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult};
 
 use test_utils::run_jvm_test;
 use wie_backend::canvas::{ArgbPixel, PixelType};
-use wie_m3g::classes::javax::microedition::m3g::{Graphics3D, World};
+use wie_m3g::classes::javax::microedition::m3g::{Background, Graphics3D, Transform, VertexBuffer, World};
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 use wie_util::Result;
 
@@ -156,6 +156,23 @@ fn background_repeats_source_crop_inside_translated_bind_clip() -> Result<()> {
     )
 }
 
+async fn set_quad_positions(jvm: &Jvm, buffer: &ClassInstanceRef<VertexBuffer>) -> JvmResult<()> {
+    let positions = jvm.new_class("javax/microedition/m3g/VertexArray", "(III)V", (4, 3, 2)).await?;
+    let coords = jvm.instantiate_array("S", 12).await?;
+    jvm.store_array(&coords, 0, [-1i16, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]).await?;
+    let _: () = jvm
+        .invoke_virtual(&positions, "javax/microedition/m3g/VertexArray", "set", "(II[S)V", (0, 4, coords))
+        .await?;
+    jvm.invoke_virtual(
+        buffer,
+        "javax/microedition/m3g/VertexBuffer",
+        "setPositions",
+        "(Ljavax/microedition/m3g/VertexArray;F[F)V",
+        (positions, 1.0f32, ClassInstanceRef::<Array<f32>>::new(None)),
+    )
+    .await
+}
+
 #[test]
 fn enabled_mesh_validates_live_positions_and_uses_copied_transform() -> Result<()> {
     run_jvm_test(
@@ -169,7 +186,7 @@ fn enabled_mesh_validates_live_positions_and_uses_copied_transform() -> Result<(
             let strip = jvm
                 .new_class("javax/microedition/m3g/TriangleStripArray", "([I[I)V", (indices, lengths))
                 .await?;
-            let buffer = jvm.new_class("javax/microedition/m3g/VertexBuffer", "()V", ()).await?;
+            let buffer: ClassInstanceRef<VertexBuffer> = jvm.new_class("javax/microedition/m3g/VertexBuffer", "()V", ()).await?.into();
             let appearance = jvm.new_class("javax/microedition/m3g/Appearance", "()V", ()).await?;
             let mesh = jvm
                 .new_class(
@@ -221,21 +238,7 @@ fn enabled_mesh_validates_live_positions_and_uses_copied_transform() -> Result<(
                 )
                 .await;
             assert!(matches!(result, Err(JavaError::JavaException(e)) if jvm.is_instance(&*e, "java/lang/IllegalStateException")));
-            let positions = jvm.new_class("javax/microedition/m3g/VertexArray", "(III)V", (4, 3, 2)).await?;
-            let coords = jvm.instantiate_array("S", 12).await?;
-            jvm.store_array(&coords, 0, [-1i16, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]).await?;
-            let _: () = jvm
-                .invoke_virtual(&positions, "javax/microedition/m3g/VertexArray", "set", "(II[S)V", (0, 4, coords))
-                .await?;
-            let _: () = jvm
-                .invoke_virtual(
-                    &buffer,
-                    "javax/microedition/m3g/VertexBuffer",
-                    "setPositions",
-                    "(Ljavax/microedition/m3g/VertexArray;F[F)V",
-                    (positions, 1.0f32, ClassInstanceRef::<Array<f32>>::new(None)),
-                )
-                .await?;
+            set_quad_positions(&jvm, &buffer).await?;
             let transform = jvm.new_class("javax/microedition/m3g/Transform", "()V", ()).await?;
             let _: () = jvm
                 .invoke_virtual(
@@ -289,6 +292,138 @@ fn enabled_mesh_validates_live_positions_and_uses_copied_transform() -> Result<(
             assert_eq!(ArgbPixel::from_color(pixels.get_pixel(2, 2)), 0xff000000);
             assert_eq!(ArgbPixel::from_color(pixels.get_pixel(3, 3)), 0xffffffff);
             assert_eq!(ArgbPixel::from_color(pixels.get_pixel(5, 0)), 0xffffffff);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn immediate_draws_share_camera_and_depth_until_release() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let (_, context, image, graphics) = scene(&jvm).await?;
+            let camera = jvm.new_class("javax/microedition/m3g/Camera", "()V", ()).await?;
+            let transform = jvm.new_class("javax/microedition/m3g/Transform", "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &transform,
+                    "javax/microedition/m3g/Transform",
+                    "postTranslate",
+                    "(FFF)V",
+                    (1.0f32, 0.0f32, 0.0f32),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "setCamera",
+                    "(Ljavax/microedition/m3g/Camera;Ljavax/microedition/m3g/Transform;)V",
+                    (camera, transform.clone()),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&transform, "javax/microedition/m3g/Transform", "setIdentity", "()V", ())
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&context, "javax/microedition/m3g/Graphics3D", "setDepthRange", "(FF)V", (1.0f32, 0.0f32))
+                .await?;
+
+            let lengths = jvm.instantiate_array("I", 1).await?;
+            jvm.store_array(&lengths, 0, [4]).await?;
+            let strip = jvm.new_class("javax/microedition/m3g/TriangleStripArray", "(I[I)V", (0, lengths)).await?;
+            let buffer: ClassInstanceRef<VertexBuffer> = jvm.new_class("javax/microedition/m3g/VertexBuffer", "()V", ()).await?.into();
+            set_quad_positions(&jvm, &buffer).await?;
+            let appearance = jvm.new_class("javax/microedition/m3g/Appearance", "()V", ()).await?;
+            let mesh = jvm
+                .new_class(
+                    "javax/microedition/m3g/Mesh",
+                    "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;)V",
+                    (buffer.clone(), strip.clone(), appearance.clone()),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&mesh, "javax/microedition/m3g/Mesh", "setTranslation", "(FFF)V", (4.0f32, 0.0f32, 0.0f32))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &transform,
+                    "javax/microedition/m3g/Transform",
+                    "postTranslate",
+                    "(FFF)V",
+                    (0.0f32, 0.0f32, -0.5f32),
+                )
+                .await?;
+            let mut hints = 0;
+            for name in ["ANTIALIAS", "DITHER", "TRUE_COLOR", "OVERWRITE"] {
+                hints |= jvm.get_static_field::<i32>("javax/microedition/m3g/Graphics3D", name, "I").await?;
+            }
+            for (depth, expected) in [(true, 0xffff0000), (false, 0xff00ff00)] {
+                let _: () = jvm
+                    .invoke_virtual(
+                        &context,
+                        "javax/microedition/m3g/Graphics3D",
+                        "bindTarget",
+                        "(Ljava/lang/Object;ZI)V",
+                        (graphics.clone(), depth, hints),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &context,
+                        "javax/microedition/m3g/Graphics3D",
+                        "clear",
+                        "(Ljavax/microedition/m3g/Background;)V",
+                        (ClassInstanceRef::<Background>::new(None),),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &buffer,
+                        "javax/microedition/m3g/VertexBuffer",
+                        "setDefaultColor",
+                        "(I)V",
+                        (0xffff0000u32 as i32,),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &context,
+                        "javax/microedition/m3g/Graphics3D",
+                        "render",
+                        "(Ljavax/microedition/m3g/Node;Ljavax/microedition/m3g/Transform;)V",
+                        (mesh.clone(), ClassInstanceRef::<Transform>::new(None)),
+                    )
+                    .await?;
+                // Only the newly exposed column should pass the reversed depth test.
+                let _: () = jvm
+                    .invoke_virtual(&context, "javax/microedition/m3g/Graphics3D", "setViewport", "(IIII)V", (1, 0, 6, 4))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &buffer,
+                        "javax/microedition/m3g/VertexBuffer",
+                        "setDefaultColor",
+                        "(I)V",
+                        (0xff00ff00u32 as i32,),
+                    )
+                    .await?;
+                let _: () = jvm.invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "render",
+                    "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;)V",
+                    (buffer.clone(), strip.clone(), appearance.clone(), transform.clone()),
+                ).await?;
+                let _: () = jvm
+                    .invoke_virtual(&context, "javax/microedition/m3g/Graphics3D", "releaseTarget", "()V", ())
+                    .await?;
+                let pixels = Image::image(&jvm, &image).await?;
+                assert_eq!(ArgbPixel::from_color(pixels.get_pixel(2, 2)), expected);
+                assert_eq!(ArgbPixel::from_color(pixels.get_pixel(3, 2)), 0xff00ff00);
+                assert_eq!(ArgbPixel::from_color(pixels.get_pixel(4, 2)), 0xff000000);
+            }
             Ok(())
         },
     )

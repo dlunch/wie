@@ -132,6 +132,14 @@ impl Texture2D {
     }
 
     #[method(public)]
+    async fn get_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Image2D>> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::getImage({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Texture2D", "image", "Ljavax/microedition/m3g/Image2D;")
+            .await
+    }
+
+    #[method(public)]
     async fn set_filtering(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, level_filter: i32, image_filter: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Texture2D::setFiltering({this:?}, {level_filter}, {image_filter})");
 
