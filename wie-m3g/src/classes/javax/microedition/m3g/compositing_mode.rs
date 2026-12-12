@@ -169,4 +169,61 @@ impl CompositingMode {
             ..Default::default()
         })
     }
+
+    #[method(public)]
+    async fn get_blending(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::getBlending({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "blending", "I").await
+    }
+
+    #[method(public)]
+    async fn get_alpha_threshold(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<f32> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::getAlphaThreshold({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "alphaThreshold", "F")
+            .await
+    }
+
+    #[method(public)]
+    async fn is_alpha_write_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::isAlphaWriteEnabled({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "alphaWrite", "Z").await
+    }
+
+    #[method(public)]
+    async fn is_color_write_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::isColorWriteEnabled({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "colorWrite", "Z").await
+    }
+
+    #[method(public)]
+    async fn is_depth_write_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::isDepthWriteEnabled({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "depthWrite", "Z").await
+    }
+
+    #[method(public)]
+    async fn is_depth_test_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::isDepthTestEnabled({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "depthTest", "Z").await
+    }
+
+    #[method(public)]
+    async fn get_depth_offset_factor(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<f32> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::getDepthOffsetFactor({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "offsetFactor", "F").await
+    }
+
+    #[method(public)]
+    async fn get_depth_offset_units(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<f32> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::getDepthOffsetUnits({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/CompositingMode", "offsetUnits", "F").await
+    }
 }

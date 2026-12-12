@@ -75,6 +75,10 @@ pub struct Graphics3D {
     #[field(private, static, final)]
     instance: ClassInstanceRef<Graphics3D>,
     #[field(private)]
+    target: ClassInstanceRef<Object>,
+    #[field(private)]
+    hints: i32,
+    #[field(private)]
     image: ClassInstanceRef<Image>,
     #[field(private)]
     format: i32,
@@ -153,6 +157,7 @@ impl Graphics3D {
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "far", "F", 1.0f32).await?;
         let matrix = jvm.instantiate_array("F", 16).await?;
+        jvm.store_array(&matrix, 0, Mat4::IDENTITY.to_cols_array()).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "cameraTransform", "[F", matrix)
             .await?;
         Self::store_lights(jvm, &this, &[]).await
@@ -307,7 +312,7 @@ impl Graphics3D {
             return Err(jvm.exception("java/lang/IllegalStateException", "target already bound").await);
         }
         let (image, format, clip, origin_x, origin_y) = if jvm.is_instance(&**target, "javax/microedition/lcdui/Graphics") {
-            let mut graphics = ClassInstanceRef::<Graphics>::from(target.instance);
+            let mut graphics = ClassInstanceRef::<Graphics>::from(target.instance.clone());
             // LCDUI keeps its clip in absolute coordinates, including the translation at bind time.
             let clip = Graphics::clip(jvm, &graphics).await?;
             (
@@ -320,7 +325,7 @@ impl Graphics3D {
                     .await?,
             )
         } else if jvm.is_instance(&**target, "javax/microedition/m3g/Image2D") {
-            let image = ClassInstanceRef::<Image2D>::from(target.instance);
+            let image = ClassInstanceRef::<Image2D>::from(target.instance.clone());
             let (format, storage) = Image2D::storage(jvm, &image).await?;
             if !matches!(format, Image2D::RGB | Image2D::RGBA)
                 || !jvm.get_field::<bool>(&image, "javax/microedition/m3g/Image2D", "mutable", "Z").await?
@@ -358,6 +363,9 @@ impl Graphics3D {
             .await?;
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "clipHeight", "I", clip.height as i32)
             .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "target", "Ljava/lang/Object;", target)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "hints", "I", hints).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "format", "I", format).await?;
         jvm.put_field(
             &this,
@@ -372,6 +380,15 @@ impl Graphics3D {
     #[method(public, synchronized)]
     async fn release_target(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Graphics3D::releaseTarget({this:?})");
+
+        jvm.put_field(
+            &this,
+            "javax/microedition/m3g/Graphics3D",
+            "target",
+            "Ljava/lang/Object;",
+            ClassInstanceRef::<Object>::new(None),
+        )
+        .await?;
 
         jvm.put_field(
             &this,
@@ -966,7 +983,7 @@ impl Graphics3D {
         let Some(positions) = VertexBuffer::attribute(jvm, buffer, VertexBuffer::POSITION, &targets).await? else {
             return Err(jvm.exception("java/lang/IllegalStateException", "missing positions").await);
         };
-        let triangles = TriangleStripArray::triangles(jvm, &part.indices, positions.len()).await?;
+        let triangles = TriangleStripArray::triangles(jvm, &part.indices, Some(positions.len())).await?;
         let polygon: ClassInstanceRef<PolygonMode> = jvm
             .get_field(
                 appearance,
@@ -1123,5 +1140,128 @@ impl Graphics3D {
             RayIntersection::store(jvm, &ri, node, &ray, hit).await?;
         }
         Ok(true)
+    }
+
+    #[method(public, synchronized)]
+    async fn get_target(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Object>> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getTarget({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "target", "Ljava/lang/Object;")
+            .await
+    }
+
+    #[method(public, synchronized)]
+    async fn get_hints(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getHints({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "hints", "I").await
+    }
+
+    #[method(public, synchronized)]
+    async fn is_depth_buffer_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::isDepthBufferEnabled({this:?})");
+
+        let depth: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "depth", "[F").await?;
+        Ok(!depth.is_null())
+    }
+
+    #[method(public, synchronized)]
+    async fn get_viewport_x(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getViewportX({this:?})");
+
+        let x: i32 = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "viewportX", "I").await?;
+        let origin: i32 = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "originX", "I").await?;
+        Ok(x.saturating_sub(origin))
+    }
+
+    #[method(public, synchronized)]
+    async fn get_viewport_y(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getViewportY({this:?})");
+
+        let y: i32 = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "viewportY", "I").await?;
+        let origin: i32 = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "originY", "I").await?;
+        Ok(y.saturating_sub(origin))
+    }
+
+    #[method(public, synchronized)]
+    async fn get_viewport_width(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getViewportWidth({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "viewportWidth", "I").await
+    }
+
+    #[method(public, synchronized)]
+    async fn get_viewport_height(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getViewportHeight({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "viewportHeight", "I").await
+    }
+
+    #[method(public, synchronized)]
+    async fn get_depth_range_near(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<f32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getDepthRangeNear({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "near", "F").await
+    }
+
+    #[method(public, synchronized)]
+    async fn get_depth_range_far(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<f32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getDepthRangeFar({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "far", "F").await
+    }
+
+    #[method(public, synchronized)]
+    async fn get_camera(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        transform: ClassInstanceRef<Transform>,
+    ) -> JvmResult<ClassInstanceRef<Camera>> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getCamera({this:?}, {transform:?})");
+
+        if !transform.is_null() {
+            let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "cameraTransform", "[F").await?;
+            let _: () = jvm
+                .invoke_virtual(&transform, "javax/microedition/m3g/Transform", "set", "([F)V", (matrix,))
+                .await?;
+        }
+        jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "camera", "Ljavax/microedition/m3g/Camera;")
+            .await
+    }
+
+    #[method(public, synchronized)]
+    async fn get_light_count(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getLightCount({this:?})");
+
+        let lights: ClassInstanceRef<Array<Light>> = jvm
+            .get_field(&this, "javax/microedition/m3g/Graphics3D", "lights", "[Ljavax/microedition/m3g/Light;")
+            .await?;
+        Ok(jvm.array_length(&lights).await? as i32)
+    }
+
+    #[method(public, synchronized)]
+    async fn get_light(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        index: i32,
+        transform: ClassInstanceRef<Transform>,
+    ) -> JvmResult<ClassInstanceRef<Light>> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getLight({this:?}, {index}, {transform:?})");
+
+        let lights: ClassInstanceRef<Array<Light>> = jvm
+            .get_field(&this, "javax/microedition/m3g/Graphics3D", "lights", "[Ljavax/microedition/m3g/Light;")
+            .await?;
+        if index as usize >= jvm.array_length(&lights).await? {
+            return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "light index").await);
+        }
+        if !transform.is_null() {
+            let transforms: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "lightTransforms", "[F").await?;
+            let matrix: Vec<f32> = jvm.load_array(&transforms, index as usize * 16, 16).await?;
+            let output: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+            jvm.store_array(&output, 0, matrix).await?;
+        }
+        Ok(jvm.load_array(&lights, index as usize, 1).await?.remove(0))
     }
 }

@@ -6,6 +6,8 @@ use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
 
+use crate::classes::javax::microedition::m3g::VertexArray;
+
 // class javax.microedition.m3g.Transform
 #[java_class(name = "javax/microedition/m3g/Transform", public)]
 pub struct Transform {
@@ -182,5 +184,54 @@ impl Transform {
         let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
         let values: Vec<f32> = jvm.load_array(&array, 0, 16).await?;
         jvm.store_array(&matrix, 0, values).await
+    }
+
+    #[method(constructor, public)]
+    async fn init_copy(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, transform: ClassInstanceRef<Transform>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transform::<init>({this:?}, {transform:?})");
+
+        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        if transform.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "transform").await);
+        }
+        let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Transform", "matrix", "[F", jvm.shallow_clone(&matrix)?)
+            .await
+    }
+
+    #[method(public)]
+    async fn transpose(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transform::transpose({this:?})");
+
+        let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        let value = Self::matrix(jvm, &matrix).await?;
+        jvm.store_array(&matrix, 0, value.to_cols_array()).await
+    }
+
+    #[method(name = "transform", public)]
+    async fn transform_vertices(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        input: ClassInstanceRef<VertexArray>,
+        output: ClassInstanceRef<Array<f32>>,
+        w: bool,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transform::transform({this:?}, {input:?}, {output:?}, {w})");
+
+        if input.is_null() || output.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "input or output").await);
+        }
+        let components: i32 = jvm.get_field(&input, "javax/microedition/m3g/VertexArray", "components", "I").await?;
+        let count: i32 = jvm.get_field(&input, "javax/microedition/m3g/VertexArray", "count", "I").await?;
+        if components == 4 || jvm.array_length(&output).await? < 4 * count as usize {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "vertex dimensions").await);
+        }
+        let matrix = Self::value(jvm, &this).await?;
+        let vertices = VertexArray::decode(jvm, &input).await?;
+        let values = vertices
+            .into_iter()
+            .flat_map(|v| (matrix * v.extend(if w { 1.0 } else { 0.0 })).to_array());
+        jvm.store_array(&output, 0, values).await
     }
 }

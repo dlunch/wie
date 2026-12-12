@@ -100,6 +100,30 @@ impl Texture2D {
         let _: () = jvm
             .invoke_special(&this, "javax/microedition/m3g/Transformable", "<init>", "()V", ())
             .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "wrapS", "I", Self::WRAP_REPEAT)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "wrapT", "I", Self::WRAP_REPEAT)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "levelFilter", "I", Self::FILTER_BASE_LEVEL)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "imageFilter", "I", Self::FILTER_NEAREST)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "blending", "I", Self::FUNC_MODULATE)
+            .await?;
+        jvm.invoke_virtual(
+            &this,
+            "javax/microedition/m3g/Texture2D",
+            "setImage",
+            "(Ljavax/microedition/m3g/Image2D;)V",
+            (image,),
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image2D>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::setImage({this:?}, {image:?})");
+
         if image.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "image").await);
         }
@@ -111,16 +135,6 @@ impl Texture2D {
         {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "texture size").await);
         }
-        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "wrapS", "I", Self::WRAP_REPEAT)
-            .await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "wrapT", "I", Self::WRAP_REPEAT)
-            .await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "levelFilter", "I", Self::FILTER_BASE_LEVEL)
-            .await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "imageFilter", "I", Self::FILTER_NEAREST)
-            .await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "blending", "I", Self::FUNC_MODULATE)
-            .await?;
         jvm.put_field(
             &this,
             "javax/microedition/m3g/Texture2D",
@@ -205,5 +219,47 @@ impl Texture2D {
         texture.wrap_s = wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapS", "I").await?);
         texture.wrap_t = wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapT", "I").await?);
         Ok(texture)
+    }
+
+    #[method(public)]
+    async fn get_level_filter(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::getLevelFilter({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Texture2D", "levelFilter", "I").await
+    }
+
+    #[method(public)]
+    async fn get_image_filter(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::getImageFilter({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Texture2D", "imageFilter", "I").await
+    }
+
+    #[method(public)]
+    async fn get_wrapping_s(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::getWrappingS({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Texture2D", "wrapS", "I").await
+    }
+
+    #[method(public)]
+    async fn get_wrapping_t(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::getWrappingT({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Texture2D", "wrapT", "I").await
+    }
+
+    #[method(public)]
+    async fn get_blending(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::getBlending({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Texture2D", "blending", "I").await
+    }
+
+    #[method(public)]
+    async fn get_blend_color(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Texture2D::getBlendColor({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Texture2D", "blendColor", "I").await
     }
 }

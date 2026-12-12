@@ -98,13 +98,15 @@ impl TriangleStripArray {
             .await
     }
 
-    pub async fn triangles(jvm: &Jvm, this: &ClassInstanceRef<IndexBuffer>, vertex_count: usize) -> JvmResult<Vec<[usize; 3]>> {
+    pub async fn triangles(jvm: &Jvm, this: &ClassInstanceRef<IndexBuffer>, vertex_count: Option<usize>) -> JvmResult<Vec<[usize; 3]>> {
         let indices: ClassInstanceRef<Array<i32>> = jvm.get_field(this, "javax/microedition/m3g/TriangleStripArray", "indices", "[I").await?;
         let lengths: ClassInstanceRef<Array<i32>> = jvm
             .get_field(this, "javax/microedition/m3g/TriangleStripArray", "stripLengths", "[I")
             .await?;
         let values: Vec<i32> = jvm.load_array(&indices, 0, jvm.array_length(&indices).await?).await?;
-        if values.iter().any(|&index| index as usize >= vertex_count) {
+        if let Some(count) = vertex_count
+            && values.iter().any(|&index| index as usize >= count)
+        {
             return Err(jvm.exception("java/lang/IllegalStateException", "vertex index").await);
         }
         let lengths: Vec<i32> = jvm.load_array(&lengths, 0, jvm.array_length(&lengths).await?).await?;
