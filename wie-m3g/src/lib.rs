@@ -2,22 +2,28 @@
 extern crate alloc;
 
 pub mod classes;
+mod format;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 18] {
+pub fn get_protos() -> [WieJavaClassProto; 23] {
     [
         classes::javax::microedition::m3g::Appearance::as_proto(),
         classes::javax::microedition::m3g::Background::as_proto(),
         classes::javax::microedition::m3g::Camera::as_proto(),
         classes::javax::microedition::m3g::CompositingMode::as_proto(),
+        classes::javax::microedition::m3g::Fog::as_proto(),
         classes::javax::microedition::m3g::Graphics3D::as_proto(),
         classes::javax::microedition::m3g::Group::as_proto(),
         classes::javax::microedition::m3g::Image2D::as_proto(),
         classes::javax::microedition::m3g::IndexBuffer::as_proto(),
+        classes::javax::microedition::m3g::Light::as_proto(),
+        classes::javax::microedition::m3g::Loader::as_proto(),
+        classes::javax::microedition::m3g::Material::as_proto(),
         classes::javax::microedition::m3g::Mesh::as_proto(),
         classes::javax::microedition::m3g::Node::as_proto(),
         classes::javax::microedition::m3g::Object3D::as_proto(),
+        classes::javax::microedition::m3g::PolygonMode::as_proto(),
         classes::javax::microedition::m3g::Texture2D::as_proto(),
         classes::javax::microedition::m3g::Transform::as_proto(),
         classes::javax::microedition::m3g::Transformable::as_proto(),

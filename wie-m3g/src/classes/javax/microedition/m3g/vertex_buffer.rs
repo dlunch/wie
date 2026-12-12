@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
@@ -27,7 +27,7 @@ impl VertexBuffer {
         tracing::debug!("javax.microedition.m3g.VertexBuffer::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "javax/microedition/m3g/Object3D", "<init>", "()V", ()).await?;
-        let attributes = jvm.instantiate_array("Ljavax/microedition/m3g/VertexArray;", TEXTURE_UNITS + 1).await?;
+        let attributes = jvm.instantiate_array("Ljavax/microedition/m3g/VertexArray;", Self::COLOR + 1).await?;
         let params = jvm.instantiate_array("F", 4 * (TEXTURE_UNITS + 1)).await?;
         jvm.put_field(
             &this,
@@ -82,8 +82,37 @@ impl VertexBuffer {
             .await
     }
 
-    // Texture slots use their unit index. Positions occupy the remaining slot.
+    #[method(public)]
+    async fn set_normals(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, array: ClassInstanceRef<VertexArray>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.VertexBuffer::setNormals({this:?}, {array:?})");
+
+        Self::set_attribute(jvm, &this, Self::NORMAL, array, 1.0, ClassInstanceRef::new(None)).await
+    }
+
+    #[method(public)]
+    async fn get_normals(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<VertexArray>> {
+        tracing::debug!("javax.microedition.m3g.VertexBuffer::getNormals({this:?})");
+
+        Self::array(jvm, &this, Self::NORMAL).await
+    }
+
+    #[method(public)]
+    async fn set_colors(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, array: ClassInstanceRef<VertexArray>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.VertexBuffer::setColors({this:?}, {array:?})");
+
+        Self::set_attribute(jvm, &this, Self::COLOR, array, 1.0, ClassInstanceRef::new(None)).await
+    }
+
+    #[method(public)]
+    async fn get_colors(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<VertexArray>> {
+        tracing::debug!("javax.microedition.m3g.VertexBuffer::getColors({this:?})");
+
+        Self::array(jvm, &this, Self::COLOR).await
+    }
+
     pub const POSITION: usize = TEXTURE_UNITS;
+    pub const NORMAL: usize = Self::POSITION + 1;
+    pub const COLOR: usize = Self::NORMAL + 1;
 
     async fn set_attribute(
         jvm: &Jvm,
@@ -105,15 +134,29 @@ impl VertexBuffer {
             return jvm.store_array(&attributes, slot, [attribute]).await;
         }
         let components: i32 = jvm.get_field(&attribute, "javax/microedition/m3g/VertexArray", "components", "I").await?;
-        if components != 3 && (slot == Self::POSITION || components != 2) {
+        let valid = match slot {
+            Self::COLOR => {
+                matches!(components, 3 | 4)
+                    && jvm
+                        .get_field::<i32>(&attribute, "javax/microedition/m3g/VertexArray", "componentSize", "I")
+                        .await?
+                        == 1
+            }
+            Self::POSITION | Self::NORMAL => components == 3,
+            _ => matches!(components, 2 | 3),
+        };
+        if !valid {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "component count").await);
         }
         let count: i32 = jvm.get_field(&attribute, "javax/microedition/m3g/VertexArray", "count", "I").await?;
-        let arrays: Vec<ClassInstanceRef<VertexArray>> = jvm.load_array(&attributes, 0, TEXTURE_UNITS + 1).await?;
+        let arrays: Vec<ClassInstanceRef<VertexArray>> = jvm.load_array(&attributes, 0, Self::COLOR + 1).await?;
         for (i, array) in arrays.iter().enumerate() {
             if i != slot && !array.is_null() && jvm.get_field::<i32>(array, "javax/microedition/m3g/VertexArray", "count", "I").await? != count {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "vertex count").await);
             }
+        }
+        if slot > Self::POSITION {
+            return jvm.store_array(&attributes, slot, [attribute]).await;
         }
         let mut params = [scale, 0.0, 0.0, 0.0];
         if !bias.is_null() {
@@ -128,7 +171,7 @@ impl VertexBuffer {
         jvm.store_array(&attributes, slot, [attribute]).await
     }
 
-    pub async fn attribute(jvm: &Jvm, this: &ClassInstanceRef<Self>, slot: usize) -> JvmResult<Option<Vec<Vec3>>> {
+    async fn array(jvm: &Jvm, this: &ClassInstanceRef<Self>, slot: usize) -> JvmResult<ClassInstanceRef<VertexArray>> {
         let attributes: ClassInstanceRef<Array<VertexArray>> = jvm
             .get_field(
                 this,
@@ -137,9 +180,42 @@ impl VertexBuffer {
                 "[Ljavax/microedition/m3g/VertexArray;",
             )
             .await?;
-        let array: ClassInstanceRef<VertexArray> = jvm.load_array(&attributes, slot, 1).await?.remove(0);
+        Ok(jvm.load_array(&attributes, slot, 1).await?.remove(0))
+    }
+
+    pub async fn colors(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<Vec<Vec4>>> {
+        let array = Self::array(jvm, this, Self::COLOR).await?;
         if array.is_null() {
             return Ok(None);
+        }
+        let components: i32 = jvm.get_field(&array, "javax/microedition/m3g/VertexArray", "components", "I").await?;
+        let data: ClassInstanceRef<Array<i16>> = jvm.get_field(&array, "javax/microedition/m3g/VertexArray", "values", "[S").await?;
+        let values: Vec<i16> = jvm.load_array(&data, 0, jvm.array_length(&data).await?).await?;
+        Ok(Some(
+            values
+                .chunks_exact(components as usize)
+                .map(|v| {
+                    Vec4::new(
+                        v[0] as u8 as f32,
+                        v[1] as u8 as f32,
+                        v[2] as u8 as f32,
+                        v.get(3).copied().unwrap_or(255) as u8 as f32,
+                    ) / 255.0
+                })
+                .collect(),
+        ))
+    }
+
+    pub async fn attribute(jvm: &Jvm, this: &ClassInstanceRef<Self>, slot: usize) -> JvmResult<Option<Vec<Vec3>>> {
+        let array = Self::array(jvm, this, slot).await?;
+        if array.is_null() {
+            return Ok(None);
+        }
+        if slot == Self::NORMAL {
+            let size: i32 = jvm.get_field(&array, "javax/microedition/m3g/VertexArray", "componentSize", "I").await?;
+            // Both endpoints of the signed integer range map exactly to -1 and +1.
+            let range = if size == 1 { u8::MAX as f32 } else { u16::MAX as f32 };
+            return Ok(Some(VertexArray::decode(jvm, &array, 2.0 / range, Vec3::splat(1.0 / range)).await?));
         }
         let scale_bias: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/VertexBuffer", "scaleBias", "[F").await?;
         let params: Vec<f32> = jvm.load_array(&scale_bias, slot * 4, 4).await?;
