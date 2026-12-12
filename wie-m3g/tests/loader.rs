@@ -1,11 +1,11 @@
-use jvm::{Array, ClassInstanceRef, JavaError, runtime::JavaLangString};
+use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use rustjava_runtime::classes::java::util::Hashtable;
 
 use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
 use wie_backend::canvas::{ArgbPixel, PixelType};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
-use wie_m3g::classes::javax::microedition::m3g::{Camera, Graphics3D, Image2D, Object3D};
+use wie_m3g::classes::javax::microedition::m3g::{AnimationTrack, Camera, Graphics3D, Image2D, KeyframeSequence, Node, Object3D};
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 use wie_util::Result;
 
@@ -250,6 +250,131 @@ fn indexed_image_keeps_user_parameters_and_opaque_palette() -> Result<()> {
             assert_eq!(jvm.load_array::<i8>(&value, 0, 2).await?, [0xab_u8 as i8, 0xcd_u8 as i8]);
             let (_, pixels) = Image2D::storage(&jvm, &image).await?;
             assert_eq!(ArgbPixel::from_color(Image::image(&jvm, &pixels).await?.get_pixel(0, 0)), 0xff8040f0);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn loaded_skin_blends_bones_and_can_rewind() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let common = &[0u8; 12][..];
+            let node = &[0, 0, 1, 1, 255, 255, 255, 255, 255, 0][..];
+            let words = |values: &[u32]| values.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
+            // Two byte-quantized translation keys, from x=0 to x=2.
+            let mut body = record(
+                19,
+                &[
+                    common,
+                    &[KeyframeSequence::LINEAR as u8, KeyframeSequence::CONSTANT as u8, 1],
+                    &words(&[100, 0, 1, 3, 2]),
+                    &[0; 12],
+                    &2f32.to_le_bytes(),
+                    &[0; 8],
+                    &[0; 7],
+                    &100u32.to_le_bytes(),
+                    &[255, 0, 0],
+                ]
+                .concat(),
+            );
+            body.extend(record(1, &[common, &1f32.to_le_bytes(), &1f32.to_le_bytes(), &[0; 16]].concat()));
+            body.extend(record(2, &[common, &words(&[2, 3, AnimationTrack::TRANSLATION as u32])].concat()));
+            body.extend(record(9, &[&words(&[42, 1, 4, 0])[..], node, &[0; 4]].concat()));
+            body.extend(record(9, &[common, node, &words(&[1, 5])].concat()));
+
+            // A white quad covering the left half, equally weighted between the moving child and its stationary parent.
+            body.extend(record(
+                20,
+                &[common, &[1, 3, 0, 4, 0], &[255, 255, 0, 0, 255, 0, 255, 1, 0, 0, 1, 0]].concat(),
+            ));
+            body.extend(record(
+                21,
+                &[common, &[255; 4], &7u32.to_le_bytes(), &[0; 12], &1f32.to_le_bytes(), &[0; 12]].concat(),
+            ));
+            body.extend(record(11, &[common, &[1, 0, 1, 0, 0, 0, 4, 0, 0, 0]].concat()));
+            body.extend(record(3, &[common, &[0; 21]].concat()));
+            body.extend(record(16, &[common, node, &words(&[8, 1, 9, 10, 6, 2, 5, 0, 4, 1, 6, 0, 4, 1])].concat()));
+            let projection = [1f32, 2.0, -1.0, 1.0].map(f32::to_le_bytes).concat();
+            body.extend(record(5, &[common, node, &[Camera::PARALLEL as u8], &projection].concat()));
+            body.extend(record(22, &[common, node, &words(&[2, 11, 12, 12, 0])].concat()));
+            let bytes = file(&section(&body, true), false);
+            let array = jvm.instantiate_array("B", bytes.len()).await?;
+            jvm.store_array(&array, 0, bytes.into_iter().map(|v| v as i8)).await?;
+            let roots: ClassInstanceRef<Array<Object3D>> = jvm
+                .invoke_static(
+                    "javax/microedition/m3g/Loader",
+                    "load",
+                    "([BI)[Ljavax/microedition/m3g/Object3D;",
+                    (array, 0),
+                )
+                .await?;
+            assert_eq!(jvm.array_length(&roots).await?, 1);
+            let world: ClassInstanceRef<Object3D> = jvm.load_array(&roots, 0, 1).await?.remove(0);
+            let bone: ClassInstanceRef<Object3D> = jvm
+                .invoke_virtual(
+                    &world,
+                    "javax/microedition/m3g/Object3D",
+                    "find",
+                    "(I)Ljavax/microedition/m3g/Object3D;",
+                    (42,),
+                )
+                .await?;
+            let parent: ClassInstanceRef<Node> = jvm
+                .invoke_virtual(&bone, "javax/microedition/m3g/Node", "getParent", "()Ljavax/microedition/m3g/Node;", ())
+                .await?;
+            let result: JvmResult<()> = jvm
+                .invoke_virtual(
+                    &parent,
+                    "javax/microedition/m3g/Group",
+                    "removeChild",
+                    "(Ljavax/microedition/m3g/Node;)V",
+                    (bone,),
+                )
+                .await;
+            assert!(matches!(result, Err(JavaError::JavaException(e)) if jvm.is_instance(&*e, "java/lang/IllegalArgumentException")));
+            let context: ClassInstanceRef<Graphics3D> = jvm
+                .invoke_static(
+                    "javax/microedition/m3g/Graphics3D",
+                    "getInstance",
+                    "()Ljavax/microedition/m3g/Graphics3D;",
+                    (),
+                )
+                .await?;
+            let target: ClassInstanceRef<Image2D> = jvm
+                .new_class("javax/microedition/m3g/Image2D", "(III)V", (Image2D::RGB, 4, 2))
+                .await?
+                .into();
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "bindTarget",
+                    "(Ljava/lang/Object;)V",
+                    (target.clone(),),
+                )
+                .await?;
+            for (time, row) in [(50, [0, 255, 255, 0]), (100, [0, 0, 255, 255]), (0, [255, 255, 0, 0])] {
+                let _: i32 = jvm
+                    .invoke_virtual(&world, "javax/microedition/m3g/Object3D", "animate", "(I)I", (time,))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &context,
+                        "javax/microedition/m3g/Graphics3D",
+                        "render",
+                        "(Ljavax/microedition/m3g/World;)V",
+                        (world.clone(),),
+                    )
+                    .await?;
+                let (_, image) = Image2D::storage(&jvm, &target).await?;
+                let pixels = Image::image(&jvm, &image).await?;
+                assert_eq!(pixels.colors().iter().map(|pixel| pixel.r).collect::<Vec<_>>(), row.repeat(2));
+            }
+            let _: () = jvm
+                .invoke_virtual(&context, "javax/microedition/m3g/Graphics3D", "releaseTarget", "()V", ())
+                .await?;
             Ok(())
         },
     )

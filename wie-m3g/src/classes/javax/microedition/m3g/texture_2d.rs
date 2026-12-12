@@ -54,6 +54,7 @@ pub struct Texture2D {
 
 #[java_methods]
 impl Texture2D {
+    pub const MAX_DIMENSION: i32 = 4096;
     const FILTER_BASE_LEVEL: i32 = 208;
     const FILTER_LINEAR: i32 = 209;
     const FILTER_NEAREST: i32 = 210;
@@ -106,7 +107,7 @@ impl Texture2D {
         let pixels = Image::pixel_buffer(jvm, &source).await?;
         if ![pixels.width, pixels.height]
             .into_iter()
-            .all(|n| (n as u32).is_power_of_two() && n <= 4096)
+            .all(|n| (n as u32).is_power_of_two() && n <= Self::MAX_DIMENSION)
         {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "texture size").await);
         }

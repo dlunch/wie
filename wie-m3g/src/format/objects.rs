@@ -37,6 +37,75 @@ impl Reader<'_> {
         Ok(values)
     }
 
+    async fn sequence(&mut self, jvm: &Jvm) -> Result<Arc<dyn ClassInstance>> {
+        let interpolation = self.byte()?;
+        let repeat = self.byte()?;
+        let encoding = self.byte()?;
+        let duration = self.uint()? as i32;
+        let range = (self.uint()? as i32, self.uint()? as i32);
+        let size = self.uint()?;
+        let count = self.uint()?;
+        let width = match encoding {
+            0 => 4,
+            1 => 1,
+            2 => 2,
+            _ => return Err(Invalid),
+        };
+        // Check the record bounds before allocating the Java keyframe arrays.
+        if count == 0 || size > self.0.len() / count / width {
+            return Err(Invalid);
+        }
+        let sequence = jvm
+            .new_class(
+                "javax/microedition/m3g/KeyframeSequence",
+                "(III)V",
+                (count as i32, size as i32, interpolation),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&sequence, "javax/microedition/m3g/KeyframeSequence", "setRepeatMode", "(I)V", (repeat,))
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&sequence, "javax/microedition/m3g/KeyframeSequence", "setDuration", "(I)V", (duration,))
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&sequence, "javax/microedition/m3g/KeyframeSequence", "setValidRange", "(II)V", range)
+            .await?;
+        let mut bias = Vec::new();
+        let mut scale = Vec::new();
+        if encoding != 0 {
+            for _ in 0..size {
+                bias.push(self.float()?);
+            }
+            for _ in 0..size {
+                scale.push(self.float()?);
+            }
+        }
+        let vector = jvm.instantiate_array("F", size).await?;
+        for i in 0..count {
+            let time = self.uint()? as i32;
+            let mut values = Vec::with_capacity(size);
+            for k in 0..size {
+                values.push(match encoding {
+                    0 => self.float()?,
+                    1 => bias[k] + scale[k] * (self.byte()? as f32 / 255.0),
+                    _ => bias[k] + scale[k] * (u16::from_le_bytes(self.take()?) as f32 / 65535.0),
+                });
+            }
+            jvm.store_array(&vector, 0, values).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &sequence,
+                    "javax/microedition/m3g/KeyframeSequence",
+                    "setKeyframe",
+                    "(II[F)V",
+                    (i as i32, time, vector.clone()),
+                )
+                .await?;
+        }
+        Ok(sequence)
+    }
+
     async fn strip(&mut self, jvm: &Jvm) -> Result<Arc<dyn ClassInstance>> {
         let encoding = self.byte()?;
         let mut indices = Vec::new();
@@ -167,6 +236,8 @@ impl Objects<'_> {
     pub async fn construct(&mut self, tag: i32, r: &mut Reader<'_>) -> Result<Object> {
         let jvm = self.jvm;
         let class = match tag {
+            1 => "javax/microedition/m3g/AnimationController",
+            2 => "javax/microedition/m3g/AnimationTrack",
             3 => "javax/microedition/m3g/Appearance",
             4 => "javax/microedition/m3g/Background",
             5 => "javax/microedition/m3g/Camera",
@@ -179,7 +250,9 @@ impl Objects<'_> {
             12 => "javax/microedition/m3g/Light",
             13 => "javax/microedition/m3g/Material",
             14 => "javax/microedition/m3g/Mesh",
+            16 => "javax/microedition/m3g/SkinnedMesh",
             17 => "javax/microedition/m3g/Texture2D",
+            19 => "javax/microedition/m3g/KeyframeSequence",
             20 => "javax/microedition/m3g/VertexArray",
             21 => "javax/microedition/m3g/VertexBuffer",
             22 => "javax/microedition/m3g/World",
@@ -189,14 +262,15 @@ impl Objects<'_> {
             }
         };
         let id = r.uint()? as i32;
+        let mut tracks = Vec::new();
         for _ in 0..r.uint()? {
-            self.reference(r, "javax/microedition/m3g/AnimationTrack")?;
+            tracks.push(self.reference(r, "javax/microedition/m3g/AnimationTrack")?);
         }
         let count = r.uint()?;
         let parameters = if count != 0 { Some(self.parameters(r, count).await?) } else { None };
 
         // The superclass records precede the arguments needed by the concrete constructor.
-        let node = matches!(tag, 5 | 9 | 12 | 14 | 22);
+        let node = matches!(tag, 5 | 9 | 12 | 14 | 16 | 22);
         let transformable = node || tag == 17;
         let components = if transformable && r.boolean()? {
             let translation = (r.float()?, r.float()?, r.float()?);
@@ -225,13 +299,31 @@ impl Objects<'_> {
             None
         };
         let object = match tag {
+            2 => {
+                let sequence = self.reference(r, "javax/microedition/m3g/KeyframeSequence")?;
+                let controller = self.reference(r, "javax/microedition/m3g/AnimationController")?;
+                let track = jvm
+                    .new_class(class, "(Ljavax/microedition/m3g/KeyframeSequence;I)V", (sequence, r.uint()? as i32))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &track,
+                        class,
+                        "setController",
+                        "(Ljavax/microedition/m3g/AnimationController;)V",
+                        (controller,),
+                    )
+                    .await?;
+                track
+            }
             10 => r.image(jvm).await?,
             11 => r.strip(jvm).await?,
-            14 => self.mesh(r).await?,
+            14 | 16 => self.mesh(r, tag == 16).await?,
             17 => {
                 let image = self.reference(r, "javax/microedition/m3g/Image2D")?;
                 jvm.new_class(class, "(Ljavax/microedition/m3g/Image2D;)V", (image,)).await?
             }
+            19 => r.sequence(jvm).await?,
             20 => {
                 let size = r.byte()?;
                 let components = r.byte()?;
@@ -248,6 +340,17 @@ impl Objects<'_> {
         let _: () = jvm
             .invoke_virtual(&object, "javax/microedition/m3g/Object3D", "setUserID", "(I)V", (id,))
             .await?;
+        for track in tracks {
+            let _: () = jvm
+                .invoke_virtual(
+                    &object,
+                    "javax/microedition/m3g/Object3D",
+                    "addAnimationTrack",
+                    "(Ljavax/microedition/m3g/AnimationTrack;)V",
+                    (track,),
+                )
+                .await?;
+        }
         if let Some(parameters) = parameters {
             let _: () = jvm
                 .invoke_virtual(
@@ -311,7 +414,7 @@ impl Objects<'_> {
         Ok(object.into())
     }
 
-    async fn mesh(&mut self, r: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
+    async fn mesh(&mut self, r: &mut Reader<'_>, skinned: bool) -> Result<Arc<dyn ClassInstance>> {
         let jvm = self.jvm;
         let vertices = self.reference(r, "javax/microedition/m3g/VertexBuffer")?;
         let mut indices = Vec::new();
@@ -324,6 +427,28 @@ impl Objects<'_> {
         jvm.store_array(&buffers, 0, indices).await?;
         let materials = jvm.instantiate_array("Ljavax/microedition/m3g/Appearance;", appearances.len()).await?;
         jvm.store_array(&materials, 0, appearances).await?;
+        if skinned {
+            let skeleton = self.reference(r, "javax/microedition/m3g/Group")?;
+            let mesh = jvm.new_class("javax/microedition/m3g/SkinnedMesh",
+                "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Group;)V",
+                (vertices, buffers, materials, skeleton)).await?;
+            for _ in 0..r.uint()? {
+                let bone = self.reference(r, "javax/microedition/m3g/Node")?;
+                let first = r.uint()? as i32;
+                let count = r.uint()? as i32;
+                let weight = r.uint()? as i32;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &mesh,
+                        "javax/microedition/m3g/SkinnedMesh",
+                        "addTransform",
+                        "(Ljavax/microedition/m3g/Node;III)V",
+                        (bone, weight, first, count),
+                    )
+                    .await?;
+            }
+            return Ok(mesh);
+        }
         Ok(jvm
             .new_class(
                 "javax/microedition/m3g/Mesh",
@@ -336,6 +461,17 @@ impl Objects<'_> {
     async fn properties(&mut self, tag: i32, class: &str, object: &Arc<dyn ClassInstance>, r: &mut Reader<'_>) -> Result<()> {
         let jvm = self.jvm;
         match tag {
+            1 => {
+                let speed = r.float()?;
+                let weight = r.float()?;
+                let interval = (r.uint()? as i32, r.uint()? as i32);
+                let position = r.float()?;
+                let time = r.uint()? as i32;
+                let _: () = jvm.invoke_virtual(object, class, "setSpeed", "(FI)V", (speed, time)).await?;
+                let _: () = jvm.invoke_virtual(object, class, "setWeight", "(F)V", (weight,)).await?;
+                let _: () = jvm.invoke_virtual(object, class, "setActiveInterval", "(II)V", interval).await?;
+                let _: () = jvm.invoke_virtual(object, class, "setPosition", "(FI)V", (position, time)).await?;
+            }
             3 => {
                 let _: () = jvm.invoke_virtual(object, class, "setLayer", "(I)V", (r.byte()? as i8 as i32,)).await?;
                 let _: () = jvm

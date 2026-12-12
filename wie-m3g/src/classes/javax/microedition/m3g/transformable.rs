@@ -155,4 +155,30 @@ impl Transformable {
         }
         Ok(result)
     }
+
+    #[method(public)]
+    async fn get_orientation(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        angle_axis: ClassInstanceRef<Array<f32>>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::getOrientation({this:?}, {angle_axis:?})");
+
+        if angle_axis.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "angleAxis").await);
+        }
+        if jvm.array_length(&angle_axis).await? < 4 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "angleAxis length").await);
+        }
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
+        let rotation = if array.is_null() {
+            Quat::IDENTITY
+        } else {
+            let values: Vec<f32> = jvm.load_array(&array, 0, 4).await?;
+            Quat::from_slice(&values)
+        };
+        let (axis, angle) = rotation.to_axis_angle();
+        jvm.store_array(&angle_axis, 0, [angle.to_degrees(), axis.x, axis.y, axis.z]).await
+    }
 }
