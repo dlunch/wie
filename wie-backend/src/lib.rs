@@ -68,13 +68,13 @@ pub fn extract_zip(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     extern crate std; // XXX
 
     use std::io::{Cursor, Read};
-    use zip::ZipArchive;
+    use zip::{ZipArchive, ZipReadOptions};
 
     let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|x| WieError::FatalError(format!("Invalid zip archive: {x}")))?;
 
     (0..archive.len())
         .filter_map(|x| {
-            let mut file = match archive.by_index(x) {
+            let mut file = match archive.by_index_with_options(x, ZipReadOptions::new().ignore_crc32(true)) {
                 Ok(file) => file,
                 Err(err) => return Some(Err(WieError::FatalError(format!("Failed to read zip entry {x}: {err}")))),
             };
