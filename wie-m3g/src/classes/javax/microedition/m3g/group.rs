@@ -1,11 +1,15 @@
 use alloc::vec::Vec;
 
+use glam::{Vec2, Vec3};
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::m3g::{Node, SkinnedMesh};
+use crate::{
+    classes::javax::microedition::m3g::{Camera, Graphics3D, Node, RayIntersection, SkinnedMesh},
+    geometry::{Ray, ViewPick},
+};
 
 // class javax.microedition.m3g.Group
 #[java_class(name = "javax/microedition/m3g/Group", extends = "javax/microedition/m3g/Node", public)]
@@ -122,6 +126,74 @@ impl Group {
             ClassInstanceRef::<Node>::new(None),
         )
         .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[method(public)]
+    async fn pick(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        scope: i32,
+        ox: f32,
+        oy: f32,
+        oz: f32,
+        dx: f32,
+        dy: f32,
+        dz: f32,
+        ri: ClassInstanceRef<RayIntersection>,
+    ) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Group::pick({this:?}, {scope}, {ox}, {oy}, {oz}, {dx}, {dy}, {dz}, {ri:?})");
+
+        let direction = Vec3::new(dx, dy, dz);
+        if direction == Vec3::ZERO {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "zero direction").await);
+        }
+        let ray = Ray {
+            origin: Vec3::new(ox, oy, oz),
+            direction,
+        };
+        Graphics3D::pick(jvm, ClassInstanceRef::from(this.instance), scope, ray, None, ri).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[method(public, name = "pick")]
+    async fn pick_camera(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        scope: i32,
+        x: f32,
+        y: f32,
+        camera: ClassInstanceRef<Camera>,
+        ri: ClassInstanceRef<RayIntersection>,
+    ) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Group::pick({this:?}, {scope}, {x}, {y}, {camera:?}, {ri:?})");
+
+        if camera.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "camera").await);
+        }
+        let root = ClassInstanceRef::<Node>::from(this.instance);
+        let Some(pose) = Node::transform_to(jvm, ClassInstanceRef::from(camera.instance.clone()), root.clone()).await? else {
+            return Err(jvm.exception("java/lang/IllegalStateException", "camera outside scene").await);
+        };
+        let Some(projection) = Camera::projection(jvm, &camera).await?.filter(|matrix| matrix.determinant() != 0.0) else {
+            return Err(jvm.exception("java/lang/ArithmeticException", "singular projection").await);
+        };
+        if pose.determinant() == 0.0 {
+            return Err(jvm.exception("java/lang/ArithmeticException", "singular camera transform").await);
+        }
+        let point = Vec2::new(2.0 * x - 1.0, 1.0 - 2.0 * y);
+        let unproject = pose * projection.inverse();
+        let origin = unproject.project_point3(point.extend(-1.0));
+        let direction = unproject.project_point3(point.extend(1.0)) - origin;
+        let view = ViewPick {
+            point,
+            view: pose.inverse(),
+            projection,
+            unproject,
+        };
+        Graphics3D::pick(jvm, root, scope, Ray { origin, direction }, Some(view), ri).await
     }
 
     pub async fn children(jvm: &Jvm, group: &ClassInstanceRef<Group>) -> JvmResult<Vec<ClassInstanceRef<Node>>> {

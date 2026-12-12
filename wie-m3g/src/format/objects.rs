@@ -150,39 +150,7 @@ impl Reader<'_> {
         }
         let palette = self.bytes()?;
         let pixels = self.bytes()?;
-        let stride = match format {
-            Image2D::ALPHA | Image2D::LUMINANCE => 1,
-            Image2D::LUMINANCE_ALPHA => 2,
-            Image2D::RGB => 3,
-            Image2D::RGBA => 4,
-            _ => return Err(Invalid),
-        };
-        let palette = &palette[..palette.len().min(256 * stride)];
-        if width <= 0 || height <= 0 || !palette.len().is_multiple_of(stride) {
-            return Err(Invalid);
-        }
-        let step = if palette.is_empty() { stride } else { 1 };
-        let len = width.checked_mul(height).and_then(|n| n.checked_mul(step as i32)).ok_or(Invalid)?;
-        let pixels = pixels.get(..len as usize).ok_or(Invalid)?;
-        // Some indexed images use a zero-filled fourth byte for the entire opaque palette.
-        let opaque = format == Image2D::RGBA && !palette.is_empty() && palette.chunks_exact(stride).all(|entry| entry[3] == 0);
-        let mut colors = Vec::new();
-        for pixel in pixels.chunks_exact(step) {
-            let pixel = if palette.is_empty() {
-                pixel
-            } else {
-                let offset = pixel[0] as usize * stride;
-                palette.get(offset..offset + stride).ok_or(Invalid)?
-            };
-            let argb = match format {
-                Image2D::ALPHA => [pixel[0], 255, 255, 255],
-                Image2D::LUMINANCE => [255, pixel[0], pixel[0], pixel[0]],
-                Image2D::LUMINANCE_ALPHA => [pixel[1], pixel[0], pixel[0], pixel[0]],
-                Image2D::RGB => [255, pixel[0], pixel[1], pixel[2]],
-                _ => [if opaque { 255 } else { pixel[3] }, pixel[0], pixel[1], pixel[2]],
-            };
-            colors.push(i32::from_be_bytes(argb));
-        }
+        let colors = Image2D::decode(format, width, height, pixels, palette).ok_or(Invalid)?;
         Ok(Image2D::from_pixels(jvm, format, width, height, colors).await?)
     }
 }
@@ -252,6 +220,7 @@ impl Objects<'_> {
             14 => "javax/microedition/m3g/Mesh",
             16 => "javax/microedition/m3g/SkinnedMesh",
             17 => "javax/microedition/m3g/Texture2D",
+            18 => "javax/microedition/m3g/Sprite3D",
             19 => "javax/microedition/m3g/KeyframeSequence",
             20 => "javax/microedition/m3g/VertexArray",
             21 => "javax/microedition/m3g/VertexBuffer",
@@ -270,7 +239,7 @@ impl Objects<'_> {
         let parameters = if count != 0 { Some(self.parameters(r, count).await?) } else { None };
 
         // The superclass records precede the arguments needed by the concrete constructor.
-        let node = matches!(tag, 5 | 9 | 12 | 14 | 16 | 22);
+        let node = matches!(tag, 5 | 9 | 12 | 14 | 16 | 18 | 22);
         let transformable = node || tag == 17;
         let components = if transformable && r.boolean()? {
             let translation = (r.float()?, r.float()?, r.float()?);
@@ -322,6 +291,20 @@ impl Objects<'_> {
             17 => {
                 let image = self.reference(r, "javax/microedition/m3g/Image2D")?;
                 jvm.new_class(class, "(Ljavax/microedition/m3g/Image2D;)V", (image,)).await?
+            }
+            18 => {
+                let image = self.reference(r, "javax/microedition/m3g/Image2D")?;
+                let appearance = self.reference(r, "javax/microedition/m3g/Appearance")?;
+                let sprite = jvm
+                    .new_class(
+                        class,
+                        "(ZLjavax/microedition/m3g/Image2D;Ljavax/microedition/m3g/Appearance;)V",
+                        (r.boolean()?, image, appearance),
+                    )
+                    .await?;
+                let crop = (r.uint()? as i32, r.uint()? as i32, r.uint()? as i32, r.uint()? as i32);
+                let _: () = jvm.invoke_virtual(&sprite, class, "setCrop", "(IIII)V", crop).await?;
+                sprite
             }
             19 => r.sequence(jvm).await?,
             20 => {

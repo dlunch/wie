@@ -102,6 +102,44 @@ impl Transformable {
     }
 
     #[method(public)]
+    async fn get_translation(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, xyz: ClassInstanceRef<Array<f32>>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::getTranslation({this:?}, {xyz:?})");
+
+        if xyz.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "xyz").await);
+        }
+        if jvm.array_length(&xyz).await? < 3 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "xyz length").await);
+        }
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
+        if array.is_null() {
+            return jvm.store_array(&xyz, 0, [0.0f32; 3]).await;
+        }
+        let values: Vec<f32> = jvm.load_array(&array, 0, 3).await?;
+        jvm.store_array(&xyz, 0, values).await
+    }
+
+    #[method(public)]
+    async fn scale(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, sx: f32, sy: f32, sz: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::scale({this:?}, {sx}, {sy}, {sz})");
+
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "scale", "[F").await?;
+        let mut value = Vec3::new(sx, sy, sz);
+        if !array.is_null() {
+            let values: Vec<f32> = jvm.load_array(&array, 0, 3).await?;
+            value *= Vec3::from_slice(&values);
+        }
+        jvm.invoke_virtual(
+            &this,
+            "javax/microedition/m3g/Transformable",
+            "setScale",
+            "(FFF)V",
+            (value.x, value.y, value.z),
+        )
+        .await
+    }
+
+    #[method(public)]
     async fn set_scale(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, sx: f32, sy: f32, sz: f32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Transformable::setScale({this:?}, {sx}, {sy}, {sz})");
 

@@ -1,0 +1,178 @@
+use alloc::vec::Vec;
+
+use glam::{Mat4, Vec2, Vec3, Vec4};
+
+use wie_backend::render::{
+    rasterizer::{Cull, FragmentState, TEXTURE_UNITS, Texture},
+    vertex::Vertex,
+};
+
+pub struct Ray {
+    pub origin: Vec3,
+    pub direction: Vec3,
+}
+
+pub struct ViewPick {
+    pub point: Vec2,
+    pub view: Mat4,
+    pub projection: Mat4,
+    pub unproject: Mat4,
+}
+
+pub struct Hit {
+    pub distance: f32,
+    pub normal: Vec3,
+    pub tex_coords: [Vec2; TEXTURE_UNITS],
+    pub submesh: usize,
+}
+
+impl Ray {
+    pub fn intersect(
+        &self,
+        model: Mat4,
+        vertices: &[Vertex],
+        triangles: &[[usize; 3]],
+        state: &FragmentState,
+        submesh: usize,
+        mut limit: f32,
+    ) -> Option<Hit> {
+        // Test in the group's coordinates so reflections reverse the facing seen by the ray.
+        let points: Vec<_> = vertices
+            .iter()
+            .map(|v| {
+                let point = model * v.position;
+                point.truncate() / point.w
+            })
+            .collect();
+        let mut closest = None;
+        for &[i, j, k] in triangles {
+            let a = points[i];
+            let ab = points[j] - a;
+            let ac = points[k] - a;
+            let normal = ab.cross(ac);
+            let denom = self.direction.dot(normal);
+            let back = (denom > 0.0) != state.clockwise;
+            if denom == 0.0 || matches!((&state.cull, back), (Cull::Front, false) | (Cull::Back, true)) {
+                continue;
+            }
+            let distance = (a - self.origin).dot(normal) / denom;
+            if !(0.0..limit).contains(&distance) {
+                continue;
+            }
+            // The two edge distances give barycentric weights without normalizing the ray.
+            let cross = (self.origin - a).cross(self.direction);
+            let u = -cross.dot(ac) / denom;
+            let v = cross.dot(ab) / denom;
+            if u < 0.0 || v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            limit = distance;
+            closest = Some((i, j, k, u, v));
+        }
+        let (i, j, k, u, v) = closest?;
+        let interpolate = |a: Vec3, b: Vec3, c: Vec3| a * (1.0 - u - v) + b * u + c * v;
+        let normal = interpolate(vertices[i].normal, vertices[j].normal, vertices[k].normal).normalize_or(Vec3::Z);
+        let tex_coords = core::array::from_fn(|unit| {
+            let uv = interpolate(vertices[i].tex_coords[unit], vertices[j].tex_coords[unit], vertices[k].tex_coords[unit]);
+            uv.truncate() / uv.z
+        });
+        Some(Hit {
+            distance: limit,
+            normal,
+            tex_coords,
+            submesh,
+        })
+    }
+}
+
+pub struct SpriteQuad {
+    top_left: Vec2,
+    bottom_right: Vec2,
+    uv_start: Vec2,
+    uv_end: Vec2,
+    pub depth: f32,
+    pub eye_z: f32,
+}
+
+impl SpriteQuad {
+    pub fn project(model_view: Mat4, projection: Mat4, viewport: Option<Vec2>, crop: Vec2, extent: Vec2, image: Vec2) -> Option<Self> {
+        let origin = model_view.w_axis;
+        let clip = projection * origin;
+        if clip.w <= 0.0 || extent.x == 0.0 || extent.y == 0.0 {
+            return None;
+        }
+        let center = clip.truncate() / clip.w;
+        let size = if let Some(viewport) = viewport {
+            extent.abs() * 2.0 / viewport
+        } else {
+            // Measure the axes in eye space, then project the same lengths along the camera axes.
+            let length = |axis: Vec4| {
+                let point = model_view * axis + origin;
+                let distance = (point.truncate() / point.w).distance(origin.truncate() / origin.w);
+                let shifted = projection * (origin + axis * distance);
+                center.distance(shifted.truncate() / shifted.w)
+            };
+            Vec2::new(length(Vec4::X), length(Vec4::Y))
+        };
+        let low = crop.max(Vec2::ZERO);
+        let high = (crop + extent.abs()).min(image);
+        if !high.cmpgt(low).all() || !size.cmpgt(Vec2::ZERO).all() {
+            return None;
+        }
+        // Clip the source window before projecting its edges. Negative extents reverse only the UVs.
+        let flip = extent.cmplt(Vec2::ZERO);
+        let start = Vec2::select(flip, high, low);
+        let end = Vec2::select(flip, low, high);
+        let middle = crop + extent.abs() * 0.5;
+        let scale = Vec2::new(size.x, -size.y) / extent;
+        Some(Self {
+            top_left: center.truncate() + (start - middle) * scale,
+            bottom_right: center.truncate() + (end - middle) * scale,
+            uv_start: start / image,
+            uv_end: end / image,
+            depth: center.z,
+            eye_z: origin.z / origin.w,
+        })
+    }
+
+    pub fn vertices(&self, alpha: f32) -> Vec<Vertex> {
+        [Vec2::ZERO, Vec2::Y, Vec2::X, Vec2::ONE]
+            .into_iter()
+            .map(|corner| {
+                let point = self.top_left + (self.bottom_right - self.top_left) * corner;
+                let uv = self.uv_start + (self.uv_end - self.uv_start) * corner;
+                let mut tex_coords = [Vec3::Z; TEXTURE_UNITS];
+                tex_coords[0] = uv.extend(1.0);
+                Vertex {
+                    position: point.extend(self.eye_z).extend(1.0),
+                    color: Vec3::ONE.extend(alpha),
+                    normal: Vec3::Z,
+                    tex_coords,
+                }
+            })
+            .collect()
+    }
+
+    pub fn pick(&self, ray: &Ray, view: &ViewPick, texture: &Texture, threshold: f32) -> Option<Hit> {
+        let relative = (view.point - self.top_left) / (self.bottom_right - self.top_left);
+        if !relative.cmpge(Vec2::ZERO).all() || !relative.cmplt(Vec2::ONE).all() {
+            return None;
+        }
+        let uv = self.uv_start + (self.uv_end - self.uv_start) * relative;
+        let x = ((uv.x * texture.width as f32) as usize).min(texture.width - 1);
+        let y = ((uv.y * texture.height as f32) as usize).min(texture.height - 1);
+        if (texture.pixels[y * texture.width + x].a as f32) / 255.0 < threshold {
+            return None;
+        }
+        let position = view.unproject.project_point3(view.point.extend(self.depth));
+        let distance = (position - ray.origin).dot(ray.direction) / ray.direction.length_squared();
+        let mut tex_coords = [Vec2::ZERO; TEXTURE_UNITS];
+        tex_coords[0] = uv;
+        Some(Hit {
+            distance,
+            normal: Vec3::Z,
+            tex_coords,
+            submesh: 0,
+        })
+    }
+}
