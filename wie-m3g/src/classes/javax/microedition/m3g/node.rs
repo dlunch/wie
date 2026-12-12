@@ -1,9 +1,12 @@
-use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+use alloc::collections::BTreeMap;
+
+use glam::Mat4;
+use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::m3g::Group;
+use crate::classes::javax::microedition::m3g::{Transform, Transformable};
 
 // abstract class javax.microedition.m3g.Node
 #[java_class(name = "javax/microedition/m3g/Node", extends = "javax/microedition/m3g/Transformable", public, abstract)]
@@ -19,7 +22,7 @@ pub struct Node {
     #[field(public, static, final)]
     Z_AXIS: i32,
     #[field(private)]
-    parent: ClassInstanceRef<Group>,
+    parent: ClassInstanceRef<Node>,
     #[field(private)]
     rendering: bool,
     #[field(private)]
@@ -67,6 +70,71 @@ impl Node {
         jvm.put_field(&this, "javax/microedition/m3g/Node", "rendering", "Z", true).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Node", "alpha", "F", 1.0f32).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Node", "scope", "I", -1).await
+    }
+
+    #[method(public)]
+    async fn get_parent(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Node>> {
+        tracing::debug!("javax.microedition.m3g.Node::getParent({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
+            .await
+    }
+
+    #[method(public)]
+    async fn get_transform_to(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        target: ClassInstanceRef<Node>,
+        transform: ClassInstanceRef<Transform>,
+    ) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Node::getTransformTo({this:?}, {target:?}, {transform:?})");
+
+        if target.is_null() || transform.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "target or transform").await);
+        }
+        // Only the target branch below the common ancestor needs to be invertible.
+        let mut path = BTreeMap::new();
+        let mut node = this;
+        let mut source = Mat4::IDENTITY;
+        while !node.is_null() {
+            path.insert(node.identity(), source);
+            source = Transformable::composite(jvm, &node).await? * source;
+            node = jvm
+                .get_field(&node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
+                .await?;
+        }
+        let mut node = target;
+        let mut dest = Mat4::IDENTITY;
+        while !node.is_null() {
+            if let Some(source) = path.get(&node.identity()) {
+                if dest.determinant() == 0.0 {
+                    return Err(jvm.exception("java/lang/ArithmeticException", "singular target transform").await);
+                }
+                let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+                jvm.store_array(&array, 0, (dest.inverse() * *source).transpose().to_cols_array()).await?;
+                return Ok(true);
+            }
+            dest = Transformable::composite(jvm, &node).await? * dest;
+            node = jvm
+                .get_field(&node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
+                .await?;
+        }
+        Ok(false)
+    }
+
+    pub async fn to_ancestor(jvm: &Jvm, mut node: ClassInstanceRef<Node>, ancestor: usize) -> JvmResult<Option<Mat4>> {
+        let mut transform = Mat4::IDENTITY;
+        while !node.is_null() {
+            if node.identity() == ancestor {
+                return Ok(Some(transform));
+            }
+            transform = Transformable::composite(jvm, &node).await? * transform;
+            node = jvm
+                .get_field(&node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
+                .await?;
+        }
+        Ok(None)
     }
 
     #[method(public)]
