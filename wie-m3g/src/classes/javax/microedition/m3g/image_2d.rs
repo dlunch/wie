@@ -1,10 +1,13 @@
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
-use jvm::{ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm::{Array, ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::Object;
 
-use wie_backend::canvas::{ArgbPixel, Color, PixelType};
+use wie_backend::{
+    canvas::{ArgbPixel, Color, PixelType},
+    render::rasterizer::{Combine, Texture, Wrap},
+};
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::Image;
 
@@ -92,6 +95,67 @@ impl Image2D {
         Self::store_pixels(jvm, &this, format, source.width() as i32, source.height() as i32, pixels).await
     }
 
+    #[method(constructor, public)]
+    async fn init_bytes(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        format: i32,
+        width: i32,
+        height: i32,
+        image: ClassInstanceRef<Array<i8>>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Image2D::<init>({this:?}, {format}, {width}, {height}, {image:?})");
+
+        let _: () = jvm.invoke_special(&this, "javax/microedition/m3g/Object3D", "<init>", "()V", ()).await?;
+        if image.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "image").await);
+        }
+        let bytes: Vec<i8> = jvm.load_array(&image, 0, jvm.array_length(&image).await?).await?;
+        let bytes: Vec<u8> = bytes.into_iter().map(|b| b as u8).collect();
+        let Some(colors) = Self::decode(format, width, height, &bytes, &[]) else {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "image format, size or data").await);
+        };
+        Self::store_pixels(jvm, &this, format, width, height, colors).await
+    }
+
+    pub fn decode(format: i32, width: i32, height: i32, pixels: &[u8], palette: &[u8]) -> Option<Vec<i32>> {
+        let stride = match format {
+            Self::ALPHA | Self::LUMINANCE => 1,
+            Self::LUMINANCE_ALPHA => 2,
+            Self::RGB => 3,
+            Self::RGBA => 4,
+            _ => return None,
+        };
+        let palette = &palette[..palette.len().min(256 * stride)];
+        if width <= 0 || height <= 0 || !palette.len().is_multiple_of(stride) {
+            return None;
+        }
+        let step = if palette.is_empty() { stride } else { 1 };
+        let len = width.checked_mul(height).and_then(|n| n.checked_mul(step as i32))?;
+        let pixels = pixels.get(..len as usize)?;
+        // Some indexed images use a zero-filled fourth byte for the entire opaque palette.
+        let opaque = format == Self::RGBA && !palette.is_empty() && palette.chunks_exact(stride).all(|entry| entry[3] == 0);
+        let mut colors = Vec::new();
+        for pixel in pixels.chunks_exact(step) {
+            let pixel = if palette.is_empty() {
+                pixel
+            } else {
+                let offset = pixel[0] as usize * stride;
+                palette.get(offset..offset + stride)?
+            };
+            let argb = match format {
+                Self::ALPHA => [pixel[0], 255, 255, 255],
+                Self::LUMINANCE => [255, pixel[0], pixel[0], pixel[0]],
+                Self::LUMINANCE_ALPHA => [pixel[1], pixel[0], pixel[0], pixel[0]],
+                Self::RGB => [255, pixel[0], pixel[1], pixel[2]],
+                _ => [if opaque { 255 } else { pixel[3] }, pixel[0], pixel[1], pixel[2]],
+            };
+            colors.push(i32::from_be_bytes(argb));
+        }
+        Some(colors)
+    }
+
     pub async fn from_pixels(jvm: &Jvm, format: i32, width: i32, height: i32, pixels: Vec<i32>) -> JvmResult<Arc<dyn ClassInstance>> {
         let image = jvm.instantiate_class("javax/microedition/m3g/Image2D").await?;
         let _: () = jvm.invoke_special(&image, "javax/microedition/m3g/Object3D", "<init>", "()V", ()).await?;
@@ -174,6 +238,21 @@ impl Image2D {
 
         let (_, image) = Self::storage(jvm, &this).await?;
         jvm.invoke_virtual(&image, "javax/microedition/lcdui/Image", "getHeight", "()I", ()).await
+    }
+
+    pub async fn texture(jvm: &Jvm, image: &ClassInstanceRef<Self>, images: &mut BTreeMap<usize, Arc<[Color]>>) -> JvmResult<Texture> {
+        let (format, source) = Self::storage(jvm, image).await?;
+        let pixels = Image::image(jvm, &source).await?;
+        Ok(Texture {
+            pixels: images.entry(image.identity()).or_insert_with(|| pixels.colors().into()).clone(),
+            width: pixels.width() as usize,
+            height: pixels.height() as usize,
+            has_color: format != Self::ALPHA,
+            has_alpha: matches!(format, Self::ALPHA | Self::LUMINANCE_ALPHA | Self::RGBA),
+            wrap_s: Wrap::Clamp,
+            wrap_t: Wrap::Clamp,
+            combine: Combine::Modulate,
+        })
     }
 
     pub async fn storage(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(i32, ClassInstanceRef<Image>)> {

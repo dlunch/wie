@@ -4,10 +4,11 @@ extern crate alloc;
 mod animation;
 pub mod classes;
 mod format;
+mod geometry;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 27] {
+pub fn get_protos() -> [WieJavaClassProto; 29] {
     [
         classes::javax::microedition::m3g::AnimationController::as_proto(),
         classes::javax::microedition::m3g::AnimationTrack::as_proto(),
@@ -28,7 +29,9 @@ pub fn get_protos() -> [WieJavaClassProto; 27] {
         classes::javax::microedition::m3g::Node::as_proto(),
         classes::javax::microedition::m3g::Object3D::as_proto(),
         classes::javax::microedition::m3g::PolygonMode::as_proto(),
+        classes::javax::microedition::m3g::RayIntersection::as_proto(),
         classes::javax::microedition::m3g::SkinnedMesh::as_proto(),
+        classes::javax::microedition::m3g::Sprite3D::as_proto(),
         classes::javax::microedition::m3g::Texture2D::as_proto(),
         classes::javax::microedition::m3g::Transform::as_proto(),
         classes::javax::microedition::m3g::Transformable::as_proto(),
