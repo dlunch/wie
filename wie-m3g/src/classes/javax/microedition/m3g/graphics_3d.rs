@@ -538,10 +538,6 @@ impl Graphics3D {
                 .map(|(_, light)| *light)
                 .collect();
         }
-        let distance = (state.blend != (BlendFactor::One, BlendFactor::Zero)).then(|| {
-            let center = positions.iter().copied().sum::<Vec3>() / positions.len() as f32;
-            -model_view.transform_point3(center).z
-        });
         let argb: i32 = jvm.get_field(buffer, "javax/microedition/m3g/VertexBuffer", "defaultColor", "I").await?;
         let color = Vec4::from(ArgbPixel::to_color(argb as u32));
         let colors = VertexBuffer::colors(jvm, buffer).await?;
@@ -567,6 +563,10 @@ impl Graphics3D {
         if jvm.is_instance(&**visible.mesh, "javax/microedition/m3g/SkinnedMesh") {
             SkinnedMesh::skin(jvm, &visible.mesh, &mut vertices).await?;
         }
+        let distance = (state.blend != (BlendFactor::One, BlendFactor::Zero)).then(|| {
+            let center = vertices.iter().map(|v| v.position).sum::<Vec4>() / vertices.len() as f32;
+            -(model_view * center).z
+        });
         let textures: ClassInstanceRef<Array<Texture2D>> = jvm
             .get_field(
                 appearance,
