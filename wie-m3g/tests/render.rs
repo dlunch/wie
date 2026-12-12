@@ -2,7 +2,7 @@ use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult};
 
 use test_utils::run_jvm_test;
 use wie_backend::canvas::{ArgbPixel, PixelType};
-use wie_m3g::classes::javax::microedition::m3g::{Background, Camera, Graphics3D, Node, Object3D, Transform, VertexBuffer, World};
+use wie_m3g::classes::javax::microedition::m3g::{Background, Camera, Graphics3D, Image2D, Node, Object3D, Transform, VertexBuffer, World};
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 use wie_util::Result;
 
@@ -608,6 +608,170 @@ fn unscaled_sprite_keeps_pixel_size_and_skips_the_crop_outside_the_image() -> Re
                 .collect();
             assert_eq!(row, [0, 0x00ff00, 0xff0000, 0, 0, 0]);
             assert_eq!(ArgbPixel::from_color(pixels.get_pixel(1, 2)) & 0xffffff, 0);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn morph_uses_base_scale_and_blends_default_color() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let (world, context, image, graphics) = scene(&jvm).await?;
+            let base: ClassInstanceRef<VertexBuffer> = jvm.new_class("javax/microedition/m3g/VertexBuffer", "()V", ()).await?.into();
+            set_quad_positions(&jvm, &base).await?;
+            let target = jvm.new_class("javax/microedition/m3g/VertexBuffer", "()V", ()).await?;
+            let positions = jvm.new_class("javax/microedition/m3g/VertexArray", "(III)V", (4, 3, 2)).await?;
+            let coords = jvm.instantiate_array("S", 12).await?;
+            jvm.store_array(&coords, 0, [1i16, -1, 0, 3, -1, 0, 1, 1, 0, 3, 1, 0]).await?;
+            let _: () = jvm
+                .invoke_virtual(&positions, "javax/microedition/m3g/VertexArray", "set", "(II[S)V", (0, 4, coords))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &target,
+                    "javax/microedition/m3g/VertexBuffer",
+                    "setPositions",
+                    "(Ljavax/microedition/m3g/VertexArray;F[F)V",
+                    (positions, 10.0f32, ClassInstanceRef::<Array<f32>>::new(None)),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &target,
+                    "javax/microedition/m3g/VertexBuffer",
+                    "setDefaultColor",
+                    "(I)V",
+                    (0xff010101u32 as i32,),
+                )
+                .await?;
+            let targets = jvm.instantiate_array("Ljavax/microedition/m3g/VertexBuffer;", 1).await?;
+            jvm.store_array(&targets, 0, [target]).await?;
+            let lengths = jvm.instantiate_array("I", 1).await?;
+            jvm.store_array(&lengths, 0, [4]).await?;
+            let strip = jvm.new_class("javax/microedition/m3g/TriangleStripArray", "(I[I)V", (0, lengths)).await?;
+            let appearance = jvm.new_class("javax/microedition/m3g/Appearance", "()V", ()).await?;
+            let mesh = jvm.new_class("javax/microedition/m3g/MorphingMesh","(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;)V",(base,targets,strip,appearance)).await?;
+            let weights = jvm.instantiate_array("F", 1).await?;
+            jvm.store_array(&weights, 0, [0.5f32]).await?;
+            let _: () = jvm
+                .invoke_virtual(&mesh, "javax/microedition/m3g/MorphingMesh", "setWeights", "([F)V", (weights,))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &world,
+                    "javax/microedition/m3g/Group",
+                    "addChild",
+                    "(Ljavax/microedition/m3g/Node;)V",
+                    (mesh,),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "bindTarget",
+                    "(Ljava/lang/Object;)V",
+                    (graphics,),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "render",
+                    "(Ljavax/microedition/m3g/World;)V",
+                    (world,),
+                )
+                .await?;
+            let pixels = Image::image(&jvm, &image).await?;
+            assert_eq!(ArgbPixel::from_color(pixels.get_pixel(2, 2)), 0xff000000);
+            assert_eq!(ArgbPixel::from_color(pixels.get_pixel(3, 2)), 0xff808080);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn independent_texture_coordinates_modulate_both_samples() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let (world, context, image, graphics) = scene(&jvm).await?;
+            let buffer: ClassInstanceRef<VertexBuffer> = jvm.new_class("javax/microedition/m3g/VertexBuffer", "()V", ()).await?.into();
+            set_quad_positions(&jvm, &buffer).await?;
+            let appearance = jvm.new_class("javax/microedition/m3g/Appearance", "()V", ()).await?;
+            let coords = jvm.new_class("javax/microedition/m3g/VertexArray", "(III)V", (4, 2, 1)).await?;
+            for (unit, colors) in [(0, [-1i8, -128, 0, 0, 0, 0]), (1, [0, 0, 0, 64, -1, -1])] {
+                let bias = jvm.instantiate_array("F", 2).await?;
+                jvm.store_array(&bias, 0, [unit as f32 * 0.5, 0.0]).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &buffer,
+                        "javax/microedition/m3g/VertexBuffer",
+                        "setTexCoords",
+                        "(ILjavax/microedition/m3g/VertexArray;F[F)V",
+                        (unit, coords.clone(), 1.0f32, bias),
+                    )
+                    .await?;
+                let data = jvm.instantiate_array("B", 6).await?;
+                jvm.store_array(&data, 0, colors).await?;
+                let source = jvm
+                    .new_class("javax/microedition/m3g/Image2D", "(III[B)V", (Image2D::RGB, 2, 1, data))
+                    .await?;
+                let texture = jvm
+                    .new_class("javax/microedition/m3g/Texture2D", "(Ljavax/microedition/m3g/Image2D;)V", (source,))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &appearance,
+                        "javax/microedition/m3g/Appearance",
+                        "setTexture",
+                        "(ILjavax/microedition/m3g/Texture2D;)V",
+                        (unit, texture),
+                    )
+                    .await?;
+            }
+            let lengths = jvm.instantiate_array("I", 1).await?;
+            jvm.store_array(&lengths, 0, [4]).await?;
+            let strip = jvm.new_class("javax/microedition/m3g/TriangleStripArray", "(I[I)V", (0, lengths)).await?;
+            let mesh = jvm
+                .new_class(
+                    "javax/microedition/m3g/Mesh",
+                    "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;)V",
+                    (buffer, strip, appearance),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &world,
+                    "javax/microedition/m3g/Group",
+                    "addChild",
+                    "(Ljavax/microedition/m3g/Node;)V",
+                    (mesh,),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "bindTarget",
+                    "(Ljava/lang/Object;)V",
+                    (graphics,),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "render",
+                    "(Ljavax/microedition/m3g/World;)V",
+                    (world,),
+                )
+                .await?;
+            let pixels = Image::image(&jvm, &image).await?;
+            assert_eq!(ArgbPixel::from_color(pixels.get_pixel(3, 2)), 0xff408000);
             Ok(())
         },
     )

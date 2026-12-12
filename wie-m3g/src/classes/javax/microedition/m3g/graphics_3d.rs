@@ -18,8 +18,8 @@ use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
 use crate::{
     classes::javax::microedition::m3g::{
-        Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, Node, PolygonMode, RayIntersection,
-        SkinnedMesh, Sprite3D, Texture2D, Transform, Transformable, TriangleStripArray, VertexBuffer, World,
+        Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, MorphingMesh, Node, PolygonMode,
+        RayIntersection, SkinnedMesh, Sprite3D, Texture2D, Transform, Transformable, TriangleStripArray, VertexBuffer, World,
     },
     geometry::{Ray, SpriteQuad, ViewPick},
 };
@@ -956,7 +956,14 @@ impl Graphics3D {
         let buffer = &part.buffer;
         let appearance = &visible.appearance;
         let rendering = images.is_some();
-        let Some(positions) = VertexBuffer::attribute(jvm, buffer, VertexBuffer::POSITION).await? else {
+        let targets = if let Some(mesh) = &part.mesh
+            && jvm.is_instance(&***mesh, "javax/microedition/m3g/MorphingMesh")
+        {
+            MorphingMesh::targets(jvm, mesh, buffer).await?
+        } else {
+            Vec::new()
+        };
+        let Some(positions) = VertexBuffer::attribute(jvm, buffer, VertexBuffer::POSITION, &targets).await? else {
             return Err(jvm.exception("java/lang/IllegalStateException", "missing positions").await);
         };
         let triangles = TriangleStripArray::triangles(jvm, &part.indices, positions.len()).await?;
@@ -974,12 +981,13 @@ impl Graphics3D {
         let (color, colors) = if rendering {
             let argb: i32 = jvm.get_field(buffer, "javax/microedition/m3g/VertexBuffer", "defaultColor", "I").await?;
             let color = Vec4::from(ArgbPixel::to_color(argb as u32));
-            (color, VertexBuffer::colors(jvm, buffer).await?)
+            let blended = targets.iter().fold(color, |value, target| value + target.weight * (target.color - color));
+            (blended, VertexBuffer::colors(jvm, buffer, &targets).await?)
         } else {
             (Vec4::ONE, None)
         };
         let normals = if !rendering || vertex.material.is_some() {
-            VertexBuffer::attribute(jvm, buffer, VertexBuffer::NORMAL).await?
+            VertexBuffer::attribute(jvm, buffer, VertexBuffer::NORMAL, &targets).await?
         } else {
             None
         };
@@ -1019,7 +1027,7 @@ impl Graphics3D {
                 state.textures[unit] = Some(Texture2D::texture(jvm, texture, images).await?);
             }
             // VertexBuffer leaves missing coordinates undefined. Sample the origin on that unit.
-            let Some(coords) = VertexBuffer::attribute(jvm, buffer, unit).await? else {
+            let Some(coords) = VertexBuffer::attribute(jvm, buffer, unit, &targets).await? else {
                 continue;
             };
             let transform = Transformable::composite(jvm, texture).await?;
