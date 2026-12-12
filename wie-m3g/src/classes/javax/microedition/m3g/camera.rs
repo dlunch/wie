@@ -45,7 +45,8 @@ impl Camera {
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Camera::<init>({this:?})");
 
-        jvm.invoke_special(&this, "javax/microedition/m3g/Node", "<init>", "()V", ()).await
+        let _: () = jvm.invoke_special(&this, "javax/microedition/m3g/Node", "<init>", "()V", ()).await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Camera", "kind", "I", Self::GENERIC).await
     }
 
     #[method(public)]
@@ -125,5 +126,23 @@ impl Camera {
         Ok(Some(
             opengl::perspective((p[0] as f64).to_radians(), p[1] as f64, p[2] as f64, p[3] as f64).as_mat4(),
         ))
+    }
+
+    #[method(public)]
+    async fn get_projection(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, params: ClassInstanceRef<Array<f32>>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Camera::getProjection({this:?}, {params:?})");
+
+        let kind: i32 = jvm.get_field(&this, "javax/microedition/m3g/Camera", "kind", "I").await?;
+        if !params.is_null() {
+            if jvm.array_length(&params).await? < 4 {
+                return Err(jvm.exception("java/lang/IllegalArgumentException", "projection length").await);
+            }
+            if kind != Self::GENERIC {
+                let data: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Camera", "params", "[F").await?;
+                let values: Vec<f32> = jvm.load_array(&data, 0, 4).await?;
+                jvm.store_array(&params, 0, values).await?;
+            }
+        }
+        Ok(kind)
     }
 }

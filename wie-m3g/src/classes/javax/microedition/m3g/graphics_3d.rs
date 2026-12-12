@@ -1,9 +1,9 @@
 use alloc::{collections::BTreeMap, sync::Arc, vec, vec::Vec};
 
 use glam::{Mat4, Vec3, Vec4};
-use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm::{Array, ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
 use jvm_class_proto::{java_class, java_methods};
-use rustjava_runtime::classes::java::lang::Object;
+use rustjava_runtime::classes::java::{lang::Object, util::Hashtable};
 
 use wie_backend::{
     canvas::{ArgbPixel, Clip, Color, PixelType},
@@ -17,8 +17,8 @@ use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
 use crate::classes::javax::microedition::m3g::{
-    Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, Node, PolygonMode, Texture2D,
-    Transformable, TriangleStripArray, VertexBuffer, World,
+    Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, Node, PolygonMode, SkinnedMesh,
+    Texture2D, Transformable, TriangleStripArray, VertexBuffer, World,
 };
 
 struct VisibleMesh {
@@ -70,10 +70,26 @@ pub struct Graphics3D {
     clipWidth: i32,
     #[field(private)]
     clipHeight: i32,
+    #[field(private)]
+    originX: i32,
+    #[field(private)]
+    originY: i32,
+    #[field(private)]
+    viewportX: i32,
+    #[field(private)]
+    viewportY: i32,
+    #[field(private)]
+    viewportWidth: i32,
+    #[field(private)]
+    viewportHeight: i32,
 }
 
 #[java_methods]
 impl Graphics3D {
+    const MAX_VIEWPORT: i32 = 4096;
+    const MAX_LIGHTS: usize = 8;
+    pub const MAX_TRANSFORMS_PER_VERTEX: usize = 4;
+
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Graphics3D::<clinit>()");
@@ -107,6 +123,109 @@ impl Graphics3D {
             .await
     }
 
+    #[method(public, static, final)]
+    async fn get_properties(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Hashtable>> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::getProperties()");
+
+        let table = jvm.new_class("java/util/Hashtable", "()V", ()).await?;
+        let yes = jvm.new_class("java/lang/Boolean", "(Z)V", (true,)).await?;
+        let no = jvm.new_class("java/lang/Boolean", "(Z)V", (false,)).await?;
+        let viewport = jvm.new_class("java/lang/Integer", "(I)V", (Self::MAX_VIEWPORT,)).await?;
+        Self::property(jvm, &table, "supportAntialiasing", no.clone()).await?;
+        Self::property(jvm, &table, "supportTrueColor", no.clone()).await?;
+        Self::property(jvm, &table, "supportDithering", no.clone()).await?;
+        Self::property(jvm, &table, "supportMipmapping", no).await?;
+        Self::property(jvm, &table, "supportPerspectiveCorrection", yes.clone()).await?;
+        Self::property(jvm, &table, "supportLocalCameraLighting", yes).await?;
+        Self::property(
+            jvm,
+            &table,
+            "maxLights",
+            jvm.new_class("java/lang/Integer", "(I)V", (Self::MAX_LIGHTS as i32,)).await?,
+        )
+        .await?;
+        Self::property(jvm, &table, "maxViewportWidth", viewport.clone()).await?;
+        Self::property(jvm, &table, "maxViewportHeight", viewport.clone()).await?;
+        Self::property(jvm, &table, "maxViewportDimension", viewport).await?;
+        Self::property(
+            jvm,
+            &table,
+            "maxTextureDimension",
+            jvm.new_class("java/lang/Integer", "(I)V", (Texture2D::MAX_DIMENSION,)).await?,
+        )
+        .await?;
+        Self::property(
+            jvm,
+            &table,
+            "maxSpriteCropDimension",
+            jvm.new_class("java/lang/Integer", "(I)V", (256,)).await?,
+        )
+        .await?;
+        Self::property(
+            jvm,
+            &table,
+            "maxTransformsPerVertex",
+            jvm.new_class("java/lang/Integer", "(I)V", (Self::MAX_TRANSFORMS_PER_VERTEX as i32,))
+                .await?,
+        )
+        .await?;
+        Self::property(
+            jvm,
+            &table,
+            "numTextureUnits",
+            jvm.new_class("java/lang/Integer", "(I)V", (TEXTURE_UNITS as i32,)).await?,
+        )
+        .await?;
+        Ok(table.into())
+    }
+
+    async fn property(jvm: &Jvm, table: &Arc<dyn ClassInstance>, name: &str, value: Arc<dyn ClassInstance>) -> JvmResult<()> {
+        let key = JavaLangString::from_rust_string(jvm, name).await?;
+        let _: ClassInstanceRef<Object> = jvm
+            .invoke_virtual(
+                table,
+                "java/util/Hashtable",
+                "put",
+                "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                (key, value),
+            )
+            .await?;
+        Ok(())
+    }
+
+    #[method(public, synchronized)]
+    async fn set_viewport(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, width: i32, height: i32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Graphics3D::setViewport({this:?}, {x}, {y}, {width}, {height})");
+
+        if !(1..=Self::MAX_VIEWPORT).contains(&width) || !(1..=Self::MAX_VIEWPORT).contains(&height) {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "viewport dimensions").await);
+        }
+        let origin_x: i32 = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "originX", "I").await?;
+        let origin_y: i32 = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "originY", "I").await?;
+        Self::store_viewport(
+            jvm,
+            &this,
+            Clip {
+                x: x.saturating_add(origin_x),
+                y: y.saturating_add(origin_y),
+                width: width as u32,
+                height: height as u32,
+            },
+        )
+        .await
+    }
+
+    async fn store_viewport(jvm: &Jvm, this: &ClassInstanceRef<Self>, viewport: Clip) -> JvmResult<()> {
+        jvm.put_field(this, "javax/microedition/m3g/Graphics3D", "viewportX", "I", viewport.x)
+            .await?;
+        jvm.put_field(this, "javax/microedition/m3g/Graphics3D", "viewportY", "I", viewport.y)
+            .await?;
+        jvm.put_field(this, "javax/microedition/m3g/Graphics3D", "viewportWidth", "I", viewport.width as i32)
+            .await?;
+        jvm.put_field(this, "javax/microedition/m3g/Graphics3D", "viewportHeight", "I", viewport.height as i32)
+            .await
+    }
+
     #[method(public, synchronized)]
     async fn bind_target(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, target: ClassInstanceRef<Object>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Graphics3D::bindTarget({this:?}, {target:?})");
@@ -120,11 +239,19 @@ impl Graphics3D {
         if !bound.is_null() {
             return Err(jvm.exception("java/lang/IllegalStateException", "target already bound").await);
         }
-        let (image, format, clip) = if jvm.is_instance(&**target, "javax/microedition/lcdui/Graphics") {
+        let (image, format, clip, origin_x, origin_y) = if jvm.is_instance(&**target, "javax/microedition/lcdui/Graphics") {
             let mut graphics = ClassInstanceRef::<Graphics>::from(target.instance);
             // LCDUI keeps its clip in absolute coordinates, including the translation at bind time.
             let clip = Graphics::clip(jvm, &graphics).await?;
-            (Graphics::image(jvm, &mut graphics).await?, Image2D::RGB, Some(clip))
+            (
+                Graphics::image(jvm, &mut graphics).await?,
+                Image2D::RGB,
+                Some(clip),
+                jvm.get_field::<i32>(&graphics, "javax/microedition/lcdui/Graphics", "translateX", "I")
+                    .await?,
+                jvm.get_field::<i32>(&graphics, "javax/microedition/lcdui/Graphics", "translateY", "I")
+                    .await?,
+            )
         } else if jvm.is_instance(&**target, "javax/microedition/m3g/Image2D") {
             let image = ClassInstanceRef::<Image2D>::from(target.instance);
             let (format, storage) = Image2D::storage(jvm, &image).await?;
@@ -133,12 +260,12 @@ impl Graphics3D {
             {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "unsupported image target").await);
             }
-            (storage, format, None)
+            (storage, format, None, 0, 0)
         } else {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "target type").await);
         };
         let pixels = Image::pixel_buffer(jvm, &image).await?;
-        if pixels.width > 4096 || pixels.height > 4096 {
+        if pixels.width > Self::MAX_VIEWPORT || pixels.height > Self::MAX_VIEWPORT {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "target dimensions").await);
         }
         let clip = clip.unwrap_or(Clip {
@@ -147,6 +274,11 @@ impl Graphics3D {
             width: pixels.width as u32,
             height: pixels.height as u32,
         });
+        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "originX", "I", origin_x)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "originY", "I", origin_y)
+            .await?;
+        Self::store_viewport(jvm, &this, clip).await?;
         let depth = jvm.instantiate_array("F", (pixels.width * pixels.height) as usize).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "depth", "[F", depth).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "clipX", "I", clip.x).await?;
@@ -229,7 +361,7 @@ impl Graphics3D {
                 _ => a.distance.is_some().cmp(&b.distance.is_some()),
             })
         });
-        let viewport = Clip {
+        let clip = Clip {
             x: jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "clipX", "I").await?,
             y: jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "clipY", "I").await?,
             width: jvm.get_field::<i32>(&this, "javax/microedition/m3g/Graphics3D", "clipWidth", "I").await? as u32,
@@ -237,11 +369,21 @@ impl Graphics3D {
                 .get_field::<i32>(&this, "javax/microedition/m3g/Graphics3D", "clipHeight", "I")
                 .await? as u32,
         };
+        let viewport = Clip {
+            x: jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "viewportX", "I").await?,
+            y: jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "viewportY", "I").await?,
+            width: jvm
+                .get_field::<i32>(&this, "javax/microedition/m3g/Graphics3D", "viewportWidth", "I")
+                .await? as u32,
+            height: jvm
+                .get_field::<i32>(&this, "javax/microedition/m3g/Graphics3D", "viewportHeight", "I")
+                .await? as u32,
+        };
         let format: i32 = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "format", "I").await?;
         let mut canvas = Image::canvas(jvm, &image).await?;
         let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "depth", "[F").await?;
         let mut depth: Vec<f32> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
-        let mut target = Target::new(&mut *canvas, &mut depth, format == Image2D::RGBA, viewport, viewport);
+        let mut target = Target::new(&mut *canvas, &mut depth, format == Image2D::RGBA, viewport, clip);
         Background::clear(jvm, &background, &mut target, viewport, format).await?;
         for draw in draws {
             vertex::draw(&mut target, &draw.vertices, &draw.triangles, &draw.vertex, &draw.state);
@@ -250,19 +392,9 @@ impl Graphics3D {
     }
 
     async fn camera_pose(jvm: &Jvm, camera: &ClassInstanceRef<Camera>, world: &ClassInstanceRef<World>) -> JvmResult<Mat4> {
-        let mut pose = Transformable::composite(jvm, camera).await?;
-        let mut parent: ClassInstanceRef<Group> = jvm
-            .get_field(camera, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Group;")
-            .await?;
-        while !parent.is_null() && parent.identity() != world.identity() {
-            pose = Transformable::composite(jvm, &parent).await? * pose;
-            parent = jvm
-                .get_field(&parent, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Group;")
-                .await?;
-        }
-        if parent.is_null() {
+        let Some(pose) = Node::to_ancestor(jvm, ClassInstanceRef::from(camera.instance.clone()), world.identity()).await? else {
             return Err(jvm.exception("java/lang/IllegalStateException", "camera outside world").await);
-        }
+        };
         if pose.determinant() == 0.0 {
             return Err(jvm.exception("java/lang/ArithmeticException", "singular camera transform").await);
         }
@@ -290,6 +422,12 @@ impl Graphics3D {
                     stack.push((child, model_view, alpha));
                 }
                 continue;
+            }
+            if jvm.is_instance(&**node, "javax/microedition/m3g/SkinnedMesh") {
+                let skeleton = jvm
+                    .get_field(&node, "javax/microedition/m3g/SkinnedMesh", "skeleton", "Ljavax/microedition/m3g/Group;")
+                    .await?;
+                stack.push((skeleton, model_view, alpha));
             }
             let node_scope: i32 = jvm.get_field(&node, "javax/microedition/m3g/Node", "scope", "I").await?;
             if jvm.is_instance(&**node, "javax/microedition/m3g/Light") {
@@ -396,7 +534,7 @@ impl Graphics3D {
                 .lights
                 .iter()
                 .filter(|(mask, _)| mask & visible.scope != 0)
-                .take(8)
+                .take(Self::MAX_LIGHTS)
                 .map(|(_, light)| *light)
                 .collect();
         }
@@ -426,6 +564,9 @@ impl Graphics3D {
                 }
             })
             .collect();
+        if jvm.is_instance(&**visible.mesh, "javax/microedition/m3g/SkinnedMesh") {
+            SkinnedMesh::skin(jvm, &visible.mesh, &mut vertices).await?;
+        }
         let textures: ClassInstanceRef<Array<Texture2D>> = jvm
             .get_field(
                 appearance,

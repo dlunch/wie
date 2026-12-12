@@ -221,4 +221,24 @@ impl VertexBuffer {
         let params: Vec<f32> = jvm.load_array(&scale_bias, slot * 4, 4).await?;
         Ok(Some(VertexArray::decode(jvm, &array, params[0], Vec3::from_slice(&params[1..])).await?))
     }
+
+    #[method(public)]
+    async fn get_positions(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        scale_bias: ClassInstanceRef<Array<f32>>,
+    ) -> JvmResult<ClassInstanceRef<VertexArray>> {
+        tracing::debug!("javax.microedition.m3g.VertexBuffer::getPositions({this:?}, {scale_bias:?})");
+
+        if !scale_bias.is_null() {
+            if jvm.array_length(&scale_bias).await? < 4 {
+                return Err(jvm.exception("java/lang/IllegalArgumentException", "scale and bias length").await);
+            }
+            let data: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/VertexBuffer", "scaleBias", "[F").await?;
+            let values: Vec<f32> = jvm.load_array(&data, Self::POSITION * 4, 4).await?;
+            jvm.store_array(&scale_bias, 0, values).await?;
+        }
+        Self::array(jvm, &this, Self::POSITION).await
+    }
 }

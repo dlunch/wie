@@ -83,4 +83,19 @@ impl Transform {
         let data: Vec<f32> = jvm.load_array(&values, 0, 16).await?;
         jvm.store_array(&array, 0, data).await
     }
+
+    #[method(public)]
+    async fn get(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, matrix: ClassInstanceRef<Array<f32>>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transform::get({this:?}, {matrix:?})");
+
+        if matrix.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "matrix").await);
+        }
+        if jvm.array_length(&matrix).await? < 16 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "matrix length").await);
+        }
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        let values: Vec<f32> = jvm.load_array(&array, 0, 16).await?;
+        jvm.store_array(&matrix, 0, values).await
+    }
 }
