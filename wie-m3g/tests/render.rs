@@ -652,7 +652,13 @@ fn morph_uses_base_scale_and_blends_default_color() -> Result<()> {
             jvm.store_array(&lengths, 0, [4]).await?;
             let strip = jvm.new_class("javax/microedition/m3g/TriangleStripArray", "(I[I)V", (0, lengths)).await?;
             let appearance = jvm.new_class("javax/microedition/m3g/Appearance", "()V", ()).await?;
-            let mesh = jvm.new_class("javax/microedition/m3g/MorphingMesh","(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;)V",(base,targets,strip,appearance)).await?;
+            let mesh = jvm
+                .new_class(
+                    "javax/microedition/m3g/MorphingMesh",
+                    "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;)V",
+                    (base, targets, strip, appearance),
+                )
+                .await?;
             let weights = jvm.instantiate_array("F", 1).await?;
             jvm.store_array(&weights, 0, [0.5f32]).await?;
             let _: () = jvm
