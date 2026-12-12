@@ -1,9 +1,11 @@
+use alloc::{collections::BTreeMap, sync::Arc};
+
 use glam::Vec4;
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::{
-    canvas::{ArgbPixel, PixelType},
+    canvas::{ArgbPixel, Color, PixelType},
     render::rasterizer::{Combine, Texture, Wrap},
 };
 use wie_jvm_support::WieJvmContext;
@@ -175,7 +177,7 @@ impl Texture2D {
             .await
     }
 
-    pub async fn texture(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Texture> {
+    pub async fn texture(jvm: &Jvm, this: &ClassInstanceRef<Self>, images: &mut BTreeMap<usize, Arc<[Color]>>) -> JvmResult<Texture> {
         let image: ClassInstanceRef<Image2D> = jvm
             .get_field(this, "javax/microedition/m3g/Texture2D", "image", "Ljavax/microedition/m3g/Image2D;")
             .await?;
@@ -193,7 +195,7 @@ impl Texture2D {
             _ => Combine::Modulate,
         };
         Ok(Texture {
-            pixels: pixels.colors(),
+            pixels: images.entry(image.identity()).or_insert_with(|| pixels.colors().into()).clone(),
             width: pixels.width() as usize,
             height: pixels.height() as usize,
             has_color: format != Image2D::ALPHA,

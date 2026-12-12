@@ -68,4 +68,19 @@ impl Transform {
         let matrix = Self::matrix(jvm, &array).await? * rhs;
         jvm.store_array(&array, 0, matrix.transpose().to_cols_array()).await
     }
+
+    #[method(public)]
+    async fn set(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, values: ClassInstanceRef<Array<f32>>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transform::set({this:?}, {values:?})");
+
+        if values.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "matrix").await);
+        }
+        if jvm.array_length(&values).await? < 16 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "matrix length").await);
+        }
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        let data: Vec<f32> = jvm.load_array(&values, 0, 16).await?;
+        jvm.store_array(&array, 0, data).await
+    }
 }

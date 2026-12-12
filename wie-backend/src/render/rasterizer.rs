@@ -1,4 +1,4 @@
-use alloc::vec::Vec;
+use alloc::sync::Arc;
 
 use glam::{I64Vec2, Vec3, Vec4};
 
@@ -20,7 +20,7 @@ pub enum Combine {
 }
 
 pub struct Texture {
-    pub pixels: Vec<Color>,
+    pub pixels: Arc<[Color]>,
     pub width: usize,
     pub height: usize,
     pub has_color: bool,
@@ -93,7 +93,27 @@ impl BlendFactor {
     }
 }
 
+pub enum Cull {
+    Front,
+    Back,
+    None,
+}
+
+pub struct Fog {
+    pub color: Vec3,
+    pub falloff: Falloff,
+}
+
+pub enum Falloff {
+    Linear { near: f32, far: f32 },
+    Exponential { density: f32 },
+}
+
 pub struct FragmentState {
+    pub cull: Cull,
+    pub clockwise: bool,
+    pub fog: Option<Fog>,
+    pub depth_offset: (f32, f32),
     pub textures: [Option<Texture>; TEXTURE_UNITS],
     pub blend: (BlendFactor, BlendFactor),
     pub alpha_threshold: f32,
@@ -106,6 +126,10 @@ pub struct FragmentState {
 impl Default for FragmentState {
     fn default() -> Self {
         Self {
+            cull: Cull::Back,
+            clockwise: false,
+            fog: None,
+            depth_offset: (0.0, 0.0),
             textures: [None, None],
             blend: (BlendFactor::One, BlendFactor::Zero),
             alpha_threshold: 0.0,
@@ -121,23 +145,31 @@ impl Default for FragmentState {
 pub struct ScreenVertex {
     pub position: Vec3,
     pub inv_w: f32,
-    pub color: Vec4,
+    pub colors: [Vec4; 2],
+    pub eye_z: f32,
     pub tex_coords: [Vec3; TEXTURE_UNITS],
 }
 
 impl Target<'_> {
-    /// Screen coordinates have their origin at the top left. Front faces wind counterclockwise.
+    /// Screen coordinates have their origin at the top left.
     pub fn triangle(&mut self, vertices: [ScreenVertex; 3], state: &FragmentState) {
         // Snap shared edges to the same subpixel grid before applying the top-left rule.
         const SUBPIXEL: i64 = 256;
-        let [a, b, c] = vertices;
-        let [p, q, r] = vertices.map(|v| (v.position.truncate() * SUBPIXEL as f32).round().as_i64vec2());
-        let edges = [(q, r), (r, p), (p, q)];
+        let [a, mut b, mut c] = vertices;
+        let [p, mut q, mut r] = vertices.map(|v| (v.position.truncate() * SUBPIXEL as f32).round().as_i64vec2());
         let edge = |(start, end): (I64Vec2, I64Vec2), point: I64Vec2| (point - start).perp_dot(end - start);
-        let area = edge(edges[0], p);
-        if area <= 0 {
+        let signed = edge((q, r), p);
+        let back = (signed < 0) != state.clockwise;
+        if signed == 0 || matches!((&state.cull, back), (Cull::Back, true) | (Cull::Front, false)) {
             return;
         }
+        if signed < 0 {
+            core::mem::swap(&mut q, &mut r);
+            core::mem::swap(&mut b, &mut c);
+        }
+        let area = signed.abs();
+        let edges = [(q, r), (r, p), (p, q)];
+        let [ca, cb, cc] = [a, b, c].map(|v| v.colors[back as usize]);
         let inclusive = edges.map(|(start, end)| end.y > start.y || (end.y == start.y && end.x < start.x));
         let min = p.min(q).min(r) / SUBPIXEL;
         let max = (p.max(q).max(r) + (SUBPIXEL - 1)) / SUBPIXEL;
@@ -150,6 +182,12 @@ impl Target<'_> {
         let bottom = (self.bounds.y + self.bounds.height as i32).min(max.y as i32);
         let inv_w = Vec3::new(a.inv_w, b.inv_w, c.inv_w);
         let z = Vec3::new(a.position.z, b.position.z, c.position.z);
+        let (factor, units) = state.depth_offset;
+        let mut bias = units * f32::EPSILON;
+        if factor != 0.0 {
+            let slope = (q - p).as_vec2() * (z.z - z.x) - (r - p).as_vec2() * (z.y - z.x);
+            bias += factor * slope.abs().max_element() * SUBPIXEL as f32 / area as f32;
+        }
         for y in top..bottom {
             let mut row = self.canvas.image().get_pixels(left, y, (right - left) as u32);
             let offset = y as usize * self.canvas.image().width() as usize + left as usize;
@@ -160,18 +198,26 @@ impl Target<'_> {
                     continue;
                 }
                 let bary = Vec3::from_array(weights.map(|w| w as f32)) / area as f32;
-                let depth = bary.dot(z).clamp(0.0, 1.0);
+                let depth = (bary.dot(z) + bias).clamp(0.0, 1.0);
                 if state.depth_test && depth > self.depth[offset + i] {
                     continue;
                 }
                 let perspective = bary * inv_w;
                 let t = perspective / perspective.element_sum();
-                let mut src = a.color + (b.color - a.color) * t.y + (c.color - a.color) * t.z;
+                let mut src = ca + (cb - ca) * t.y + (cc - ca) * t.z;
                 for (unit, texture) in state.textures.iter().enumerate() {
                     if let Some(texture) = texture {
                         let coord = a.tex_coords[unit] * t.x + b.tex_coords[unit] * t.y + c.tex_coords[unit] * t.z;
                         src = texture.apply(src, coord);
                     }
+                }
+                if let Some(fog) = &state.fog {
+                    let distance = t.dot(Vec3::new(a.eye_z, b.eye_z, c.eye_z)).abs();
+                    let f = match fog.falloff {
+                        Falloff::Linear { near, far } => ((far - distance) / (far - near)).clamp(0.0, 1.0),
+                        Falloff::Exponential { density } => libm::expf(-density * distance),
+                    };
+                    src = fog.color.lerp(src.truncate(), f).extend(src.w);
                 }
                 if src.w < state.alpha_threshold {
                     continue;

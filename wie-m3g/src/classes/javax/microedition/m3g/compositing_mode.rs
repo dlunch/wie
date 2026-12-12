@@ -18,6 +18,10 @@ pub struct CompositingMode {
     #[field(public, static, final)]
     REPLACE: i32,
     #[field(private)]
+    offsetFactor: f32,
+    #[field(private)]
+    offsetUnits: f32,
+    #[field(private)]
     blending: i32,
     #[field(private)]
     alphaThreshold: f32,
@@ -127,6 +131,16 @@ impl CompositingMode {
             .await
     }
 
+    #[method(public)]
+    async fn set_depth_offset(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, factor: f32, units: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.CompositingMode::setDepthOffset({this:?}, {factor}, {units})");
+
+        jvm.put_field(&this, "javax/microedition/m3g/CompositingMode", "offsetFactor", "F", factor)
+            .await?;
+        jvm.put_field(&this, "javax/microedition/m3g/CompositingMode", "offsetUnits", "F", units)
+            .await
+    }
+
     pub async fn state(jvm: &Jvm, mode: &ClassInstanceRef<Self>) -> JvmResult<FragmentState> {
         if mode.is_null() {
             return Ok(FragmentState::default());
@@ -141,6 +155,10 @@ impl CompositingMode {
         };
         Ok(FragmentState {
             blend,
+            depth_offset: (
+                jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetFactor", "F").await?,
+                jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetUnits", "F").await?,
+            ),
             alpha_threshold: jvm
                 .get_field(mode, "javax/microedition/m3g/CompositingMode", "alphaThreshold", "F")
                 .await?,
