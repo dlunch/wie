@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use glam::{DMat4, Mat4};
+use glam::{Mat4, dcamera::rh::proj::opengl};
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
@@ -69,7 +69,7 @@ impl Camera {
         }
         // Build in double precision so 2 * near * far can exceed f32::MAX before division.
         Ok(Some(
-            DMat4::perspective_rh_gl((p[0] as f64).to_radians(), p[1] as f64, p[2] as f64, p[3] as f64).as_mat4(),
+            opengl::perspective((p[0] as f64).to_radians(), p[1] as f64, p[2] as f64, p[3] as f64).as_mat4(),
         ))
     }
 }
