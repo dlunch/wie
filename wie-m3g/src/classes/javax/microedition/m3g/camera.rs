@@ -128,6 +128,25 @@ impl Camera {
         ))
     }
 
+    #[method(public, name = "getProjection")]
+    async fn get_projection_transform(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        transform: ClassInstanceRef<Transform>,
+    ) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Camera::getProjection({this:?}, {transform:?})");
+
+        let Some(projection) = Self::projection(jvm, &this).await? else {
+            return Err(jvm.exception("java/lang/ArithmeticException", "equal clipping distances").await);
+        };
+        if !transform.is_null() {
+            let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+            jvm.store_array(&array, 0, projection.transpose().to_cols_array()).await?;
+        }
+        jvm.get_field(&this, "javax/microedition/m3g/Camera", "kind", "I").await
+    }
+
     #[method(public)]
     async fn get_projection(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, params: ClassInstanceRef<Array<f32>>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.m3g.Camera::getProjection({this:?}, {params:?})");

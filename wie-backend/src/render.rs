@@ -7,15 +7,17 @@ use crate::canvas::{Canvas, Clip, Color};
 
 pub struct Target<'a> {
     canvas: &'a mut dyn Canvas,
-    depth: &'a mut [f32],
+    depth: Option<&'a mut [f32]>,
+    pub depth_range: (f32, f32),
     alpha: bool,
+    clip: Clip,
     bounds: Clip,
     viewport: Clip,
 }
 
 impl<'a> Target<'a> {
-    /// Depth is row-major, with one entry per physical canvas pixel.
-    pub fn new(canvas: &'a mut dyn Canvas, depth: &'a mut [f32], alpha: bool, viewport: Clip, clip: Clip) -> Self {
+    /// Depth storage covers the clip in row-major order, independent of the viewport.
+    pub fn new(canvas: &'a mut dyn Canvas, depth: Option<&'a mut [f32]>, alpha: bool, viewport: Clip, clip: Clip) -> Self {
         let bounds = viewport.intersect(&clip).intersect(&Clip {
             x: 0,
             y: 0,
@@ -25,7 +27,9 @@ impl<'a> Target<'a> {
         Self {
             canvas,
             depth,
+            depth_range: (0.0, 1.0),
             alpha,
+            clip,
             bounds,
             viewport,
         }
@@ -38,9 +42,9 @@ impl<'a> Target<'a> {
         }
         let mut row = Vec::with_capacity(width as usize);
         for py in y..y + height as i32 {
-            if depth {
-                let offset = py as usize * self.canvas.image().width() as usize + x as usize;
-                self.depth[offset..offset + width as usize].fill(1.0);
+            if depth && let Some(buffer) = &mut self.depth {
+                let offset = (py - self.clip.y) as usize * self.clip.width as usize + (x - self.clip.x) as usize;
+                buffer[offset..offset + width as usize].fill(1.0);
             }
             if let Some(sample) = &color {
                 row.clear();
@@ -90,14 +94,14 @@ mod test {
     #[test]
     fn clipped_quad_blends_once_on_shared_edge() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::new(4, 4));
-        let mut depth = [1.0; 16];
+        let mut depth = [1.0; 6];
         let clip = Clip {
             x: 1,
             y: 1,
             width: 2,
             height: 3,
         };
-        let mut target = Target::new(&mut canvas, &mut depth, false, VIEWPORT, clip);
+        let mut target = Target::new(&mut canvas, Some(&mut depth), false, VIEWPORT, clip);
         let state = FragmentState {
             blend: (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha),
             ..Default::default()
@@ -114,7 +118,7 @@ mod test {
     fn perspective_sampling_and_alpha_test_precede_depth_write() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
         let mut depth = [1.0; 16];
-        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let mut target = Target::new(&mut canvas, Some(&mut depth), true, VIEWPORT, VIEWPORT);
         let texture = Texture {
             pixels: [ArgbPixel::to_color(0xffff0000), ArgbPixel::to_color(0x00ffffff)].into(),
             width: 2,
@@ -157,7 +161,7 @@ mod test {
     fn equal_depth_and_independent_write_masks() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
         let mut depth = [0.5; 16];
-        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let mut target = Target::new(&mut canvas, Some(&mut depth), true, VIEWPORT, VIEWPORT);
         let indices = [[0, 1, 2], [2, 1, 3]];
         let mut state = FragmentState {
             alpha_write: false,
@@ -176,7 +180,7 @@ mod test {
     fn winding_selects_visible_side_and_reverses_lighting() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
         let mut depth = [1.0; 16];
-        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let mut target = Target::new(&mut canvas, Some(&mut depth), true, VIEWPORT, VIEWPORT);
         let vertex = VertexState {
             material: Some(Material {
                 ambient: Vec3::X,
@@ -218,7 +222,7 @@ mod test {
     fn flat_shading_preserves_clipped_provoking_vertex_and_fog_preserves_alpha() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
         let mut depth = [1.0; 16];
-        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let mut target = Target::new(&mut canvas, Some(&mut depth), true, VIEWPORT, VIEWPORT);
         let mut vertices = quad(-0.5, Vec4::ZERO);
         vertices[2].position.y = 2.0;
         vertices[2].color = Vec4::new(1.0, 0.0, 0.0, 0.25);
