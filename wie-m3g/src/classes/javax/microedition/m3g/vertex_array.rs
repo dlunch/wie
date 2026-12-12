@@ -102,13 +102,13 @@ impl VertexArray {
             .await
     }
 
-    pub async fn decode(jvm: &Jvm, this: &ClassInstanceRef<Self>, scale: f32, bias: Vec3) -> JvmResult<Vec<Vec3>> {
+    pub async fn decode(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<Vec3>> {
         let components: i32 = jvm.get_field(this, "javax/microedition/m3g/VertexArray", "components", "I").await?;
         let array: ClassInstanceRef<Array<i16>> = jvm.get_field(this, "javax/microedition/m3g/VertexArray", "values", "[S").await?;
         let values: Vec<i16> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
         Ok(values
             .chunks_exact(components as usize)
-            .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v.get(2).copied().unwrap_or_default() as f32) * scale + bias)
+            .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v.get(2).copied().unwrap_or_default() as f32))
             .collect())
     }
 }

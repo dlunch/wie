@@ -245,6 +245,7 @@ impl AnimationTrack {
         let is = |class| jvm.is_instance(&***target, class);
         match property {
             Self::TRANSLATION | Self::ORIENTATION | Self::SCALE => is("javax/microedition/m3g/Transformable"),
+            Self::MORPH_WEIGHTS => is("javax/microedition/m3g/MorphingMesh"),
             Self::PICKABILITY | Self::VISIBILITY => is("javax/microedition/m3g/Node"),
             Self::ALPHA => {
                 is("javax/microedition/m3g/Node")
@@ -275,6 +276,12 @@ impl AnimationTrack {
         let is = |class| jvm.is_instance(&***target, class);
         let x = value[0];
         match property {
+            Self::MORPH_WEIGHTS => {
+                let weights: ClassInstanceRef<Array<f32>> = jvm.get_field(target, "javax/microedition/m3g/MorphingMesh", "weights", "[F").await?;
+                let mut values = value.to_vec();
+                values.resize(jvm.array_length(&weights).await?, 0.0);
+                jvm.store_array(&weights, 0, values).await
+            }
             Self::TRANSLATION | Self::ORIENTATION | Self::SCALE => {
                 // Store the weighted quaternion directly to avoid a round trip through angle-axis.
                 let (field, data): (_, &[f32]) = match property {

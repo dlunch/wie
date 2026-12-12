@@ -8,7 +8,7 @@ mod geometry;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 29] {
+pub fn get_protos() -> [WieJavaClassProto; 30] {
     [
         classes::javax::microedition::m3g::AnimationController::as_proto(),
         classes::javax::microedition::m3g::AnimationTrack::as_proto(),
@@ -26,6 +26,7 @@ pub fn get_protos() -> [WieJavaClassProto; 29] {
         classes::javax::microedition::m3g::Loader::as_proto(),
         classes::javax::microedition::m3g::Material::as_proto(),
         classes::javax::microedition::m3g::Mesh::as_proto(),
+        classes::javax::microedition::m3g::MorphingMesh::as_proto(),
         classes::javax::microedition::m3g::Node::as_proto(),
         classes::javax::microedition::m3g::Object3D::as_proto(),
         classes::javax::microedition::m3g::PolygonMode::as_proto(),
