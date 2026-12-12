@@ -1,5 +1,3 @@
-use alloc::vec::Vec;
-
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
@@ -29,11 +27,8 @@ impl IndexBuffer {
     async fn get_index_count(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.m3g.IndexBuffer::getIndexCount({this:?})");
 
-        let lengths: ClassInstanceRef<Array<i32>> = jvm
-            .get_field(&this, "javax/microedition/m3g/TriangleStripArray", "stripLengths", "[I")
-            .await?;
-        let lengths: Vec<i32> = jvm.load_array(&lengths, 0, jvm.array_length(&lengths).await?).await?;
-        Ok(lengths.iter().map(|length| (length - 2) * 3).sum())
+        let triangles = TriangleStripArray::triangles(jvm, &this, None).await?;
+        Ok((triangles.len() * 3) as i32)
     }
 
     #[method(public)]
