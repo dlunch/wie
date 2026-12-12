@@ -2,7 +2,7 @@ use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult};
 
 use test_utils::run_jvm_test;
 use wie_backend::canvas::{ArgbPixel, PixelType};
-use wie_m3g::classes::javax::microedition::m3g::{Background, Graphics3D, Transform, VertexBuffer, World};
+use wie_m3g::classes::javax::microedition::m3g::{Background, Camera, Graphics3D, Node, Object3D, Transform, VertexBuffer, World};
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 use wie_util::Result;
 
@@ -424,6 +424,190 @@ fn immediate_draws_share_camera_and_depth_until_release() -> Result<()> {
                 assert_eq!(ArgbPixel::from_color(pixels.get_pixel(3, 2)), 0xff00ff00);
                 assert_eq!(ArgbPixel::from_color(pixels.get_pixel(4, 2)), 0xff000000);
             }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn pick_respects_facing_and_preserves_the_last_hit_on_a_miss() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let (world, _, _, _) = scene(&jvm).await?;
+            let lengths = jvm.instantiate_array("I", 1).await?;
+            jvm.store_array(&lengths, 0, [4]).await?;
+            let strip = jvm.new_class("javax/microedition/m3g/TriangleStripArray", "(I[I)V", (0, lengths)).await?;
+            let buffer: ClassInstanceRef<VertexBuffer> = jvm.new_class("javax/microedition/m3g/VertexBuffer", "()V", ()).await?.into();
+            set_quad_positions(&jvm, &buffer).await?;
+            let appearance = jvm.new_class("javax/microedition/m3g/Appearance", "()V", ()).await?;
+            let mesh = jvm
+                .new_class(
+                    "javax/microedition/m3g/Mesh",
+                    "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;)V",
+                    (buffer, strip, appearance),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&mesh, "javax/microedition/m3g/Node", "setRenderingEnable", "(Z)V", (false,))
+                .await?;
+            let _: () = jvm.invoke_virtual(&mesh, "javax/microedition/m3g/Node", "setScope", "(I)V", (1,)).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &world,
+                    "javax/microedition/m3g/Group",
+                    "addChild",
+                    "(Ljavax/microedition/m3g/Node;)V",
+                    (mesh.clone(),),
+                )
+                .await?;
+            let hit = jvm.new_class("javax/microedition/m3g/RayIntersection", "()V", ()).await?;
+            for (scope, z, expected) in [(1, 1.0f32, true), (1, -1.0, false), (2, 1.0, false)] {
+                let result: bool = jvm
+                    .invoke_virtual(
+                        &world,
+                        "javax/microedition/m3g/Group",
+                        "pick",
+                        "(IFFFFFFLjavax/microedition/m3g/RayIntersection;)Z",
+                        (scope, 0.2f32, 0.3f32, z, 0.0f32, 0.0f32, -2.0 * z, hit.clone()),
+                    )
+                    .await?;
+                assert_eq!(result, expected);
+            }
+            let picked: ClassInstanceRef<Node> = jvm
+                .invoke_virtual(
+                    &hit,
+                    "javax/microedition/m3g/RayIntersection",
+                    "getIntersected",
+                    "()Ljavax/microedition/m3g/Node;",
+                    (),
+                )
+                .await?;
+            assert_eq!(picked.identity(), mesh.identity());
+            let distance: f32 = jvm
+                .invoke_virtual(&hit, "javax/microedition/m3g/RayIntersection", "getDistance", "()F", ())
+                .await?;
+            assert_eq!(distance, 0.5);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn duplicate_remaps_the_active_camera_and_shares_the_background() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let (world, _, _, _) = scene(&jvm).await?;
+            let background = jvm.new_class("javax/microedition/m3g/Background", "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(&background, "javax/microedition/m3g/Object3D", "setUserID", "(I)V", (7,))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &world,
+                    "javax/microedition/m3g/World",
+                    "setBackground",
+                    "(Ljavax/microedition/m3g/Background;)V",
+                    (background.clone(),),
+                )
+                .await?;
+            let copy: ClassInstanceRef<World> = jvm
+                .invoke_virtual(
+                    &world,
+                    "javax/microedition/m3g/Object3D",
+                    "duplicate",
+                    "()Ljavax/microedition/m3g/Object3D;",
+                    (),
+                )
+                .await?;
+            let camera: ClassInstanceRef<Camera> = jvm
+                .invoke_virtual(
+                    &copy,
+                    "javax/microedition/m3g/World",
+                    "getActiveCamera",
+                    "()Ljavax/microedition/m3g/Camera;",
+                    (),
+                )
+                .await?;
+            let parent: ClassInstanceRef<Node> = jvm
+                .invoke_virtual(&camera, "javax/microedition/m3g/Node", "getParent", "()Ljavax/microedition/m3g/Node;", ())
+                .await?;
+            assert_eq!(parent.identity(), copy.identity());
+            let shared: ClassInstanceRef<Object3D> = jvm
+                .invoke_virtual(
+                    &copy,
+                    "javax/microedition/m3g/Object3D",
+                    "find",
+                    "(I)Ljavax/microedition/m3g/Object3D;",
+                    (7,),
+                )
+                .await?;
+            assert_eq!(shared.identity(), background.identity());
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn unscaled_sprite_keeps_pixel_size_and_skips_the_crop_outside_the_image() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let (world, context, image, graphics) = scene(&jvm).await?;
+            let data = jvm.instantiate_array("B", 6).await?;
+            jvm.store_array(&data, 0, [-1i8, 0, 0, 0, -1, 0]).await?;
+            let format: i32 = jvm.get_static_field("javax/microedition/m3g/Image2D", "RGB", "I").await?;
+            let source = jvm.new_class("javax/microedition/m3g/Image2D", "(III[B)V", (format, 2, 1, data)).await?;
+            let appearance = jvm.new_class("javax/microedition/m3g/Appearance", "()V", ()).await?;
+            let sprite = jvm
+                .new_class(
+                    "javax/microedition/m3g/Sprite3D",
+                    "(ZLjavax/microedition/m3g/Image2D;Ljavax/microedition/m3g/Appearance;)V",
+                    (false, source, appearance),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&sprite, "javax/microedition/m3g/Sprite3D", "setCrop", "(IIII)V", (-2, 0, -4, 2))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &world,
+                    "javax/microedition/m3g/Group",
+                    "addChild",
+                    "(Ljavax/microedition/m3g/Node;)V",
+                    (sprite,),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "bindTarget",
+                    "(Ljava/lang/Object;)V",
+                    (graphics,),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &context,
+                    "javax/microedition/m3g/Graphics3D",
+                    "render",
+                    "(Ljavax/microedition/m3g/World;)V",
+                    (world,),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&context, "javax/microedition/m3g/Graphics3D", "releaseTarget", "()V", ())
+                .await?;
+            let pixels = Image::image(&jvm, &image).await?;
+            let row: Vec<_> = pixels
+                .get_pixels(0, 1, 6)
+                .into_iter()
+                .map(|c| ArgbPixel::from_color(c) & 0xffffff)
+                .collect();
+            assert_eq!(row, [0, 0x00ff00, 0xff0000, 0, 0, 0]);
+            assert_eq!(ArgbPixel::from_color(pixels.get_pixel(1, 2)) & 0xffffff, 0);
             Ok(())
         },
     )

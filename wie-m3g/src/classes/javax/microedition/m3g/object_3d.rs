@@ -1,17 +1,19 @@
 use alloc::{
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     vec,
     vec::Vec,
 };
 
-use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm::{Array, ClassInstance, ClassInstanceRef, JavaValue, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
+use jvm_types::FieldAccessFlags;
 
 use rustjava_runtime::classes::java::lang::Object;
 
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::m3g::{AnimationController, AnimationTrack, KeyframeSequence};
+use crate::classes::javax::microedition::m3g::{AnimationController, AnimationTrack, KeyframeSequence, Node};
 
 // abstract class javax.microedition.m3g.Object3D
 #[java_class(name = "javax/microedition/m3g/Object3D", public, abstract)]
@@ -229,6 +231,103 @@ impl Object3D {
         Ok(validity)
     }
 
+    #[method(public, final)]
+    async fn duplicate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Object3D>> {
+        tracing::debug!("javax.microedition.m3g.Object3D::duplicate({this:?})");
+
+        // Allocate the complete subtree first so forward references (e.g. the active camera) can be redirected.
+        let mut copies = BTreeMap::new();
+        let mut stack = vec![this.clone()];
+        let mut originals = Vec::new();
+        while let Some(object) = stack.pop() {
+            Self::descendants(jvm, &object, &mut stack).await?;
+            let mut class = object.class_definition();
+            while !class.name().starts_with("javax/microedition/m3g/")
+                && let Some(parent) = class.super_class_name()
+            {
+                class = jvm.resolve_class(&parent).await?.definition;
+            }
+            let copy = jvm.instantiate_class(&class.name()).await?;
+            copies.insert(object.identity(), copy.clone());
+            originals.push((object, copy));
+        }
+        for (object, copy) in originals {
+            let mut class = copy.class_definition();
+            loop {
+                for field in class.fields() {
+                    if field.access_flags().contains(FieldAccessFlags::STATIC) {
+                        continue;
+                    }
+                    let value = match object.get_field(&*field)? {
+                        JavaValue::Object(_) if field.name() == "parent" && object.identity() == this.identity() => JavaValue::Object(None),
+                        JavaValue::Object(Some(reference)) => Self::duplicate_reference(jvm, reference, &field.descriptor(), &copies).await?.into(),
+                        value => value,
+                    };
+                    copy.put_field(&*field, value)?;
+                }
+                let Some(parent) = class.super_class_name() else { break };
+                if parent == "java/lang/Object" {
+                    break;
+                }
+                class = jvm.resolve_class(&parent).await?.definition;
+            }
+        }
+        Ok(ClassInstanceRef::from(copies.remove(&this.identity())))
+    }
+
+    async fn duplicate_reference(
+        jvm: &Jvm,
+        reference: Arc<dyn ClassInstance>,
+        descriptor: &str,
+        copies: &BTreeMap<usize, Arc<dyn ClassInstance>>,
+    ) -> JvmResult<Arc<dyn ClassInstance>> {
+        if descriptor.starts_with('[') {
+            // Arrays are private storage, including containers of shared references.
+            let array = jvm.shallow_clone(&reference)?;
+            if descriptor == "[Ljavax/microedition/m3g/Node;" {
+                let nodes: Vec<ClassInstanceRef<Node>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
+                for (index, node) in nodes.iter().enumerate() {
+                    if !node.is_null()
+                        && let Some(target) = copies.get(&node.identity())
+                    {
+                        jvm.store_array(&array, index, [target.clone()]).await?;
+                    }
+                }
+            }
+            return Ok(array);
+        }
+        if descriptor == "Ljavax/microedition/lcdui/Image;" {
+            let image = jvm.shallow_clone(&reference)?;
+            let pixels: ClassInstanceRef<Array<i8>> = jvm.get_field(&image, "javax/microedition/lcdui/Image", "imgData", "[B").await?;
+            jvm.put_field(&image, "javax/microedition/lcdui/Image", "imgData", "[B", jvm.shallow_clone(&pixels)?)
+                .await?;
+            return Ok(image);
+        }
+        if descriptor.starts_with("Ljavax/microedition/m3g/")
+            && let Some(target) = copies.get(&reference.identity())
+        {
+            return Ok(target.clone());
+        }
+        Ok(reference)
+    }
+
+    async fn descendants(jvm: &Jvm, object: &ClassInstanceRef<Self>, stack: &mut Vec<ClassInstanceRef<Self>>) -> JvmResult<()> {
+        if jvm.is_instance(&***object, "javax/microedition/m3g/Group") {
+            let array: ClassInstanceRef<Array<Object3D>> = jvm
+                .get_field(object, "javax/microedition/m3g/Group", "children", "[Ljavax/microedition/m3g/Node;")
+                .await?;
+            let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
+            stack.extend(items);
+        }
+        if jvm.is_instance(&***object, "javax/microedition/m3g/SkinnedMesh") {
+            stack.push(
+                jvm.get_field(object, "javax/microedition/m3g/SkinnedMesh", "skeleton", "Ljavax/microedition/m3g/Group;")
+                    .await?,
+            );
+        }
+        Ok(())
+    }
+
     async fn references(jvm: &Jvm, object: &ClassInstanceRef<Self>, stack: &mut Vec<ClassInstanceRef<Self>>) -> JvmResult<()> {
         // Parent and alignment links do not participate in Object3D reachability.
         if jvm.is_instance(&***object, "javax/microedition/m3g/World") {
@@ -246,17 +345,20 @@ impl Object3D {
                 .await?,
             );
         }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/Group") {
-            let array: ClassInstanceRef<Array<Object3D>> = jvm
-                .get_field(object, "javax/microedition/m3g/Group", "children", "[Ljavax/microedition/m3g/Node;")
-                .await?;
-            let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
-            stack.extend(items);
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/SkinnedMesh") {
+        Self::descendants(jvm, object, stack).await?;
+        if jvm.is_instance(&***object, "javax/microedition/m3g/Sprite3D") {
             stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/SkinnedMesh", "skeleton", "Ljavax/microedition/m3g/Group;")
+                jvm.get_field(object, "javax/microedition/m3g/Sprite3D", "image", "Ljavax/microedition/m3g/Image2D;")
                     .await?,
+            );
+            stack.push(
+                jvm.get_field(
+                    object,
+                    "javax/microedition/m3g/Sprite3D",
+                    "appearance",
+                    "Ljavax/microedition/m3g/Appearance;",
+                )
+                .await?,
             );
         }
         if jvm.is_instance(&***object, "javax/microedition/m3g/Mesh") {

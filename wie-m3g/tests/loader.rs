@@ -379,3 +379,74 @@ fn loaded_skin_blends_bones_and_can_rewind() -> Result<()> {
         },
     )
 }
+
+#[test]
+fn camera_pick_tests_the_flipped_sprite_pixel_before_node_alpha() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let common = &[0u8; 12][..];
+            let replace: i32 = jvm.get_static_field("javax/microedition/m3g/CompositingMode", "REPLACE", "I").await?;
+            let dimensions = [2u32, 1, 0, 8].map(u32::to_le_bytes).concat();
+            let mut records = record(
+                10,
+                &[common, &[Image2D::RGBA as u8, 0], &dimensions, &[255, 0, 0, 255, 0, 0, 255, 0]].concat(),
+            );
+            records.extend(record(6, &[common, &[1, 1, 1, 1, replace as u8, 128], &[0; 8]].concat()));
+            records.extend(record(3, &[common, &[0], &3u32.to_le_bytes(), &[0; 16]].concat()));
+            let crop = [0i32, 0, -2, 1].map(i32::to_le_bytes).concat();
+            let node = &[0, 0, 1, 1, 0, 255, 255, 255, 255, 0][..];
+            records.extend(record(
+                18,
+                &[common, node, &2u32.to_le_bytes(), &4u32.to_le_bytes(), &[1], &crop].concat(),
+            ));
+            let bytes = file(&section(&records, false), false);
+            let array = jvm.instantiate_array("B", bytes.len()).await?;
+            jvm.store_array(&array, 0, bytes.into_iter().map(|v| v as i8)).await?;
+            let roots: ClassInstanceRef<Array<Object3D>> = jvm
+                .invoke_static(
+                    "javax/microedition/m3g/Loader",
+                    "load",
+                    "([BI)[Ljavax/microedition/m3g/Object3D;",
+                    (array, 0),
+                )
+                .await?;
+            let sprite: ClassInstanceRef<Node> = jvm.load_array(&roots, 0, 1).await?.remove(0);
+            let group = jvm.new_class("javax/microedition/m3g/Group", "()V", ()).await?;
+            let camera = jvm.new_class("javax/microedition/m3g/Camera", "()V", ()).await?;
+            for node in [sprite, camera.clone().into()] {
+                let _: () = jvm
+                    .invoke_virtual(
+                        &group,
+                        "javax/microedition/m3g/Group",
+                        "addChild",
+                        "(Ljavax/microedition/m3g/Node;)V",
+                        (node,),
+                    )
+                    .await?;
+            }
+            let hit = jvm.new_class("javax/microedition/m3g/RayIntersection", "()V", ()).await?;
+            for (x, expected) in [(0.375f32, false), (0.625, true)] {
+                let result: bool = jvm
+                    .invoke_virtual(
+                        &group,
+                        "javax/microedition/m3g/Group",
+                        "pick",
+                        "(IFFLjavax/microedition/m3g/Camera;Ljavax/microedition/m3g/RayIntersection;)Z",
+                        (-1, x, 0.5f32, camera.clone(), hit.clone()),
+                    )
+                    .await?;
+                assert_eq!(result, expected);
+            }
+            let s: f32 = jvm
+                .invoke_virtual(&hit, "javax/microedition/m3g/RayIntersection", "getTextureS", "(I)F", (0,))
+                .await?;
+            assert_eq!(s, 0.25);
+            let distance: f32 = jvm
+                .invoke_virtual(&hit, "javax/microedition/m3g/RayIntersection", "getDistance", "()F", ())
+                .await?;
+            assert_eq!(distance, 0.5);
+            Ok(())
+        },
+    )
+}
