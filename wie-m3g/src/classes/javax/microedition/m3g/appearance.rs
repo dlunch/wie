@@ -194,4 +194,11 @@ impl Appearance {
         )
         .await
     }
+
+    #[method(public)]
+    async fn get_layer(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Appearance::getLayer({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Appearance", "layer", "I").await
+    }
 }

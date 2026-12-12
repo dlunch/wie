@@ -152,22 +152,34 @@ impl Transformable {
     async fn post_rotate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, angle: f32, ax: f32, ay: f32, az: f32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Transformable::postRotate({this:?}, {angle}, {ax}, {ay}, {az})");
 
-        let orientation: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
+        Self::rotate(jvm, &this, angle, Vec3::new(ax, ay, az), false).await
+    }
+
+    #[method(public)]
+    async fn pre_rotate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, angle: f32, ax: f32, ay: f32, az: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::preRotate({this:?}, {angle}, {ax}, {ay}, {az})");
+
+        Self::rotate(jvm, &this, angle, Vec3::new(ax, ay, az), true).await
+    }
+
+    async fn rotate(jvm: &Jvm, this: &ClassInstanceRef<Self>, angle: f32, axis: Vec3, pre: bool) -> JvmResult<()> {
+        let orientation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
         if orientation.is_null() {
             return jvm
                 .invoke_virtual(
-                    &this,
+                    this,
                     "javax/microedition/m3g/Transformable",
                     "setOrientation",
                     "(FFFF)V",
-                    (angle, ax, ay, az),
+                    (angle, axis.x, axis.y, axis.z),
                 )
                 .await;
         }
-        let rotation = Transform::rotation(jvm, angle, Vec3::new(ax, ay, az)).await?;
+        let rotation = Transform::rotation(jvm, angle, axis).await?;
         let prev: Vec<f32> = jvm.load_array(&orientation, 0, 4).await?;
-        jvm.store_array(&orientation, 0, (Quat::from_slice(&prev) * rotation).normalize().to_array())
-            .await
+        let prev = Quat::from_slice(&prev);
+        let result = if pre { rotation * prev } else { prev * rotation };
+        jvm.store_array(&orientation, 0, result.normalize().to_array()).await
     }
 
     pub async fn composite<T: Sync>(jvm: &Jvm, this: &ClassInstanceRef<T>) -> JvmResult<Mat4> {
@@ -218,5 +230,57 @@ impl Transformable {
         };
         let (axis, angle) = rotation.to_axis_angle();
         jvm.store_array(&angle_axis, 0, [angle.to_degrees(), axis.x, axis.y, axis.z]).await
+    }
+
+    #[method(public)]
+    async fn get_scale(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, xyz: ClassInstanceRef<Array<f32>>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::getScale({this:?}, {xyz:?})");
+
+        if xyz.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "scale").await);
+        }
+        if jvm.array_length(&xyz).await? < 3 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "scale length").await);
+        }
+        let scale: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "scale", "[F").await?;
+        if scale.is_null() {
+            return jvm.store_array(&xyz, 0, [1.0f32; 3]).await;
+        }
+        let values: Vec<f32> = jvm.load_array(&scale, 0, 3).await?;
+        jvm.store_array(&xyz, 0, values).await
+    }
+
+    #[method(public)]
+    async fn get_transform(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, transform: ClassInstanceRef<Transform>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::getTransform({this:?}, {transform:?})");
+
+        if transform.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "transform").await);
+        }
+        let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "matrix", "[F").await?;
+        if matrix.is_null() {
+            return jvm
+                .invoke_virtual(&transform, "javax/microedition/m3g/Transform", "setIdentity", "()V", ())
+                .await;
+        }
+        jvm.invoke_virtual(&transform, "javax/microedition/m3g/Transform", "set", "([F)V", (matrix,))
+            .await
+    }
+
+    #[method(public)]
+    async fn get_composite_transform(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        transform: ClassInstanceRef<Transform>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::getCompositeTransform({this:?}, {transform:?})");
+
+        if transform.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "transform").await);
+        }
+        let matrix = Self::composite(jvm, &this).await?;
+        let output: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        jvm.store_array(&output, 0, matrix.transpose().to_cols_array()).await
     }
 }

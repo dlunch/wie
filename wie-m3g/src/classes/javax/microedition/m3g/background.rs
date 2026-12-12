@@ -220,4 +220,53 @@ impl Background {
         );
         Ok(())
     }
+
+    #[method(public)]
+    async fn is_color_clear_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Background::isColorClearEnabled({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "colorClear", "Z").await
+    }
+
+    #[method(public)]
+    async fn is_depth_clear_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Background::isDepthClearEnabled({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "depthClear", "Z").await
+    }
+
+    #[method(public)]
+    async fn get_color(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Background::getColor({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "color", "I").await
+    }
+
+    #[method(public)]
+    async fn get_image_mode_x(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Background::getImageModeX({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "modeX", "I").await
+    }
+
+    #[method(public)]
+    async fn get_image_mode_y(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Background::getImageModeY({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "modeY", "I").await
+    }
+
+    #[method(public)]
+    async fn get_crop_width(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Background::getCropWidth({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "cropWidth", "I").await
+    }
+
+    #[method(public)]
+    async fn get_crop_height(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Background::getCropHeight({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "cropHeight", "I").await
+    }
 }

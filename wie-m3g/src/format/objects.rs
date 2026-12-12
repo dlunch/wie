@@ -150,7 +150,13 @@ impl Reader<'_> {
         }
         let palette = self.bytes()?;
         let pixels = self.bytes()?;
-        let colors = Image2D::decode(format, width, height, pixels, palette).ok_or(Invalid)?;
+        let mut colors = Image2D::decode(format, width, height, pixels, (!palette.is_empty()).then_some(palette)).ok_or(Invalid)?;
+        // Some files use a zero-filled fourth byte for the entire opaque palette.
+        if format == Image2D::RGBA && !palette.is_empty() && palette.as_chunks::<4>().0.iter().all(|entry| entry[3] == 0) {
+            for color in &mut colors {
+                *color |= 0xff000000u32 as i32;
+            }
+        }
         Ok(Image2D::from_pixels(jvm, format, width, height, colors).await?)
     }
 }

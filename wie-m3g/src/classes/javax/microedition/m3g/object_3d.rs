@@ -311,12 +311,12 @@ impl Object3D {
         Ok(reference)
     }
 
-    async fn descendants(jvm: &Jvm, object: &ClassInstanceRef<Self>, stack: &mut Vec<ClassInstanceRef<Self>>) -> JvmResult<()> {
+    pub async fn descendants<T: Sync>(jvm: &Jvm, object: &ClassInstanceRef<T>, stack: &mut Vec<ClassInstanceRef<T>>) -> JvmResult<()> {
         if jvm.is_instance(&***object, "javax/microedition/m3g/Group") {
             let array: ClassInstanceRef<Array<Object3D>> = jvm
                 .get_field(object, "javax/microedition/m3g/Group", "children", "[Ljavax/microedition/m3g/Node;")
                 .await?;
-            let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
+            let items: Vec<ClassInstanceRef<T>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
             stack.extend(items);
         }
         if jvm.is_instance(&***object, "javax/microedition/m3g/SkinnedMesh") {
@@ -512,5 +512,33 @@ impl Object3D {
 
         jvm.get_field(&this, "javax/microedition/m3g/Object3D", "userObject", "Ljava/lang/Object;")
             .await
+    }
+
+    #[method(public)]
+    async fn get_references(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        references: ClassInstanceRef<Array<Object3D>>,
+    ) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Object3D::getReferences({this:?}, {references:?})");
+
+        let mut items = Vec::new();
+        Self::references(jvm, &this, &mut items).await?;
+        items.retain(|item| !item.is_null());
+        items.extend(
+            Self::tracks(jvm, &this)
+                .await?
+                .into_iter()
+                .map(|track| ClassInstanceRef::from(track.instance)),
+        );
+        let count = items.len();
+        if !references.is_null() {
+            if jvm.array_length(&references).await? < count {
+                return Err(jvm.exception("java/lang/IllegalArgumentException", "references length").await);
+            }
+            jvm.store_array(&references, 0, items).await?;
+        }
+        Ok(count as i32)
     }
 }

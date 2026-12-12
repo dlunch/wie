@@ -111,15 +111,85 @@ impl Image2D {
         if image.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "image").await);
         }
-        let bytes: Vec<i8> = jvm.load_array(&image, 0, jvm.array_length(&image).await?).await?;
-        let bytes: Vec<u8> = bytes.into_iter().map(|b| b as u8).collect();
-        let Some(colors) = Self::decode(format, width, height, &bytes, &[]) else {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "image format, size or data").await);
-        };
+        let colors = Self::read_pixels(jvm, format, width, height, &image, None).await?;
         Self::store_pixels(jvm, &this, format, width, height, colors).await
     }
 
-    pub fn decode(format: i32, width: i32, height: i32, pixels: &[u8], palette: &[u8]) -> Option<Vec<i32>> {
+    #[method(constructor, public)]
+    #[allow(clippy::too_many_arguments)]
+    async fn init_indexed(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        format: i32,
+        width: i32,
+        height: i32,
+        image: ClassInstanceRef<Array<i8>>,
+        palette: ClassInstanceRef<Array<i8>>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Image2D::<init>({this:?}, {format}, {width}, {height}, {image:?}, {palette:?})");
+
+        let _: () = jvm.invoke_special(&this, "javax/microedition/m3g/Object3D", "<init>", "()V", ()).await?;
+        if image.is_null() || palette.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "image or palette").await);
+        }
+        let entries: Vec<i8> = jvm.load_array(&palette, 0, jvm.array_length(&palette).await?).await?;
+        let palette: Vec<u8> = entries.into_iter().map(|v| v as u8).collect();
+        let colors = Self::read_pixels(jvm, format, width, height, &image, Some(&palette)).await?;
+        Self::store_pixels(jvm, &this, format, width, height, colors).await
+    }
+
+    #[method(public)]
+    #[allow(clippy::too_many_arguments)]
+    async fn set(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        image: ClassInstanceRef<Array<i8>>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Image2D::set({this:?}, {x}, {y}, {width}, {height}, {image:?})");
+
+        if image.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "image").await);
+        }
+        if !jvm.get_field::<bool>(&this, "javax/microedition/m3g/Image2D", "mutable", "Z").await? {
+            return Err(jvm.exception("java/lang/IllegalStateException", "immutable image").await);
+        }
+        let (format, storage) = Self::storage(jvm, &this).await?;
+        let buffer = Image::pixel_buffer(jvm, &storage).await?;
+        if x < 0 || y < 0 || width > buffer.width - x || height > buffer.height - y {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "image region").await);
+        }
+        let pixels = Self::read_pixels(jvm, format, width, height, &image, None).await?;
+        let mut canvas = Image::canvas(jvm, &storage).await?;
+        for (row, data) in pixels.chunks_exact(width as usize).enumerate() {
+            let colors: Vec<Color> = data.iter().map(|&argb| ArgbPixel::to_color(argb as u32)).collect();
+            canvas.replace_row(x, y + row as i32, &colors);
+        }
+        Ok(())
+    }
+
+    async fn read_pixels(
+        jvm: &Jvm,
+        format: i32,
+        width: i32,
+        height: i32,
+        image: &ClassInstanceRef<Array<i8>>,
+        palette: Option<&[u8]>,
+    ) -> JvmResult<Vec<i32>> {
+        let bytes: Vec<i8> = jvm.load_array(image, 0, jvm.array_length(image).await?).await?;
+        let bytes: Vec<u8> = bytes.into_iter().map(|b| b as u8).collect();
+        let Some(colors) = Self::decode(format, width, height, &bytes, palette) else {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "image format, size or data").await);
+        };
+        Ok(colors)
+    }
+
+    pub fn decode(format: i32, width: i32, height: i32, pixels: &[u8], palette: Option<&[u8]>) -> Option<Vec<i32>> {
         let stride = match format {
             Self::ALPHA | Self::LUMINANCE => 1,
             Self::LUMINANCE_ALPHA => 2,
@@ -127,29 +197,28 @@ impl Image2D {
             Self::RGBA => 4,
             _ => return None,
         };
-        let palette = &palette[..palette.len().min(256 * stride)];
-        if width <= 0 || height <= 0 || !palette.len().is_multiple_of(stride) {
+        let palette = palette.map(|p| &p[..p.len().min(256 * stride)]);
+        if width <= 0 || height <= 0 || palette.is_some_and(|p| !p.len().is_multiple_of(stride)) {
             return None;
         }
-        let step = if palette.is_empty() { stride } else { 1 };
+        let step = if palette.is_none() { stride } else { 1 };
         let len = width.checked_mul(height).and_then(|n| n.checked_mul(step as i32))?;
         let pixels = pixels.get(..len as usize)?;
-        // Some indexed images use a zero-filled fourth byte for the entire opaque palette.
-        let opaque = format == Self::RGBA && !palette.is_empty() && palette.chunks_exact(stride).all(|entry| entry[3] == 0);
         let mut colors = Vec::new();
         for pixel in pixels.chunks_exact(step) {
-            let pixel = if palette.is_empty() {
-                pixel
-            } else {
+            let pixel = if let Some(palette) = palette {
                 let offset = pixel[0] as usize * stride;
-                palette.get(offset..offset + stride)?
+                // Unspecified entries in a short palette have undefined values.
+                palette.get(offset..offset + stride).unwrap_or(&[0; 4])
+            } else {
+                pixel
             };
             let argb = match format {
                 Self::ALPHA => [pixel[0], 255, 255, 255],
                 Self::LUMINANCE => [255, pixel[0], pixel[0], pixel[0]],
                 Self::LUMINANCE_ALPHA => [pixel[1], pixel[0], pixel[0], pixel[0]],
                 Self::RGB => [255, pixel[0], pixel[1], pixel[2]],
-                _ => [if opaque { 255 } else { pixel[3] }, pixel[0], pixel[1], pixel[2]],
+                _ => [pixel[3], pixel[0], pixel[1], pixel[2]],
             };
             colors.push(i32::from_be_bytes(argb));
         }
