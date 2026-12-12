@@ -1,4 +1,4 @@
-use alloc::{vec, vec::Vec};
+use alloc::{collections::BTreeMap, sync::Arc, vec, vec::Vec};
 
 use glam::{Mat4, Vec3, Vec4};
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
@@ -6,7 +6,7 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::Object;
 
 use wie_backend::{
-    canvas::{ArgbPixel, Clip, PixelType},
+    canvas::{ArgbPixel, Clip, Color, PixelType},
     render::{
         Target,
         rasterizer::{BlendFactor, FragmentState, TEXTURE_UNITS},
@@ -26,6 +26,12 @@ struct VisibleMesh {
     model_view: Mat4,
     scope: i32,
     alpha: f32,
+}
+
+struct DrawContext {
+    projection: Mat4,
+    lights: Vec<(i32, vertex::Light)>,
+    images: BTreeMap<usize, Arc<[Color]>>,
 }
 
 struct Draw {
@@ -300,6 +306,11 @@ impl Graphics3D {
         }
         // A light can follow the meshes it illuminates in traversal order.
         let mut draws = Vec::new();
+        let mut context = DrawContext {
+            projection,
+            lights,
+            images: BTreeMap::new(),
+        };
         for visible in meshes {
             let mesh = &visible.mesh;
             let buffer: ClassInstanceRef<VertexBuffer> = jvm
@@ -316,7 +327,7 @@ impl Graphics3D {
             let indices: Vec<ClassInstanceRef<IndexBuffer>> = jvm.load_array(&indices, 0, count).await?;
             for (appearance, index) in appearances.iter().zip(&indices) {
                 if !appearance.is_null() {
-                    let draw = Self::prepare(jvm, &buffer, index, appearance, &visible, projection, &lights).await?;
+                    let draw = Self::prepare(jvm, &buffer, index, appearance, &visible, &mut context).await?;
                     draws.push(draw);
                 }
             }
@@ -330,8 +341,7 @@ impl Graphics3D {
         indices: &ClassInstanceRef<IndexBuffer>,
         appearance: &ClassInstanceRef<Appearance>,
         visible: &VisibleMesh,
-        projection: Mat4,
-        lights: &[(i32, vertex::Light)],
+        context: &mut DrawContext,
     ) -> JvmResult<Draw> {
         let Some(positions) = VertexBuffer::attribute(jvm, buffer, VertexBuffer::POSITION).await? else {
             return Err(jvm.exception("java/lang/IllegalStateException", "missing positions").await);
@@ -350,7 +360,7 @@ impl Graphics3D {
         let model_view = visible.model_view;
         let mut vertex = VertexState {
             model_view,
-            projection,
+            projection: context.projection,
             ..Default::default()
         };
         let polygon: ClassInstanceRef<PolygonMode> = jvm
@@ -382,7 +392,8 @@ impl Graphics3D {
             let mut material = Material::material(jvm, &material).await?;
             material.diffuse.w *= visible.alpha;
             vertex.material = Some(material);
-            vertex.lights = lights
+            vertex.lights = context
+                .lights
                 .iter()
                 .filter(|(mask, _)| mask & visible.scope != 0)
                 .take(8)
@@ -428,7 +439,7 @@ impl Graphics3D {
             if texture.is_null() {
                 continue;
             }
-            state.textures[unit] = Some(Texture2D::texture(jvm, texture).await?);
+            state.textures[unit] = Some(Texture2D::texture(jvm, texture, &mut context.images).await?);
             // VertexBuffer leaves missing coordinates undefined. Sample the origin on that unit.
             let Some(coords) = VertexBuffer::attribute(jvm, buffer, unit).await? else {
                 continue;

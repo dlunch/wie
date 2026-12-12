@@ -1,4 +1,4 @@
-use alloc::vec::Vec;
+use alloc::sync::Arc;
 
 use glam::{I64Vec2, Vec3, Vec4};
 
@@ -20,7 +20,7 @@ pub enum Combine {
 }
 
 pub struct Texture {
-    pub pixels: Vec<Color>,
+    pub pixels: Arc<[Color]>,
     pub width: usize,
     pub height: usize,
     pub has_color: bool,

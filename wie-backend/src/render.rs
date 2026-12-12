@@ -116,7 +116,7 @@ mod test {
         let mut depth = [1.0; 16];
         let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
         let texture = Texture {
-            pixels: vec![ArgbPixel::to_color(0xffff0000), ArgbPixel::to_color(0x00ffffff)],
+            pixels: [ArgbPixel::to_color(0xffff0000), ArgbPixel::to_color(0x00ffffff)].into(),
             width: 2,
             height: 1,
             has_color: true,
