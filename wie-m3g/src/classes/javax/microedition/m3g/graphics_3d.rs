@@ -57,10 +57,6 @@ pub struct Graphics3D {
     clipWidth: i32,
     #[field(private)]
     clipHeight: i32,
-    #[field(private)]
-    camera: ClassInstanceRef<Camera>,
-    #[field(private)]
-    cameraTransform: ClassInstanceRef<Array<f32>>,
 }
 
 #[java_methods]
@@ -199,18 +195,6 @@ impl Graphics3D {
             return Err(jvm.exception("java/lang/IllegalStateException", "no active camera").await);
         }
         let pose = Self::camera_pose(jvm, &camera, &world).await?;
-        let transform = jvm.instantiate_array("F", 16).await?;
-        jvm.store_array(&transform, 0, pose.transpose().to_cols_array()).await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "cameraTransform", "[F", transform)
-            .await?;
-        jvm.put_field(
-            &this,
-            "javax/microedition/m3g/Graphics3D",
-            "camera",
-            "Ljavax/microedition/m3g/Camera;",
-            camera.clone(),
-        )
-        .await?;
         let background: ClassInstanceRef<Background> = jvm
             .get_field(
                 &world,
@@ -367,12 +351,14 @@ impl Graphics3D {
                 continue;
             }
             state.textures[unit] = Some(Texture2D::texture(jvm, texture).await?);
+            // VertexBuffer leaves missing coordinates undefined. Sample the origin on that unit.
+            let Some(coords) = VertexBuffer::attribute(jvm, buffer, unit).await? else {
+                continue;
+            };
             let transform = Transformable::composite(jvm, texture).await?;
-            if let Some(coords) = VertexBuffer::attribute(jvm, buffer, unit).await? {
-                for (vertex, coord) in vertices.iter_mut().zip(coords) {
-                    let uv = transform * coord.extend(1.0);
-                    vertex.tex_coords[unit] = Vec3::new(uv.x, uv.y, uv.w);
-                }
+            for (vertex, coord) in vertices.iter_mut().zip(coords) {
+                let uv = transform * coord.extend(1.0);
+                vertex.tex_coords[unit] = Vec3::new(uv.x, uv.y, uv.w);
             }
         }
         Ok(Draw {

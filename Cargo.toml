@@ -69,7 +69,7 @@ bytemuck = { version = "^1.25", default-features = false, features = ["derive"] 
 clap = { version = "^4.6", features = ["derive"] }
 encoding_rs = { version = "^0.8", default-features = false, features = ["alloc"] }
 futures = { version = "^0.3", default-features = false, features = ["alloc"] }
-glam = { version = "^0.30", default-features = false, features = ["libm", "scalar-math"] }
+glam = { version = "^0.34", default-features = false, features = ["f64", "i64", "libm", "scalar-math"] }
 jvm = { version = "^0.8.0" }
 jvm-bytecode = { version = "^0.8.0" }
 jvm-class-proto = { version = "^0.8.0" }
