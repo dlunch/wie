@@ -8001,7 +8001,6 @@ dependencies = [
 name = "wie-m3g"
 version = "0.3.3"
 dependencies = [
- "adler2",
  "glam",
  "jvm",
  "jvm-class-proto",

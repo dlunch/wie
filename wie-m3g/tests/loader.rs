@@ -1,4 +1,3 @@
-use adler2::adler32_slice;
 use jvm::{Array, ClassInstanceRef, JavaError, runtime::JavaLangString};
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use rustjava_runtime::classes::java::util::Hashtable;
@@ -23,7 +22,7 @@ fn section(raw: &[u8], compress: bool) -> Vec<u8> {
     bytes.extend((data.len() as u32 + 13).to_le_bytes());
     bytes.extend((raw.len() as u32).to_le_bytes());
     bytes.extend(data);
-    bytes.extend(adler32_slice(&bytes).to_le_bytes());
+    bytes.extend(0u32.to_le_bytes()); // Section checksum is optional to verify.
     bytes
 }
 
