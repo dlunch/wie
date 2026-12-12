@@ -67,8 +67,8 @@ mod test {
 
     use super::{
         Target,
-        rasterizer::{BlendFactor, Combine, FragmentState, Texture, Wrap},
-        vertex::{Vertex, draw},
+        rasterizer::{BlendFactor, Combine, Cull, Falloff, Fog, FragmentState, Texture, Wrap},
+        vertex::{Light, LightSource, Material, Spot, Vertex, VertexState, draw},
     };
 
     const VIEWPORT: Clip = Clip {
@@ -82,6 +82,7 @@ mod test {
         [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, y)| Vertex {
             position: Vec4::new(x, y, z, 1.0),
             color,
+            normal: Vec3::Z,
             tex_coords: [Vec3::new((x + 1.0) / 2.0, 0.0, 1.0); 2],
         })
     }
@@ -104,7 +105,7 @@ mod test {
         let mut vertices = quad(0.0, Vec4::new(1.0, 0.0, 0.0, 0.5));
         vertices[2].position.z = -2.0;
         vertices[3].position.z = -2.0;
-        draw(&mut target, &mut vertices, &[[0, 1, 2], [2, 1, 3]], Mat4::IDENTITY, &state);
+        draw(&mut target, &vertices, &[[0, 1, 2], [2, 1, 3]], &VertexState::default(), &state);
         let red: Vec<_> = canvas.image().colors().iter().map(|p| p.r).collect();
         assert_eq!(red, [0, 0, 0, 0, 0, 0, 0, 0, 0, 132, 132, 0, 0, 132, 132, 0]);
     }
@@ -137,8 +138,14 @@ mod test {
             }
             v.tex_coords[0].x -= 1.0;
         }
-        draw(&mut target, &mut vertices, &indices, Mat4::IDENTITY, &state);
-        draw(&mut target, &mut quad(0.5, Vec4::Y), &indices, Mat4::IDENTITY, &FragmentState::default());
+        draw(&mut target, &vertices, &indices, &VertexState::default(), &state);
+        draw(
+            &mut target,
+            &quad(0.5, Vec4::Y),
+            &indices,
+            &VertexState::default(),
+            &FragmentState::default(),
+        );
         let row = canvas.image().get_pixels(0, 1, 4);
         assert_eq!(
             row.into_iter().map(ArgbPixel::from_color).collect::<Vec<_>>(),
@@ -157,11 +164,97 @@ mod test {
             depth_write: false,
             ..Default::default()
         };
-        draw(&mut target, &mut quad(-1.0, Vec4::ONE), &indices, Mat4::IDENTITY, &state);
+        draw(&mut target, &quad(-1.0, Vec4::ONE), &indices, &VertexState::default(), &state);
         state.color_write = false;
         state.alpha_write = true;
         state.blend = (BlendFactor::SourceAlpha, BlendFactor::One);
-        draw(&mut target, &mut quad(0.0, Vec4::splat(0.5)), &indices, Mat4::IDENTITY, &state);
+        draw(&mut target, &quad(0.0, Vec4::splat(0.5)), &indices, &VertexState::default(), &state);
         assert_eq!(ArgbPixel::from_color(canvas.image().get_pixel(1, 1)), 0x40ffffff);
+    }
+
+    #[test]
+    fn winding_selects_visible_side_and_reverses_lighting() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
+        let mut depth = [1.0; 16];
+        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let vertex = VertexState {
+            material: Some(Material {
+                ambient: Vec3::X,
+                diffuse: Vec4::new(0.0, 1.0, 0.0, 1.0),
+                emissive: Vec3::ZERO,
+                specular: Vec3::ZERO,
+                shininess: 0.0,
+                track_color: false,
+            }),
+            lights: vec![
+                Light {
+                    source: LightSource::Ambient,
+                    intensity: Vec3::splat(0.5),
+                },
+                Light {
+                    source: LightSource::Directional { toward_light: -Vec3::Z },
+                    intensity: Vec3::ONE,
+                },
+            ],
+            two_sided: true,
+            ..Default::default()
+        };
+        let vertices = quad(0.0, Vec4::ONE);
+        let mut fragments = FragmentState {
+            clockwise: true,
+            ..Default::default()
+        };
+        // The two halves have opposite winding.
+        let indices = [[0, 1, 2], [2, 3, 1]];
+        draw(&mut target, &vertices, &indices, &vertex, &fragments);
+        assert_eq!(ArgbPixel::from_color(target.canvas.image().get_pixel(0, 3)), 0);
+        assert_eq!(ArgbPixel::from_color(target.canvas.image().get_pixel(3, 0)), 0xff800000);
+        fragments.cull = Cull::Front;
+        draw(&mut target, &vertices, &indices, &vertex, &fragments);
+        assert_eq!(ArgbPixel::from_color(target.canvas.image().get_pixel(0, 3)), 0xff80ff00);
+    }
+
+    #[test]
+    fn flat_shading_preserves_clipped_provoking_vertex_and_fog_preserves_alpha() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
+        let mut depth = [1.0; 16];
+        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let mut vertices = quad(-0.5, Vec4::ZERO);
+        vertices[2].position.y = 2.0;
+        vertices[2].color = Vec4::new(1.0, 0.0, 0.0, 0.25);
+        let vertex = VertexState {
+            model_view: Mat4::from_translation(Vec3::NEG_Z * 0.5),
+            material: Some(Material {
+                ambient: Vec3::ZERO,
+                diffuse: Vec4::ZERO,
+                emissive: Vec3::ZERO,
+                specular: Vec3::ZERO,
+                shininess: 1.0,
+                track_color: true,
+            }),
+            lights: vec![Light {
+                source: LightSource::Point {
+                    position: Vec3::new(-1.0, 2.0, 0.0),
+                    attenuation: Vec3::new(1.0, 1.0, 0.0),
+                    spot: Some(Spot {
+                        direction: -Vec3::Z,
+                        cutoff_cos: 0.9,
+                        exponent: 2.0,
+                    }),
+                },
+                intensity: Vec3::ONE,
+            }],
+            flat: true,
+            ..Default::default()
+        };
+        let state = FragmentState {
+            fog: Some(Fog {
+                color: Vec3::Z,
+                falloff: Falloff::Linear { near: 0.0, far: 2.0 },
+            }),
+            ..Default::default()
+        };
+        draw(&mut target, &vertices, &[[0, 1, 2]], &vertex, &state);
+        assert_eq!(ArgbPixel::from_color(canvas.image().get_pixel(0, 3)), 0x40400080);
     }
 }

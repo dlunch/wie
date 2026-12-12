@@ -19,6 +19,8 @@ pub struct Transformable {
     #[field(private)]
     translation: ClassInstanceRef<Array<f32>>,
     #[field(private)]
+    scale: ClassInstanceRef<Array<f32>>,
+    #[field(private)]
     orientation: ClassInstanceRef<Array<f32>>,
     #[field(private)]
     matrix: ClassInstanceRef<Array<f32>>,
@@ -79,6 +81,57 @@ impl Transformable {
         jvm.put_field(&this, "javax/microedition/m3g/Transformable", "matrix", "[F", copy).await
     }
 
+    #[method(public)]
+    async fn translate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, tx: f32, ty: f32, tz: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::translate({this:?}, {tx}, {ty}, {tz})");
+
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
+        let mut value = Vec3::new(tx, ty, tz);
+        if !array.is_null() {
+            let previous: Vec<f32> = jvm.load_array(&array, 0, 3).await?;
+            value += Vec3::from_slice(&previous);
+        }
+        jvm.invoke_virtual(
+            &this,
+            "javax/microedition/m3g/Transformable",
+            "setTranslation",
+            "(FFF)V",
+            (value.x, value.y, value.z),
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn set_scale(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, sx: f32, sy: f32, sz: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::setScale({this:?}, {sx}, {sy}, {sz})");
+
+        let xyz = jvm.instantiate_array("F", 3).await?;
+        jvm.store_array(&xyz, 0, [sx, sy, sz]).await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Transformable", "scale", "[F", xyz).await
+    }
+
+    #[method(public)]
+    async fn post_rotate(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, angle: f32, ax: f32, ay: f32, az: f32) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Transformable::postRotate({this:?}, {angle}, {ax}, {ay}, {az})");
+
+        let orientation: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
+        if orientation.is_null() {
+            return jvm
+                .invoke_virtual(
+                    &this,
+                    "javax/microedition/m3g/Transformable",
+                    "setOrientation",
+                    "(FFFF)V",
+                    (angle, ax, ay, az),
+                )
+                .await;
+        }
+        let rotation = Transform::rotation(jvm, angle, Vec3::new(ax, ay, az)).await?;
+        let prev: Vec<f32> = jvm.load_array(&orientation, 0, 4).await?;
+        jvm.store_array(&orientation, 0, (Quat::from_slice(&prev) * rotation).normalize().to_array())
+            .await
+    }
+
     pub async fn composite<T: Sync>(jvm: &Jvm, this: &ClassInstanceRef<T>) -> JvmResult<Mat4> {
         let translation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
         let orientation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
@@ -91,6 +144,11 @@ impl Transformable {
         if !orientation.is_null() {
             let rotation: Vec<f32> = jvm.load_array(&orientation, 0, 4).await?;
             result *= Mat4::from_quat(Quat::from_slice(&rotation));
+        }
+        let scale: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "scale", "[F").await?;
+        if !scale.is_null() {
+            let scale: Vec<f32> = jvm.load_array(&scale, 0, 3).await?;
+            result *= Mat4::from_scale(Vec3::from_slice(&scale));
         }
         if !matrix.is_null() {
             result *= Transform::matrix(jvm, &matrix).await?;

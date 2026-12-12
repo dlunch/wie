@@ -1,6 +1,6 @@
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 
-use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm::{ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::Object;
 
@@ -32,7 +32,7 @@ pub struct Image2D {
 #[java_methods]
 impl Image2D {
     pub const ALPHA: i32 = 96;
-    const LUMINANCE: i32 = 97;
+    pub const LUMINANCE: i32 = 97;
     pub const LUMINANCE_ALPHA: i32 = 98;
     pub const RGB: i32 = 99;
     pub const RGBA: i32 = 100;
@@ -89,6 +89,17 @@ impl Image2D {
             };
             pixels.push(ArgbPixel::from_color(converted) as i32);
         }
+        Self::store_pixels(jvm, &this, format, source.width() as i32, source.height() as i32, pixels).await
+    }
+
+    pub async fn from_pixels(jvm: &Jvm, format: i32, width: i32, height: i32, pixels: Vec<i32>) -> JvmResult<Arc<dyn ClassInstance>> {
+        let image = jvm.instantiate_class("javax/microedition/m3g/Image2D").await?;
+        let _: () = jvm.invoke_special(&image, "javax/microedition/m3g/Object3D", "<init>", "()V", ()).await?;
+        Self::store_pixels(jvm, &image, format, width, height, pixels).await?;
+        Ok(image)
+    }
+
+    async fn store_pixels(jvm: &Jvm, this: &Arc<dyn ClassInstance>, format: i32, width: i32, height: i32, pixels: Vec<i32>) -> JvmResult<()> {
         let rgb = jvm.instantiate_array("I", pixels.len()).await?;
         jvm.store_array(&rgb, 0, pixels).await?;
         let copy: ClassInstanceRef<Image> = jvm
@@ -96,11 +107,11 @@ impl Image2D {
                 "javax/microedition/lcdui/Image",
                 "createRGBImage",
                 "([IIIZ)Ljavax/microedition/lcdui/Image;",
-                (rgb, source.width() as i32, source.height() as i32, true),
+                (rgb, width, height, true),
             )
             .await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Image2D", "format", "I", format).await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Image2D", "image", "Ljavax/microedition/lcdui/Image;", copy)
+        jvm.put_field(this, "javax/microedition/m3g/Image2D", "format", "I", format).await?;
+        jvm.put_field(this, "javax/microedition/m3g/Image2D", "image", "Ljavax/microedition/lcdui/Image;", copy)
             .await
     }
 
@@ -133,6 +144,36 @@ impl Image2D {
             image,
         )
         .await
+    }
+
+    #[method(public)]
+    async fn get_format(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Image2D::getFormat({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Image2D", "format", "I").await
+    }
+
+    #[method(public)]
+    async fn is_mutable(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Image2D::isMutable({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Image2D", "mutable", "Z").await
+    }
+
+    #[method(public)]
+    async fn get_width(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Image2D::getWidth({this:?})");
+
+        let (_, image) = Self::storage(jvm, &this).await?;
+        jvm.invoke_virtual(&image, "javax/microedition/lcdui/Image", "getWidth", "()I", ()).await
+    }
+
+    #[method(public)]
+    async fn get_height(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Image2D::getHeight({this:?})");
+
+        let (_, image) = Self::storage(jvm, &this).await?;
+        jvm.invoke_virtual(&image, "javax/microedition/lcdui/Image", "getHeight", "()I", ()).await
     }
 
     pub async fn storage(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(i32, ClassInstanceRef<Image>)> {
