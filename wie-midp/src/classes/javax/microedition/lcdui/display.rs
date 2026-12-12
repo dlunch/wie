@@ -7,7 +7,11 @@ use jvm::{ClassInstanceRef, JavaError, JavaValue, Jvm, Result as JvmResult, runt
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::{Runnable, String as JavaString};
 
-use wie_backend::{Event, canvas::PixelType, text_layout::wrap};
+use wie_backend::{
+    Event,
+    canvas::{Clip, PixelType},
+    text_layout::wrap,
+};
 use wie_jvm_support::{JvmSupport, WieJvmContext};
 
 use crate::classes::{
@@ -1156,6 +1160,70 @@ impl Display {
             }
         }
 
+        Self::present(jvm, context).await
+    }
+
+    pub async fn flush_image(
+        jvm: &Jvm,
+        context: &mut WieJvmContext,
+        displayable: ClassInstanceRef<Displayable>,
+        image: ClassInstanceRef<Image>,
+        region: Option<Clip>,
+    ) -> JvmResult<()> {
+        let display: ClassInstanceRef<Display> = jvm
+            .invoke_virtual(
+                &displayable,
+                "javax/microedition/lcdui/Displayable",
+                "getDisplay",
+                "()Ljavax/microedition/lcdui/Display;",
+                (),
+            )
+            .await?;
+        if display.is_null() || !Self::is_current(jvm, &display, &displayable).await? {
+            return Ok(());
+        }
+        if jvm
+            .get_field::<bool>(&displayable, "javax/microedition/lcdui/Displayable", "commandMenuOpen", "Z")
+            .await?
+        {
+            return Ok(());
+        }
+
+        let width = jvm.get_field(&display, "javax/microedition/lcdui/Display", "width", "I").await?;
+        let height = jvm.get_field(&display, "javax/microedition/lcdui/Display", "height", "I").await?;
+        let layout = Self::chrome_layout(jvm, context, &displayable, width, height).await?;
+        let bounds = Clip {
+            x: 0,
+            y: 0,
+            width: layout.content_width as u32,
+            height: layout.content_height as u32,
+        };
+        let mut clip = region.map_or(bounds, |region| bounds.intersect(&region));
+        if clip.width == 0 || clip.height == 0 {
+            return Ok(());
+        }
+        clip.x += layout.content_x;
+        clip.y += layout.content_y;
+
+        // The app can reuse the buffer immediately, even when it flushes from inside paint.
+        let screen_image: ClassInstanceRef<Image> = jvm
+            .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+            .await?;
+        let source = Image::image(jvm, &image).await?;
+        let mut canvas = Image::canvas(jvm, &screen_image).await?;
+        canvas.draw(layout.content_x, layout.content_y, source.width(), source.height(), &*source, 0, 0, clip);
+
+        // An active paint will present this image once it has drawn the chrome.
+        if jvm
+            .get_field::<bool>(&display, "javax/microedition/lcdui/Display", "painting", "Z")
+            .await?
+        {
+            return Ok(());
+        }
+        Self::present(jvm, context).await
+    }
+
+    async fn present(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<()> {
         let screen_image: ClassInstanceRef<Image> = jvm
             .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
             .await?;

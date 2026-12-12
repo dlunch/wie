@@ -1,9 +1,10 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
+use wie_backend::canvas::Clip;
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::lcdui::{Graphics, Image};
+use crate::classes::javax::microedition::lcdui::{Display, Graphics, Image};
 
 // class javax.microedition.lcdui.game.GameCanvas
 #[java_class(
@@ -50,18 +51,21 @@ impl GameCanvas {
         Ok(())
     }
 
+    async fn offscreen_image(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Image>> {
+        jvm.get_field(
+            this,
+            "javax/microedition/lcdui/game/GameCanvas",
+            "offscreenImage",
+            "Ljavax/microedition/lcdui/Image;",
+        )
+        .await
+    }
+
     #[method(protected)]
     async fn get_graphics(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Graphics>> {
         tracing::debug!("javax.microedition.lcdui.game.GameCanvas::getGraphics({this:?})");
 
-        let offscreen_image: ClassInstanceRef<Image> = jvm
-            .get_field(
-                &this,
-                "javax/microedition/lcdui/game/GameCanvas",
-                "offscreenImage",
-                "Ljavax/microedition/lcdui/Image;",
-            )
-            .await?;
+        let offscreen_image = Self::offscreen_image(jvm, &this).await?;
         jvm.invoke_virtual(
             &offscreen_image,
             "javax/microedition/lcdui/Image",
@@ -73,19 +77,17 @@ impl GameCanvas {
     }
 
     #[method(public)]
-    async fn flush_graphics(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+    async fn flush_graphics(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.GameCanvas::flushGraphics({this:?})");
 
-        // The app may draw the next frame into the buffer as soon as this returns, so the paint cannot stay queued.
-        let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
-        jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "serviceRepaints", "()V", ())
-            .await
+        let image = Self::offscreen_image(jvm, &this).await?;
+        Display::flush_image(jvm, context, this.instance.into(), image, None).await
     }
 
     #[method(name = "flushGraphics", public)]
     async fn flush_graphics_region(
         jvm: &Jvm,
-        _context: &mut WieJvmContext,
+        context: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
@@ -94,11 +96,17 @@ impl GameCanvas {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.GameCanvas::flushGraphics({this:?}, {x}, {y}, {width}, {height})");
 
-        let _: () = jvm
-            .invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "(IIII)V", (x, y, width, height))
-            .await?;
-        jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "serviceRepaints", "()V", ())
-            .await
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        let region = Clip {
+            x,
+            y,
+            width: width as u32,
+            height: height as u32,
+        };
+        let image = Self::offscreen_image(jvm, &this).await?;
+        Display::flush_image(jvm, context, this.instance.into(), image, Some(region)).await
     }
 
     #[method(public)]
@@ -123,14 +131,7 @@ impl GameCanvas {
     async fn paint(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, g: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.game.GameCanvas::paint({this:?}, {g:?})");
 
-        let offscreen_image: ClassInstanceRef<Image> = jvm
-            .get_field(
-                &this,
-                "javax/microedition/lcdui/game/GameCanvas",
-                "offscreenImage",
-                "Ljavax/microedition/lcdui/Image;",
-            )
-            .await?;
+        let offscreen_image = Self::offscreen_image(jvm, &this).await?;
 
         let _: () = jvm
             .invoke_virtual(
