@@ -5,6 +5,7 @@ use glam::{Mat3, Mat4, Vec3, Vec4};
 
 use super::{
     fragment::FragmentState,
+    lighting::{Light, Material},
     rasterizer::{self, ScreenVertex},
     target::Target,
     texture::TEXTURE_UNITS,
@@ -18,35 +19,6 @@ pub struct Vertex {
     pub tex_coords: [Vec3; TEXTURE_UNITS],
 }
 
-#[derive(Clone, Copy)]
-pub enum LightSource {
-    Ambient,
-    Directional { toward_light: Vec3 },
-    Point { position: Vec3, attenuation: Vec3, spot: Option<Spot> },
-}
-
-#[derive(Clone, Copy)]
-pub struct Spot {
-    pub direction: Vec3,
-    pub cutoff_cos: f32,
-    pub exponent: f32,
-}
-
-#[derive(Clone, Copy)]
-pub struct Light {
-    pub source: LightSource,
-    pub intensity: Vec3,
-}
-
-pub struct Material {
-    pub ambient: Vec3,
-    pub diffuse: Vec4,
-    pub emissive: Vec3,
-    pub specular: Vec3,
-    pub shininess: f32,
-    pub track_color: bool,
-}
-
 #[derive(Default)]
 pub struct VertexState {
     pub model_view: Mat4,
@@ -56,53 +28,6 @@ pub struct VertexState {
     pub local_viewer: bool,
     pub two_sided: bool,
     pub flat: bool,
-}
-
-impl Material {
-    fn shade(&self, state: &VertexState, position: Vec3, normal: Vec3, color: Vec4) -> Vec4 {
-        let (ambient, diffuse) = if self.track_color {
-            (color.truncate(), color)
-        } else {
-            (self.ambient, self.diffuse)
-        };
-        let viewer = if state.local_viewer { (-position).normalize_or_zero() } else { Vec3::Z };
-        let mut result = self.emissive;
-        for light in &state.lights {
-            let mut intensity = light.intensity;
-            let direction = match light.source {
-                LightSource::Ambient => {
-                    result += intensity * ambient;
-                    continue;
-                }
-                LightSource::Directional { toward_light } => toward_light,
-                LightSource::Point {
-                    position: origin,
-                    attenuation,
-                    spot,
-                } => {
-                    let delta = origin - position;
-                    let d = delta.length();
-                    let direction = delta.normalize_or_zero();
-                    if let Some(spot) = spot {
-                        let cos = spot.direction.dot(-direction);
-                        if cos < spot.cutoff_cos {
-                            continue;
-                        }
-                        intensity *= libm::powf(cos.min(1.0), spot.exponent);
-                    }
-                    intensity /= attenuation.dot(Vec3::new(1.0, d, d * d));
-                    direction
-                }
-            };
-            let cosine = normal.dot(direction);
-            if cosine > 0.0 {
-                let halfway = (direction + viewer).normalize_or_zero();
-                let specular = libm::powf(normal.dot(halfway).clamp(0.0, 1.0), self.shininess);
-                result += intensity * (cosine * diffuse.truncate() + specular * self.specular);
-            }
-        }
-        result.clamp(Vec3::ZERO, Vec3::ONE).extend(diffuse.w)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -135,9 +60,9 @@ pub fn draw(target: &mut Target, vertices: &[Vertex], triangles: &[[usize; 3]], 
             let mut colors = [vertex.color; 2];
             if let (Some(material), Some(matrix)) = (&state.material, normals) {
                 let normal = (matrix * vertex.normal).normalize_or_zero();
-                colors[0] = material.shade(state, eye.truncate(), normal, vertex.color);
+                colors[0] = material.shade(&state.lights, state.local_viewer, eye.truncate(), normal, vertex.color);
                 colors[1] = if state.two_sided {
-                    material.shade(state, eye.truncate(), -normal, vertex.color)
+                    material.shade(&state.lights, state.local_viewer, eye.truncate(), -normal, vertex.color)
                 } else {
                     colors[0]
                 };

@@ -1,4 +1,5 @@
 pub mod fragment;
+pub mod lighting;
 pub mod rasterizer;
 pub mod target;
 pub mod texture;
@@ -24,9 +25,10 @@ mod test {
 
     use super::{
         fragment::{BlendFactor, Cull, Falloff, Fog, FragmentState},
+        lighting::{Light, LightSource, Material, Spot},
         target::Target,
         texture::{Combine, Texture, Wrap},
-        vertex::{Light, LightSource, Material, Spot, Vertex, VertexState, draw},
+        vertex::{Vertex, VertexState, draw},
     };
 
     const VIEWPORT: Clip = Clip {

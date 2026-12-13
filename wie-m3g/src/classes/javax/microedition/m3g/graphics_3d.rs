@@ -9,6 +9,7 @@ use wie_backend::{
     canvas::{ArgbPixel, Clip, Color, PixelType},
     render::{
         fragment::{BlendFactor, FragmentState},
+        lighting::Light as RenderLight,
         target::Target,
         texture::TEXTURE_UNITS,
         vertex::{self, Vertex, VertexState},
@@ -31,7 +32,7 @@ struct VisibleMesh {
 
 struct DrawContext {
     projection: Mat4,
-    lights: Vec<(i32, vertex::Light)>,
+    lights: Vec<(i32, RenderLight)>,
     images: BTreeMap<usize, Arc<[Color]>>,
 }
 
