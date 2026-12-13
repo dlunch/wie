@@ -3,7 +3,12 @@ use core::array;
 
 use glam::{Mat4, Vec3, Vec4};
 
-use super::rasterizer::{FragmentState, ScreenVertex, TEXTURE_UNITS, Target};
+use super::{
+    fragment::FragmentState,
+    rasterizer::{self, ScreenVertex},
+    target::Target,
+    texture::TEXTURE_UNITS,
+};
 
 #[derive(Clone, Copy)]
 pub struct Vertex {
@@ -72,7 +77,7 @@ pub fn draw(target: &mut Target, vertices: &mut [Vertex], triangles: &[[usize; 3
 
         polygon.retain(|v| v.position.w > 0.0);
         for i in 2..polygon.len() {
-            target.triangle([polygon[0], polygon[i - 1], polygon[i]].map(project), state);
+            rasterizer::triangle(target, [polygon[0], polygon[i - 1], polygon[i]].map(project), state);
         }
     }
 }

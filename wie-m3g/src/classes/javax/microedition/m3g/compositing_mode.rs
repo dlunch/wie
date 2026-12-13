@@ -1,7 +1,7 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::render::rasterizer::{BlendFactor, FragmentState};
+use wie_backend::render::fragment::{BlendFactor, FragmentState};
 use wie_jvm_support::WieJvmContext;
 
 // class javax.microedition.m3g.CompositingMode

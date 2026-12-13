@@ -4,7 +4,7 @@ use glam::Vec3;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::render::rasterizer::TEXTURE_UNITS;
+use wie_backend::render::texture::TEXTURE_UNITS;
 use wie_jvm_support::WieJvmContext;
 
 use crate::classes::javax::microedition::m3g::VertexArray;

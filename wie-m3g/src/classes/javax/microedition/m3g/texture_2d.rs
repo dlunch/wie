@@ -4,7 +4,7 @@ use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::{
     canvas::{ArgbPixel, PixelType},
-    render::rasterizer::{Combine, Texture, Wrap},
+    render::texture::{Combine, Texture, Wrap},
 };
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::Image;

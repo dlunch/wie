@@ -1,5 +1,18 @@
+pub mod fragment;
 pub mod rasterizer;
+pub mod target;
+pub mod texture;
 pub mod vertex;
+
+use glam::Vec4;
+
+use crate::canvas::Color;
+
+impl From<Color> for Vec4 {
+    fn from(color: Color) -> Self {
+        Self::new(color.r as f32, color.g as f32, color.b as f32, color.a as f32) / 255.0
+    }
+}
 
 #[cfg(test)]
 mod test {
@@ -10,7 +23,9 @@ mod test {
     use crate::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, PixelType, Rgb565Pixel, VecImageBuffer};
 
     use super::{
-        rasterizer::{BlendFactor, Combine, FragmentState, Target, Texture, Wrap},
+        fragment::{BlendFactor, FragmentState},
+        target::Target,
+        texture::{Combine, Texture, Wrap},
         vertex::{Vertex, draw},
     };
 
