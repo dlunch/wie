@@ -8,8 +8,7 @@ use rustjava_runtime::classes::java::lang::Object;
 use wie_backend::{
     canvas::{ArgbPixel, Clip, PixelType},
     render::{
-        Target,
-        rasterizer::{BlendFactor, FragmentState, TEXTURE_UNITS},
+        rasterizer::{BlendFactor, FragmentState, TEXTURE_UNITS, Target},
         vertex::{self, Vertex},
     },
 };

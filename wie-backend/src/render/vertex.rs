@@ -3,10 +3,7 @@ use core::array;
 
 use glam::{Mat4, Vec3, Vec4};
 
-use super::{
-    Target,
-    rasterizer::{FragmentState, ScreenVertex, TEXTURE_UNITS},
-};
+use super::rasterizer::{FragmentState, ScreenVertex, TEXTURE_UNITS, Target};
 
 #[derive(Clone, Copy)]
 pub struct Vertex {

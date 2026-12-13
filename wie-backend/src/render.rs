@@ -1,62 +1,6 @@
 pub mod rasterizer;
 pub mod vertex;
 
-use alloc::vec::Vec;
-
-use crate::canvas::{Canvas, Clip, Color};
-
-pub struct Target<'a> {
-    canvas: &'a mut dyn Canvas,
-    depth: &'a mut [f32],
-    alpha: bool,
-    bounds: Clip,
-    viewport: Clip,
-}
-
-impl<'a> Target<'a> {
-    /// Depth is row-major, with one entry per physical canvas pixel.
-    pub fn new(canvas: &'a mut dyn Canvas, depth: &'a mut [f32], alpha: bool, viewport: Clip, clip: Clip) -> Self {
-        let bounds = viewport.intersect(&clip).intersect(&Clip {
-            x: 0,
-            y: 0,
-            width: canvas.image().width(),
-            height: canvas.image().height(),
-        });
-        Self {
-            canvas,
-            depth,
-            alpha,
-            bounds,
-            viewport,
-        }
-    }
-
-    pub fn clear(&mut self, color: Option<impl Fn(i32, i32) -> Color>, depth: bool) {
-        let Clip { x, y, width, height } = self.bounds;
-        if width == 0 || height == 0 {
-            return;
-        }
-        let mut row = Vec::with_capacity(width as usize);
-        for py in y..y + height as i32 {
-            if depth {
-                let offset = py as usize * self.canvas.image().width() as usize + x as usize;
-                self.depth[offset..offset + width as usize].fill(1.0);
-            }
-            if let Some(sample) = &color {
-                row.clear();
-                for px in x..x + width as i32 {
-                    let mut pixel = sample(px - self.viewport.x, py - self.viewport.y);
-                    if !self.alpha {
-                        pixel.a = 255;
-                    }
-                    row.push(pixel);
-                }
-                self.canvas.replace_row(x, py, &row);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod test {
     use alloc::{vec, vec::Vec};
@@ -66,8 +10,7 @@ mod test {
     use crate::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, PixelType, Rgb565Pixel, VecImageBuffer};
 
     use super::{
-        Target,
-        rasterizer::{BlendFactor, Combine, FragmentState, Texture, Wrap},
+        rasterizer::{BlendFactor, Combine, FragmentState, Target, Texture, Wrap},
         vertex::{Vertex, draw},
     };
 

@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use glam::{I64Vec2, Vec3, Vec4};
 
-use crate::{canvas::Color, render::Target};
+use crate::canvas::{Canvas, Clip, Color};
 
 pub const TEXTURE_UNITS: usize = 2;
 
@@ -125,7 +125,57 @@ pub struct ScreenVertex {
     pub tex_coords: [Vec3; TEXTURE_UNITS],
 }
 
-impl Target<'_> {
+pub struct Target<'a> {
+    canvas: &'a mut dyn Canvas,
+    depth: &'a mut [f32],
+    alpha: bool,
+    bounds: Clip,
+    pub viewport: Clip,
+}
+
+impl<'a> Target<'a> {
+    /// Depth is row-major, with one entry per physical canvas pixel.
+    pub fn new(canvas: &'a mut dyn Canvas, depth: &'a mut [f32], alpha: bool, viewport: Clip, clip: Clip) -> Self {
+        let bounds = viewport.intersect(&clip).intersect(&Clip {
+            x: 0,
+            y: 0,
+            width: canvas.image().width(),
+            height: canvas.image().height(),
+        });
+        Self {
+            canvas,
+            depth,
+            alpha,
+            bounds,
+            viewport,
+        }
+    }
+
+    pub fn clear(&mut self, color: Option<impl Fn(i32, i32) -> Color>, depth: bool) {
+        let Clip { x, y, width, height } = self.bounds;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let mut row = Vec::with_capacity(width as usize);
+        for py in y..y + height as i32 {
+            if depth {
+                let offset = py as usize * self.canvas.image().width() as usize + x as usize;
+                self.depth[offset..offset + width as usize].fill(1.0);
+            }
+            if let Some(sample) = &color {
+                row.clear();
+                for px in x..x + width as i32 {
+                    let mut pixel = sample(px - self.viewport.x, py - self.viewport.y);
+                    if !self.alpha {
+                        pixel.a = 255;
+                    }
+                    row.push(pixel);
+                }
+                self.canvas.replace_row(x, py, &row);
+            }
+        }
+    }
+
     /// Screen coordinates have their origin at the top left. Front faces wind counterclockwise.
     pub fn triangle(&mut self, vertices: [ScreenVertex; 3], state: &FragmentState) {
         // Snap shared edges to the same subpixel grid before applying the top-left rule.

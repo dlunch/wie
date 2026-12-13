@@ -3,7 +3,7 @@ use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::{
     canvas::{ArgbPixel, Clip, PixelType},
-    render::Target,
+    render::rasterizer::Target,
 };
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::Image;
