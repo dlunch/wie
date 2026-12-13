@@ -1,58 +1,143 @@
 use alloc::{sync::Arc, vec::Vec};
 
-use jvm::{Array, ClassInstance, ClassInstanceRef, Jvm};
+use jvm::{Array, ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::Object as JavaObject;
 
-use crate::classes::javax::microedition::m3g::{Camera, Fog, Image2D, Material};
+use wie_jvm_support::WieJvmContext;
 
-use super::{Error::Invalid, Object, Objects, Reader, Result};
+use crate::{
+    classes::javax::microedition::m3g::{Camera, Fog, Image2D, Material, Object3D},
+    m3g_reader::{ObjectType, Reader},
+};
 
-impl Reader<'_> {
-    fn matrix(&mut self) -> Result<[f32; 16]> {
-        let mut values = [0.0; 16];
-        for value in &mut values {
-            *value = self.float()?;
+use super::m3g_decoder::{DecodeError, DecodeError::Invalid, M3GDecoder, Result};
+
+type Object = ClassInstanceRef<Object3D>;
+
+enum IndexEncoding {
+    Start32,
+    Start8,
+    Start16,
+    Explicit32,
+    Explicit8,
+    Explicit16,
+}
+
+impl TryFrom<i32> for IndexEncoding {
+    type Error = DecodeError;
+
+    fn try_from(value: i32) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Start32),
+            1 => Ok(Self::Start8),
+            2 => Ok(Self::Start16),
+            128 => Ok(Self::Explicit32),
+            129 => Ok(Self::Explicit8),
+            130 => Ok(Self::Explicit16),
+            _ => Err(Invalid),
         }
-        Ok(values)
+    }
+}
+
+// class net.wie.M3GObjectDecoder
+#[java_class(name = "net/wie/M3GObjectDecoder", public)]
+pub struct M3GObjectDecoder {
+    #[field(private)]
+    objects: ClassInstanceRef<Array<Object3D>>,
+    #[field(private)]
+    referenced: ClassInstanceRef<Array<bool>>,
+}
+
+#[java_methods]
+impl M3GObjectDecoder {
+    #[method(constructor)]
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, objects: ClassInstanceRef<Array<Object3D>>) -> JvmResult<()> {
+        tracing::debug!("net.wie.M3GObjectDecoder::<init>({this:?}, {objects:?})");
+
+        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        let referenced = jvm.instantiate_array("Z", jvm.array_length(&objects).await?).await?;
+        Self::store(jvm, &this, objects, referenced.into()).await
     }
 
-    fn vertices(&mut self, size: i32, components: i32, count: i32, encoding: i32) -> Result<Vec<i16>> {
-        if !matches!(encoding, 0 | 1) {
-            return Err(Invalid);
-        }
-        let mut values = Vec::new();
-        for _ in 0..count {
-            for _ in 0..components {
-                let mut value = if size == 1 {
-                    self.byte()? as i8 as i16
-                } else {
-                    i16::from_le_bytes(self.take()?)
-                };
-                if encoding == 1 && values.len() >= components as usize {
-                    value = value.wrapping_add(values[values.len() - components as usize]);
-                }
-                values.push(if size == 1 { value as i8 as i16 } else { value });
-            }
-        }
-        Ok(values)
+    #[method(public)]
+    async fn decode_section(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, data: ClassInstanceRef<Array<i8>>) -> JvmResult<()> {
+        tracing::debug!("net.wie.M3GObjectDecoder::decodeSection({this:?}, {data:?})");
+
+        let result = Self::read_section(jvm, &this, &data).await;
+        M3GDecoder::finish(jvm, result).await
     }
 
-    async fn strip(&mut self, jvm: &Jvm) -> Result<Arc<dyn ClassInstance>> {
-        let encoding = self.byte()?;
+    async fn read_section(jvm: &Jvm, this: &ClassInstanceRef<Self>, data: &ClassInstanceRef<Array<i8>>) -> Result<()> {
+        let bytes = M3GDecoder::bytes(data, 0)?;
+        let mut entries = Self::entries(jvm, this).await?;
+        let mut records = Reader(&bytes);
+        while !records.0.is_empty() {
+            let object = Self::record(jvm, &mut entries, &mut records).await?;
+            entries.push((object, false));
+        }
+        let objects = jvm.instantiate_array("Ljavax/microedition/m3g/Object3D;", entries.len()).await?;
+        let referenced = jvm.instantiate_array("Z", entries.len()).await?;
+        jvm.store_array(&referenced, 0, entries.iter().map(|(_, used)| *used)).await?;
+        jvm.store_array(&objects, 0, entries.into_iter().map(|(object, _)| object)).await?;
+        Self::store(jvm, this, objects.into(), referenced.into()).await?;
+        Ok(())
+    }
+
+    async fn store(
+        jvm: &Jvm,
+        this: &ClassInstanceRef<Self>,
+        objects: ClassInstanceRef<Array<Object3D>>,
+        referenced: ClassInstanceRef<Array<bool>>,
+    ) -> JvmResult<()> {
+        jvm.put_field(this, "net/wie/M3GObjectDecoder", "objects", "[Ljavax/microedition/m3g/Object3D;", objects)
+            .await?;
+        jvm.put_field(this, "net/wie/M3GObjectDecoder", "referenced", "[Z", referenced).await
+    }
+
+    #[method(public)]
+    async fn get_roots(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Array<Object3D>>> {
+        tracing::debug!("net.wie.M3GObjectDecoder::getRoots({this:?})");
+
+        let entries = Self::entries(jvm, &this).await?;
+        if entries.len() == 2 {
+            return Err(jvm.exception("java/io/IOException", "Cannot load M3G or PNG resource").await);
+        }
+        let roots: Vec<_> = entries
+            .into_iter()
+            .filter_map(|(object, used)| (!used && !object.is_null()).then_some(object))
+            .collect();
+        let array = jvm.instantiate_array("Ljavax/microedition/m3g/Object3D;", roots.len()).await?;
+        jvm.store_array(&array, 0, roots).await?;
+        Ok(array.into())
+    }
+
+    async fn entries(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<(Object, bool)>> {
+        let objects: ClassInstanceRef<Array<Object3D>> = jvm
+            .get_field(this, "net/wie/M3GObjectDecoder", "objects", "[Ljavax/microedition/m3g/Object3D;")
+            .await?;
+        let referenced: ClassInstanceRef<Array<bool>> = jvm.get_field(this, "net/wie/M3GObjectDecoder", "referenced", "[Z").await?;
+        let count = jvm.array_length(&objects).await?;
+        let values = jvm.load_array(&objects, 0, count).await?;
+        let used = jvm.load_array(&referenced, 0, count).await?;
+        Ok(values.into_iter().zip(used).collect())
+    }
+
+    async fn strip(jvm: &Jvm, r: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
+        let encoding = IndexEncoding::try_from(r.byte()?)?;
         let mut indices = Vec::new();
-        let explicit = encoding >= 128;
-        let count = if explicit { self.uint()? } else { 1 };
+        let explicit = matches!(encoding, IndexEncoding::Explicit32 | IndexEncoding::Explicit8 | IndexEncoding::Explicit16);
+        let count = if explicit { r.uint()? } else { 1 };
         for _ in 0..count {
             indices.push(match encoding {
-                0 | 128 => self.uint()? as i32,
-                1 | 129 => self.byte()?,
-                2 | 130 => u16::from_le_bytes(self.take()?) as i32,
-                _ => return Err(Invalid),
+                IndexEncoding::Start32 | IndexEncoding::Explicit32 => r.uint()? as i32,
+                IndexEncoding::Start8 | IndexEncoding::Explicit8 => r.byte()?,
+                IndexEncoding::Start16 | IndexEncoding::Explicit16 => u16::from_le_bytes(r.take()?) as i32,
             });
         }
         let mut lengths = Vec::new();
-        for _ in 0..self.uint()? {
-            lengths.push(self.uint()? as i32);
+        for _ in 0..r.uint()? {
+            lengths.push(r.uint()? as i32);
         }
         if !explicit {
             let first = indices[0] as i64;
@@ -71,16 +156,16 @@ impl Reader<'_> {
             .await?)
     }
 
-    async fn image(&mut self, jvm: &Jvm) -> Result<Arc<dyn ClassInstance>> {
-        let format = self.byte()?;
-        let mutable = self.boolean()?;
-        let width = self.uint()? as i32;
-        let height = self.uint()? as i32;
+    async fn image(jvm: &Jvm, r: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
+        let format = r.byte()?;
+        let mutable = r.boolean()?;
+        let width = r.uint()? as i32;
+        let height = r.uint()? as i32;
         if mutable {
             return Ok(jvm.new_class("javax/microedition/m3g/Image2D", "(III)V", (format, width, height)).await?);
         }
-        let palette = self.bytes()?;
-        let pixels = self.bytes()?;
+        let palette = r.bytes()?;
+        let pixels = r.bytes()?;
         let stride = match format {
             Image2D::ALPHA | Image2D::LUMINANCE => 1,
             Image2D::LUMINANCE_ALPHA => 2,
@@ -116,21 +201,18 @@ impl Reader<'_> {
         }
         Ok(Image2D::from_pixels(jvm, format, width, height, colors).await?)
     }
-}
 
-impl Objects<'_> {
-    fn reference(&mut self, input: &mut Reader<'_>, class: &str) -> Result<Object> {
+    fn reference(jvm: &Jvm, entries: &mut [(Object, bool)], input: &mut Reader<'_>, class: &str) -> Result<Object> {
         let index = input.uint()?;
-        let (object, root) = self.entries.get_mut(index).ok_or(Invalid)?;
-        if index == 1 || object.instance.as_deref().is_some_and(|value| !self.jvm.is_instance(value, class)) {
+        let (object, used) = entries.get_mut(index).ok_or(Invalid)?;
+        if index == 1 || object.instance.as_deref().is_some_and(|value| !jvm.is_instance(value, class)) {
             return Err(Invalid);
         }
-        *root = false;
+        *used = true;
         Ok(object.clone())
     }
 
-    async fn transform(&self, matrix: [f32; 16]) -> Result<Arc<dyn ClassInstance>> {
-        let jvm = self.jvm;
+    async fn transform(jvm: &Jvm, matrix: [f32; 16]) -> Result<Arc<dyn ClassInstance>> {
         let transform = jvm.new_class("javax/microedition/m3g/Transform", "()V", ()).await?;
         let values = jvm.instantiate_array("F", 16).await?;
         jvm.store_array(&values, 0, matrix).await?;
@@ -140,8 +222,7 @@ impl Objects<'_> {
         Ok(transform)
     }
 
-    async fn parameters(&self, r: &mut Reader<'_>, count: usize) -> Result<Arc<dyn ClassInstance>> {
-        let jvm = self.jvm;
+    async fn parameters(jvm: &Jvm, r: &mut Reader<'_>, count: usize) -> Result<Arc<dyn ClassInstance>> {
         let table = jvm.new_class("java/util/Hashtable", "()V", ()).await?;
         for _ in 0..count {
             let key = jvm.new_class("java/lang/Integer", "(I)V", (r.uint()? as i32,)).await?;
@@ -164,40 +245,49 @@ impl Objects<'_> {
         Ok(table)
     }
 
-    pub async fn construct(&mut self, tag: i32, r: &mut Reader<'_>) -> Result<Object> {
-        let jvm = self.jvm;
+    async fn record(jvm: &Jvm, entries: &mut [(Object, bool)], records: &mut Reader<'_>) -> Result<Object> {
+        let tag = ObjectType::from(records.byte()?);
+        let r = &mut Reader(records.bytes()?);
         let class = match tag {
-            3 => "javax/microedition/m3g/Appearance",
-            4 => "javax/microedition/m3g/Background",
-            5 => "javax/microedition/m3g/Camera",
-            6 => "javax/microedition/m3g/CompositingMode",
-            7 => "javax/microedition/m3g/Fog",
-            8 => "javax/microedition/m3g/PolygonMode",
-            9 => "javax/microedition/m3g/Group",
-            10 => "javax/microedition/m3g/Image2D",
-            11 => "javax/microedition/m3g/TriangleStripArray",
-            12 => "javax/microedition/m3g/Light",
-            13 => "javax/microedition/m3g/Material",
-            14 => "javax/microedition/m3g/Mesh",
-            17 => "javax/microedition/m3g/Texture2D",
-            20 => "javax/microedition/m3g/VertexArray",
-            21 => "javax/microedition/m3g/VertexBuffer",
-            22 => "javax/microedition/m3g/World",
-            _ => {
+            ObjectType::Appearance => "javax/microedition/m3g/Appearance",
+            ObjectType::Background => "javax/microedition/m3g/Background",
+            ObjectType::Camera => "javax/microedition/m3g/Camera",
+            ObjectType::CompositingMode => "javax/microedition/m3g/CompositingMode",
+            ObjectType::Fog => "javax/microedition/m3g/Fog",
+            ObjectType::PolygonMode => "javax/microedition/m3g/PolygonMode",
+            ObjectType::Group => "javax/microedition/m3g/Group",
+            ObjectType::Image2D => "javax/microedition/m3g/Image2D",
+            ObjectType::TriangleStripArray => "javax/microedition/m3g/TriangleStripArray",
+            ObjectType::Light => "javax/microedition/m3g/Light",
+            ObjectType::Material => "javax/microedition/m3g/Material",
+            ObjectType::Mesh => "javax/microedition/m3g/Mesh",
+            ObjectType::Texture2D => "javax/microedition/m3g/Texture2D",
+            ObjectType::VertexArray => "javax/microedition/m3g/VertexArray",
+            ObjectType::VertexBuffer => "javax/microedition/m3g/VertexBuffer",
+            ObjectType::World => "javax/microedition/m3g/World",
+            ObjectType::Header | ObjectType::ExternalReference => return Err(Invalid),
+            ObjectType::Unknown(tag) => {
                 tracing::warn!("Skipping unsupported M3G object type {tag}");
                 return Ok(Object::new(None));
             }
         };
         let id = r.uint()? as i32;
         for _ in 0..r.uint()? {
-            self.reference(r, "javax/microedition/m3g/AnimationTrack")?;
+            Self::reference(jvm, entries, r, "javax/microedition/m3g/AnimationTrack")?;
         }
         let count = r.uint()?;
-        let parameters = if count != 0 { Some(self.parameters(r, count).await?) } else { None };
+        let parameters = if count != 0 {
+            Some(Self::parameters(jvm, r, count).await?)
+        } else {
+            None
+        };
 
         // The superclass records precede the arguments needed by the concrete constructor.
-        let node = matches!(tag, 5 | 9 | 12 | 14 | 22);
-        let transformable = node || tag == 17;
+        let node = matches!(
+            tag,
+            ObjectType::Camera | ObjectType::Group | ObjectType::Light | ObjectType::Mesh | ObjectType::World
+        );
+        let transformable = node || tag == ObjectType::Texture2D;
         let components = if transformable && r.boolean()? {
             let translation = (r.float()?, r.float()?, r.float()?);
             let scale = (r.float()?, r.float()?, r.float()?);
@@ -216,23 +306,23 @@ impl Objects<'_> {
             let z = r.byte()?;
             let y = r.byte()?;
             Some((
-                self.reference(r, "javax/microedition/m3g/Node")?,
+                Self::reference(jvm, entries, r, "javax/microedition/m3g/Node")?,
                 z,
-                self.reference(r, "javax/microedition/m3g/Node")?,
+                Self::reference(jvm, entries, r, "javax/microedition/m3g/Node")?,
                 y,
             ))
         } else {
             None
         };
         let object = match tag {
-            10 => r.image(jvm).await?,
-            11 => r.strip(jvm).await?,
-            14 => self.mesh(r).await?,
-            17 => {
-                let image = self.reference(r, "javax/microedition/m3g/Image2D")?;
+            ObjectType::Image2D => Self::image(jvm, r).await?,
+            ObjectType::TriangleStripArray => Self::strip(jvm, r).await?,
+            ObjectType::Mesh => Self::mesh(jvm, entries, r).await?,
+            ObjectType::Texture2D => {
+                let image = Self::reference(jvm, entries, r, "javax/microedition/m3g/Image2D")?;
                 jvm.new_class(class, "(Ljavax/microedition/m3g/Image2D;)V", (image,)).await?
             }
-            20 => {
+            ObjectType::VertexArray => {
                 let size = r.byte()?;
                 let components = r.byte()?;
                 let encoding = r.byte()?;
@@ -271,7 +361,7 @@ impl Objects<'_> {
                 .await?;
         }
         if let Some(matrix) = matrix {
-            let transform = self.transform(matrix).await?;
+            let transform = Self::transform(jvm, matrix).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &object,
@@ -307,18 +397,17 @@ impl Objects<'_> {
                 )
                 .await?;
         }
-        self.properties(tag, class, &object, r).await?;
+        Self::properties(jvm, entries, tag, class, &object, r).await?;
         Ok(object.into())
     }
 
-    async fn mesh(&mut self, r: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
-        let jvm = self.jvm;
-        let vertices = self.reference(r, "javax/microedition/m3g/VertexBuffer")?;
+    async fn mesh(jvm: &Jvm, entries: &mut [(Object, bool)], r: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
+        let vertices = Self::reference(jvm, entries, r, "javax/microedition/m3g/VertexBuffer")?;
         let mut indices = Vec::new();
         let mut appearances = Vec::new();
         for _ in 0..r.uint()? {
-            indices.push(self.reference(r, "javax/microedition/m3g/IndexBuffer")?);
-            appearances.push(self.reference(r, "javax/microedition/m3g/Appearance")?);
+            indices.push(Self::reference(jvm, entries, r, "javax/microedition/m3g/IndexBuffer")?);
+            appearances.push(Self::reference(jvm, entries, r, "javax/microedition/m3g/Appearance")?);
         }
         let buffers = jvm.instantiate_array("Ljavax/microedition/m3g/IndexBuffer;", indices.len()).await?;
         jvm.store_array(&buffers, 0, indices).await?;
@@ -333,10 +422,16 @@ impl Objects<'_> {
             .await?)
     }
 
-    async fn properties(&mut self, tag: i32, class: &str, object: &Arc<dyn ClassInstance>, r: &mut Reader<'_>) -> Result<()> {
-        let jvm = self.jvm;
+    async fn properties(
+        jvm: &Jvm,
+        entries: &mut [(Object, bool)],
+        tag: ObjectType,
+        class: &str,
+        object: &Arc<dyn ClassInstance>,
+        r: &mut Reader<'_>,
+    ) -> Result<()> {
         match tag {
-            3 => {
+            ObjectType::Appearance => {
                 let _: () = jvm.invoke_virtual(object, class, "setLayer", "(I)V", (r.byte()? as i8 as i32,)).await?;
                 let _: () = jvm
                     .invoke_virtual(
@@ -344,7 +439,7 @@ impl Objects<'_> {
                         class,
                         "setCompositingMode",
                         "(Ljavax/microedition/m3g/CompositingMode;)V",
-                        (self.reference(r, "javax/microedition/m3g/CompositingMode")?,),
+                        (Self::reference(jvm, entries, r, "javax/microedition/m3g/CompositingMode")?,),
                     )
                     .await?;
                 let _: () = jvm
@@ -353,7 +448,7 @@ impl Objects<'_> {
                         class,
                         "setFog",
                         "(Ljavax/microedition/m3g/Fog;)V",
-                        (self.reference(r, "javax/microedition/m3g/Fog")?,),
+                        (Self::reference(jvm, entries, r, "javax/microedition/m3g/Fog")?,),
                     )
                     .await?;
                 let _: () = jvm
@@ -362,7 +457,7 @@ impl Objects<'_> {
                         class,
                         "setPolygonMode",
                         "(Ljavax/microedition/m3g/PolygonMode;)V",
-                        (self.reference(r, "javax/microedition/m3g/PolygonMode")?,),
+                        (Self::reference(jvm, entries, r, "javax/microedition/m3g/PolygonMode")?,),
                     )
                     .await?;
                 let _: () = jvm
@@ -371,11 +466,11 @@ impl Objects<'_> {
                         class,
                         "setMaterial",
                         "(Ljavax/microedition/m3g/Material;)V",
-                        (self.reference(r, "javax/microedition/m3g/Material")?,),
+                        (Self::reference(jvm, entries, r, "javax/microedition/m3g/Material")?,),
                     )
                     .await?;
                 for unit in 0..r.uint()? {
-                    let texture = self.reference(r, "javax/microedition/m3g/Texture2D")?;
+                    let texture = Self::reference(jvm, entries, r, "javax/microedition/m3g/Texture2D")?;
                     let _: () = jvm
                         .invoke_virtual(
                             object,
@@ -387,7 +482,7 @@ impl Objects<'_> {
                         .await?;
                 }
             }
-            4 => {
+            ObjectType::Background => {
                 let _: () = jvm.invoke_virtual(object, class, "setColor", "(I)V", (r.rgba()?,)).await?;
                 let _: () = jvm
                     .invoke_virtual(
@@ -395,7 +490,7 @@ impl Objects<'_> {
                         class,
                         "setImage",
                         "(Ljavax/microedition/m3g/Image2D;)V",
-                        (self.reference(r, "javax/microedition/m3g/Image2D")?,),
+                        (Self::reference(jvm, entries, r, "javax/microedition/m3g/Image2D")?,),
                     )
                     .await?;
                 let _: () = jvm.invoke_virtual(object, class, "setImageMode", "(II)V", (r.byte()?, r.byte()?)).await?;
@@ -411,9 +506,9 @@ impl Objects<'_> {
                 let _: () = jvm.invoke_virtual(object, class, "setDepthClearEnable", "(Z)V", (r.boolean()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setColorClearEnable", "(Z)V", (r.boolean()?,)).await?;
             }
-            5 => match r.byte()? {
+            ObjectType::Camera => match r.byte()? {
                 Camera::GENERIC => {
-                    let transform = self.transform(r.matrix()?).await?;
+                    let transform = Self::transform(jvm, r.matrix()?).await?;
                     let _: () = jvm
                         .invoke_virtual(object, class, "setGeneric", "(Ljavax/microedition/m3g/Transform;)V", (transform,))
                         .await?;
@@ -426,7 +521,7 @@ impl Objects<'_> {
                 }
                 _ => return Err(Invalid),
             },
-            6 => {
+            ObjectType::CompositingMode => {
                 let _: () = jvm.invoke_virtual(object, class, "setDepthTestEnable", "(Z)V", (r.boolean()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setDepthWriteEnable", "(Z)V", (r.boolean()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setColorWriteEnable", "(Z)V", (r.boolean()?,)).await?;
@@ -439,7 +534,7 @@ impl Objects<'_> {
                     .invoke_virtual(object, class, "setDepthOffset", "(FF)V", (r.float()?, r.float()?))
                     .await?;
             }
-            7 => {
+            ObjectType::Fog => {
                 let _: () = jvm.invoke_virtual(object, class, "setColor", "(I)V", (r.rgb()?,)).await?;
                 let mode = r.byte()?;
                 let _: () = jvm.invoke_virtual(object, class, "setMode", "(I)V", (mode,)).await?;
@@ -449,7 +544,7 @@ impl Objects<'_> {
                     let _: () = jvm.invoke_virtual(object, class, "setLinear", "(FF)V", (r.float()?, r.float()?)).await?;
                 }
             }
-            8 => {
+            ObjectType::PolygonMode => {
                 let _: () = jvm.invoke_virtual(object, class, "setCulling", "(I)V", (r.byte()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setShading", "(I)V", (r.byte()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setWinding", "(I)V", (r.byte()?,)).await?;
@@ -463,9 +558,9 @@ impl Objects<'_> {
                     .invoke_virtual(object, class, "setPerspectiveCorrectionEnable", "(Z)V", (r.boolean()?,))
                     .await?;
             }
-            9 | 22 => {
+            ObjectType::Group | ObjectType::World => {
                 for _ in 0..r.uint()? {
-                    let child = self.reference(r, "javax/microedition/m3g/Node")?;
+                    let child = Self::reference(jvm, entries, r, "javax/microedition/m3g/Node")?;
                     if !child.is_null() {
                         let _: () = jvm
                             .invoke_virtual(
@@ -478,8 +573,8 @@ impl Objects<'_> {
                             .await?;
                     }
                 }
-                if tag == 22 {
-                    let camera = self.reference(r, "javax/microedition/m3g/Camera")?;
+                if tag == ObjectType::World {
+                    let camera = Self::reference(jvm, entries, r, "javax/microedition/m3g/Camera")?;
                     if !camera.is_null() {
                         let _: () = jvm
                             .invoke_virtual(object, class, "setActiveCamera", "(Ljavax/microedition/m3g/Camera;)V", (camera,))
@@ -491,12 +586,12 @@ impl Objects<'_> {
                             class,
                             "setBackground",
                             "(Ljavax/microedition/m3g/Background;)V",
-                            (self.reference(r, "javax/microedition/m3g/Background")?,),
+                            (Self::reference(jvm, entries, r, "javax/microedition/m3g/Background")?,),
                         )
                         .await?;
                 }
             }
-            12 => {
+            ObjectType::Light => {
                 let _: () = jvm
                     .invoke_virtual(object, class, "setAttenuation", "(FFF)V", (r.float()?, r.float()?, r.float()?))
                     .await?;
@@ -506,7 +601,7 @@ impl Objects<'_> {
                 let _: () = jvm.invoke_virtual(object, class, "setSpotAngle", "(F)V", (r.float()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setSpotExponent", "(F)V", (r.float()?,)).await?;
             }
-            13 => {
+            ObjectType::Material => {
                 let _: () = jvm
                     .invoke_virtual(object, class, "setColor", "(II)V", (Material::AMBIENT, r.rgb()?))
                     .await?;
@@ -524,15 +619,15 @@ impl Objects<'_> {
                     .invoke_virtual(object, class, "setVertexColorTrackingEnable", "(Z)V", (r.boolean()?,))
                     .await?;
             }
-            17 => {
+            ObjectType::Texture2D => {
                 let _: () = jvm.invoke_virtual(object, class, "setBlendColor", "(I)V", (r.rgb()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setBlending", "(I)V", (r.byte()?,)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setWrapping", "(II)V", (r.byte()?, r.byte()?)).await?;
                 let _: () = jvm.invoke_virtual(object, class, "setFiltering", "(II)V", (r.byte()?, r.byte()?)).await?;
             }
-            21 => {
+            ObjectType::VertexBuffer => {
                 let _: () = jvm.invoke_virtual(object, class, "setDefaultColor", "(I)V", (r.rgba()?,)).await?;
-                let positions = self.reference(r, "javax/microedition/m3g/VertexArray")?;
+                let positions = Self::reference(jvm, entries, r, "javax/microedition/m3g/VertexArray")?;
                 let bias = jvm.instantiate_array("F", 3).await?;
                 jvm.store_array(&bias, 0, [r.float()?, r.float()?, r.float()?]).await?;
                 let _: () = jvm
@@ -550,7 +645,7 @@ impl Objects<'_> {
                         class,
                         "setNormals",
                         "(Ljavax/microedition/m3g/VertexArray;)V",
-                        (self.reference(r, "javax/microedition/m3g/VertexArray")?,),
+                        (Self::reference(jvm, entries, r, "javax/microedition/m3g/VertexArray")?,),
                     )
                     .await?;
                 let _: () = jvm
@@ -559,11 +654,11 @@ impl Objects<'_> {
                         class,
                         "setColors",
                         "(Ljavax/microedition/m3g/VertexArray;)V",
-                        (self.reference(r, "javax/microedition/m3g/VertexArray")?,),
+                        (Self::reference(jvm, entries, r, "javax/microedition/m3g/VertexArray")?,),
                     )
                     .await?;
                 for unit in 0..r.uint()? {
-                    let coords = self.reference(r, "javax/microedition/m3g/VertexArray")?;
+                    let coords = Self::reference(jvm, entries, r, "javax/microedition/m3g/VertexArray")?;
                     let values = [r.float()?, r.float()?, r.float()?];
                     // Some exporters fill all three bias slots even for two-component coordinates.
                     // setTexCoords consumes just the components present in the array.

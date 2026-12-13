@@ -2,11 +2,11 @@
 extern crate alloc;
 
 pub mod classes;
-mod format;
+mod m3g_reader;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 23] {
+pub fn get_protos() -> [WieJavaClassProto; 25] {
     [
         classes::javax::microedition::m3g::Appearance::as_proto(),
         classes::javax::microedition::m3g::Background::as_proto(),
@@ -31,5 +31,7 @@ pub fn get_protos() -> [WieJavaClassProto; 23] {
         classes::javax::microedition::m3g::VertexArray::as_proto(),
         classes::javax::microedition::m3g::VertexBuffer::as_proto(),
         classes::javax::microedition::m3g::World::as_proto(),
+        classes::net::wie::M3GDecoder::as_proto(),
+        classes::net::wie::M3GObjectDecoder::as_proto(),
     ]
 }

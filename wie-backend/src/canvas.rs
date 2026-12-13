@@ -9,7 +9,7 @@ use core::mem::size_of;
 use ab_glyph::{Font as GlyphFont, FontArc, ScaleFont};
 use bytemuck::{Pod, cast_slice, pod_collect_to_vec};
 use image::{
-    DynamicImage, ExtendedColorType, ImageEncoder, ImageReader,
+    ColorType, DynamicImage, ExtendedColorType, ImageEncoder, ImageReader,
     codecs::{
         bmp::{BmpDecoder, BmpEncoder},
         png::PngEncoder,
@@ -792,20 +792,27 @@ pub fn decode_image(data: &[u8]) -> Result<Box<dyn Image>> {
         return Ok(Box::new(VecImageBuffer::<ArgbPixel>::from_raw(indices.width(), indices.height(), pixels)));
     }
 
-    let image = ImageReader::new(Cursor::new(&data))
+    Ok(decode_standard_image(data)?.0)
+}
+
+/// Decode a standard image and retain its color type before conversion to ARGB.
+pub fn decode_standard_image(data: &[u8]) -> Result<(Box<dyn Image>, ColorType)> {
+    extern crate std;
+
+    use std::io::Cursor;
+
+    let image = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .map_err(|x| WieError::FatalError(x.to_string()))?
         .decode()
         .map_err(|x| WieError::FatalError(x.to_string()))?;
+    let color_type = image.color();
     let rgba = image.into_rgba8();
 
     let data = rgba.pixels().flat_map(|x| [x.0[2], x.0[1], x.0[0], x.0[3]]).collect::<Vec<_>>();
 
-    Ok(Box::new(VecImageBuffer::<ArgbPixel>::from_raw(
-        rgba.width(),
-        rgba.height(),
-        pod_collect_to_vec(&data),
-    )) as Box<_>)
+    let buffer = VecImageBuffer::<ArgbPixel>::from_raw(rgba.width(), rgba.height(), pod_collect_to_vec(&data));
+    Ok((Box::new(buffer), color_type))
 }
 
 pub fn encode_bmp(image: &dyn Image) -> Result<Vec<u8>> {
