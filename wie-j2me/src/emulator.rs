@@ -1,6 +1,6 @@
 use alloc::{
     boxed::Box,
-    collections::btree_map::BTreeMap,
+    collections::{btree_map::BTreeMap, btree_set::BTreeSet},
     format, str,
     string::{String, ToString},
     vec::Vec,
@@ -9,7 +9,7 @@ use alloc::{
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
 use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
-use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
+use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation, WieJavaClassProto};
 use wie_midp::classes::{
     javax::microedition::lcdui::{Canvas, Image},
     net::wie::MIDPKeyCode,
@@ -137,6 +137,15 @@ impl J2MEEmulator {
         if let Some((width, height)) = options.screen_size {
             platform.screen().resize(width, height)?;
         }
+        // Unlike any handset, the emulator offers every vendor's API at once. A suite that bundles its own copy
+        // of a vendor class was built for a handset without that API, where its copy is the one that runs, so
+        // the copy replaces the built-in class. CLDC keeps java.* and javax.microedition.* with the platform.
+        let suite_entries = extract_zip(&jar)?.into_keys().collect::<BTreeSet<_>>();
+        let vendor_protos = wie_midp_vendor::get_protos()
+            .into_iter()
+            .filter(|proto| !suite_entries.contains(&format!("{}.class", proto.name)))
+            .collect::<Box<[_]>>();
+
         let system = System::new(platform, &descriptor.name, &descriptor.name, DefaultTaskRunner);
         system.filesystem().add_virtual(&jar_filename, jar);
 
@@ -148,6 +157,7 @@ impl J2MEEmulator {
             Self::do_start(
                 &system_clone,
                 jar_filename,
+                vendor_protos,
                 descriptor.properties,
                 descriptor.main_class_name,
                 &phone_number,
@@ -163,6 +173,7 @@ impl J2MEEmulator {
     async fn do_start(
         system: &System,
         jar_filename: String,
+        vendor_protos: Box<[WieJavaClassProto]>,
         properties: BTreeMap<String, String>,
         main_class_name: String,
         phone_number: &str,
@@ -185,7 +196,7 @@ impl J2MEEmulator {
         .chain(properties.iter().map(|(k, v)| (k.as_ref(), v.as_ref())))
         .collect::<Vec<_>>();
 
-        let protos = [wie_midp::get_protos().into(), wie_midp_vendor::get_protos().into()];
+        let protos = [wie_midp::get_protos().into(), vendor_protos];
         let jvm = JvmSupport::new_jvm(system, Some(&jar_filename), Box::new(protos), &properties, RustJavaJvmImplementation).await?;
         if let Err(error) = Canvas::set_key_codes(
             &jvm,
