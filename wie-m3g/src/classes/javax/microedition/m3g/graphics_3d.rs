@@ -725,7 +725,7 @@ impl Graphics3D {
             jvm.get_field(this, "javax/microedition/m3g/Graphics3D", "far", "F").await?,
         );
         if let Some((background, format_error)) = background {
-            Background::clear(jvm, &background, &mut target, viewport, format, format_error).await?;
+            Background::clear(jvm, &background, &mut target, format, format_error).await?;
         }
         for draw in draws {
             vertex::draw(&mut target, &draw.vertices, &draw.triangles, &draw.vertex_state, &draw.fragment_state);
