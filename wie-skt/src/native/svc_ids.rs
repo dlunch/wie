@@ -17,6 +17,15 @@ pub enum WIPICTableId {
     TerminalResources,
     Io,
     Reserved54,
+    Reserved55,
+    Wide,
+    Reserved49,
+    Reserved50,
+    Reserved51,
+    Reserved52,
+    Reserved53,
+    Unk75,
+    Unk76,
 }
 
 impl WIPICTableId {
