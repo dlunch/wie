@@ -45,49 +45,54 @@ pub fn interpolate(times: &[i32], values: &[f32], mode: i32, duration: i32, loop
     if !looping && next == count {
         return value(count - 1).to_vec();
     }
-    let i = (next + count - 1) % count;
-    let j = next % count;
+    let from = (next + count - 1) % count;
+    let to = next % count;
     if mode == KeyframeSequence::STEP || count == 1 {
-        return value(i).to_vec();
+        return value(from).to_vec();
     }
     let span = |a: usize, b: usize| f64::from(times[b] - times[a]) + if a > b { period } else { 0.0 };
-    let dt = span(i, j);
-    let start = f64::from(times[i]) - if next == 0 { period } else { 0.0 };
+    let dt = span(from, to);
+    let start = f64::from(times[from]) - if next == 0 { period } else { 0.0 };
     let s = ((time - start) / dt) as f32;
-    let (a, b) = (value(i), value(j));
-    if mode == KeyframeSequence::LINEAR {
-        return a.iter().zip(b).map(|(a, b)| a * (1.0 - s) + b * s).collect();
+    let (a, b) = (value(from), value(to));
+    match mode {
+        KeyframeSequence::LINEAR => a.iter().zip(b).map(|(a, b)| a * (1.0 - s) + b * s).collect(),
+        KeyframeSequence::SLERP => slerp(Quat::from_slice(a), Quat::from_slice(b), s).to_array().to_vec(),
+        _ => {
+            let before = (from + count - 1) % count;
+            let after = (to + 1) % count;
+            // The factors include the half in the centered difference. Constant endpoints have zero tangent.
+            let left = if !looping && from == 0 {
+                0.0
+            } else {
+                (dt / (span(before, from) + dt)) as f32
+            };
+            let right = if !looping && to == count - 1 {
+                0.0
+            } else {
+                (dt / (dt + span(to, after))) as f32
+            };
+            if mode == KeyframeSequence::SPLINE {
+                let (p, q) = (value(before), value(after));
+                let t = 1.0 - s;
+                (0..size)
+                    .map(|k| {
+                        let m0 = (b[k] - p[k]) * left;
+                        let m1 = (q[k] - a[k]) * right;
+                        // The cubic Hermite basis, grouped by (1 - s)^2 and s^2.
+                        t * t * ((1.0 + 2.0 * s) * a[k] + s * m0) + s * s * ((1.0 + 2.0 * t) * b[k] - t * m1)
+                    })
+                    .collect()
+            } else {
+                let (a, b) = (Quat::from_slice(a), Quat::from_slice(b));
+                let delta = log(a.conjugate() * b);
+                let m0 = (delta + log(Quat::from_slice(value(before)).conjugate() * a)) * left;
+                let m1 = (delta + log(b.conjugate() * Quat::from_slice(value(after)))) * right;
+                // from_scaled_axis(v) computes exp(v / 2).
+                let c = a * Quat::from_scaled_axis(m0 - delta);
+                let d = b * Quat::from_scaled_axis(delta - m1);
+                slerp(slerp(a, b, s), slerp(c, d, s), 2.0 * s * (1.0 - s)).to_array().to_vec()
+            }
+        }
     }
-    let prev = (i + count - 1) % count;
-    let after = (j + 1) % count;
-    // The factors include the half in the centered difference. Constant endpoints have zero tangent.
-    let left = if !looping && i == 0 { 0.0 } else { (dt / (span(prev, i) + dt)) as f32 };
-    let right = if !looping && j == count - 1 {
-        0.0
-    } else {
-        (dt / (dt + span(j, after))) as f32
-    };
-    if mode == KeyframeSequence::SPLINE {
-        let (p, q) = (value(prev), value(after));
-        let t = 1.0 - s;
-        return (0..size)
-            .map(|k| {
-                let m0 = (b[k] - p[k]) * left;
-                let m1 = (q[k] - a[k]) * right;
-                t * t * ((1.0 + 2.0 * s) * a[k] + s * m0) + s * s * ((1.0 + 2.0 * t) * b[k] - t * m1)
-            })
-            .collect();
-    }
-    let (a, b) = (Quat::from_slice(a), Quat::from_slice(b));
-    let q = slerp(a, b, s);
-    if mode == KeyframeSequence::SLERP {
-        return q.to_array().to_vec();
-    }
-    let delta = log(a.conjugate() * b);
-    let m0 = (delta + log(Quat::from_slice(value(prev)).conjugate() * a)) * left;
-    let m1 = (delta + log(b.conjugate() * Quat::from_slice(value(after)))) * right;
-    // from_scaled_axis(v) computes exp(v / 2).
-    let c = a * Quat::from_scaled_axis(m0 - delta);
-    let d = b * Quat::from_scaled_axis(delta - m1);
-    slerp(q, slerp(c, d, s), 2.0 * s * (1.0 - s)).to_array().to_vec()
 }
