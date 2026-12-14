@@ -31,9 +31,31 @@ pub enum Cull {
     None,
 }
 
+impl Cull {
+    #[inline]
+    pub fn rejects(&self, back_facing: bool) -> bool {
+        match self {
+            Self::Front => !back_facing,
+            Self::Back => back_facing,
+            Self::None => false,
+        }
+    }
+}
+
 pub struct Fog {
     pub color: Vec3,
     pub falloff: Falloff,
+}
+
+impl Fog {
+    #[inline]
+    pub fn apply(&self, color: Vec4, distance: f32) -> Vec4 {
+        let factor = match self.falloff {
+            Falloff::Linear { near, far } => ((far - distance) / (far - near)).clamp(0.0, 1.0),
+            Falloff::Exponential { density } => libm::expf(-density * distance),
+        };
+        self.color.lerp(color.truncate(), factor).extend(color.w)
+    }
 }
 
 pub enum Falloff {
@@ -45,7 +67,8 @@ pub struct FragmentState {
     pub cull: Cull,
     pub clockwise: bool,
     pub fog: Option<Fog>,
-    pub depth_offset: (f32, f32),
+    pub depth_offset_factor: f32,
+    pub depth_offset_units: f32,
     pub textures: [Option<Texture>; TEXTURE_UNITS],
     pub blend: (BlendFactor, BlendFactor),
     pub alpha_threshold: f32,
@@ -61,7 +84,8 @@ impl Default for FragmentState {
             cull: Cull::Back,
             clockwise: false,
             fog: None,
-            depth_offset: (0.0, 0.0),
+            depth_offset_factor: 0.0,
+            depth_offset_units: 0.0,
             textures: [None, None],
             blend: (BlendFactor::One, BlendFactor::Zero),
             alpha_threshold: 0.0,

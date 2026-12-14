@@ -155,10 +155,8 @@ impl CompositingMode {
         };
         Ok(FragmentState {
             blend,
-            depth_offset: (
-                jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetFactor", "F").await?,
-                jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetUnits", "F").await?,
-            ),
+            depth_offset_factor: jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetFactor", "F").await?,
+            depth_offset_units: jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetUnits", "F").await?,
             alpha_threshold: jvm
                 .get_field(mode, "javax/microedition/m3g/CompositingMode", "alphaThreshold", "F")
                 .await?,

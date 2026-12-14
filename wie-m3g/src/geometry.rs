@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use wie_backend::render::{
-    fragment::{Cull, FragmentState},
+    fragment::FragmentState,
     texture::{TEXTURE_UNITS, Texture},
     vertex::Vertex,
 };
@@ -52,8 +52,8 @@ impl Ray {
             let ac = points[k] - a;
             let normal = ab.cross(ac);
             let denom = self.direction.dot(normal);
-            let back = (denom > 0.0) != state.clockwise;
-            if denom == 0.0 || matches!((&state.cull, back), (Cull::Front, false) | (Cull::Back, true)) {
+            let back_facing = (denom > 0.0) != state.clockwise;
+            if denom == 0.0 || state.cull.rejects(back_facing) {
                 continue;
             }
             let distance = (a - self.origin).dot(normal) / denom;
