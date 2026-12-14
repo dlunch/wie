@@ -77,7 +77,7 @@ impl Transformable {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "non-affine transform").await);
         }
         let copy = jvm.instantiate_array("F", 16).await?;
-        jvm.store_array(&copy, 0, matrix.transpose().to_cols_array()).await?;
+        jvm.store_array(&copy, 0, matrix.to_rows_array()).await?;
         jvm.put_field(&this, "javax/microedition/m3g/Transformable", "matrix", "[F", copy).await
     }
 
@@ -184,13 +184,12 @@ impl Transformable {
 
     pub async fn composite<T: Sync>(jvm: &Jvm, this: &ClassInstanceRef<T>) -> JvmResult<Mat4> {
         let translation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
-        let orientation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
-        let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "matrix", "[F").await?;
         let mut result = Mat4::IDENTITY;
         if !translation.is_null() {
             let xyz: Vec<f32> = jvm.load_array(&translation, 0, 3).await?;
             result = Mat4::from_translation(Vec3::from_slice(&xyz));
         }
+        let orientation: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "orientation", "[F").await?;
         if !orientation.is_null() {
             let rotation: Vec<f32> = jvm.load_array(&orientation, 0, 4).await?;
             result *= Mat4::from_quat(Quat::from_slice(&rotation));
@@ -200,6 +199,7 @@ impl Transformable {
             let scale: Vec<f32> = jvm.load_array(&scale, 0, 3).await?;
             result *= Mat4::from_scale(Vec3::from_slice(&scale));
         }
+        let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transformable", "matrix", "[F").await?;
         if !matrix.is_null() {
             result *= Transform::matrix(jvm, &matrix).await?;
         }
@@ -281,6 +281,6 @@ impl Transformable {
         }
         let matrix = Self::composite(jvm, &this).await?;
         let output: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
-        jvm.store_array(&output, 0, matrix.transpose().to_cols_array()).await
+        jvm.store_array(&output, 0, matrix.to_rows_array()).await
     }
 }

@@ -437,7 +437,7 @@ impl Graphics3D {
             return Err(jvm.exception("java/lang/ArithmeticException", "singular camera transform").await);
         }
         let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Graphics3D", "cameraTransform", "[F").await?;
-        jvm.store_array(&matrix, 0, pose.transpose().to_cols_array()).await?;
+        jvm.store_array(&matrix, 0, pose.to_rows_array()).await?;
         jvm.put_field(
             this,
             "javax/microedition/m3g/Graphics3D",
@@ -487,8 +487,7 @@ impl Graphics3D {
         }
         let transforms: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "lightTransforms", "[F").await?;
         let pose = Transform::value(jvm, &transform).await?;
-        jvm.store_array(&transforms, index as usize * 16, pose.transpose().to_cols_array())
-            .await?;
+        jvm.store_array(&transforms, index as usize * 16, pose.to_rows_array()).await?;
         jvm.store_array(&lights, index as usize, [light]).await
     }
 
@@ -503,7 +502,7 @@ impl Graphics3D {
         let nodes = jvm.instantiate_array("Ljavax/microedition/m3g/Light;", lights.len()).await?;
         let transforms = jvm.instantiate_array("F", 16 * lights.len()).await?;
         jvm.store_array(&nodes, 0, lights.iter().map(|(light, _)| light.clone())).await?;
-        jvm.store_array(&transforms, 0, lights.iter().flat_map(|(_, pose)| pose.transpose().to_cols_array()))
+        jvm.store_array(&transforms, 0, lights.iter().flat_map(|(_, pose)| pose.to_rows_array()))
             .await?;
         jvm.put_field(
             this,
@@ -527,7 +526,7 @@ impl Graphics3D {
         let values: Vec<f32> = jvm.load_array(&transforms, 0, count * 16).await?;
         Ok(lights
             .into_iter()
-            .zip(values.as_chunks::<16>().0.iter().map(|m| Mat4::from_cols_array(m).transpose()))
+            .zip(values.as_chunks::<16>().0.iter().map(Mat4::from_rows_array))
             .collect())
     }
 

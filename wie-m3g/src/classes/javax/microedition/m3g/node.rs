@@ -101,7 +101,7 @@ impl Node {
             return Ok(false);
         };
         let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
-        jvm.store_array(&array, 0, matrix.transpose().to_cols_array()).await?;
+        jvm.store_array(&array, 0, matrix.to_rows_array()).await?;
         Ok(true)
     }
 

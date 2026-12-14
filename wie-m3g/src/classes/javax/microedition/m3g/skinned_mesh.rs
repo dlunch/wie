@@ -214,8 +214,8 @@ impl SkinnedMesh {
             let bind: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/SkinnedMesh", "inverseBind", "[F").await?;
             let values: Vec<f32> = jvm.load_array(&bind, index * 16, 16).await?;
             let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
-            jvm.store_array(&matrix, 0, Mat4::from_cols_slice(&values).transpose().to_cols_array())
-                .await?;
+            // inverseBind is column-major; Transform.matrix is row-major.
+            jvm.store_array(&matrix, 0, Mat4::from_cols_slice(&values).to_rows_array()).await?;
         }
         Ok(())
     }
