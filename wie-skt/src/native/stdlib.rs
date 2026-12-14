@@ -5,8 +5,8 @@ use wie_backend::System;
 use wie_core_arm::{
     ArmCore, EmulatedFunction, ResultWriter, SvcId,
     stdlib::{
-        atoi, localtime, memchr, memcmp, memcpy, memmove, memset, strcat, strchr, strcmp, strcpy, strlen, strncat, strncmp, strncpy, strstr, strtok,
-        strtol, time,
+        atoi, atol, localtime, memchr, memcmp, memcpy, memmove, memset, strcat, strchr, strcmp, strcpy, strlen, strncat, strncmp, strncpy, strstr,
+        strtok, strtol, time,
     },
 };
 use wie_util::{Result, WieError};
@@ -39,7 +39,7 @@ pub fn register_stdlib_svc_handler(core: &mut ArmCore, system: &System) -> Resul
             StdlibSvcId::Memset => return EmulatedFunction::call(&memset, core, &mut ()).await?.write(core, lr),
             StdlibSvcId::Atof => "atof",
             StdlibSvcId::Atoi => return EmulatedFunction::call(&atoi, core, &mut ()).await?.write(core, lr),
-            StdlibSvcId::Atol => "atol",
+            StdlibSvcId::Atol => return EmulatedFunction::call(&atol, core, &mut ()).await?.write(core, lr),
             StdlibSvcId::Strtod => "strtod",
             StdlibSvcId::Strtol => return EmulatedFunction::call(&strtol, core, &mut ()).await?.write(core, lr),
             StdlibSvcId::Strtoul => "strtoul",
