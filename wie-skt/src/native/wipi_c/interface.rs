@@ -1,4 +1,4 @@
-use bytemuck::{Pod, Zeroable};
+use bytemuck::{Pod, Zeroable, bytes_of_mut, cast_slice_mut};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, write_generic};
 use wie_wipi_c::WIPICMethodBody;
@@ -12,6 +12,9 @@ use crate::native::{
     SVC_CATEGORY_STDLIB, SVC_CATEGORY_WIPIC,
     svc_ids::{StdlibSvcId, WIPICTableId},
 };
+
+// Sized for the largest GIGA SDK vendor group (28 functions) found in these slots on older handset layouts.
+const UNBOUND_GROUP_FUNCTION_COUNT: u32 = 28;
 
 fn write_methods<const N: usize>(core: &mut ArmCore, table_id: WIPICTableId, methods: [WIPICMethodBody; N]) -> Result<u32> {
     let address = Allocator::alloc(core, (methods.len() * size_of::<TargetPtr>()) as u32)?;
@@ -67,7 +70,7 @@ pub fn install_wipic_interfaces(core: &mut ArmCore, root: u32) -> Result<()> {
         pow: core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Pow as u32)?,
         setlocale: core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Setlocale as u32)?,
     };
-    let links = ApiLinkTable {
+    let mut links = ApiLinkTable {
         kernel: write_interface(core, kernel)?,
         graphics: write_interface(core, graphics)?,
         database: write_methods(core, WIPICTableId::Database, method_table::get_database_method_table())?,
@@ -85,5 +88,16 @@ pub fn install_wipic_interfaces(core: &mut ArmCore, root: u32) -> Result<()> {
         stdlib: write_interface(core, stdlib)?,
         ..Zeroable::zeroed()
     };
+    // No WIPIC table id claims an unbound slot, so a call through one fails as unimplemented with its slot and function index.
+    for (slot, table) in cast_slice_mut::<_, TargetPtr>(bytes_of_mut(&mut links)).iter_mut().enumerate() {
+        if *table != 0 {
+            continue;
+        }
+        *table = Allocator::alloc(core, UNBOUND_GROUP_FUNCTION_COUNT * size_of::<TargetPtr>() as u32)?;
+        for function in 0..UNBOUND_GROUP_FUNCTION_COUNT {
+            let entry = core.make_svc_stub(SVC_CATEGORY_WIPIC, ((slot as u32) << 16) | function)?;
+            write_generic(core, *table + function * size_of::<TargetPtr>() as u32, entry)?;
+        }
+    }
     write_generic(core, root, links)
 }

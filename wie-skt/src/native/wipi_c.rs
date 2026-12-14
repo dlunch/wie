@@ -16,9 +16,9 @@ use context::SktWIPICContext;
 
 async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm), id: SvcId) -> Result<()> {
     let _frame = jvm.push_native_frame(&[]);
-    let table_id =
-        WIPICTableId::from_integer(id.0 >> 16).ok_or_else(|| WieError::Unimplemented(format!("Unknown SKT WIPIC table {}", id.0 >> 16)))?;
     let function_id = id.0 as u16;
+    let table_id = WIPICTableId::from_integer(id.0 >> 16)
+        .ok_or_else(|| WieError::Unimplemented(format!("SKT WIPIC link group {} function {function_id}", id.0 >> 16)))?;
     let (_, lr) = core.read_pc_lr()?;
     let body = method_table::get_method_body(table_id, function_id)
         .ok_or_else(|| WieError::Unimplemented(format!("Unknown SKT WIPIC SVC id {:#x}", id.0)))?;
