@@ -11,7 +11,7 @@ use wie_backend::{
         fragment::{BlendFactor, FragmentState},
         lighting::Light as RenderLight,
         target::Target,
-        texture::{TEXTURE_UNITS, Texture},
+        texture::TEXTURE_UNITS,
         vertex::{self, Vertex, VertexState},
     },
 };
@@ -23,7 +23,7 @@ use crate::{
         Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, MorphingMesh, Node, PolygonMode,
         RayIntersection, SkinnedMesh, Sprite3D, Texture2D, Transform, Transformable, TriangleStripArray, VertexBuffer, World,
     },
-    geometry::{Ray, SpriteQuad, ViewPick},
+    geometry::{Ray, ViewPick},
 };
 
 struct Submesh {
@@ -919,7 +919,7 @@ impl Graphics3D {
         match &visible.geometry {
             Geometry::Sprite(sprite) => {
                 let Some((quad, texture)) =
-                    Self::sprite(jvm, sprite, model_view, context.projection, Some(context.viewport), &mut context.images).await?
+                    Sprite3D::quad(jvm, sprite, model_view, context.projection, Some(context.viewport), &mut context.images).await?
                 else {
                     return Ok(None);
                 };
@@ -1072,41 +1072,6 @@ impl Graphics3D {
         Ok((vertices, triangles))
     }
 
-    async fn sprite(
-        jvm: &Jvm,
-        sprite: &ClassInstanceRef<Sprite3D>,
-        model_view: Mat4,
-        projection: Mat4,
-        viewport: Option<Vec2>,
-        images: &mut BTreeMap<usize, Arc<[Color]>>,
-    ) -> JvmResult<Option<(SpriteQuad, Texture)>> {
-        let viewport = if jvm.get_field::<bool>(sprite, "javax/microedition/m3g/Sprite3D", "scaled", "Z").await? {
-            None
-        } else if viewport.is_some() {
-            viewport
-        } else {
-            return Ok(None);
-        };
-        let x: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropX", "I").await?;
-        let y: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropY", "I").await?;
-        let width: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropWidth", "I").await?;
-        let height: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropHeight", "I").await?;
-        let image = jvm
-            .get_field(sprite, "javax/microedition/m3g/Sprite3D", "image", "Ljavax/microedition/m3g/Image2D;")
-            .await?;
-        let texture = Image2D::texture(jvm, &image, images).await?;
-        let size = Vec2::new(texture.width as f32, texture.height as f32);
-        let quad = SpriteQuad::project(
-            model_view,
-            projection,
-            viewport,
-            Vec2::new(x as f32, y as f32),
-            Vec2::new(width as f32, height as f32),
-            size,
-        );
-        Ok(quad.map(|quad| (quad, texture)))
-    }
-
     pub async fn pick(
         jvm: &Jvm,
         root: ClassInstanceRef<Node>,
@@ -1134,7 +1099,7 @@ impl Graphics3D {
                 }
                 Geometry::Sprite(sprite) => {
                     let Some(view) = &view else { continue };
-                    let Some((quad, texture)) = Self::sprite(jvm, sprite, view.view * visible.model, view.projection, None, &mut images).await?
+                    let Some((quad, texture)) = Sprite3D::quad(jvm, sprite, view.view * visible.model, view.projection, None, &mut images).await?
                     else {
                         continue;
                     };
