@@ -8017,6 +8017,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wie-micro3d"
+version = "0.3.4"
+dependencies = [
+ "bytemuck",
+ "libm",
+]
+
+[[package]]
 name = "wie-midp"
 version = "0.3.4"
 dependencies = [
@@ -8137,6 +8145,7 @@ dependencies = [
  "test-utils",
  "tracing",
  "wie-backend",
+ "wie-micro3d",
  "wie-util",
  "wipi-types",
 ]

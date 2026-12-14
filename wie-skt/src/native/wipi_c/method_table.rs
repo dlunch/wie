@@ -5,7 +5,11 @@ use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError};
 use wie_wipi_c::{
     MethodImpl, WIPICContext, WIPICMethodBody,
-    api::{database, fs, graphics, im, kernel, media, misc, net, phone, serial, term_res, uic, util},
+    api::{
+        database, fs, graphics, im, kernel, media,
+        micro3d::{act_table, atrans3i, figure, m3d, render, texture, util3d, vec3i},
+        misc, net, phone, serial, term_res, uic, util,
+    },
 };
 use wipi_types::{
     skt::wipic::{
@@ -603,6 +607,115 @@ pub fn get_reserved54_method_table() -> [WIPICMethodBody; size_of::<ReserveApiLi
     [gen_stub(0, "MC_Reserve")]
 }
 
+pub fn get_micro3d_act_table_method_table() -> [WIPICMethodBody; 6] {
+    [
+        act_table::initialize.into_body(),
+        act_table::finalize.into_body(),
+        act_table::load_mtra_data.into_body(),
+        gen_stub(3, "OEMC_Micro3D_ActTable_getNumActions"),
+        act_table::get_num_frames.into_body(),
+        act_table::is_locked.into_body(),
+    ]
+}
+
+pub fn get_micro3d_atrans3i_method_table() -> [WIPICMethodBody; 15] {
+    [
+        gen_stub(0, "OEMC_Micro3D_Atrans3i_set"),
+        atrans3i::set_identity.into_body(),
+        atrans3i::trans_point.into_body(),
+        atrans3i::multiply.into_body(),
+        atrans3i::multiply2.into_body(),
+        atrans3i::set_rotate_x.into_body(),
+        atrans3i::set_rotate_y.into_body(),
+        atrans3i::set_rotate_z.into_body(),
+        atrans3i::set_rotate_v.into_body(),
+        atrans3i::set_view_trans.into_body(),
+        gen_stub(10, "OEMC_Micro3D_Atrans3i_normalize"),
+        gen_stub(11, "OEMC_Micro3D_Atrans3iArray_initialize"),
+        gen_stub(12, "OEMC_Micro3D_Atrans3iArray_finalize"),
+        gen_stub(13, "OEMC_Micro3D_Atrans3iArray_set"),
+        gen_stub(14, "OEMC_Micro3D_Atrans3iArray_isLocked"),
+    ]
+}
+
+pub fn get_micro3d_figure_method_table() -> [WIPICMethodBody; 8] {
+    [
+        figure::initialize.into_body(),
+        figure::finalize.into_body(),
+        figure::load_mbac_data.into_body(),
+        figure::set_posture.into_body(),
+        gen_stub(4, "OEMC_Micro3D_Figure_setPattern"),
+        gen_stub(5, "OEMC_Micro3D_Figure_getPattern"),
+        gen_stub(6, "OEMC_Micro3D_Figure_getNumPatterns"),
+        figure::is_locked.into_body(),
+    ]
+}
+
+pub fn get_micro3d_m3d_method_table() -> [WIPICMethodBody; 2] {
+    [m3d::start.into_body(), gen_stub(1, "OEMC_Micro3D_m3d_end")]
+}
+
+// This layout's Render table has no setVramGiga after setVram, unlike the SDK header.
+pub fn get_micro3d_render_method_table() -> [WIPICMethodBody; 27] {
+    [
+        render::initialize.into_body(),
+        render::finalize.into_body(),
+        render::set_vram.into_body(),
+        gen_stub(3, "OEMC_Micro3D_Render_setClipRect"),
+        render::set_view_trans.into_body(),
+        render::set_screen_center.into_body(),
+        render::set_perspective_fov.into_body(),
+        gen_stub(7, "OEMC_Micro3D_Render_setPerspectiveWH"),
+        gen_stub(8, "OEMC_Micro3D_Render_setOrthographicScale"),
+        render::set_orthographic_wh.into_body(),
+        render::set_attribute.into_body(),
+        render::get_attribute.into_body(),
+        render::set_ambient_light.into_body(),
+        render::set_direction_light.into_body(),
+        gen_stub(14, "OEMC_Micro3D_Render_setSphereTexture"),
+        gen_stub(15, "OEMC_Micro3D_Render_setToonParam"),
+        render::set_texture.into_body(),
+        gen_stub(17, "OEMC_Micro3D_Render_setTextureArray"),
+        render::flush.into_body(),
+        render::draw_figure.into_body(),
+        gen_stub(20, "OEMC_Micro3D_Render_drawFigure_v2"),
+        gen_stub(21, "OEMC_Micro3D_Render_setTextureIndex"),
+        gen_stub(22, "OEMC_Micro3D_Render_setViewTransArray"),
+        gen_stub(23, "OEMC_Micro3D_Render_setViewTransIndex"),
+        render::draw_primitive.into_body(),
+        gen_stub(25, "OEMC_Micro3D_Render_setPerspectiveW"),
+        gen_stub(26, "OEMC_Micro3D_Render_setOrthographicW"),
+    ]
+}
+
+pub fn get_micro3d_texture_method_table() -> [WIPICMethodBody; 5] {
+    [
+        texture::initialize.into_body(),
+        texture::finalize.into_body(),
+        texture::load_bmp_data.into_body(),
+        gen_stub(3, "OEMC_Micro3D_Texture_isSphereTexture"),
+        texture::is_locked.into_body(),
+    ]
+}
+
+pub fn get_micro3d_util3d_method_table() -> [WIPICMethodBody; 4] {
+    [
+        util3d::i_sqrt.into_body(),
+        util3d::sin12.into_body(),
+        util3d::cos12.into_body(),
+        gen_stub(3, "OEMC_Micro3D_Util3D_getVersion"),
+    ]
+}
+
+pub fn get_micro3d_vec3i_method_table() -> [WIPICMethodBody; 4] {
+    [
+        gen_stub(0, "OEMC_Micro3D_Vec3i_dot"),
+        gen_stub(1, "OEMC_Micro3D_Vec3i_cross"),
+        vec3i::cross2.into_body(),
+        vec3i::normalize12.into_body(),
+    ]
+}
+
 pub fn get_stub_method_table(name: &'static str) -> [WIPICMethodBody; 64] {
     array::from_fn(|index| gen_stub(index as u16, name))
 }
@@ -836,15 +949,15 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
         WIPICTableId::TerminalResources => get_terminal_resources_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Io => get_io_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Reserved54 => get_reserved54_method_table().into_iter().nth(function_id as usize),
-        WIPICTableId::Reserved55 => get_stub_method_table("reserved55").into_iter().nth(function_id as usize),
-        WIPICTableId::Wide => get_stub_method_table("wide").into_iter().nth(function_id as usize),
-        WIPICTableId::Reserved49 => get_stub_method_table("reserved49").into_iter().nth(function_id as usize),
-        WIPICTableId::Reserved50 => get_stub_method_table("reserved50").into_iter().nth(function_id as usize),
-        WIPICTableId::Reserved51 => get_stub_method_table("reserved51").into_iter().nth(function_id as usize),
-        WIPICTableId::Reserved52 => get_stub_method_table("reserved52").into_iter().nth(function_id as usize),
-        WIPICTableId::Reserved53 => get_stub_method_table("reserved53").into_iter().nth(function_id as usize),
-        WIPICTableId::Unk75 => get_stub_method_table("unk75").into_iter().nth(function_id as usize),
-        WIPICTableId::Unk76 => get_stub_method_table("unk76").into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DActTable => get_micro3d_act_table_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DAtrans3i => get_micro3d_atrans3i_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DFigure => get_micro3d_figure_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DM3d => get_micro3d_m3d_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DRender => get_micro3d_render_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DTexture => get_micro3d_texture_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DUtil3d => get_micro3d_util3d_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DVec3i => get_micro3d_vec3i_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Micro3DWorld => get_stub_method_table("OEMC_Micro3D_World").into_iter().nth(function_id as usize),
     }
 }
 

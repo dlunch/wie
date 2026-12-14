@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-bytemuck = { workspace = true }
+bytemuck = { workspace = true, features = ["min_const_generics"] }
 encoding_rs = { workspace = true }
 tracing = { workspace = true }
 
@@ -16,6 +16,7 @@ wipi-types = { workspace = true }
 
 wie-util = { workspace = true }
 wie-backend = { workspace = true }
+wie-micro3d = { workspace = true }
 
 [dev-dependencies]
 futures-test = { workspace = true }

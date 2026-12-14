@@ -4,6 +4,7 @@ pub mod graphics;
 pub mod im;
 pub mod kernel;
 pub mod media;
+pub mod micro3d;
 pub mod misc;
 pub mod net;
 pub mod phone;
