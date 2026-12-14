@@ -119,11 +119,12 @@ impl<'a> Reader<'a> {
     }
 
     pub fn float(&mut self) -> Result<f32> {
-        let f = f32::from_le_bytes(self.take()?);
-        if !f.is_normal() && f.to_bits() != 0 {
+        let value = f32::from_le_bytes(self.take()?);
+        // The format forbids denormals, infinities, NaN and negative zero.
+        if !value.is_normal() && value.to_bits() != 0 {
             return Err(Invalid);
         }
-        Ok(f)
+        Ok(value)
     }
 
     pub fn rgb(&mut self) -> Result<i32> {
@@ -143,36 +144,46 @@ impl<'a> Reader<'a> {
 
     pub fn section(&mut self) -> Result<Cow<'a, [u8]>> {
         let compression = Compression::try_from(self.byte()?)?;
-        let len = self.uint()?;
-        let size = self.uint()?;
-        let payload = self.0.split_off(..len.checked_sub(13).ok_or(Invalid)?).ok_or(Invalid)?;
+        let total_length = self.uint()?;
+        let uncompressed_length = self.uint()?;
+        // The total length also counts the 9-byte section header and the 4-byte checksum.
+        let payload_length = total_length.checked_sub(13).ok_or(Invalid)?;
+        let payload = self.0.split_off(..payload_length).ok_or(Invalid)?;
         self.uint()?; // Section checksum
-        if size == 0 {
+        if uncompressed_length == 0 {
             return Ok(Cow::Borrowed(&[]));
         }
         match compression {
             Compression::None => Ok(Cow::Borrowed(payload)),
-            Compression::Zlib => Ok(Cow::Owned(decompress_to_vec_zlib_with_limit(payload, size).map_err(|_| Invalid)?)),
+            Compression::Zlib => {
+                let objects = decompress_to_vec_zlib_with_limit(payload, uncompressed_length).map_err(|_| Invalid)?;
+                Ok(Cow::Owned(objects))
+            }
         }
     }
 
     pub fn header(data: &'a [u8]) -> Result<(Self, bool)> {
         let mut file = Reader(data.strip_prefix(b"\xabJSR184\xbb\r\n\x1a\n").ok_or(Invalid)?);
+        // The header section is never compressed and holds only the header object.
         let Cow::Borrowed(section) = file.section()? else { return Err(Invalid) };
         let mut records = Reader(section);
         if ObjectType::from(records.byte()?) != ObjectType::Header {
             return Err(Invalid);
         }
         let mut header = Reader(records.bytes()?);
-        if !records.0.is_empty() || header.take::<2>()? != [1, 0] {
+        if !records.0.is_empty() {
+            return Err(Invalid);
+        }
+        let version = header.take::<2>()?;
+        if version != [1, 0] {
             return Err(Invalid);
         }
         let external = header.boolean()?;
-        let size = header.uint()?;
+        let total_file_size = header.uint()?;
         header.uint()?; // Approximate content size is only a download hint.
         CStr::from_bytes_until_nul(header.0).map_err(|_| Invalid)?;
         let offset = data.len() - file.0.len();
-        Ok((Reader(data.get(offset..size).ok_or(Invalid)?), external))
+        Ok((Reader(data.get(offset..total_file_size).ok_or(Invalid)?), external))
     }
 
     pub fn matrix(&mut self) -> Result<[f32; 16]> {
@@ -185,19 +196,22 @@ impl<'a> Reader<'a> {
 
     pub fn vertices(&mut self, size: i32, components: i32, count: i32, encoding: i32) -> Result<Vec<i16>> {
         let encoding = VertexEncoding::try_from(encoding)?;
+        let components = components as usize;
         let mut values = Vec::new();
-        for _ in 0..count {
-            for _ in 0..components {
-                let mut value = if size == 1 {
-                    self.byte()? as i8 as i16
-                } else {
-                    i16::from_le_bytes(self.take()?)
-                };
-                if matches!(encoding, VertexEncoding::Delta) && values.len() >= components as usize {
-                    value = value.wrapping_add(values[values.len() - components as usize]);
+        for index in 0..count as usize * components {
+            let mut value = if size == 1 {
+                self.byte()? as i8 as i16
+            } else {
+                i16::from_le_bytes(self.take()?)
+            };
+            // Delta-encoded components add to the same component of the previous vertex and wrap at the component size.
+            if matches!(encoding, VertexEncoding::Delta) && index >= components {
+                value = value.wrapping_add(values[index - components]);
+                if size == 1 {
+                    value = value as i8 as i16;
                 }
-                values.push(if size == 1 { value as i8 as i16 } else { value });
             }
+            values.push(value);
         }
         Ok(values)
     }

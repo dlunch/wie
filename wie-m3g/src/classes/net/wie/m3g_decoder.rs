@@ -166,20 +166,34 @@ impl M3GDecoder {
     }
 
     async fn decode(jvm: &Jvm, decoder: ClassInstanceRef<Self>, data: &[u8]) -> Result<ClassInstanceRef<Array<Object3D>>> {
-        let Ok((mut file, external)) = Reader::header(data) else {
-            let (image, color) = decode_png(data).map_err(|_| Invalid)?;
-            let format = match (color.has_color(), color.has_alpha()) {
-                (false, false) => Image2D::LUMINANCE,
-                (false, true) => Image2D::LUMINANCE_ALPHA,
-                (true, false) => Image2D::RGB,
-                (true, true) => Image2D::RGBA,
-            };
-            let pixels = image.colors().into_iter().map(|c| ArgbPixel::from_color(c) as i32).collect();
-            let object = Image2D::from_pixels(jvm, format, image.width() as i32, image.height() as i32, pixels).await?;
-            let roots = jvm.instantiate_array("Ljavax/microedition/m3g/Object3D;", 1).await?;
-            jvm.store_array(&roots, 0, [object]).await?;
-            return Ok(roots.into());
+        // The Loader accepts M3G files and PNG images, and the PNG decoder rejects anything else.
+        match Reader::header(data) {
+            Ok((file, external)) => Self::m3g_objects(jvm, decoder, file, external).await,
+            Err(Invalid) => Self::png_image(jvm, data).await,
+        }
+    }
+
+    async fn png_image(jvm: &Jvm, data: &[u8]) -> Result<ClassInstanceRef<Array<Object3D>>> {
+        let (image, color_type) = decode_png(data).map_err(|_| Invalid)?;
+        let format = match (color_type.has_color(), color_type.has_alpha()) {
+            (false, false) => Image2D::LUMINANCE,
+            (false, true) => Image2D::LUMINANCE_ALPHA,
+            (true, false) => Image2D::RGB,
+            (true, true) => Image2D::RGBA,
         };
+        let pixels = image.colors().into_iter().map(|color| ArgbPixel::from_color(color) as i32).collect();
+        let object = Image2D::from_pixels(jvm, format, image.width() as i32, image.height() as i32, pixels).await?;
+        let roots = jvm.instantiate_array("Ljavax/microedition/m3g/Object3D;", 1).await?;
+        jvm.store_array(&roots, 0, [object]).await?;
+        Ok(roots.into())
+    }
+
+    async fn m3g_objects(
+        jvm: &Jvm,
+        decoder: ClassInstanceRef<Self>,
+        mut file: Reader<'_>,
+        external: bool,
+    ) -> Result<ClassInstanceRef<Array<Object3D>>> {
         // Indices 0 and 1 are reserved for null and the file header.
         let mut entries = vec![ClassInstanceRef::<Object3D>::new(None); 2];
         if external {
@@ -193,6 +207,7 @@ impl M3GDecoder {
                     .map_err(|_| Invalid)?
                     .to_str()
                     .map_err(|_| Invalid)?;
+                // Data loaded from a byte array has no location to resolve relative names against.
                 if decoder.is_null() && !path.contains(':') {
                     return Err(DecodeError::Invalid);
                 }
@@ -205,9 +220,12 @@ impl M3GDecoder {
                         (name, decoder.clone()),
                     )
                     .await?;
-                let count = jvm.array_length(&roots).await?.min(1);
-                let mut first = jvm.load_array(&roots, 0, count).await?;
-                entries.push(first.pop().unwrap_or_else(|| ClassInstanceRef::new(None)));
+                let first_root = if jvm.array_length(&roots).await? == 0 {
+                    ClassInstanceRef::new(None)
+                } else {
+                    jvm.load_array(&roots, 0, 1).await?.remove(0)
+                };
+                entries.push(first_root);
             }
         }
         let initial = jvm.instantiate_array("Ljavax/microedition/m3g/Object3D;", entries.len()).await?;
