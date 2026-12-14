@@ -7,6 +7,11 @@ use wie_jvm_support::WieJvmContext;
 
 use crate::classes::javax::microedition::m3g::IndexBuffer;
 
+enum Indices {
+    First(i32),
+    Explicit(ClassInstanceRef<Array<i32>>),
+}
+
 // class javax.microedition.m3g.TriangleStripArray
 #[java_class(
     name = "javax/microedition/m3g/TriangleStripArray",
@@ -32,25 +37,57 @@ impl TriangleStripArray {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.TriangleStripArray::<init>({this:?}, {indices:?}, {strip_lengths:?})");
 
+        if indices.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "indices").await);
+        }
+        Self::initialize(jvm, this, Indices::Explicit(indices), strip_lengths).await
+    }
+
+    #[method(constructor, public)]
+    async fn init_sequential(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        first_index: i32,
+        strip_lengths: ClassInstanceRef<Array<i32>>,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.TriangleStripArray::<init>({this:?}, {first_index}, {strip_lengths:?})");
+
+        Self::initialize(jvm, this, Indices::First(first_index), strip_lengths).await
+    }
+
+    async fn initialize(jvm: &Jvm, this: ClassInstanceRef<Self>, indices: Indices, strip_lengths: ClassInstanceRef<Array<i32>>) -> JvmResult<()> {
         let _: () = jvm
             .invoke_special(&this, "javax/microedition/m3g/IndexBuffer", "<init>", "()V", ())
             .await?;
-        if indices.is_null() || strip_lengths.is_null() {
-            return Err(jvm.exception("java/lang/NullPointerException", "indices or strip lengths").await);
+        if strip_lengths.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "strip lengths").await);
         }
         let lengths: Vec<i32> = jvm.load_array(&strip_lengths, 0, jvm.array_length(&strip_lengths).await?).await?;
         if lengths.is_empty() || lengths.iter().any(|&n| n < 3) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "strip lengths").await);
         }
         let count: i64 = lengths.iter().map(|&n| n as i64).sum();
-        if count > jvm.array_length(&indices).await? as i64 {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "too few indices").await);
-        }
-        let mut values: Vec<i32> = jvm.load_array(&indices, 0, jvm.array_length(&indices).await?).await?;
-        if values.iter().any(|&i| !(0..=65535).contains(&i)) {
-            return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "vertex index").await);
-        }
-        values.truncate(count as usize);
+        let values = match indices {
+            Indices::First(first) => {
+                if first < 0 || first as i64 + count > 65535 {
+                    return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "vertex range").await);
+                }
+                (first..first + count as i32).collect()
+            }
+            Indices::Explicit(indices) => {
+                let length = jvm.array_length(&indices).await?;
+                if count > length as i64 {
+                    return Err(jvm.exception("java/lang/IllegalArgumentException", "too few indices").await);
+                }
+                let mut values: Vec<i32> = jvm.load_array(&indices, 0, length).await?;
+                if values.iter().any(|&i| !(0..=65535).contains(&i)) {
+                    return Err(jvm.exception("java/lang/IndexOutOfBoundsException", "vertex index").await);
+                }
+                values.truncate(count as usize);
+                values
+            }
+        };
         let copy = jvm.instantiate_array("I", values.len()).await?;
         jvm.store_array(&copy, 0, values).await?;
         let strips = jvm.instantiate_array("I", lengths.len()).await?;

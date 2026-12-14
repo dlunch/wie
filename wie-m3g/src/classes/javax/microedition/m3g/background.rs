@@ -153,7 +153,14 @@ impl Background {
         jvm.get_field(&this, "javax/microedition/m3g/Background", "cropY", "I").await
     }
 
-    pub async fn clear(jvm: &Jvm, this: &ClassInstanceRef<Self>, target: &mut Target<'_>, viewport: Clip, format: i32) -> JvmResult<()> {
+    pub async fn clear(
+        jvm: &Jvm,
+        this: &ClassInstanceRef<Self>,
+        target: &mut Target<'_>,
+        viewport: Clip,
+        format: i32,
+        format_error: &str,
+    ) -> JvmResult<()> {
         if this.is_null() {
             target.clear(Some(|_, _| ArgbPixel::to_color(0)), true);
             return Ok(());
@@ -170,7 +177,7 @@ impl Background {
         }
         let (image_format, source) = Image2D::storage(jvm, &image).await?;
         if format != image_format {
-            return Err(jvm.exception("java/lang/IllegalStateException", "background format").await);
+            return Err(jvm.exception(format_error, "background format").await);
         }
         let width: i32 = jvm.get_field(this, "javax/microedition/m3g/Background", "cropWidth", "I").await?;
         let height: i32 = jvm.get_field(this, "javax/microedition/m3g/Background", "cropHeight", "I").await?;
