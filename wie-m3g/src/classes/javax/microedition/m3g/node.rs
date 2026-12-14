@@ -107,26 +107,26 @@ impl Node {
 
     pub async fn transform_to(jvm: &Jvm, this: ClassInstanceRef<Node>, target: ClassInstanceRef<Node>) -> JvmResult<Option<Mat4>> {
         // Only the target branch below the common ancestor needs to be invertible.
-        let mut path = BTreeMap::new();
+        let mut to_ancestor = BTreeMap::new();
         let mut node = this;
-        let mut source = Mat4::IDENTITY;
+        let mut this_to_node = Mat4::IDENTITY;
         while !node.is_null() {
-            path.insert(node.identity(), source);
-            source = Transformable::composite(jvm, &node).await? * source;
+            to_ancestor.insert(node.identity(), this_to_node);
+            this_to_node = Transformable::composite(jvm, &node).await? * this_to_node;
             node = jvm
                 .get_field(&node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
                 .await?;
         }
         let mut node = target;
-        let mut dest = Mat4::IDENTITY;
+        let mut target_to_node = Mat4::IDENTITY;
         while !node.is_null() {
-            if let Some(source) = path.get(&node.identity()) {
-                if dest.determinant() == 0.0 {
+            if let Some(this_to_common) = to_ancestor.get(&node.identity()) {
+                if target_to_node.determinant() == 0.0 {
                     return Err(jvm.exception("java/lang/ArithmeticException", "singular target transform").await);
                 }
-                return Ok(Some(dest.inverse() * *source));
+                return Ok(Some(target_to_node.inverse() * *this_to_common));
             }
-            dest = Transformable::composite(jvm, &node).await? * dest;
+            target_to_node = Transformable::composite(jvm, &node).await? * target_to_node;
             node = jvm
                 .get_field(&node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
                 .await?;
@@ -286,60 +286,84 @@ impl Node {
         };
         let mut stack = vec![this];
         while let Some(node) = stack.pop() {
-            Object3D::descendants(jvm, &node, &mut stack).await?;
-            let z: i32 = jvm.get_field(&node, "javax/microedition/m3g/Node", "zTarget", "I").await?;
-            let y: i32 = jvm.get_field(&node, "javax/microedition/m3g/Node", "yTarget", "I").await?;
-            if z == Self::NONE && y == Self::NONE {
+            Self::push_children(jvm, &node, &mut stack).await?;
+            Self::align_node(jvm, &node, &reference).await?;
+        }
+        Ok(())
+    }
+
+    async fn align_node(jvm: &Jvm, node: &ClassInstanceRef<Node>, reference: &ClassInstanceRef<Node>) -> JvmResult<()> {
+        let z_target: i32 = jvm.get_field(node, "javax/microedition/m3g/Node", "zTarget", "I").await?;
+        let y_target: i32 = jvm.get_field(node, "javax/microedition/m3g/Node", "yTarget", "I").await?;
+        if z_target == Self::NONE && y_target == Self::NONE {
+            return Ok(());
+        }
+        let parent: ClassInstanceRef<Node> = jvm
+            .get_field(node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
+            .await?;
+        let mut rotation = Quat::IDENTITY;
+        for (target, reference_field, axis) in [(z_target, "zRef", Vec3::Z), (y_target, "yRef", Vec3::Y)] {
+            if target == Self::NONE {
                 continue;
             }
-            let parent: ClassInstanceRef<Node> = jvm
-                .get_field(&node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
+            let own_reference: ClassInstanceRef<Node> = jvm
+                .get_field(node, "javax/microedition/m3g/Node", reference_field, "Ljavax/microedition/m3g/Node;")
                 .await?;
-            let mut rotation = Quat::IDENTITY;
-            for (target, field, axis) in [(z, "zRef", Vec3::Z), (y, "yRef", Vec3::Y)] {
-                if target == Self::NONE {
-                    continue;
-                }
-                let fixed: ClassInstanceRef<Node> = jvm
-                    .get_field(&node, "javax/microedition/m3g/Node", field, "Ljavax/microedition/m3g/Node;")
-                    .await?;
-                let source = if fixed.is_null() { &reference } else { &fixed };
-                if Self::to_ancestor(jvm, source.clone(), node.identity()).await?.is_some() {
-                    return Err(jvm.exception("java/lang/IllegalStateException", "alignment to self or descendant").await);
-                }
-                let Some(matrix) = Self::transform_to(jvm, source.clone(), parent.clone()).await? else {
-                    return Err(jvm.exception("java/lang/IllegalStateException", "disconnected alignment").await);
-                };
-                // The aligned frame starts at T, independent of the previous R, scale and general transform.
-                let direction = match target {
-                    Self::ORIGIN => {
-                        let translation: ClassInstanceRef<Array<f32>> =
-                            jvm.get_field(&node, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
-                        let mut origin = matrix.w_axis.truncate();
-                        if !translation.is_null() {
-                            let xyz: Vec<f32> = jvm.load_array(&translation, 0, 3).await?;
-                            origin -= Vec3::from_slice(&xyz);
-                        }
-                        origin
-                    }
-                    Self::X_AXIS => matrix.x_axis.truncate(),
-                    Self::Y_AXIS => matrix.y_axis.truncate(),
-                    _ => matrix.z_axis.truncate(),
-                };
-                let Some(direction) = direction.try_normalize() else {
-                    return Err(jvm.exception("java/lang/ArithmeticException", "zero alignment direction").await);
-                };
-                if z != Self::NONE && axis == Vec3::Y {
-                    let local = rotation.inverse() * direction;
-                    rotation *= Quat::from_rotation_z(atan2f(-local.x, local.y));
-                } else {
-                    rotation = Quat::from_rotation_arc(axis, direction);
-                }
+            let source = if own_reference.is_null() { reference } else { &own_reference };
+            if Self::to_ancestor(jvm, source.clone(), node.identity()).await?.is_some() {
+                return Err(jvm.exception("java/lang/IllegalStateException", "alignment to self or descendant").await);
             }
-            let orientation = jvm.instantiate_array("F", 4).await?;
-            jvm.store_array(&orientation, 0, rotation.to_array()).await?;
-            jvm.put_field(&node, "javax/microedition/m3g/Transformable", "orientation", "[F", orientation)
+            let Some(matrix) = Self::transform_to(jvm, source.clone(), parent.clone()).await? else {
+                return Err(jvm.exception("java/lang/IllegalStateException", "disconnected alignment").await);
+            };
+            // The aligned frame starts at T, independent of the previous R, scale and general transform.
+            let direction = match target {
+                Self::ORIGIN => {
+                    let translation: ClassInstanceRef<Array<f32>> =
+                        jvm.get_field(node, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
+                    let mut origin = matrix.w_axis.truncate();
+                    if !translation.is_null() {
+                        let xyz: Vec<f32> = jvm.load_array(&translation, 0, 3).await?;
+                        origin -= Vec3::from_slice(&xyz);
+                    }
+                    origin
+                }
+                Self::X_AXIS => matrix.x_axis.truncate(),
+                Self::Y_AXIS => matrix.y_axis.truncate(),
+                _ => matrix.z_axis.truncate(),
+            };
+            let Some(direction) = direction.try_normalize() else {
+                return Err(jvm.exception("java/lang/ArithmeticException", "zero alignment direction").await);
+            };
+            // Z is aligned first; a Y alignment after it may only rotate about the new Z axis.
+            let twist_about_z = axis == Vec3::Y && z_target != Self::NONE;
+            if twist_about_z {
+                let local = rotation.inverse() * direction;
+                rotation *= Quat::from_rotation_z(atan2f(-local.x, local.y));
+            } else {
+                rotation = Quat::from_rotation_arc(axis, direction);
+            }
+        }
+        let orientation = jvm.instantiate_array("F", 4).await?;
+        jvm.store_array(&orientation, 0, rotation.to_array()).await?;
+        jvm.put_field(node, "javax/microedition/m3g/Transformable", "orientation", "[F", orientation)
+            .await
+    }
+
+    // The skeleton group of a SkinnedMesh counts as its child.
+    pub async fn push_children<T: Sync>(jvm: &Jvm, node: &ClassInstanceRef<T>, stack: &mut Vec<ClassInstanceRef<T>>) -> JvmResult<()> {
+        if jvm.is_instance(&***node, "javax/microedition/m3g/Group") {
+            let array: ClassInstanceRef<Array<Object3D>> = jvm
+                .get_field(node, "javax/microedition/m3g/Group", "children", "[Ljavax/microedition/m3g/Node;")
                 .await?;
+            let items: Vec<ClassInstanceRef<T>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
+            stack.extend(items);
+        }
+        if jvm.is_instance(&***node, "javax/microedition/m3g/SkinnedMesh") {
+            stack.push(
+                jvm.get_field(node, "javax/microedition/m3g/SkinnedMesh", "skeleton", "Ljavax/microedition/m3g/Group;")
+                    .await?,
+            );
         }
         Ok(())
     }
