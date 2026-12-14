@@ -180,8 +180,6 @@ impl M3GObjectDecoder {
         let step = if palette.is_empty() { stride } else { 1 };
         let len = width.checked_mul(height).and_then(|n| n.checked_mul(step as i32)).ok_or(Invalid)?;
         let pixels = pixels.get(..len as usize).ok_or(Invalid)?;
-        // Some indexed images use a zero-filled fourth byte for the entire opaque palette.
-        let opaque = format == Image2D::RGBA && !palette.is_empty() && palette.chunks_exact(stride).all(|entry| entry[3] == 0);
         let mut colors = Vec::new();
         for pixel in pixels.chunks_exact(step) {
             let pixel = if palette.is_empty() {
@@ -195,7 +193,7 @@ impl M3GObjectDecoder {
                 Image2D::LUMINANCE => [255, pixel[0], pixel[0], pixel[0]],
                 Image2D::LUMINANCE_ALPHA => [pixel[1], pixel[0], pixel[0], pixel[0]],
                 Image2D::RGB => [255, pixel[0], pixel[1], pixel[2]],
-                _ => [if opaque { 255 } else { pixel[3] }, pixel[0], pixel[1], pixel[2]],
+                _ => [pixel[3], pixel[0], pixel[1], pixel[2]],
             };
             colors.push(i32::from_be_bytes(argb));
         }

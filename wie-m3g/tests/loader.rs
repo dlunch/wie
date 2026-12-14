@@ -213,14 +213,14 @@ fn named_resources_resolve_relative_to_each_referring_file() -> Result<()> {
 }
 
 #[test]
-fn indexed_image_keeps_user_parameters_and_opaque_palette() -> Result<()> {
+fn indexed_image_keeps_user_parameters_and_palette_alpha() -> Result<()> {
     run_jvm_test(
         Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
         |jvm| async move {
             let mut image = [42u32, 0, 1, 7, 2].map(u32::to_le_bytes).concat();
             image.extend([0xab, 0xcd, Image2D::RGBA as u8, 0]);
             image.extend([1u32, 1, 4].map(u32::to_le_bytes).concat());
-            image.extend([0x80, 0x40, 0xf0, 0]);
+            image.extend([0x80, 0x40, 0xf0, 0x7f]);
             image.extend(1u32.to_le_bytes());
             image.push(0);
             let bytes = file(&section(&record(10, &image), false), false);
@@ -249,7 +249,7 @@ fn indexed_image_keeps_user_parameters_and_opaque_palette() -> Result<()> {
                 .await?;
             assert_eq!(jvm.load_array::<i8>(&value, 0, 2).await?, [0xab_u8 as i8, 0xcd_u8 as i8]);
             let (_, pixels) = Image2D::storage(&jvm, &image).await?;
-            assert_eq!(ArgbPixel::from_color(Image::image(&jvm, &pixels).await?.get_pixel(0, 0)), 0xff8040f0);
+            assert_eq!(ArgbPixel::from_color(Image::image(&jvm, &pixels).await?.get_pixel(0, 0)), 0x7f8040f0);
             Ok(())
         },
     )
