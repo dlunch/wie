@@ -6,6 +6,8 @@ use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
 
+use crate::classes::javax::microedition::m3g::Transform;
+
 // class javax.microedition.m3g.Camera
 #[java_class(name = "javax/microedition/m3g/Camera", extends = "javax/microedition/m3g/Node", public)]
 pub struct Camera {
@@ -16,18 +18,26 @@ pub struct Camera {
     #[field(public, static, final)]
     PERSPECTIVE: i32,
     #[field(private)]
-    perspective: ClassInstanceRef<Array<f32>>,
+    kind: i32,
+    #[field(private)]
+    params: ClassInstanceRef<Array<f32>>,
 }
 
 #[java_methods]
 impl Camera {
+    pub const GENERIC: i32 = 48;
+    pub const PARALLEL: i32 = 49;
+    pub const PERSPECTIVE: i32 = 50;
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Camera::<clinit>()");
 
-        jvm.put_static_field("javax/microedition/m3g/Camera", "GENERIC", "I", 48).await?;
-        jvm.put_static_field("javax/microedition/m3g/Camera", "PARALLEL", "I", 49).await?;
-        jvm.put_static_field("javax/microedition/m3g/Camera", "PERSPECTIVE", "I", 50).await?;
+        jvm.put_static_field("javax/microedition/m3g/Camera", "GENERIC", "I", Self::GENERIC)
+            .await?;
+        jvm.put_static_field("javax/microedition/m3g/Camera", "PARALLEL", "I", Self::PARALLEL)
+            .await?;
+        jvm.put_static_field("javax/microedition/m3g/Camera", "PERSPECTIVE", "I", Self::PERSPECTIVE)
+            .await?;
         Ok(())
     }
 
@@ -53,19 +63,63 @@ impl Camera {
         if fovy <= 0.0 || fovy >= 180.0 || aspect_ratio <= 0.0 || near <= 0.0 || far <= 0.0 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "perspective parameters").await);
         }
-        let params = jvm.instantiate_array("F", 4).await?;
-        jvm.store_array(&params, 0, [fovy, aspect_ratio, near, far]).await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Camera", "perspective", "[F", params).await
+        Self::set_projection(jvm, &this, Self::PERSPECTIVE, &[fovy, aspect_ratio, near, far]).await
+    }
+
+    #[method(public)]
+    async fn set_generic(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, transform: ClassInstanceRef<Transform>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Camera::setGeneric({this:?}, {transform:?})");
+
+        if transform.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "transform").await);
+        }
+        let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        let values: Vec<f32> = jvm.load_array(&matrix, 0, 16).await?;
+        Self::set_projection(jvm, &this, Self::GENERIC, &values).await
+    }
+
+    #[method(public)]
+    async fn set_parallel(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        height: f32,
+        aspect_ratio: f32,
+        near: f32,
+        far: f32,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Camera::setParallel({this:?}, {height}, {aspect_ratio}, {near}, {far})");
+
+        if height <= 0.0 || aspect_ratio <= 0.0 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "parallel parameters").await);
+        }
+        Self::set_projection(jvm, &this, Self::PARALLEL, &[height, aspect_ratio, near, far]).await
+    }
+
+    async fn set_projection(jvm: &Jvm, this: &ClassInstanceRef<Self>, kind: i32, values: &[f32]) -> JvmResult<()> {
+        let params = jvm.instantiate_array("F", values.len()).await?;
+        jvm.store_array(&params, 0, values.iter().copied()).await?;
+        jvm.put_field(this, "javax/microedition/m3g/Camera", "kind", "I", kind).await?;
+        jvm.put_field(this, "javax/microedition/m3g/Camera", "params", "[F", params).await
     }
 
     pub async fn projection(jvm: &Jvm, camera: &ClassInstanceRef<Self>) -> JvmResult<Option<Mat4>> {
-        let params: ClassInstanceRef<Array<f32>> = jvm.get_field(camera, "javax/microedition/m3g/Camera", "perspective", "[F").await?;
+        let params: ClassInstanceRef<Array<f32>> = jvm.get_field(camera, "javax/microedition/m3g/Camera", "params", "[F").await?;
         if params.is_null() {
             return Ok(Some(Mat4::IDENTITY));
+        }
+        let kind: i32 = jvm.get_field(camera, "javax/microedition/m3g/Camera", "kind", "I").await?;
+        if kind == Self::GENERIC {
+            return Ok(Some(Transform::matrix(jvm, &params).await?));
         }
         let p: Vec<f32> = jvm.load_array(&params, 0, 4).await?;
         if p[2] == p[3] {
             return Ok(None);
+        }
+        if kind == Self::PARALLEL {
+            let y = p[0] as f64 * 0.5;
+            let x = y * p[1] as f64;
+            return Ok(Some(opengl::orthographic(-x, x, -y, y, p[2] as f64, p[3] as f64).as_mat4()));
         }
         // Build in double precision so 2 * near * far can exceed f32::MAX before division.
         Ok(Some(

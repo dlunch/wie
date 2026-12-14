@@ -52,4 +52,12 @@ impl World {
         )
         .await
     }
+
+    #[method(public)]
+    async fn get_active_camera(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Camera>> {
+        tracing::debug!("javax.microedition.m3g.World::getActiveCamera({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/World", "camera", "Ljavax/microedition/m3g/Camera;")
+            .await
+    }
 }

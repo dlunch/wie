@@ -8004,6 +8004,8 @@ dependencies = [
  "glam",
  "jvm",
  "jvm-class-proto",
+ "libm",
+ "miniz_oxide 0.9.1",
  "rustjava-runtime",
  "test-utils",
  "tracing",

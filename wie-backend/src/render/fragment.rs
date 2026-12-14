@@ -1,4 +1,4 @@
-use glam::Vec4;
+use glam::{Vec3, Vec4};
 
 use super::texture::{TEXTURE_UNITS, Texture};
 
@@ -25,7 +25,27 @@ impl BlendFactor {
     }
 }
 
+pub enum Cull {
+    Front,
+    Back,
+    None,
+}
+
+pub struct Fog {
+    pub color: Vec3,
+    pub falloff: Falloff,
+}
+
+pub enum Falloff {
+    Linear { near: f32, far: f32 },
+    Exponential { density: f32 },
+}
+
 pub struct FragmentState {
+    pub cull: Cull,
+    pub clockwise: bool,
+    pub fog: Option<Fog>,
+    pub depth_offset: (f32, f32),
     pub textures: [Option<Texture>; TEXTURE_UNITS],
     pub blend: (BlendFactor, BlendFactor),
     pub alpha_threshold: f32,
@@ -38,6 +58,10 @@ pub struct FragmentState {
 impl Default for FragmentState {
     fn default() -> Self {
         Self {
+            cull: Cull::Back,
+            clockwise: false,
+            fog: None,
+            depth_offset: (0.0, 0.0),
             textures: [None, None],
             blend: (BlendFactor::One, BlendFactor::Zero),
             alpha_threshold: 0.0,
