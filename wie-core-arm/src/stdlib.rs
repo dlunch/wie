@@ -218,6 +218,15 @@ pub async fn atoi(core: &mut ArmCore, _: &mut (), ptr_str: u32) -> Result<u32> {
     Ok(value)
 }
 
+pub async fn atol(core: &mut ArmCore, _: &mut (), ptr_str: u32) -> Result<u32> {
+    tracing::debug!("atol({ptr_str:#x})");
+
+    // long is 32 bits on this target, so atol parses the same range as atoi.
+    let bytes = read_null_terminated_string_bytes(core, ptr_str)?;
+    let (value, _) = parse_signed_integer(&bytes, 10);
+    Ok(value)
+}
+
 pub async fn strtol(core: &mut ArmCore, _: &mut (), ptr_str: u32, ptr_end: u32, base: u32) -> Result<u32> {
     tracing::debug!("strtol({ptr_str:#x}, {ptr_end:#x}, {base})");
 
