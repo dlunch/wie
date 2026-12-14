@@ -1,5 +1,6 @@
 use alloc::format;
 use bytemuck::Contiguous;
+use core::array;
 use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError};
 use wie_wipi_c::{
@@ -602,6 +603,10 @@ pub fn get_reserved54_method_table() -> [WIPICMethodBody; size_of::<ReserveApiLi
     [gen_stub(0, "MC_Reserve")]
 }
 
+pub fn get_stub_method_table(name: &'static str) -> [WIPICMethodBody; 64] {
+    array::from_fn(|index| gen_stub(index as u16, name))
+}
+
 pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPICMethodBody> {
     match table_id {
         WIPICTableId::Kernel => Some(match WIPICKernelMethodId::from_integer(function_id)? {
@@ -831,6 +836,15 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
         WIPICTableId::TerminalResources => get_terminal_resources_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Io => get_io_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Reserved54 => get_reserved54_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Reserved55 => get_stub_method_table("reserved55").into_iter().nth(function_id as usize),
+        WIPICTableId::Wide => get_stub_method_table("wide").into_iter().nth(function_id as usize),
+        WIPICTableId::Reserved49 => get_stub_method_table("reserved49").into_iter().nth(function_id as usize),
+        WIPICTableId::Reserved50 => get_stub_method_table("reserved50").into_iter().nth(function_id as usize),
+        WIPICTableId::Reserved51 => get_stub_method_table("reserved51").into_iter().nth(function_id as usize),
+        WIPICTableId::Reserved52 => get_stub_method_table("reserved52").into_iter().nth(function_id as usize),
+        WIPICTableId::Reserved53 => get_stub_method_table("reserved53").into_iter().nth(function_id as usize),
+        WIPICTableId::Unk75 => get_stub_method_table("unk75").into_iter().nth(function_id as usize),
+        WIPICTableId::Unk76 => get_stub_method_table("unk76").into_iter().nth(function_id as usize),
     }
 }
 

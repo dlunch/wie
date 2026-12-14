@@ -1,4 +1,4 @@
-use bytemuck::{Pod, Zeroable, bytes_of_mut, cast_slice_mut};
+use bytemuck::{Pod, Zeroable};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, write_generic};
 use wie_wipi_c::WIPICMethodBody;
@@ -12,9 +12,6 @@ use crate::native::{
     SVC_CATEGORY_STDLIB, SVC_CATEGORY_WIPIC,
     svc_ids::{StdlibSvcId, WIPICTableId},
 };
-
-// Sized for the largest GIGA SDK vendor group (28 functions) found in these slots on older handset layouts.
-const UNBOUND_GROUP_FUNCTION_COUNT: u32 = 28;
 
 fn write_methods<const N: usize>(core: &mut ArmCore, table_id: WIPICTableId, methods: [WIPICMethodBody; N]) -> Result<u32> {
     let address = Allocator::alloc(core, (methods.len() * size_of::<TargetPtr>()) as u32)?;
@@ -70,7 +67,7 @@ pub fn install_wipic_interfaces(core: &mut ArmCore, root: u32) -> Result<()> {
         pow: core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Pow as u32)?,
         setlocale: core.make_svc_stub(SVC_CATEGORY_STDLIB, StdlibSvcId::Setlocale as u32)?,
     };
-    let mut links = ApiLinkTable {
+    let links = ApiLinkTable {
         kernel: write_interface(core, kernel)?,
         graphics: write_interface(core, graphics)?,
         database: write_methods(core, WIPICTableId::Database, method_table::get_database_method_table())?,
@@ -86,18 +83,16 @@ pub fn install_wipic_interfaces(core: &mut ArmCore, root: u32) -> Result<()> {
         io: write_methods(core, WIPICTableId::Io, method_table::get_io_method_table())?,
         reserved54: write_methods(core, WIPICTableId::Reserved54, method_table::get_reserved54_method_table())?,
         stdlib: write_interface(core, stdlib)?,
+        reserved55: write_methods(core, WIPICTableId::Reserved55, method_table::get_stub_method_table("reserved55"))?,
+        wide: write_methods(core, WIPICTableId::Wide, method_table::get_stub_method_table("wide"))?,
+        reserved49: write_methods(core, WIPICTableId::Reserved49, method_table::get_stub_method_table("reserved49"))?,
+        reserved50: write_methods(core, WIPICTableId::Reserved50, method_table::get_stub_method_table("reserved50"))?,
+        reserved51: write_methods(core, WIPICTableId::Reserved51, method_table::get_stub_method_table("reserved51"))?,
+        reserved52: write_methods(core, WIPICTableId::Reserved52, method_table::get_stub_method_table("reserved52"))?,
+        reserved53: write_methods(core, WIPICTableId::Reserved53, method_table::get_stub_method_table("reserved53"))?,
+        unk75: write_methods(core, WIPICTableId::Unk75, method_table::get_stub_method_table("unk75"))?,
+        unk76: write_methods(core, WIPICTableId::Unk76, method_table::get_stub_method_table("unk76"))?,
         ..Zeroable::zeroed()
     };
-    // No WIPIC table id claims an unbound slot, so a call through one fails as unimplemented with its slot and function index.
-    for (slot, table) in cast_slice_mut::<_, TargetPtr>(bytes_of_mut(&mut links)).iter_mut().enumerate() {
-        if *table != 0 {
-            continue;
-        }
-        *table = Allocator::alloc(core, UNBOUND_GROUP_FUNCTION_COUNT * size_of::<TargetPtr>() as u32)?;
-        for function in 0..UNBOUND_GROUP_FUNCTION_COUNT {
-            let entry = core.make_svc_stub(SVC_CATEGORY_WIPIC, ((slot as u32) << 16) | function)?;
-            write_generic(core, *table + function * size_of::<TargetPtr>() as u32, entry)?;
-        }
-    }
     write_generic(core, root, links)
 }
