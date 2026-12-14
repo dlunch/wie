@@ -379,6 +379,21 @@ fn immediate_draws_share_camera_and_depth_until_release() -> Result<()> {
                         (ClassInstanceRef::<Background>::new(None),),
                     )
                     .await?;
+                if depth {
+                    // Rebind without clearing. Only the target color survives releaseTarget.
+                    let _: () = jvm
+                        .invoke_virtual(&context, "javax/microedition/m3g/Graphics3D", "releaseTarget", "()V", ())
+                        .await?;
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &context,
+                            "javax/microedition/m3g/Graphics3D",
+                            "bindTarget",
+                            "(Ljava/lang/Object;)V",
+                            (graphics.clone(),),
+                        )
+                        .await?;
+                }
                 let _: () = jvm
                     .invoke_virtual(
                         &buffer,
