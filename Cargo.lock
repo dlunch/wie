@@ -8706,9 +8706,9 @@ dependencies = [
 
 [[package]]
 name = "wipi-types"
-version = "0.0.15"
+version = "0.0.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3425a44461db9da66b8619c5e15138132c5f0f0a56103be8e94e0c37b6215761"
+checksum = "460c9fd43e6a76a93ca9cfdbc6ff2f5f098de15640bfcd42cb26ec6d027b72ac"
 dependencies = [
  "bytemuck",
  "cfg-if",
