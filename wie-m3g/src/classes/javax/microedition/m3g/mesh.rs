@@ -72,10 +72,10 @@ impl Mesh {
         if vertices.is_null() || indices.iter().any(|v| v.is_null()) {
             return Err(jvm.exception("java/lang/NullPointerException", "vertices or submesh").await);
         }
-        let buffers = jvm.instantiate_array("Ljavax/microedition/m3g/IndexBuffer;", indices.len()).await?;
-        jvm.store_array(&buffers, 0, indices).await?;
-        let materials = jvm.instantiate_array("Ljavax/microedition/m3g/Appearance;", appearances.len()).await?;
-        jvm.store_array(&materials, 0, appearances).await?;
+        let index_buffer_array = jvm.instantiate_array("Ljavax/microedition/m3g/IndexBuffer;", indices.len()).await?;
+        jvm.store_array(&index_buffer_array, 0, indices).await?;
+        let appearance_array = jvm.instantiate_array("Ljavax/microedition/m3g/Appearance;", appearances.len()).await?;
+        jvm.store_array(&appearance_array, 0, appearances).await?;
         jvm.put_field(
             this,
             "javax/microedition/m3g/Mesh",
@@ -89,7 +89,7 @@ impl Mesh {
             "javax/microedition/m3g/Mesh",
             "indices",
             "[Ljavax/microedition/m3g/IndexBuffer;",
-            buffers,
+            index_buffer_array,
         )
         .await?;
         jvm.put_field(
@@ -97,7 +97,7 @@ impl Mesh {
             "javax/microedition/m3g/Mesh",
             "appearances",
             "[Ljavax/microedition/m3g/Appearance;",
-            materials,
+            appearance_array,
         )
         .await
     }

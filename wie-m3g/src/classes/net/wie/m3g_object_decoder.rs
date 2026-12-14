@@ -181,21 +181,21 @@ impl M3GObjectDecoder {
         Ok(values.into_iter().zip(used).collect())
     }
 
-    async fn sequence(jvm: &Jvm, r: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
-        let interpolation = r.byte()?;
-        let repeat = r.byte()?;
-        let encoding = KeyframeEncoding::try_from(r.byte()?)?;
-        let duration = r.uint()? as i32;
-        let range = (r.uint()? as i32, r.uint()? as i32);
-        let size = r.uint()?;
-        let count = r.uint()?;
+    async fn sequence(jvm: &Jvm, input: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
+        let interpolation = input.byte()?;
+        let repeat = input.byte()?;
+        let encoding = KeyframeEncoding::try_from(input.byte()?)?;
+        let duration = input.uint()? as i32;
+        let range = (input.uint()? as i32, input.uint()? as i32);
+        let size = input.uint()?;
+        let count = input.uint()?;
         let width = match encoding {
             KeyframeEncoding::Float => 4,
             KeyframeEncoding::Byte => 1,
             KeyframeEncoding::Short => 2,
         };
         // Check the record bounds before allocating the Java keyframe arrays.
-        if count == 0 || size > r.0.len() / count / width {
+        if count == 0 || size > input.0.len() / count / width {
             return Err(Invalid);
         }
         let sequence = jvm
@@ -218,21 +218,21 @@ impl M3GObjectDecoder {
         let mut scale = Vec::new();
         if !matches!(encoding, KeyframeEncoding::Float) {
             for _ in 0..size {
-                bias.push(r.float()?);
+                bias.push(input.float()?);
             }
             for _ in 0..size {
-                scale.push(r.float()?);
+                scale.push(input.float()?);
             }
         }
         let vector = jvm.instantiate_array("F", size).await?;
         for i in 0..count {
-            let time = r.uint()? as i32;
+            let time = input.uint()? as i32;
             let mut values = Vec::with_capacity(size);
             for k in 0..size {
                 values.push(match encoding {
-                    KeyframeEncoding::Float => r.float()?,
-                    KeyframeEncoding::Byte => bias[k] + scale[k] * (r.byte()? as f32 / 255.0),
-                    KeyframeEncoding::Short => bias[k] + scale[k] * (u16::from_le_bytes(r.take()?) as f32 / 65535.0),
+                    KeyframeEncoding::Float => input.float()?,
+                    KeyframeEncoding::Byte => bias[k] + scale[k] * (input.byte()? as f32 / 255.0),
+                    KeyframeEncoding::Short => bias[k] + scale[k] * (u16::from_le_bytes(input.take()?) as f32 / 65535.0),
                 });
             }
             jvm.store_array(&vector, 0, values).await?;
@@ -645,9 +645,13 @@ impl M3GObjectDecoder {
             }
             let array = jvm.instantiate_array("Ljavax/microedition/m3g/VertexBuffer;", targets.len()).await?;
             jvm.store_array(&array, 0, targets).await?;
-            let mesh = jvm.new_class("javax/microedition/m3g/MorphingMesh",
-                "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;)V",
-                (vertices, array, buffers, materials)).await?;
+            let mesh = jvm
+                .new_class(
+                    "javax/microedition/m3g/MorphingMesh",
+                    "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;)V",
+                    (vertices, array, buffers, materials),
+                )
+                .await?;
             let values = jvm.instantiate_array("F", weights.len()).await?;
             jvm.store_array(&values, 0, weights).await?;
             let _: () = jvm
@@ -657,9 +661,13 @@ impl M3GObjectDecoder {
         }
         if tag == ObjectType::SkinnedMesh {
             let skeleton = Self::reference(jvm, entries, input, "javax/microedition/m3g/Group")?;
-            let mesh = jvm.new_class("javax/microedition/m3g/SkinnedMesh",
-                "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Group;)V",
-                (vertices, buffers, materials, skeleton)).await?;
+            let mesh = jvm
+                .new_class(
+                    "javax/microedition/m3g/SkinnedMesh",
+                    "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Group;)V",
+                    (vertices, buffers, materials, skeleton),
+                )
+                .await?;
             for _ in 0..input.uint()? {
                 let bone = Self::reference(jvm, entries, input, "javax/microedition/m3g/Node")?;
                 let first = input.uint()? as i32;
