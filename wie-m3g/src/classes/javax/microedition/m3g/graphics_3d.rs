@@ -11,7 +11,7 @@ use wie_backend::{
         fragment::{BlendFactor, FragmentState},
         lighting::Light as RenderLight,
         target::Target,
-        texture::{TEXTURE_UNITS, Texture},
+        texture::TEXTURE_UNITS,
         vertex::{self, Vertex, VertexState},
     },
 };
@@ -23,7 +23,7 @@ use crate::{
         Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, MorphingMesh, Node, PolygonMode,
         RayIntersection, SkinnedMesh, Sprite3D, Texture2D, Transform, Transformable, TriangleStripArray, VertexBuffer, World,
     },
-    geometry::{Ray, SpriteQuad, ViewPick},
+    geometry::{Ray, ViewPick},
 };
 
 struct Submesh {
@@ -46,6 +46,19 @@ struct Visible {
     alpha: f32,
 }
 
+enum Traversal {
+    Render,
+    Pick,
+}
+
+struct BoundSurface {
+    image: ClassInstanceRef<Image>,
+    format: i32,
+    lcdui_clip: Option<Clip>,
+    origin_x: i32,
+    origin_y: i32,
+}
+
 struct DrawContext {
     view: Mat4,
     projection: Mat4,
@@ -56,11 +69,12 @@ struct DrawContext {
 
 struct Draw {
     layer: i32,
+    /// Eye-space depth for blended draws; None for opaque draws.
     distance: Option<f32>,
-    vertex: VertexState,
+    vertex_state: VertexState,
     vertices: Vec<Vertex>,
     triangles: Vec<[usize; 3]>,
-    state: FragmentState,
+    fragment_state: FragmentState,
 }
 
 // class javax.microedition.m3g.Graphics3D
@@ -187,45 +201,21 @@ impl Graphics3D {
         Self::property(jvm, &table, "supportMipmapping", no).await?;
         Self::property(jvm, &table, "supportPerspectiveCorrection", yes.clone()).await?;
         Self::property(jvm, &table, "supportLocalCameraLighting", yes).await?;
-        Self::property(
-            jvm,
-            &table,
-            "maxLights",
-            jvm.new_class("java/lang/Integer", "(I)V", (Self::MAX_LIGHTS as i32,)).await?,
-        )
-        .await?;
+        let lights = jvm.new_class("java/lang/Integer", "(I)V", (Self::MAX_LIGHTS as i32,)).await?;
+        Self::property(jvm, &table, "maxLights", lights).await?;
         Self::property(jvm, &table, "maxViewportWidth", viewport.clone()).await?;
         Self::property(jvm, &table, "maxViewportHeight", viewport.clone()).await?;
         Self::property(jvm, &table, "maxViewportDimension", viewport).await?;
-        Self::property(
-            jvm,
-            &table,
-            "maxTextureDimension",
-            jvm.new_class("java/lang/Integer", "(I)V", (Texture2D::MAX_DIMENSION,)).await?,
-        )
-        .await?;
-        Self::property(
-            jvm,
-            &table,
-            "maxSpriteCropDimension",
-            jvm.new_class("java/lang/Integer", "(I)V", (Sprite3D::MAX_CROP,)).await?,
-        )
-        .await?;
-        Self::property(
-            jvm,
-            &table,
-            "maxTransformsPerVertex",
-            jvm.new_class("java/lang/Integer", "(I)V", (Self::MAX_TRANSFORMS_PER_VERTEX as i32,))
-                .await?,
-        )
-        .await?;
-        Self::property(
-            jvm,
-            &table,
-            "numTextureUnits",
-            jvm.new_class("java/lang/Integer", "(I)V", (TEXTURE_UNITS as i32,)).await?,
-        )
-        .await?;
+        let texture = jvm.new_class("java/lang/Integer", "(I)V", (Texture2D::MAX_DIMENSION,)).await?;
+        Self::property(jvm, &table, "maxTextureDimension", texture).await?;
+        let crop = jvm.new_class("java/lang/Integer", "(I)V", (Sprite3D::MAX_CROP,)).await?;
+        Self::property(jvm, &table, "maxSpriteCropDimension", crop).await?;
+        let transforms = jvm
+            .new_class("java/lang/Integer", "(I)V", (Self::MAX_TRANSFORMS_PER_VERTEX as i32,))
+            .await?;
+        Self::property(jvm, &table, "maxTransformsPerVertex", transforms).await?;
+        let units = jvm.new_class("java/lang/Integer", "(I)V", (TEXTURE_UNITS as i32,)).await?;
+        Self::property(jvm, &table, "numTextureUnits", units).await?;
         Ok(table.into())
     }
 
@@ -313,19 +303,17 @@ impl Graphics3D {
         if !bound.is_null() {
             return Err(jvm.exception("java/lang/IllegalStateException", "target already bound").await);
         }
-        let (image, format, clip, origin_x, origin_y) = if jvm.is_instance(&**target, "javax/microedition/lcdui/Graphics") {
+        let surface = if jvm.is_instance(&**target, "javax/microedition/lcdui/Graphics") {
             let mut graphics = ClassInstanceRef::<Graphics>::from(target.instance.clone());
             // LCDUI keeps its clip in absolute coordinates, including the translation at bind time.
             let clip = Graphics::clip(jvm, &graphics).await?;
-            (
-                Graphics::image(jvm, &mut graphics).await?,
-                Image2D::RGB,
-                Some(clip),
-                jvm.get_field::<i32>(&graphics, "javax/microedition/lcdui/Graphics", "translateX", "I")
-                    .await?,
-                jvm.get_field::<i32>(&graphics, "javax/microedition/lcdui/Graphics", "translateY", "I")
-                    .await?,
-            )
+            BoundSurface {
+                image: Graphics::image(jvm, &mut graphics).await?,
+                format: Image2D::RGB,
+                lcdui_clip: Some(clip),
+                origin_x: jvm.get_field(&graphics, "javax/microedition/lcdui/Graphics", "translateX", "I").await?,
+                origin_y: jvm.get_field(&graphics, "javax/microedition/lcdui/Graphics", "translateY", "I").await?,
+            }
         } else if jvm.is_instance(&**target, "javax/microedition/m3g/Image2D") {
             let image = ClassInstanceRef::<Image2D>::from(target.instance.clone());
             let (format, storage) = Image2D::storage(jvm, &image).await?;
@@ -334,11 +322,17 @@ impl Graphics3D {
             {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "unsupported image target").await);
             }
-            (storage, format, None, 0, 0)
+            BoundSurface {
+                image: storage,
+                format,
+                lcdui_clip: None,
+                origin_x: 0,
+                origin_y: 0,
+            }
         } else {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "target type").await);
         };
-        let pixels = Image::pixel_buffer(jvm, &image).await?;
+        let pixels = Image::pixel_buffer(jvm, &surface.image).await?;
         if pixels.width > Self::MAX_VIEWPORT || pixels.height > Self::MAX_VIEWPORT {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "target dimensions").await);
         }
@@ -348,11 +342,11 @@ impl Graphics3D {
             width: pixels.width as u32,
             height: pixels.height as u32,
         };
-        let viewport = clip.unwrap_or(bounds);
+        let viewport = surface.lcdui_clip.unwrap_or(bounds);
         let clip = viewport.intersect(&bounds);
-        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "originX", "I", origin_x)
+        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "originX", "I", surface.origin_x)
             .await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "originY", "I", origin_y)
+        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "originY", "I", surface.origin_y)
             .await?;
         Self::store_viewport(jvm, &this, viewport).await?;
         if depth_buffer {
@@ -371,13 +365,14 @@ impl Graphics3D {
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "target", "Ljava/lang/Object;", target)
             .await?;
         jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "hints", "I", hints).await?;
-        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "format", "I", format).await?;
+        jvm.put_field(&this, "javax/microedition/m3g/Graphics3D", "format", "I", surface.format)
+            .await?;
         jvm.put_field(
             &this,
             "javax/microedition/m3g/Graphics3D",
             "image",
             "Ljavax/microedition/lcdui/Image;",
-            image,
+            surface.image,
         )
         .await
     }
@@ -442,7 +437,7 @@ impl Graphics3D {
             return Err(jvm.exception("java/lang/ArithmeticException", "singular camera transform").await);
         }
         let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Graphics3D", "cameraTransform", "[F").await?;
-        jvm.store_array(&matrix, 0, pose.transpose().to_cols_array()).await?;
+        jvm.store_array(&matrix, 0, pose.to_rows_array()).await?;
         jvm.put_field(
             this,
             "javax/microedition/m3g/Graphics3D",
@@ -492,8 +487,7 @@ impl Graphics3D {
         }
         let transforms: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Graphics3D", "lightTransforms", "[F").await?;
         let pose = Transform::value(jvm, &transform).await?;
-        jvm.store_array(&transforms, index as usize * 16, pose.transpose().to_cols_array())
-            .await?;
+        jvm.store_array(&transforms, index as usize * 16, pose.to_rows_array()).await?;
         jvm.store_array(&lights, index as usize, [light]).await
     }
 
@@ -508,7 +502,7 @@ impl Graphics3D {
         let nodes = jvm.instantiate_array("Ljavax/microedition/m3g/Light;", lights.len()).await?;
         let transforms = jvm.instantiate_array("F", 16 * lights.len()).await?;
         jvm.store_array(&nodes, 0, lights.iter().map(|(light, _)| light.clone())).await?;
-        jvm.store_array(&transforms, 0, lights.iter().flat_map(|(_, pose)| pose.transpose().to_cols_array()))
+        jvm.store_array(&transforms, 0, lights.iter().flat_map(|(_, pose)| pose.to_rows_array()))
             .await?;
         jvm.put_field(
             this,
@@ -532,7 +526,7 @@ impl Graphics3D {
         let values: Vec<f32> = jvm.load_array(&transforms, 0, count * 16).await?;
         Ok(lights
             .into_iter()
-            .zip(values.as_chunks::<16>().0.iter().map(|m| Mat4::from_cols_array(m).transpose()))
+            .zip(values.as_chunks::<16>().0.iter().map(Mat4::from_rows_array))
             .collect())
     }
 
@@ -581,9 +575,16 @@ impl Graphics3D {
             )
             .await?;
         let mut lights = Vec::new();
-        let meshes = Self::collect(jvm, ClassInstanceRef::from(world.instance), Mat4::IDENTITY, false, Some(&mut lights)).await?;
+        let visibles = Self::collect(
+            jvm,
+            ClassInstanceRef::from(world.instance),
+            Mat4::IDENTITY,
+            Traversal::Render,
+            Some(&mut lights),
+        )
+        .await?;
         Self::store_lights(jvm, &this, &lights).await?;
-        let draws = Self::prepare_draws(jvm, &this, camera, pose.inverse(), lights, meshes).await?;
+        let draws = Self::prepare_draws(jvm, &this, camera, pose.inverse(), lights, visibles).await?;
         Self::draw(jvm, &this, image, Some((background, "java/lang/IllegalStateException")), draws).await
     }
 
@@ -606,8 +607,8 @@ impl Graphics3D {
         {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "node type").await);
         }
-        let meshes = Self::collect(jvm, node, Transform::value(jvm, &transform).await?, false, None).await?;
-        Self::immediate(jvm, &this, meshes).await
+        let visibles = Self::collect(jvm, node, Transform::value(jvm, &transform).await?, Traversal::Render, None).await?;
+        Self::immediate(jvm, &this, visibles).await
     }
 
     #[method(public, synchronized, name = "render")]
@@ -648,7 +649,7 @@ impl Graphics3D {
         if vertices.is_null() || triangles.is_null() || appearance.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "submesh").await);
         }
-        let mesh = Visible {
+        let visible = Visible {
             geometry: Geometry::Submesh(Submesh {
                 mesh: None,
                 index: 0,
@@ -660,10 +661,10 @@ impl Graphics3D {
             scope,
             alpha: 1.0,
         };
-        Self::immediate(jvm, &this, vec![mesh]).await
+        Self::immediate(jvm, &this, vec![visible]).await
     }
 
-    async fn immediate(jvm: &Jvm, this: &ClassInstanceRef<Self>, meshes: Vec<Visible>) -> JvmResult<()> {
+    async fn immediate(jvm: &Jvm, this: &ClassInstanceRef<Self>, visibles: Vec<Visible>) -> JvmResult<()> {
         let image = Self::target_image(jvm, this).await?;
         let camera: ClassInstanceRef<Camera> = jvm
             .get_field(this, "javax/microedition/m3g/Graphics3D", "camera", "Ljavax/microedition/m3g/Camera;")
@@ -673,10 +674,12 @@ impl Graphics3D {
         }
         let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Graphics3D", "cameraTransform", "[F").await?;
         let view = Transform::matrix(jvm, &matrix).await?.inverse();
-        let draws = Self::prepare_draws(jvm, this, camera, view, Self::lights(jvm, this).await?, meshes).await?;
+        let draws = Self::prepare_draws(jvm, this, camera, view, Self::lights(jvm, this).await?, visibles).await?;
         Self::draw(jvm, this, image, None, draws).await
     }
 
+    /// `background` carries the exception class for a background image whose format differs
+    /// from the target, which clear() and render(World) report differently.
     async fn draw(
         jvm: &Jvm,
         this: &ClassInstanceRef<Self>,
@@ -684,6 +687,7 @@ impl Graphics3D {
         background: Option<(ClassInstanceRef<Background>, &str)>,
         mut draws: Vec<Draw>,
     ) -> JvmResult<()> {
+        // Within a layer, opaque draws come first, then blended draws back to front.
         draws.sort_by(|a, b| {
             a.layer.cmp(&b.layer).then_with(|| match (a.distance, b.distance) {
                 (Some(a), Some(b)) => b.total_cmp(&a),
@@ -720,10 +724,10 @@ impl Graphics3D {
             jvm.get_field(this, "javax/microedition/m3g/Graphics3D", "far", "F").await?,
         );
         if let Some((background, format_error)) = background {
-            Background::clear(jvm, &background, &mut target, viewport, format, format_error).await?;
+            Background::clear(jvm, &background, &mut target, format, format_error).await?;
         }
         for draw in draws {
-            vertex::draw(&mut target, &draw.vertices, &draw.triangles, &draw.vertex, &draw.state);
+            vertex::draw(&mut target, &draw.vertices, &draw.triangles, &draw.vertex_state, &draw.fragment_state);
         }
         if let Some(depth) = depth {
             jvm.store_array(&array, 0, depth).await?;
@@ -735,21 +739,23 @@ impl Graphics3D {
         jvm: &Jvm,
         root: ClassInstanceRef<Node>,
         model: Mat4,
-        picking: bool,
+        traversal: Traversal,
         mut lights: Option<&mut Vec<(ClassInstanceRef<Light>, Mat4)>>,
     ) -> JvmResult<Vec<Visible>> {
         let root_id = root.identity();
-        let flag = if picking { "picking" } else { "rendering" };
+        let flag = match traversal {
+            Traversal::Render => "rendering",
+            Traversal::Pick => "picking",
+        };
         let mut stack = vec![(root, model, 1.0f32)];
-        let mut meshes = Vec::new();
+        let mut visibles = Vec::new();
         while let Some((node, parent, alpha)) = stack.pop() {
             if !jvm.get_field::<bool>(&node, "javax/microedition/m3g/Node", flag, "Z").await? {
                 continue;
             }
-            let alpha = if picking {
-                1.0
-            } else {
-                alpha * jvm.get_field::<f32>(&node, "javax/microedition/m3g/Node", "alpha", "F").await?
+            let alpha = match traversal {
+                Traversal::Render => alpha * jvm.get_field::<f32>(&node, "javax/microedition/m3g/Node", "alpha", "F").await?,
+                Traversal::Pick => 1.0,
             };
             let model = if node.identity() == root_id {
                 parent
@@ -786,7 +792,7 @@ impl Graphics3D {
                     )
                     .await?;
                 if !appearance.is_null() {
-                    meshes.push(Visible {
+                    visibles.push(Visible {
                         geometry: Geometry::Sprite(ClassInstanceRef::from(node.instance)),
                         appearance,
                         model,
@@ -819,7 +825,7 @@ impl Graphics3D {
             let indices: Vec<ClassInstanceRef<IndexBuffer>> = jvm.load_array(&indices, 0, count).await?;
             for (index, (appearance, indices)) in appearances.into_iter().zip(indices).enumerate() {
                 if !appearance.is_null() {
-                    meshes.push(Visible {
+                    visibles.push(Visible {
                         geometry: Geometry::Submesh(Submesh {
                             mesh: Some(mesh.clone()),
                             index,
@@ -834,7 +840,7 @@ impl Graphics3D {
                 }
             }
         }
-        Ok(meshes)
+        Ok(visibles)
     }
 
     async fn prepare_draws(
@@ -843,7 +849,7 @@ impl Graphics3D {
         camera: ClassInstanceRef<Camera>,
         view: Mat4,
         lights: Vec<(ClassInstanceRef<Light>, Mat4)>,
-        meshes: Vec<Visible>,
+        visibles: Vec<Visible>,
     ) -> JvmResult<Vec<Draw>> {
         let Some(projection) = Camera::projection(jvm, &camera).await? else {
             return Ok(Vec::new());
@@ -869,7 +875,7 @@ impl Graphics3D {
             context.lights.push((mask, Light::light(jvm, &light, view * pose).await?));
         }
         let mut draws = Vec::new();
-        for visible in meshes {
+        for visible in visibles {
             if visible.scope & scope == 0 {
                 continue;
             }
@@ -894,10 +900,10 @@ impl Graphics3D {
 
     async fn prepare(jvm: &Jvm, visible: &Visible, context: &mut DrawContext) -> JvmResult<Option<Draw>> {
         let appearance = &visible.appearance;
-        let mut state = Self::compositing(jvm, appearance).await?;
+        let mut fragment_state = Self::compositing(jvm, appearance).await?;
         let layer = jvm.get_field(appearance, "javax/microedition/m3g/Appearance", "layer", "I").await?;
         let model_view = context.view * visible.model;
-        let mut vertex = VertexState {
+        let mut vertex_state = VertexState {
             model_view,
             projection: context.projection,
             ..Default::default()
@@ -906,73 +912,77 @@ impl Graphics3D {
             .get_field(appearance, "javax/microedition/m3g/Appearance", "fog", "Ljavax/microedition/m3g/Fog;")
             .await?;
         if !fog.is_null() {
-            state.fog = Some(Fog::fog(jvm, &fog).await?);
+            fragment_state.fog = Some(Fog::fog(jvm, &fog).await?);
         }
-        let blended = state.blend != (BlendFactor::One, BlendFactor::Zero);
-        let part = match &visible.geometry {
-            Geometry::Submesh(part) => part,
+        let blended = fragment_state.blend != (BlendFactor::One, BlendFactor::Zero);
+        match &visible.geometry {
             Geometry::Sprite(sprite) => {
                 let Some((quad, texture)) =
-                    Self::sprite(jvm, sprite, model_view, context.projection, Some(context.viewport), &mut context.images).await?
+                    Sprite3D::quad(jvm, sprite, model_view, context.projection, Some(context.viewport), &mut context.images).await?
                 else {
                     return Ok(None);
                 };
-                state.textures[0] = Some(texture);
+                fragment_state.textures[0] = Some(texture);
                 let vertices = quad.vertices(visible.alpha);
                 // XY is already projected. Keep eye Z for fog and use the origin's constant depth for clipping and testing.
-                vertex.model_view = Mat4::IDENTITY;
-                vertex.projection = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::ZERO, Vec4::new(0.0, 0.0, quad.depth, 1.0));
-                return Ok(Some(Draw {
+                vertex_state.model_view = Mat4::IDENTITY;
+                vertex_state.projection = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::ZERO, Vec4::new(0.0, 0.0, quad.depth, 1.0));
+                Ok(Some(Draw {
                     layer,
                     distance: blended.then_some(-quad.eye_z),
-                    vertex,
+                    vertex_state,
                     vertices,
                     triangles: vec![[0, 1, 2], [2, 1, 3]],
-                    state,
-                }));
+                    fragment_state,
+                }))
             }
-        };
-        let material: ClassInstanceRef<Material> = jvm
-            .get_field(
-                appearance,
-                "javax/microedition/m3g/Appearance",
-                "material",
-                "Ljavax/microedition/m3g/Material;",
-            )
-            .await?;
-        if !material.is_null() {
-            let mut material = Material::material(jvm, &material).await?;
-            material.diffuse.w *= visible.alpha;
-            vertex.material = Some(material);
-            vertex.lights = context
-                .lights
-                .iter()
-                .filter(|(mask, _)| mask & visible.scope != 0)
-                .take(Self::MAX_LIGHTS)
-                .map(|(_, light)| *light)
-                .collect();
+            Geometry::Submesh(part) => {
+                let material: ClassInstanceRef<Material> = jvm
+                    .get_field(
+                        appearance,
+                        "javax/microedition/m3g/Appearance",
+                        "material",
+                        "Ljavax/microedition/m3g/Material;",
+                    )
+                    .await?;
+                if !material.is_null() {
+                    let mut material = Material::material(jvm, &material).await?;
+                    material.diffuse.w *= visible.alpha;
+                    vertex_state.material = Some(material);
+                    vertex_state.lights = context
+                        .lights
+                        .iter()
+                        .filter(|(mask, _)| mask & visible.scope != 0)
+                        .take(Self::MAX_LIGHTS)
+                        .map(|(_, light)| *light)
+                        .collect();
+                }
+                let (vertices, triangles) =
+                    Self::vertices(jvm, visible, part, &mut vertex_state, &mut fragment_state, Some(&mut context.images)).await?;
+                let distance = blended.then(|| {
+                    let center = vertices.iter().map(|v| v.position).sum::<Vec4>() / vertices.len() as f32;
+                    -(model_view * center).z
+                });
+                Ok(Some(Draw {
+                    layer,
+                    distance,
+                    vertex_state,
+                    vertices,
+                    triangles,
+                    fragment_state,
+                }))
+            }
         }
-        let (vertices, triangles) = Self::vertices(jvm, visible, part, &mut vertex, &mut state, Some(&mut context.images)).await?;
-        let distance = blended.then(|| {
-            let center = vertices.iter().map(|v| v.position).sum::<Vec4>() / vertices.len() as f32;
-            -(model_view * center).z
-        });
-        Ok(Some(Draw {
-            layer,
-            distance,
-            vertex,
-            vertices,
-            triangles,
-            state,
-        }))
     }
 
+    /// `images` is None when picking: a hit needs positions, normals, culling and texture
+    /// coordinates, but no colours or texture images.
     async fn vertices(
         jvm: &Jvm,
         visible: &Visible,
         part: &Submesh,
-        vertex: &mut VertexState,
-        state: &mut FragmentState,
+        vertex_state: &mut VertexState,
+        fragment_state: &mut FragmentState,
         mut images: Option<&mut BTreeMap<usize, Arc<[Color]>>>,
     ) -> JvmResult<(Vec<Vertex>, Vec<[usize; 3]>)> {
         let buffer = &part.buffer;
@@ -998,17 +1008,17 @@ impl Graphics3D {
             )
             .await?;
         if !polygon.is_null() {
-            PolygonMode::apply(jvm, &polygon, vertex, state).await?;
+            PolygonMode::apply(jvm, &polygon, vertex_state, fragment_state).await?;
         }
-        let (color, colors) = if rendering {
+        let (default_color, colors) = if rendering {
             let argb: i32 = jvm.get_field(buffer, "javax/microedition/m3g/VertexBuffer", "defaultColor", "I").await?;
             let color = Vec4::from(ArgbPixel::to_color(argb as u32));
-            let blended = targets.iter().fold(color, |value, target| value + target.weight * (target.color - color));
-            (blended, VertexBuffer::colors(jvm, buffer, &targets).await?)
+            let morphed = targets.iter().fold(color, |value, target| value + target.weight * (target.color - color));
+            (morphed, VertexBuffer::colors(jvm, buffer, &targets).await?)
         } else {
             (Vec4::ONE, None)
         };
-        let normals = if !rendering || vertex.material.is_some() {
+        let normals = if !rendering || vertex_state.material.is_some() {
             VertexBuffer::attribute(jvm, buffer, VertexBuffer::NORMAL, &targets).await?
         } else {
             None
@@ -1017,7 +1027,7 @@ impl Graphics3D {
             .into_iter()
             .enumerate()
             .map(|(i, position)| {
-                let mut color = colors.as_ref().map_or(color, |v| v[i]);
+                let mut color = colors.as_ref().map_or(default_color, |v| v[i]);
                 color.w *= visible.alpha;
                 Vertex {
                     position: position.extend(1.0),
@@ -1046,7 +1056,7 @@ impl Graphics3D {
                 continue;
             }
             if let Some(images) = &mut images {
-                state.textures[unit] = Some(Texture2D::texture(jvm, texture, images).await?);
+                fragment_state.textures[unit] = Some(Texture2D::texture(jvm, texture, images).await?);
             }
             // VertexBuffer leaves missing coordinates undefined. Sample the origin on that unit.
             let Some(coords) = VertexBuffer::attribute(jvm, buffer, unit, &targets).await? else {
@@ -1061,41 +1071,6 @@ impl Graphics3D {
         Ok((vertices, triangles))
     }
 
-    async fn sprite(
-        jvm: &Jvm,
-        sprite: &ClassInstanceRef<Sprite3D>,
-        model_view: Mat4,
-        projection: Mat4,
-        viewport: Option<Vec2>,
-        images: &mut BTreeMap<usize, Arc<[Color]>>,
-    ) -> JvmResult<Option<(SpriteQuad, Texture)>> {
-        let viewport = if jvm.get_field::<bool>(sprite, "javax/microedition/m3g/Sprite3D", "scaled", "Z").await? {
-            None
-        } else if viewport.is_some() {
-            viewport
-        } else {
-            return Ok(None);
-        };
-        let x: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropX", "I").await?;
-        let y: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropY", "I").await?;
-        let width: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropWidth", "I").await?;
-        let height: i32 = jvm.get_field(sprite, "javax/microedition/m3g/Sprite3D", "cropHeight", "I").await?;
-        let image = jvm
-            .get_field(sprite, "javax/microedition/m3g/Sprite3D", "image", "Ljavax/microedition/m3g/Image2D;")
-            .await?;
-        let texture = Image2D::texture(jvm, &image, images).await?;
-        let size = Vec2::new(texture.width as f32, texture.height as f32);
-        let quad = SpriteQuad::project(
-            model_view,
-            projection,
-            viewport,
-            Vec2::new(x as f32, y as f32),
-            Vec2::new(width as f32, height as f32),
-            size,
-        );
-        Ok(quad.map(|quad| (quad, texture)))
-    }
-
     pub async fn pick(
         jvm: &Jvm,
         root: ClassInstanceRef<Node>,
@@ -1107,23 +1082,23 @@ impl Graphics3D {
         let mut limit = f32::INFINITY;
         let mut closest = None;
         let mut images = BTreeMap::new();
-        for visible in Self::collect(jvm, root, Mat4::IDENTITY, true, None).await? {
+        for visible in Self::collect(jvm, root, Mat4::IDENTITY, Traversal::Pick, None).await? {
             if visible.scope & scope == 0 {
                 continue;
             }
             let (node, hit) = match &visible.geometry {
                 Geometry::Submesh(part) => {
                     let Some(mesh) = &part.mesh else { continue };
-                    let mut state = FragmentState::default();
-                    let (vertices, triangles) = Self::vertices(jvm, &visible, part, &mut VertexState::default(), &mut state, None).await?;
-                    let Some(hit) = ray.intersect(visible.model, &vertices, &triangles, &state, part.index, limit) else {
+                    let mut fragment_state = FragmentState::default();
+                    let (vertices, triangles) = Self::vertices(jvm, &visible, part, &mut VertexState::default(), &mut fragment_state, None).await?;
+                    let Some(hit) = ray.intersect(visible.model, &vertices, &triangles, &fragment_state, part.index, limit) else {
                         continue;
                     };
                     (mesh.instance.clone(), hit)
                 }
                 Geometry::Sprite(sprite) => {
                     let Some(view) = &view else { continue };
-                    let Some((quad, texture)) = Self::sprite(jvm, sprite, view.view * visible.model, view.projection, None, &mut images).await?
+                    let Some((quad, texture)) = Sprite3D::quad(jvm, sprite, view.view * visible.model, view.projection, None, &mut images).await?
                     else {
                         continue;
                     };

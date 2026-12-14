@@ -52,13 +52,13 @@ impl ClipVertex {
 
 pub fn draw(target: &mut Target, vertices: &[Vertex], triangles: &[[usize; 3]], state: &VertexState, fragments: &FragmentState) {
     let transform = state.projection * state.model_view;
-    let normals = state.material.as_ref().map(|_| Mat3::from_mat4(state.model_view).inverse().transpose());
+    let normal_matrix = state.material.as_ref().map(|_| Mat3::from_mat4(state.model_view).inverse().transpose());
     let vertices: Vec<_> = vertices
         .iter()
         .map(|vertex| {
             let eye = state.model_view * vertex.position;
             let mut colors = [vertex.color; 2];
-            if let (Some(material), Some(matrix)) = (&state.material, normals) {
+            if let (Some(material), Some(matrix)) = (&state.material, normal_matrix) {
                 let normal = (matrix * vertex.normal).normalize_or_zero();
                 colors[0] = material.shade(&state.lights, state.local_viewer, eye.truncate(), normal, vertex.color);
                 colors[1] = if state.two_sided {
@@ -92,7 +92,7 @@ pub fn draw(target: &mut Target, vertices: &[Vertex], triangles: &[[usize; 3]], 
     };
 
     let mut polygon = Vec::new();
-    let mut output = Vec::new();
+    let mut scratch = Vec::new();
     for triangle in triangles {
         polygon.clear();
         polygon.extend(triangle.map(|i| vertices[i]));
@@ -103,31 +103,34 @@ pub fn draw(target: &mut Target, vertices: &[Vertex], triangles: &[[usize; 3]], 
                 v.colors = colors;
             }
         }
-        for axis in [Vec4::X, -Vec4::X, Vec4::Y, -Vec4::Y, Vec4::Z, -Vec4::Z] {
-            let Some(mut prev) = polygon.last().copied() else { break };
-            let plane = Vec4::W + axis;
-            let mut from = prev.position.dot(plane);
-            output.clear();
-            for &next in &polygon {
-                let to = next.position.dot(plane);
-                // Always intersect from inside to outside so adjoining triangles agree exactly.
-                if from >= 0.0 && to < 0.0 {
-                    output.push(prev.intersection(next, from, to));
-                } else if from < 0.0 && to >= 0.0 {
-                    output.push(next.intersection(prev, to, from));
-                }
-                if to >= 0.0 {
-                    output.push(next);
-                }
-                prev = next;
-                from = to;
-            }
-            core::mem::swap(&mut polygon, &mut output);
-        }
-
+        clip_polygon(&mut polygon, &mut scratch);
         polygon.retain(|v| v.position.w > 0.0);
         for i in 2..polygon.len() {
             rasterizer::triangle(target, [polygon[0], polygon[i - 1], polygon[i]].map(project), fragments);
         }
+    }
+}
+
+fn clip_polygon(polygon: &mut Vec<ClipVertex>, scratch: &mut Vec<ClipVertex>) {
+    for axis in [Vec4::X, -Vec4::X, Vec4::Y, -Vec4::Y, Vec4::Z, -Vec4::Z] {
+        let Some(mut prev) = polygon.last().copied() else { break };
+        let plane = Vec4::W + axis;
+        let mut from = prev.position.dot(plane);
+        scratch.clear();
+        for &next in polygon.iter() {
+            let to = next.position.dot(plane);
+            // Always intersect from inside to outside so adjoining triangles agree exactly.
+            if from >= 0.0 && to < 0.0 {
+                scratch.push(prev.intersection(next, from, to));
+            } else if from < 0.0 && to >= 0.0 {
+                scratch.push(next.intersection(prev, to, from));
+            }
+            if to >= 0.0 {
+                scratch.push(next);
+            }
+            prev = next;
+            from = to;
+        }
+        core::mem::swap(polygon, scratch);
     }
 }

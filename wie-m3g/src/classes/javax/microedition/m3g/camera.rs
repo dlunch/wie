@@ -114,18 +114,17 @@ impl Camera {
             return Ok(Some(Transform::matrix(jvm, &params).await?));
         }
         let p: Vec<f32> = jvm.load_array(&params, 0, 4).await?;
-        if p[2] == p[3] {
+        let (fovy_or_height, aspect_ratio, near, far) = (p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64);
+        if near == far {
             return Ok(None);
         }
         if kind == Self::PARALLEL {
-            let y = p[0] as f64 * 0.5;
-            let x = y * p[1] as f64;
-            return Ok(Some(opengl::orthographic(-x, x, -y, y, p[2] as f64, p[3] as f64).as_mat4()));
+            let y = fovy_or_height * 0.5;
+            let x = y * aspect_ratio;
+            return Ok(Some(opengl::orthographic(-x, x, -y, y, near, far).as_mat4()));
         }
         // Build in double precision so 2 * near * far can exceed f32::MAX before division.
-        Ok(Some(
-            opengl::perspective((p[0] as f64).to_radians(), p[1] as f64, p[2] as f64, p[3] as f64).as_mat4(),
-        ))
+        Ok(Some(opengl::perspective(fovy_or_height.to_radians(), aspect_ratio, near, far).as_mat4()))
     }
 
     #[method(public, name = "getProjection")]
@@ -142,7 +141,7 @@ impl Camera {
         };
         if !transform.is_null() {
             let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
-            jvm.store_array(&array, 0, projection.transpose().to_cols_array()).await?;
+            jvm.store_array(&array, 0, projection.to_rows_array()).await?;
         }
         jvm.get_field(&this, "javax/microedition/m3g/Camera", "kind", "I").await
     }

@@ -51,17 +51,14 @@ impl Object3D {
         if !AnimationTrack::compatible(jvm, &this, property) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "incompatible animation target").await);
         }
+        let size = AnimationTrack::size(jvm, &track).await?;
         let mut tracks = Self::tracks(jvm, &this).await?;
         for other in &tracks {
             if other.identity() == track.identity() {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "duplicate track").await);
             }
-            if jvm
-                .get_field::<i32>(other, "javax/microedition/m3g/AnimationTrack", "property", "I")
-                .await?
-                == property
-                && AnimationTrack::size(jvm, other).await? != AnimationTrack::size(jvm, &track).await?
-            {
+            let other_property: i32 = jvm.get_field(other, "javax/microedition/m3g/AnimationTrack", "property", "I").await?;
+            if other_property == property && AnimationTrack::size(jvm, other).await? != size {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "incompatible keyframe sizes").await);
             }
         }
@@ -201,7 +198,9 @@ impl Object3D {
                 let end: i32 = jvm
                     .get_field(&controller, "javax/microedition/m3g/AnimationController", "end", "I")
                     .await?;
-                if start != end && !(start..end).contains(&time) {
+                // An equal start and end means the controller is always active.
+                let active = start == end || (start..end).contains(&time);
+                if !active {
                     if time < start {
                         validity = validity.min(start.saturating_sub(time));
                     }
@@ -222,6 +221,7 @@ impl Object3D {
                 for (sum, value) in result.iter_mut().zip(sample) {
                     *sum += weight * value;
                 }
+                // An active track may change its target at any time, so the result stays valid for 0 time units.
                 validity = 0;
             }
             for (property, value) in properties {
@@ -240,7 +240,8 @@ impl Object3D {
         let mut stack = vec![this.clone()];
         let mut originals = Vec::new();
         while let Some(object) = stack.pop() {
-            Self::descendants(jvm, &object, &mut stack).await?;
+            Node::push_children(jvm, &object, &mut stack).await?;
+            // The spec duplicates an instance of an application subclass as its M3G base class.
             let mut class = object.class_definition();
             while !class.name().starts_with("javax/microedition/m3g/")
                 && let Some(parent) = class.super_class_name()
@@ -252,6 +253,7 @@ impl Object3D {
             originals.push((object, copy));
         }
         for (object, copy) in originals {
+            let is_root = object.identity() == this.identity();
             let mut class = copy.class_definition();
             loop {
                 for field in class.fields() {
@@ -259,7 +261,8 @@ impl Object3D {
                         continue;
                     }
                     let value = match object.get_field(&*field)? {
-                        JavaValue::Object(_) if field.name() == "parent" && object.identity() == this.identity() => JavaValue::Object(None),
+                        // The duplicate's root has no parent.
+                        JavaValue::Object(_) if is_root && field.name() == "parent" => JavaValue::Object(None),
                         JavaValue::Object(Some(reference)) => Self::duplicate_reference(jvm, reference, &field.descriptor(), &copies).await?.into(),
                         value => value,
                     };
@@ -296,6 +299,7 @@ impl Object3D {
             }
             return Ok(array);
         }
+        // Image2D.image: copy the pixels too, so that Image2D.set on the duplicate leaves the original unchanged.
         if descriptor == "Ljavax/microedition/lcdui/Image;" {
             let image = jvm.shallow_clone(&reference)?;
             let pixels: ClassInstanceRef<Array<i8>> = jvm.get_field(&image, "javax/microedition/lcdui/Image", "imgData", "[B").await?;
@@ -311,176 +315,78 @@ impl Object3D {
         Ok(reference)
     }
 
-    pub async fn descendants<T: Sync>(jvm: &Jvm, object: &ClassInstanceRef<T>, stack: &mut Vec<ClassInstanceRef<T>>) -> JvmResult<()> {
-        if jvm.is_instance(&***object, "javax/microedition/m3g/Group") {
-            let array: ClassInstanceRef<Array<Object3D>> = jvm
-                .get_field(object, "javax/microedition/m3g/Group", "children", "[Ljavax/microedition/m3g/Node;")
-                .await?;
-            let items: Vec<ClassInstanceRef<T>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
-            stack.extend(items);
+    async fn references(jvm: &Jvm, object: &ClassInstanceRef<Self>, stack: &mut Vec<ClassInstanceRef<Self>>) -> JvmResult<()> {
+        // Parent and alignment links do not participate in Object3D reachability.
+        // The block order is the order of getReferences and of the find search.
+        let class = "javax/microedition/m3g/World";
+        if jvm.is_instance(&***object, class) {
+            stack.push(jvm.get_field(object, class, "camera", "Ljavax/microedition/m3g/Camera;").await?);
+            stack.push(jvm.get_field(object, class, "background", "Ljavax/microedition/m3g/Background;").await?);
         }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/SkinnedMesh") {
+        Node::push_children(jvm, object, stack).await?;
+        let class = "javax/microedition/m3g/Sprite3D";
+        if jvm.is_instance(&***object, class) {
+            stack.push(jvm.get_field(object, class, "image", "Ljavax/microedition/m3g/Image2D;").await?);
+            stack.push(jvm.get_field(object, class, "appearance", "Ljavax/microedition/m3g/Appearance;").await?);
+        }
+        let class = "javax/microedition/m3g/Mesh";
+        if jvm.is_instance(&***object, class) {
+            stack.push(jvm.get_field(object, class, "vertices", "Ljavax/microedition/m3g/VertexBuffer;").await?);
+            Self::push_array(jvm, object, class, "indices", "[Ljavax/microedition/m3g/IndexBuffer;", stack).await?;
+            Self::push_array(jvm, object, class, "appearances", "[Ljavax/microedition/m3g/Appearance;", stack).await?;
+        }
+        let class = "javax/microedition/m3g/MorphingMesh";
+        if jvm.is_instance(&***object, class) {
+            Self::push_array(jvm, object, class, "targets", "[Ljavax/microedition/m3g/VertexBuffer;", stack).await?;
+        }
+        let class = "javax/microedition/m3g/Appearance";
+        if jvm.is_instance(&***object, class) {
+            stack.push(jvm.get_field(object, class, "mode", "Ljavax/microedition/m3g/CompositingMode;").await?);
+            stack.push(jvm.get_field(object, class, "fog", "Ljavax/microedition/m3g/Fog;").await?);
+            stack.push(jvm.get_field(object, class, "material", "Ljavax/microedition/m3g/Material;").await?);
             stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/SkinnedMesh", "skeleton", "Ljavax/microedition/m3g/Group;")
+                jvm.get_field(object, class, "polygonMode", "Ljavax/microedition/m3g/PolygonMode;")
+                    .await?,
+            );
+            Self::push_array(jvm, object, class, "textures", "[Ljavax/microedition/m3g/Texture2D;", stack).await?;
+        }
+        let class = "javax/microedition/m3g/Texture2D";
+        if jvm.is_instance(&***object, class) {
+            stack.push(jvm.get_field(object, class, "image", "Ljavax/microedition/m3g/Image2D;").await?);
+        }
+        let class = "javax/microedition/m3g/Background";
+        if jvm.is_instance(&***object, class) {
+            stack.push(jvm.get_field(object, class, "image", "Ljavax/microedition/m3g/Image2D;").await?);
+        }
+        let class = "javax/microedition/m3g/VertexBuffer";
+        if jvm.is_instance(&***object, class) {
+            Self::push_array(jvm, object, class, "attributes", "[Ljavax/microedition/m3g/VertexArray;", stack).await?;
+        }
+        let class = "javax/microedition/m3g/AnimationTrack";
+        if jvm.is_instance(&***object, class) {
+            stack.push(
+                jvm.get_field(object, class, "sequence", "Ljavax/microedition/m3g/KeyframeSequence;")
+                    .await?,
+            );
+            stack.push(
+                jvm.get_field(object, class, "controller", "Ljavax/microedition/m3g/AnimationController;")
                     .await?,
             );
         }
         Ok(())
     }
 
-    async fn references(jvm: &Jvm, object: &ClassInstanceRef<Self>, stack: &mut Vec<ClassInstanceRef<Self>>) -> JvmResult<()> {
-        // Parent and alignment links do not participate in Object3D reachability.
-        if jvm.is_instance(&***object, "javax/microedition/m3g/World") {
-            stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/World", "camera", "Ljavax/microedition/m3g/Camera;")
-                    .await?,
-            );
-            stack.push(
-                jvm.get_field(
-                    object,
-                    "javax/microedition/m3g/World",
-                    "background",
-                    "Ljavax/microedition/m3g/Background;",
-                )
-                .await?,
-            );
-        }
-        Self::descendants(jvm, object, stack).await?;
-        if jvm.is_instance(&***object, "javax/microedition/m3g/Sprite3D") {
-            stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/Sprite3D", "image", "Ljavax/microedition/m3g/Image2D;")
-                    .await?,
-            );
-            stack.push(
-                jvm.get_field(
-                    object,
-                    "javax/microedition/m3g/Sprite3D",
-                    "appearance",
-                    "Ljavax/microedition/m3g/Appearance;",
-                )
-                .await?,
-            );
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/Mesh") {
-            stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/Mesh", "vertices", "Ljavax/microedition/m3g/VertexBuffer;")
-                    .await?,
-            );
-            let array: ClassInstanceRef<Array<Object3D>> = jvm
-                .get_field(object, "javax/microedition/m3g/Mesh", "indices", "[Ljavax/microedition/m3g/IndexBuffer;")
-                .await?;
-            let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
-            stack.extend(items);
-            let array: ClassInstanceRef<Array<Object3D>> = jvm
-                .get_field(
-                    object,
-                    "javax/microedition/m3g/Mesh",
-                    "appearances",
-                    "[Ljavax/microedition/m3g/Appearance;",
-                )
-                .await?;
-            let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
-            stack.extend(items);
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/MorphingMesh") {
-            let targets: ClassInstanceRef<Array<Object3D>> = jvm
-                .get_field(
-                    object,
-                    "javax/microedition/m3g/MorphingMesh",
-                    "targets",
-                    "[Ljavax/microedition/m3g/VertexBuffer;",
-                )
-                .await?;
-            let buffers: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&targets, 0, jvm.array_length(&targets).await?).await?;
-            stack.extend(buffers);
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/Appearance") {
-            stack.push(
-                jvm.get_field(
-                    object,
-                    "javax/microedition/m3g/Appearance",
-                    "mode",
-                    "Ljavax/microedition/m3g/CompositingMode;",
-                )
-                .await?,
-            );
-            stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/Appearance", "fog", "Ljavax/microedition/m3g/Fog;")
-                    .await?,
-            );
-            stack.push(
-                jvm.get_field(
-                    object,
-                    "javax/microedition/m3g/Appearance",
-                    "material",
-                    "Ljavax/microedition/m3g/Material;",
-                )
-                .await?,
-            );
-            stack.push(
-                jvm.get_field(
-                    object,
-                    "javax/microedition/m3g/Appearance",
-                    "polygonMode",
-                    "Ljavax/microedition/m3g/PolygonMode;",
-                )
-                .await?,
-            );
-            let array: ClassInstanceRef<Array<Object3D>> = jvm
-                .get_field(
-                    object,
-                    "javax/microedition/m3g/Appearance",
-                    "textures",
-                    "[Ljavax/microedition/m3g/Texture2D;",
-                )
-                .await?;
-            let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
-            stack.extend(items);
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/Texture2D") {
-            stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/Texture2D", "image", "Ljavax/microedition/m3g/Image2D;")
-                    .await?,
-            );
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/Background") {
-            stack.push(
-                jvm.get_field(object, "javax/microedition/m3g/Background", "image", "Ljavax/microedition/m3g/Image2D;")
-                    .await?,
-            );
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/VertexBuffer") {
-            let array: ClassInstanceRef<Array<Object3D>> = jvm
-                .get_field(
-                    object,
-                    "javax/microedition/m3g/VertexBuffer",
-                    "attributes",
-                    "[Ljavax/microedition/m3g/VertexArray;",
-                )
-                .await?;
-            let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
-            stack.extend(items);
-        }
-        if jvm.is_instance(&***object, "javax/microedition/m3g/AnimationTrack") {
-            stack.push(
-                jvm.get_field(
-                    object,
-                    "javax/microedition/m3g/AnimationTrack",
-                    "sequence",
-                    "Ljavax/microedition/m3g/KeyframeSequence;",
-                )
-                .await?,
-            );
-            stack.push(
-                jvm.get_field(
-                    object,
-                    "javax/microedition/m3g/AnimationTrack",
-                    "controller",
-                    "Ljavax/microedition/m3g/AnimationController;",
-                )
-                .await?,
-            );
-        }
+    async fn push_array(
+        jvm: &Jvm,
+        object: &ClassInstanceRef<Self>,
+        class: &str,
+        field: &str,
+        descriptor: &str,
+        stack: &mut Vec<ClassInstanceRef<Self>>,
+    ) -> JvmResult<()> {
+        let array: ClassInstanceRef<Array<Object3D>> = jvm.get_field(object, class, field, descriptor).await?;
+        let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
+        stack.extend(items);
         Ok(())
     }
 

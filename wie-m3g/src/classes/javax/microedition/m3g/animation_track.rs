@@ -274,7 +274,7 @@ impl AnimationTrack {
 
     pub async fn apply(jvm: &Jvm, target: &ClassInstanceRef<Object3D>, property: i32, value: &[f32]) -> JvmResult<()> {
         let is = |class| jvm.is_instance(&***target, class);
-        let x = value[0];
+        let first = value[0];
         match property {
             Self::MORPH_WEIGHTS => {
                 let weights: ClassInstanceRef<Array<f32>> = jvm.get_field(target, "javax/microedition/m3g/MorphingMesh", "weights", "[F").await?;
@@ -286,7 +286,7 @@ impl AnimationTrack {
                 // Store the weighted quaternion directly to avoid a round trip through angle-axis.
                 let (field, data): (_, &[f32]) = match property {
                     Self::ORIENTATION => ("orientation", &Vec4::from_slice(value).normalize_or(Vec4::W).to_array()),
-                    Self::SCALE if value.len() == 1 => ("scale", &[x; 3]),
+                    Self::SCALE if value.len() == 1 => ("scale", &[first; 3]),
                     Self::SCALE => ("scale", value),
                     _ => ("translation", value),
                 };
@@ -298,10 +298,10 @@ impl AnimationTrack {
                 }
                 jvm.store_array(&array, 0, data.iter().copied()).await
             }
-            Self::VISIBILITY => jvm.put_field(target, "javax/microedition/m3g/Node", "rendering", "Z", x >= 0.5).await,
-            Self::PICKABILITY => jvm.put_field(target, "javax/microedition/m3g/Node", "picking", "Z", x >= 0.5).await,
+            Self::VISIBILITY => jvm.put_field(target, "javax/microedition/m3g/Node", "rendering", "Z", first >= 0.5).await,
+            Self::PICKABILITY => jvm.put_field(target, "javax/microedition/m3g/Node", "picking", "Z", first >= 0.5).await,
             Self::ALPHA if is("javax/microedition/m3g/Node") => {
-                jvm.put_field(target, "javax/microedition/m3g/Node", "alpha", "F", x.clamp(0.0, 1.0))
+                jvm.put_field(target, "javax/microedition/m3g/Node", "alpha", "F", first.clamp(0.0, 1.0))
                     .await
             }
             Self::CROP => {
@@ -310,7 +310,7 @@ impl AnimationTrack {
                 } else {
                     ("javax/microedition/m3g/Background", 0, i32::MAX)
                 };
-                jvm.put_field(target, class, "cropX", "I", roundf(x) as i32).await?;
+                jvm.put_field(target, class, "cropX", "I", roundf(first) as i32).await?;
                 jvm.put_field(target, class, "cropY", "I", roundf(value[1]) as i32).await?;
                 if value.len() == 4 {
                     jvm.put_field(target, class, "cropWidth", "I", (roundf(value[2]) as i32).clamp(min, max))
@@ -320,18 +320,18 @@ impl AnimationTrack {
                 }
                 Ok(())
             }
-            Self::DENSITY => jvm.put_field(target, "javax/microedition/m3g/Fog", "density", "F", x.max(0.0)).await,
-            Self::INTENSITY => jvm.put_field(target, "javax/microedition/m3g/Light", "intensity", "F", x).await,
+            Self::DENSITY => jvm.put_field(target, "javax/microedition/m3g/Fog", "density", "F", first.max(0.0)).await,
+            Self::INTENSITY => jvm.put_field(target, "javax/microedition/m3g/Light", "intensity", "F", first).await,
             Self::SPOT_ANGLE => {
-                jvm.put_field(target, "javax/microedition/m3g/Light", "spotAngle", "F", x.clamp(0.0, 90.0))
+                jvm.put_field(target, "javax/microedition/m3g/Light", "spotAngle", "F", first.clamp(0.0, 90.0))
                     .await
             }
             Self::SPOT_EXPONENT => {
-                jvm.put_field(target, "javax/microedition/m3g/Light", "spotExponent", "F", x.clamp(0.0, 128.0))
+                jvm.put_field(target, "javax/microedition/m3g/Light", "spotExponent", "F", first.clamp(0.0, 128.0))
                     .await
             }
             Self::SHININESS => {
-                jvm.put_field(target, "javax/microedition/m3g/Material", "shininess", "F", x.clamp(0.0, 128.0))
+                jvm.put_field(target, "javax/microedition/m3g/Material", "shininess", "F", first.clamp(0.0, 128.0))
                     .await
             }
             Self::NEAR_DISTANCE | Self::FAR_DISTANCE if is("javax/microedition/m3g/Fog") => {
@@ -340,7 +340,7 @@ impl AnimationTrack {
                 } else {
                     "farDistance"
                 };
-                jvm.put_field(target, "javax/microedition/m3g/Fog", field, "F", x).await
+                jvm.put_field(target, "javax/microedition/m3g/Fog", field, "F", first).await
             }
             Self::FIELD_OF_VIEW | Self::NEAR_DISTANCE | Self::FAR_DISTANCE => {
                 let kind: i32 = jvm.get_field(target, "javax/microedition/m3g/Camera", "kind", "I").await?;
@@ -348,25 +348,25 @@ impl AnimationTrack {
                     return Ok(());
                 }
                 let params: ClassInstanceRef<Array<f32>> = jvm.get_field(target, "javax/microedition/m3g/Camera", "params", "[F").await?;
-                let index = match property {
-                    Self::FIELD_OF_VIEW => 0,
-                    Self::NEAR_DISTANCE => 2,
-                    _ => 3,
+                // params is [fovy or height, aspect ratio, near, far]; keep the ranges the setters enforce.
+                let smallest_positive = f32::from_bits(1);
+                let perspective = kind == Camera::PERSPECTIVE;
+                let (index, param) = match property {
+                    Self::FIELD_OF_VIEW if perspective => (0, first.clamp(smallest_positive, 180.0f32.next_down())),
+                    Self::FIELD_OF_VIEW => (0, first.max(smallest_positive)),
+                    Self::NEAR_DISTANCE => (2, if perspective { first.max(smallest_positive) } else { first }),
+                    _ => (3, if perspective { first.max(smallest_positive) } else { first }),
                 };
-                let x = if kind == Camera::PERSPECTIVE && index == 0 {
-                    x.clamp(f32::from_bits(1), 180.0f32.next_down())
-                } else if kind == Camera::PERSPECTIVE || index == 0 {
-                    x.max(f32::from_bits(1))
-                } else {
-                    x
-                };
-                jvm.store_array(&params, index, [x]).await
+                jvm.store_array(&params, index, [param]).await
             }
+            // Packed ARGB fields: the colour properties, and ALPHA on targets other than Node.
             _ => {
                 let (class, field) = match property {
                     Self::AMBIENT_COLOR => ("javax/microedition/m3g/Material", "ambient"),
+                    Self::DIFFUSE_COLOR => ("javax/microedition/m3g/Material", "diffuse"),
                     Self::EMISSIVE_COLOR => ("javax/microedition/m3g/Material", "emissive"),
                     Self::SPECULAR_COLOR => ("javax/microedition/m3g/Material", "specular"),
+                    // COLOR or ALPHA: the packed colour of the target's class. ALPHA on a Material is the diffuse alpha.
                     _ if is("javax/microedition/m3g/Material") => ("javax/microedition/m3g/Material", "diffuse"),
                     _ if is("javax/microedition/m3g/Background") => ("javax/microedition/m3g/Background", "color"),
                     _ if is("javax/microedition/m3g/VertexBuffer") => ("javax/microedition/m3g/VertexBuffer", "defaultColor"),
@@ -377,9 +377,9 @@ impl AnimationTrack {
                 let old: i32 = jvm.get_field(target, class, field, "I").await?;
                 let channel = |v: f32| roundf(v.clamp(0.0, 1.0) * 255.0) as i32;
                 let color = if property == Self::ALPHA {
-                    (old & 0xffffff) | (channel(x) << 24)
+                    (old & 0xffffff) | (channel(first) << 24)
                 } else {
-                    (old & !0xffffff) | (channel(x) << 16) | (channel(value[1]) << 8) | channel(value[2])
+                    (old & !0xffffff) | (channel(first) << 16) | (channel(value[1]) << 8) | channel(value[2])
                 };
                 jvm.put_field(target, class, field, "I", color).await
             }

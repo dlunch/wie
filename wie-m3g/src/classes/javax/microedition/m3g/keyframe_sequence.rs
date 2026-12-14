@@ -128,7 +128,7 @@ impl KeyframeSequence {
             .await
     }
 
-    async fn keyframe(
+    async fn keyframe_storage(
         jvm: &Jvm,
         this: &ClassInstanceRef<Self>,
         index: i32,
@@ -165,7 +165,7 @@ impl KeyframeSequence {
         if time < 0 {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "keyframe time").await);
         }
-        let (times, values, size) = Self::keyframe(jvm, &this, index, &value).await?;
+        let (times, values, size) = Self::keyframe_storage(jvm, &this, index, &value).await?;
         let mut data: Vec<f32> = jvm.load_array(&value, 0, size).await?;
         let interpolation: i32 = jvm
             .get_field(&this, "javax/microedition/m3g/KeyframeSequence", "interpolation", "I")
@@ -188,7 +188,7 @@ impl KeyframeSequence {
     ) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.m3g.KeyframeSequence::getKeyframe({this:?}, {index}, {value:?})");
 
-        let (times, values, size) = Self::keyframe(jvm, &this, index, &value).await?;
+        let (times, values, size) = Self::keyframe_storage(jvm, &this, index, &value).await?;
         if !value.is_null() {
             let data: Vec<f32> = jvm.load_array(&values, index as usize * size, size).await?;
             jvm.store_array(&value, 0, data).await?;
@@ -259,12 +259,14 @@ impl KeyframeSequence {
 
         jvm.get_field(&this, "javax/microedition/m3g/KeyframeSequence", "repeatMode", "I").await
     }
+
     pub async fn sample(jvm: &Jvm, this: &ClassInstanceRef<Self>, time: f32) -> JvmResult<Vec<f32>> {
         let duration: i32 = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "duration", "I").await?;
-        let mode: i32 = jvm
+        let interpolation: i32 = jvm
             .get_field(this, "javax/microedition/m3g/KeyframeSequence", "interpolation", "I")
             .await?;
         let repeat: i32 = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "repeatMode", "I").await?;
+        let looping = repeat == Self::LOOP;
         let first = jvm
             .get_field::<i32>(this, "javax/microedition/m3g/KeyframeSequence", "first", "I")
             .await? as usize;
@@ -274,6 +276,7 @@ impl KeyframeSequence {
         let mut times: Vec<i32> = jvm.load_array(&times, 0, jvm.array_length(&times).await?).await?;
         let mut values: Vec<f32> = jvm.load_array(&values, 0, jvm.array_length(&values).await?).await?;
         let size = values.len() / times.len();
+        // The valid range may wrap past the last keyframe; rotate it to start at index 0.
         let count = (last + times.len() - first) % times.len() + 1;
         times.rotate_left(first);
         values.rotate_left(first * size);
@@ -284,6 +287,6 @@ impl KeyframeSequence {
                 .exception("java/lang/IllegalStateException", "invalid keyframe times or duration")
                 .await);
         }
-        Ok(animation::interpolate(&times, &values, mode, duration, repeat == Self::LOOP, time))
+        Ok(animation::interpolate(&times, &values, interpolation, duration, looping, time))
     }
 }

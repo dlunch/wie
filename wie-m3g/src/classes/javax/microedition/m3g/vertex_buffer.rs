@@ -14,6 +14,7 @@ use crate::classes::javax::microedition::m3g::{MorphTarget, VertexArray};
 pub struct VertexBuffer {
     #[field(private)]
     attributes: ClassInstanceRef<Array<VertexArray>>,
+    // [scale, bias x, bias y, bias z] for each texture coordinate slot and the position slot.
     #[field(private)]
     scaleBias: ClassInstanceRef<Array<f32>>,
     #[field(private)]
@@ -22,6 +23,10 @@ pub struct VertexBuffer {
 
 #[java_methods]
 impl VertexBuffer {
+    pub const POSITION: usize = TEXTURE_UNITS;
+    pub const NORMAL: usize = Self::POSITION + 1;
+    pub const COLOR: usize = Self::NORMAL + 1;
+
     #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.VertexBuffer::<init>({this:?})");
@@ -110,10 +115,6 @@ impl VertexBuffer {
         Self::array(jvm, &this, Self::COLOR).await
     }
 
-    pub const POSITION: usize = TEXTURE_UNITS;
-    pub const NORMAL: usize = Self::POSITION + 1;
-    pub const COLOR: usize = Self::NORMAL + 1;
-
     async fn set_attribute(
         jvm: &Jvm,
         this: &ClassInstanceRef<Self>,
@@ -155,7 +156,7 @@ impl VertexBuffer {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "vertex count").await);
             }
         }
-        if slot > Self::POSITION {
+        if matches!(slot, Self::NORMAL | Self::COLOR) {
             return jvm.store_array(&attributes, slot, [attribute]).await;
         }
         let mut params = [scale, 0.0, 0.0, 0.0];
@@ -189,6 +190,7 @@ impl VertexBuffer {
             return Ok(None);
         }
         let mut colors = Self::decode_colors(jvm, &array).await?;
+        // All morph targets have the same arrays, so the first one tells whether this slot morphs.
         if targets.first().is_some_and(|target| !target.arrays[Self::COLOR].is_null()) {
             let base = colors.clone();
             for target in targets {
@@ -224,6 +226,7 @@ impl VertexBuffer {
             return Ok(None);
         }
         let mut values = VertexArray::decode(jvm, &array).await?;
+        // All morph targets have the same arrays, so the first one tells whether this slot morphs.
         if targets.first().is_some_and(|target| !target.arrays[slot].is_null()) {
             let base = values.clone();
             for target in targets {

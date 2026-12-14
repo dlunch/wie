@@ -2,7 +2,7 @@ use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::{
-    canvas::{ArgbPixel, Clip, PixelType},
+    canvas::{ArgbPixel, PixelType},
     render::target::Target,
 };
 use wie_jvm_support::WieJvmContext;
@@ -161,14 +161,7 @@ impl Background {
         jvm.get_field(&this, "javax/microedition/m3g/Background", "cropY", "I").await
     }
 
-    pub async fn clear(
-        jvm: &Jvm,
-        this: &ClassInstanceRef<Self>,
-        target: &mut Target<'_>,
-        viewport: Clip,
-        format: i32,
-        format_error: &str,
-    ) -> JvmResult<()> {
+    pub async fn clear(jvm: &Jvm, this: &ClassInstanceRef<Self>, target: &mut Target<'_>, format: i32, format_error: &str) -> JvmResult<()> {
         if this.is_null() {
             target.clear(Some(|_, _| ArgbPixel::to_color(0)), true);
             return Ok(());
@@ -187,9 +180,9 @@ impl Background {
         if format != image_format {
             return Err(jvm.exception(format_error, "background format").await);
         }
-        let width: i32 = jvm.get_field(this, "javax/microedition/m3g/Background", "cropWidth", "I").await?;
-        let height: i32 = jvm.get_field(this, "javax/microedition/m3g/Background", "cropHeight", "I").await?;
-        if !color_clear || width == 0 || height == 0 {
+        let crop_width: i32 = jvm.get_field(this, "javax/microedition/m3g/Background", "cropWidth", "I").await?;
+        let crop_height: i32 = jvm.get_field(this, "javax/microedition/m3g/Background", "cropHeight", "I").await?;
+        if !color_clear || crop_width == 0 || crop_height == 0 {
             target.clear(color_clear.then_some(|_, _| color), depth_clear);
             return Ok(());
         }
@@ -199,18 +192,20 @@ impl Background {
         let mode_y: i32 = jvm.get_field(this, "javax/microedition/m3g/Background", "modeY", "I").await?;
         let source = Image::image(jvm, &source).await?;
         let pixels = source.colors();
-        let sample = |p: i32, extent: u32, start: i32, len: i32, size: u32, mode: i32| {
-            let coordinate = start as i64 + (2 * p as i64 + 1) * len as i64 / (2 * extent as i64);
+        // Map the centre of viewport pixel `position` into the crop window.
+        let sample = |position: i32, viewport_size: u32, crop_start: i32, crop_size: i32, image_size: u32, mode: i32| {
+            let coordinate = crop_start as i64 + (2 * position as i64 + 1) * crop_size as i64 / (2 * viewport_size as i64);
             if mode == Self::REPEAT {
-                Some(coordinate.rem_euclid(size as i64) as usize)
+                Some(coordinate.rem_euclid(image_size as i64) as usize)
             } else {
-                (0..size as i64).contains(&coordinate).then_some(coordinate as usize)
+                (0..image_size as i64).contains(&coordinate).then_some(coordinate as usize)
             }
         };
+        let viewport = target.viewport;
         target.clear(
             Some(|x, y| {
-                let sx = sample(x, viewport.width, crop_x, width, source.width(), mode_x);
-                let sy = sample(y, viewport.height, crop_y, height, source.height(), mode_y);
+                let sx = sample(x, viewport.width, crop_x, crop_width, source.width(), mode_x);
+                let sy = sample(y, viewport.height, crop_y, crop_height, source.height(), mode_y);
                 match (sx, sy) {
                     (Some(sx), Some(sy)) => pixels[sy * source.width() as usize + sx],
                     _ => color,

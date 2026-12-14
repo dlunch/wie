@@ -72,23 +72,24 @@ impl Image2D {
         let source = Image::image(jvm, &image).await?;
         let mut pixels = Vec::new();
         for pixel in source.colors() {
-            let l = ((pixel.r as u16 + pixel.g as u16 + pixel.b as u16) / 3) as u8;
-            let a = if mutable { 255 } else { pixel.a };
+            let luminance = ((pixel.r as u16 + pixel.g as u16 + pixel.b as u16) / 3) as u8;
+            // MIDP images count as RGB when mutable and RGBA when immutable. RGB converts to ALPHA through luminance.
+            let alpha = if mutable { 255 } else { pixel.a };
             let converted = match format {
                 Self::ALPHA => Color {
-                    a: if mutable { l } else { a },
+                    a: if mutable { luminance } else { alpha },
                     r: 255,
                     g: 255,
                     b: 255,
                 },
                 Self::LUMINANCE | Self::LUMINANCE_ALPHA => Color {
-                    a: if format == Self::LUMINANCE { 255 } else { a },
-                    r: l,
-                    g: l,
-                    b: l,
+                    a: if format == Self::LUMINANCE { 255 } else { alpha },
+                    r: luminance,
+                    g: luminance,
+                    b: luminance,
                 },
                 Self::RGB => Color { a: 255, ..pixel },
-                _ => Color { a, ..pixel },
+                _ => Color { a: alpha, ..pixel },
             };
             pixels.push(ArgbPixel::from_color(converted) as i32);
         }
@@ -190,26 +191,26 @@ impl Image2D {
     }
 
     pub fn decode(format: i32, width: i32, height: i32, pixels: &[u8], palette: Option<&[u8]>) -> Option<Vec<i32>> {
-        let stride = match format {
+        let bytes_per_color = match format {
             Self::ALPHA | Self::LUMINANCE => 1,
             Self::LUMINANCE_ALPHA => 2,
             Self::RGB => 3,
             Self::RGBA => 4,
             _ => return None,
         };
-        let palette = palette.map(|p| &p[..p.len().min(256 * stride)]);
-        if width <= 0 || height <= 0 || palette.is_some_and(|p| !p.len().is_multiple_of(stride)) {
+        let palette = palette.map(|p| &p[..p.len().min(256 * bytes_per_color)]);
+        if width <= 0 || height <= 0 || palette.is_some_and(|p| !p.len().is_multiple_of(bytes_per_color)) {
             return None;
         }
-        let step = if palette.is_none() { stride } else { 1 };
-        let len = width.checked_mul(height).and_then(|n| n.checked_mul(step as i32))?;
+        let bytes_per_pixel = if palette.is_none() { bytes_per_color } else { 1 };
+        let len = width.checked_mul(height).and_then(|n| n.checked_mul(bytes_per_pixel as i32))?;
         let pixels = pixels.get(..len as usize)?;
         let mut colors = Vec::new();
-        for pixel in pixels.chunks_exact(step) {
+        for pixel in pixels.chunks_exact(bytes_per_pixel) {
             let pixel = if let Some(palette) = palette {
-                let offset = pixel[0] as usize * stride;
+                let offset = pixel[0] as usize * bytes_per_color;
                 // Unspecified entries in a short palette have undefined values.
-                palette.get(offset..offset + stride).unwrap_or(&[0; 4])
+                palette.get(offset..offset + bytes_per_color).unwrap_or(&[0; 4])
             } else {
                 pixel
             };

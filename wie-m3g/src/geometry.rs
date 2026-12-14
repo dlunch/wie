@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use wie_backend::render::{
-    fragment::{Cull, FragmentState},
+    fragment::FragmentState,
     texture::{TEXTURE_UNITS, Texture},
     vertex::Vertex,
 };
@@ -52,8 +52,8 @@ impl Ray {
             let ac = points[k] - a;
             let normal = ab.cross(ac);
             let denom = self.direction.dot(normal);
-            let back = (denom > 0.0) != state.clockwise;
-            if denom == 0.0 || matches!((&state.cull, back), (Cull::Front, false) | (Cull::Back, true)) {
+            let back_facing = (denom > 0.0) != state.clockwise;
+            if denom == 0.0 || state.cull.rejects(back_facing) {
                 continue;
             }
             let distance = (a - self.origin).dot(normal) / denom;
@@ -96,15 +96,22 @@ pub struct SpriteQuad {
 }
 
 impl SpriteQuad {
-    pub fn project(model_view: Mat4, projection: Mat4, viewport: Option<Vec2>, crop: Vec2, extent: Vec2, image: Vec2) -> Option<Self> {
+    pub fn project(
+        model_view: Mat4,
+        projection: Mat4,
+        unscaled_viewport: Option<Vec2>,
+        crop_origin: Vec2,
+        crop_size: Vec2,
+        image_size: Vec2,
+    ) -> Option<Self> {
         let origin = model_view.w_axis;
         let clip = projection * origin;
-        if clip.w <= 0.0 || extent.x == 0.0 || extent.y == 0.0 {
+        if clip.w <= 0.0 || crop_size.x == 0.0 || crop_size.y == 0.0 {
             return None;
         }
         let center = clip.truncate() / clip.w;
-        let size = if let Some(viewport) = viewport {
-            extent.abs() * 2.0 / viewport
+        let size = if let Some(viewport) = unscaled_viewport {
+            crop_size.abs() * 2.0 / viewport
         } else {
             // Measure the axes in eye space, then project the same lengths along the camera axes.
             let length = |axis: Vec4| {
@@ -115,22 +122,22 @@ impl SpriteQuad {
             };
             Vec2::new(length(Vec4::X), length(Vec4::Y))
         };
-        let low = crop.max(Vec2::ZERO);
-        let high = (crop + extent.abs()).min(image);
+        let low = crop_origin.max(Vec2::ZERO);
+        let high = (crop_origin + crop_size.abs()).min(image_size);
         if !high.cmpgt(low).all() || !size.cmpgt(Vec2::ZERO).all() {
             return None;
         }
-        // Clip the source window before projecting its edges. Negative extents reverse only the UVs.
-        let flip = extent.cmplt(Vec2::ZERO);
+        // Clip the source window before projecting its edges. Negative crop sizes reverse only the UVs.
+        let flip = crop_size.cmplt(Vec2::ZERO);
         let start = Vec2::select(flip, high, low);
         let end = Vec2::select(flip, low, high);
-        let middle = crop + extent.abs() * 0.5;
-        let scale = Vec2::new(size.x, -size.y) / extent;
+        let middle = crop_origin + crop_size.abs() * 0.5;
+        let scale = Vec2::new(size.x, -size.y) / crop_size;
         Some(Self {
             top_left: center.truncate() + (start - middle) * scale,
             bottom_right: center.truncate() + (end - middle) * scale,
-            uv_start: start / image,
-            uv_end: end / image,
+            uv_start: start / image_size,
+            uv_end: end / image_size,
             depth: center.z,
             eye_z: origin.z / origin.w,
         })

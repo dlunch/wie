@@ -64,7 +64,7 @@ impl Transform {
         if matrix.determinant() == 0.0 {
             return Err(jvm.exception("java/lang/ArithmeticException", "singular transform").await);
         }
-        jvm.store_array(&array, 0, matrix.inverse().transpose().to_cols_array()).await
+        jvm.store_array(&array, 0, matrix.inverse().to_rows_array()).await
     }
 
     #[method(public, name = "postMultiply")]
@@ -146,14 +146,13 @@ impl Transform {
 
     pub async fn matrix(jvm: &Jvm, array: &ClassInstanceRef<Array<f32>>) -> JvmResult<Mat4> {
         let values: Vec<f32> = jvm.load_array(array, 0, 16).await?;
-        // Java stores the rows consecutively.
-        Ok(Mat4::from_cols_slice(&values).transpose())
+        Ok(Mat4::from_rows_slice(&values))
     }
 
     async fn post_multiply(jvm: &Jvm, this: &ClassInstanceRef<Self>, rhs: Mat4) -> JvmResult<()> {
         let array: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
         let matrix = Self::matrix(jvm, &array).await? * rhs;
-        jvm.store_array(&array, 0, matrix.transpose().to_cols_array()).await
+        jvm.store_array(&array, 0, matrix.to_rows_array()).await
     }
 
     #[method(public)]
@@ -205,7 +204,7 @@ impl Transform {
 
         let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
         let value = Self::matrix(jvm, &matrix).await?;
-        jvm.store_array(&matrix, 0, value.to_cols_array()).await
+        jvm.store_array(&matrix, 0, value.transpose().to_rows_array()).await
     }
 
     #[method(name = "transform", public)]

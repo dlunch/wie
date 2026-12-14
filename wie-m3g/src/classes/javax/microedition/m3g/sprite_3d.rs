@@ -1,9 +1,16 @@
+use alloc::{collections::BTreeMap, sync::Arc};
+
+use glam::{Mat4, Vec2};
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
+use wie_backend::{canvas::Color, render::texture::Texture};
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::m3g::{Appearance, Image2D};
+use crate::{
+    classes::javax::microedition::m3g::{Appearance, Image2D},
+    geometry::SpriteQuad,
+};
 
 // class javax.microedition.m3g.Sprite3D
 #[java_class(name = "javax/microedition/m3g/Sprite3D", extends = "javax/microedition/m3g/Node", public)]
@@ -176,5 +183,38 @@ impl Sprite3D {
         tracing::debug!("javax.microedition.m3g.Sprite3D::getCropHeight({this:?})");
 
         jvm.get_field(&this, "javax/microedition/m3g/Sprite3D", "cropHeight", "I").await
+    }
+
+    pub async fn quad(
+        jvm: &Jvm,
+        this: &ClassInstanceRef<Self>,
+        model_view: Mat4,
+        projection: Mat4,
+        viewport_size: Option<Vec2>,
+        images: &mut BTreeMap<usize, Arc<[Color]>>,
+    ) -> JvmResult<Option<(SpriteQuad, Texture)>> {
+        let scaled: bool = jvm.get_field(this, "javax/microedition/m3g/Sprite3D", "scaled", "Z").await?;
+        // Unscaled sprites are sized in viewport pixels, so picking, which has no viewport, skips them.
+        if !scaled && viewport_size.is_none() {
+            return Ok(None);
+        }
+        let unscaled_viewport = if scaled { None } else { viewport_size };
+        let crop_x: i32 = jvm.get_field(this, "javax/microedition/m3g/Sprite3D", "cropX", "I").await?;
+        let crop_y: i32 = jvm.get_field(this, "javax/microedition/m3g/Sprite3D", "cropY", "I").await?;
+        let crop_width: i32 = jvm.get_field(this, "javax/microedition/m3g/Sprite3D", "cropWidth", "I").await?;
+        let crop_height: i32 = jvm.get_field(this, "javax/microedition/m3g/Sprite3D", "cropHeight", "I").await?;
+        let image = jvm
+            .get_field(this, "javax/microedition/m3g/Sprite3D", "image", "Ljavax/microedition/m3g/Image2D;")
+            .await?;
+        let texture = Image2D::texture(jvm, &image, images).await?;
+        let quad = SpriteQuad::project(
+            model_view,
+            projection,
+            unscaled_viewport,
+            Vec2::new(crop_x as f32, crop_y as f32),
+            Vec2::new(crop_width as f32, crop_height as f32),
+            Vec2::new(texture.width as f32, texture.height as f32),
+        );
+        Ok(quad.map(|quad| (quad, texture)))
     }
 }

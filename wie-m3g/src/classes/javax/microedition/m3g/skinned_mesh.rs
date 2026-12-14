@@ -164,10 +164,9 @@ impl SkinnedMesh {
             return Err(jvm.exception("java/lang/ArithmeticException", "singular bone transform").await);
         }
         let mut bones = Self::bones(jvm, &this).await?;
-        let index = if let Some(index) = bones.iter().position(|node| node.identity() == bone.identity()) {
-            index
-        } else {
-            let index = bones.len();
+        let index = bones.iter().position(|node| node.identity() == bone.identity()).unwrap_or(bones.len());
+        if index == bones.len() {
+            // First use of this bone: append it and its inverse bind matrix.
             bones.push(bone);
             let array = jvm.instantiate_array("Ljavax/microedition/m3g/Node;", bones.len()).await?;
             jvm.store_array(&array, 0, bones).await?;
@@ -186,8 +185,7 @@ impl SkinnedMesh {
             jvm.store_array(&array, 0, values).await?;
             jvm.put_field(&this, "javax/microedition/m3g/SkinnedMesh", "inverseBind", "[F", array)
                 .await?;
-            index
-        };
+        }
         let ranges: ClassInstanceRef<Array<i32>> = jvm.get_field(&this, "javax/microedition/m3g/SkinnedMesh", "ranges", "[I").await?;
         let mut values: Vec<i32> = jvm.load_array(&ranges, 0, jvm.array_length(&ranges).await?).await?;
         values.extend([index as i32, first, count, weight]);
@@ -209,14 +207,15 @@ impl SkinnedMesh {
         if transform.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "transform").await);
         }
+        // Only the bone checks are needed, not the pose.
         Self::bone_pose(jvm, &this, &bone).await?;
         let bones = Self::bones(jvm, &this).await?;
         if let Some(index) = bones.iter().position(|node| node.identity() == bone.identity()) {
             let bind: ClassInstanceRef<Array<f32>> = jvm.get_field(&this, "javax/microedition/m3g/SkinnedMesh", "inverseBind", "[F").await?;
             let values: Vec<f32> = jvm.load_array(&bind, index * 16, 16).await?;
             let matrix: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
-            jvm.store_array(&matrix, 0, Mat4::from_cols_slice(&values).transpose().to_cols_array())
-                .await?;
+            // inverseBind is column-major; Transform.matrix is row-major.
+            jvm.store_array(&matrix, 0, Mat4::from_cols_slice(&values).to_rows_array()).await?;
         }
         Ok(())
     }
@@ -232,6 +231,7 @@ impl SkinnedMesh {
     ) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.m3g.SkinnedMesh::getBoneVertices({this:?}, {bone:?}, {indices:?}, {weights:?})");
 
+        // Only the bone checks are needed, not the pose.
         Self::bone_pose(jvm, &this, &bone).await?;
         let bones = Self::bones(jvm, &this).await?;
         let Some(index) = bones.iter().position(|node| node.identity() == bone.identity()) else {
@@ -294,11 +294,11 @@ impl SkinnedMesh {
         let bind: ClassInstanceRef<Array<f32>> = jvm.get_field(mesh, "javax/microedition/m3g/SkinnedMesh", "inverseBind", "[F").await?;
         let values: Vec<f32> = jvm.load_array(&bind, 0, bones.len() * 16).await?;
         let mut palette = Vec::with_capacity(bones.len());
-        for (bone, rest) in bones.into_iter().zip(values.as_chunks::<16>().0) {
+        for (bone, inverse_bind) in bones.into_iter().zip(values.as_chunks::<16>().0) {
             let Some(pose) = Node::to_ancestor(jvm, bone, mesh.identity()).await? else {
                 return Err(jvm.exception("java/lang/IllegalStateException", "detached bone").await);
             };
-            let position = pose * Mat4::from_cols_array(rest);
+            let position = pose * Mat4::from_cols_array(inverse_bind);
             let linear = Mat3::from_mat4(position);
             let normal = if linear.determinant() == 0.0 {
                 Mat3::ZERO
@@ -314,9 +314,9 @@ impl SkinnedMesh {
             let mut position = Vec4::ZERO;
             let mut normal = Vec3::ZERO;
             for (bone, weight) in bones {
-                let (p, n) = palette[bone];
-                position += (p * vertex.position) * weight;
-                normal += (n * vertex.normal) * weight;
+                let (position_matrix, normal_matrix) = palette[bone];
+                position += (position_matrix * vertex.position) * weight;
+                normal += (normal_matrix * vertex.normal) * weight;
             }
             vertex.position = position;
             vertex.normal = normal;
