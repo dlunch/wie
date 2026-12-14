@@ -79,6 +79,12 @@ impl Image {
     async fn create_image(jvm: &Jvm, _: &mut WieJvmContext, width: i32, height: i32) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("javax.microedition.lcdui.Image::createImage({width}, {height})");
 
+        if width <= 0 || height <= 0 {
+            return Err(jvm
+                .exception("java/lang/IllegalArgumentException", "image dimensions must be positive")
+                .await);
+        }
+
         let bytes_per_pixel = 4;
 
         let image = Self::create_image_instance(
@@ -640,6 +646,20 @@ mod tests {
                 )
                 .await?;
             assert_eq!(jvm.load_array::<i32>(&blank_pixels, 0, 2).await?, [-1, -1]);
+
+            let result = jvm
+                .invoke_static::<_, ClassInstanceRef<Image>>(
+                    "javax/microedition/lcdui/Image",
+                    "createImage",
+                    "(II)Ljavax/microedition/lcdui/Image;",
+                    (0, 1),
+                )
+                .await;
+            let Err(JavaError::JavaException(exception)) = result else {
+                panic!("invalid image creation succeeded")
+            };
+            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+
             let source = [0x00112233, 0x80445566u32 as i32, 0xff778899u32 as i32, 0xffaabbccu32 as i32];
             let pixels = jvm.instantiate_array("I", source.len()).await?;
             jvm.store_array(&pixels, 0, source).await?;
