@@ -365,6 +365,7 @@ impl M3GObjectDecoder {
             ObjectType::Light => ("javax/microedition/m3g/Light", Inherits::Node),
             ObjectType::Material => ("javax/microedition/m3g/Material", Inherits::Object3D),
             ObjectType::Mesh => ("javax/microedition/m3g/Mesh", Inherits::Node),
+            ObjectType::MorphingMesh => ("javax/microedition/m3g/MorphingMesh", Inherits::Node),
             ObjectType::SkinnedMesh => ("javax/microedition/m3g/SkinnedMesh", Inherits::Node),
             ObjectType::Texture2D => ("javax/microedition/m3g/Texture2D", Inherits::Transformable),
             ObjectType::Sprite3D => ("javax/microedition/m3g/Sprite3D", Inherits::Node),
@@ -410,7 +411,7 @@ impl M3GObjectDecoder {
             }
             ObjectType::Image2D => Self::image(jvm, input).await?,
             ObjectType::TriangleStripArray => Self::strip(jvm, input).await?,
-            ObjectType::Mesh | ObjectType::SkinnedMesh => Self::mesh(jvm, entries, input, tag == ObjectType::SkinnedMesh).await?,
+            ObjectType::Mesh | ObjectType::MorphingMesh | ObjectType::SkinnedMesh => Self::mesh(jvm, entries, input, tag).await?,
             ObjectType::Texture2D => {
                 let image = Self::reference(jvm, entries, input, "javax/microedition/m3g/Image2D")?;
                 jvm.new_class(class, "(Ljavax/microedition/m3g/Image2D;)V", (image,)).await?
@@ -623,7 +624,7 @@ impl M3GObjectDecoder {
         Ok(())
     }
 
-    async fn mesh(jvm: &Jvm, entries: &mut [(Object, bool)], input: &mut Reader<'_>, skinned: bool) -> Result<Arc<dyn ClassInstance>> {
+    async fn mesh(jvm: &Jvm, entries: &mut [(Object, bool)], input: &mut Reader<'_>, tag: ObjectType) -> Result<Arc<dyn ClassInstance>> {
         let vertices = Self::reference(jvm, entries, input, "javax/microedition/m3g/VertexBuffer")?;
         let mut indices = Vec::new();
         let mut appearances = Vec::new();
@@ -635,7 +636,26 @@ impl M3GObjectDecoder {
         jvm.store_array(&buffers, 0, indices).await?;
         let materials = jvm.instantiate_array("Ljavax/microedition/m3g/Appearance;", appearances.len()).await?;
         jvm.store_array(&materials, 0, appearances).await?;
-        if skinned {
+        if tag == ObjectType::MorphingMesh {
+            let mut targets = Vec::new();
+            let mut weights = Vec::new();
+            for _ in 0..input.uint()? {
+                targets.push(Self::reference(jvm, entries, input, "javax/microedition/m3g/VertexBuffer")?);
+                weights.push(input.float()?);
+            }
+            let array = jvm.instantiate_array("Ljavax/microedition/m3g/VertexBuffer;", targets.len()).await?;
+            jvm.store_array(&array, 0, targets).await?;
+            let mesh = jvm.new_class("javax/microedition/m3g/MorphingMesh",
+                "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;)V",
+                (vertices, array, buffers, materials)).await?;
+            let values = jvm.instantiate_array("F", weights.len()).await?;
+            jvm.store_array(&values, 0, weights).await?;
+            let _: () = jvm
+                .invoke_virtual(&mesh, "javax/microedition/m3g/MorphingMesh", "setWeights", "([F)V", (values,))
+                .await?;
+            return Ok(mesh);
+        }
+        if tag == ObjectType::SkinnedMesh {
             let skeleton = Self::reference(jvm, entries, input, "javax/microedition/m3g/Group")?;
             let mesh = jvm.new_class("javax/microedition/m3g/SkinnedMesh",
                 "(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Group;)V",

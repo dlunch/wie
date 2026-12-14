@@ -382,6 +382,18 @@ impl Object3D {
             let items: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&array, 0, jvm.array_length(&array).await?).await?;
             stack.extend(items);
         }
+        if jvm.is_instance(&***object, "javax/microedition/m3g/MorphingMesh") {
+            let targets: ClassInstanceRef<Array<Object3D>> = jvm
+                .get_field(
+                    object,
+                    "javax/microedition/m3g/MorphingMesh",
+                    "targets",
+                    "[Ljavax/microedition/m3g/VertexBuffer;",
+                )
+                .await?;
+            let buffers: Vec<ClassInstanceRef<Object3D>> = jvm.load_array(&targets, 0, jvm.array_length(&targets).await?).await?;
+            stack.extend(buffers);
+        }
         if jvm.is_instance(&***object, "javax/microedition/m3g/Appearance") {
             stack.push(
                 jvm.get_field(
