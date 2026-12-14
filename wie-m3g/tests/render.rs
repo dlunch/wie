@@ -133,6 +133,9 @@ fn background_repeats_source_crop_inside_translated_bind_clip() -> Result<()> {
                 .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "translate", "(II)V", (1, 1))
                 .await?;
             let _: () = jvm
+                .invoke_virtual(&context, "javax/microedition/m3g/Graphics3D", "setViewport", "(IIII)V", (-1, 0, 4, 2))
+                .await?;
+            let _: () = jvm
                 .invoke_virtual(
                     &context,
                     "javax/microedition/m3g/Graphics3D",
@@ -146,7 +149,7 @@ fn background_repeats_source_crop_inside_translated_bind_clip() -> Result<()> {
                 .await?;
             let pixels = Image::image(&jvm, &image).await?;
             let row: Vec<_> = pixels.get_pixels(0, 1, 6).into_iter().map(ArgbPixel::from_color).collect();
-            assert_eq!(row, [0xffffffff, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xffff0000, 0xffffffff]);
+            assert_eq!(row, [0xffffffff, 0xff0000ff, 0xffff0000, 0xffff0000, 0xffffffff, 0xffffffff]);
             assert_eq!(ArgbPixel::from_color(pixels.get_pixel(1, 3)), 0xffffffff);
             Ok(())
         },

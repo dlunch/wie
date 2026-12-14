@@ -11,6 +11,8 @@ type Result<T> = core::result::Result<T, Invalid>;
 #[derive(Clone, Copy, PartialEq)]
 pub enum ObjectType {
     Header,
+    AnimationController,
+    AnimationTrack,
     Appearance,
     Background,
     Camera,
@@ -23,7 +25,9 @@ pub enum ObjectType {
     Light,
     Material,
     Mesh,
+    SkinnedMesh,
     Texture2D,
+    KeyframeSequence,
     VertexArray,
     VertexBuffer,
     World,
@@ -35,6 +39,8 @@ impl From<i32> for ObjectType {
     fn from(value: i32) -> Self {
         match value {
             0 => Self::Header,
+            1 => Self::AnimationController,
+            2 => Self::AnimationTrack,
             3 => Self::Appearance,
             4 => Self::Background,
             5 => Self::Camera,
@@ -47,7 +53,9 @@ impl From<i32> for ObjectType {
             12 => Self::Light,
             13 => Self::Material,
             14 => Self::Mesh,
+            16 => Self::SkinnedMesh,
             17 => Self::Texture2D,
+            19 => Self::KeyframeSequence,
             20 => Self::VertexArray,
             21 => Self::VertexBuffer,
             22 => Self::World,
