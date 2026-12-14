@@ -466,6 +466,8 @@ mod test {
     )]
     struct RecordingGameCanvas {
         #[field(public)]
+        ignorePaint: bool,
+        #[field(public)]
         sizeChangedCount: i32,
         #[field(public)]
         lastWidth: i32,
@@ -609,6 +611,24 @@ mod test {
         }
 
         #[method(public)]
+        async fn paint(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+            if jvm
+                .get_field::<bool>(&this, "javax/microedition/lcdui/TestRecordingGameCanvas", "ignorePaint", "Z")
+                .await?
+            {
+                return Ok(());
+            }
+            jvm.invoke_special(
+                &this,
+                "javax/microedition/lcdui/game/GameCanvas",
+                "paint",
+                "(Ljavax/microedition/lcdui/Graphics;)V",
+                (graphics,),
+            )
+            .await
+        }
+
+        #[method(public)]
         async fn get_game_action(_: &Jvm, _: &mut WieJvmContext, _: ClassInstanceRef<Self>, _: i32) -> JvmResult<i32> {
             Ok(-1)
         }
@@ -679,6 +699,47 @@ mod test {
             assert_eq!(code, pressed);
             Ok(())
         })
+    }
+
+    #[test]
+    fn game_canvas_flushes_the_buffer_independently_of_paint() -> Result<()> {
+        run_jvm_test(
+            Box::new([get_protos().into(), [RecordingGameCanvas::as_proto()].into()]),
+            |jvm| async move {
+                let display = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?;
+                let class = "javax/microedition/lcdui/TestRecordingGameCanvas";
+                let canvas = jvm.new_class(class, "()V", ()).await?;
+                jvm.put_field(&canvas, class, "ignorePaint", "Z", true).await?;
+                jvm.invoke_virtual::<_, ()>(
+                    &display,
+                    "javax/microedition/lcdui/Display",
+                    "setCurrent",
+                    "(Ljavax/microedition/lcdui/Displayable;)V",
+                    (canvas.clone(),),
+                )
+                .await?;
+                let graphics: ClassInstanceRef<Graphics> = jvm
+                    .invoke_virtual(&canvas, class, "getGraphics", "()Ljavax/microedition/lcdui/Graphics;", ())
+                    .await?;
+                jvm.invoke_virtual::<_, ()>(&graphics, "javax/microedition/lcdui/Graphics", "fillRect", "(IIII)V", (0, 0, 2, 1))
+                    .await?;
+                jvm.invoke_virtual::<_, ()>(&canvas, class, "flushGraphics", "()V", ()).await?;
+                jvm.invoke_virtual::<_, ()>(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (0xffffff,))
+                    .await?;
+                jvm.invoke_virtual::<_, ()>(&graphics, "javax/microedition/lcdui/Graphics", "fillRect", "(IIII)V", (0, 0, 2, 1))
+                    .await?;
+                jvm.invoke_virtual::<_, ()>(&canvas, class, "flushGraphics", "(IIII)V", (-1, 0, 2, 1))
+                    .await?;
+
+                let screen: ClassInstanceRef<Image> = jvm
+                    .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+                    .await?;
+                let image = Image::image(&jvm, &screen).await?;
+                assert_eq!(image.get_pixel(0, 0).r, 255);
+                assert_eq!(image.get_pixel(1, 0).r, 0);
+                Ok(())
+            },
+        )
     }
 
     #[test]
