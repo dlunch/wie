@@ -1,0 +1,103 @@
+use alloc::vec::Vec;
+
+use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm_class_proto::{java_class, java_methods};
+
+use wie_jvm_support::WieJvmContext;
+
+use crate::classes::javax::microedition::m3g::Node;
+
+// class javax.microedition.m3g.Group
+#[java_class(name = "javax/microedition/m3g/Group", extends = "javax/microedition/m3g/Node", public)]
+pub struct Group {
+    #[field(private)]
+    children: ClassInstanceRef<Array<Node>>,
+}
+
+#[java_methods]
+impl Group {
+    #[method(constructor, public)]
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Group::<init>({this:?})");
+
+        let _: () = jvm.invoke_special(&this, "javax/microedition/m3g/Node", "<init>", "()V", ()).await?;
+        let children = jvm.instantiate_array("Ljavax/microedition/m3g/Node;", 0).await?;
+        jvm.put_field(
+            &this,
+            "javax/microedition/m3g/Group",
+            "children",
+            "[Ljavax/microedition/m3g/Node;",
+            children,
+        )
+        .await
+    }
+
+    #[method(public)]
+    async fn add_child(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, child: ClassInstanceRef<Node>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Group::addChild({this:?}, {child:?})");
+
+        if child.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "child").await);
+        }
+        let parent: ClassInstanceRef<Group> = jvm
+            .get_field(&child, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Group;")
+            .await?;
+        if !parent.is_null() && this.identity() == parent.identity() {
+            return Ok(());
+        }
+        if !parent.is_null() || jvm.is_instance(&**child, "javax/microedition/m3g/World") {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "invalid child").await);
+        }
+        let mut ancestor = this.clone();
+        while !ancestor.is_null() {
+            if ancestor.identity() == child.identity() {
+                return Err(jvm.exception("java/lang/IllegalArgumentException", "cycle").await);
+            }
+            ancestor = jvm
+                .get_field(&ancestor, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Group;")
+                .await?;
+        }
+        let mut children = Self::children(jvm, &this).await?;
+        children.push(child.clone());
+        Self::set_children(jvm, &this, children).await?;
+        jvm.put_field(&child, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Group;", this)
+            .await
+    }
+
+    #[method(public)]
+    async fn remove_child(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, child: ClassInstanceRef<Node>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.m3g.Group::removeChild({this:?}, {child:?})");
+
+        if child.is_null() {
+            return Ok(());
+        }
+        let mut children = Self::children(jvm, &this).await?;
+        let Some(index) = children.iter().position(|node| node.identity() == child.identity()) else {
+            return Ok(());
+        };
+        children.remove(index);
+        Self::set_children(jvm, &this, children).await?;
+        jvm.put_field(
+            &child,
+            "javax/microedition/m3g/Node",
+            "parent",
+            "Ljavax/microedition/m3g/Group;",
+            ClassInstanceRef::<Group>::new(None),
+        )
+        .await
+    }
+
+    pub async fn children(jvm: &Jvm, group: &ClassInstanceRef<Group>) -> JvmResult<Vec<ClassInstanceRef<Node>>> {
+        let array: ClassInstanceRef<Array<Node>> = jvm
+            .get_field(group, "javax/microedition/m3g/Group", "children", "[Ljavax/microedition/m3g/Node;")
+            .await?;
+        jvm.load_array(&array, 0, jvm.array_length(&array).await?).await
+    }
+
+    async fn set_children(jvm: &Jvm, group: &ClassInstanceRef<Group>, children: Vec<ClassInstanceRef<Node>>) -> JvmResult<()> {
+        let array = jvm.instantiate_array("Ljavax/microedition/m3g/Node;", children.len()).await?;
+        jvm.store_array(&array, 0, children).await?;
+        jvm.put_field(group, "javax/microedition/m3g/Group", "children", "[Ljavax/microedition/m3g/Node;", array)
+            .await
+    }
+}

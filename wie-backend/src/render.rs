@@ -1,0 +1,125 @@
+pub mod fragment;
+pub mod rasterizer;
+pub mod target;
+pub mod texture;
+pub mod vertex;
+
+use glam::Vec4;
+
+use crate::canvas::Color;
+
+impl From<Color> for Vec4 {
+    fn from(color: Color) -> Self {
+        Self::new(color.r as f32, color.g as f32, color.b as f32, color.a as f32) / 255.0
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use alloc::{vec, vec::Vec};
+
+    use glam::{Mat4, Vec3, Vec4};
+
+    use crate::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, PixelType, Rgb565Pixel, VecImageBuffer};
+
+    use super::{
+        fragment::{BlendFactor, FragmentState},
+        target::Target,
+        texture::{Combine, Texture, Wrap},
+        vertex::{Vertex, draw},
+    };
+
+    const VIEWPORT: Clip = Clip {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    };
+
+    fn quad(z: f32, color: Vec4) -> [Vertex; 4] {
+        [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, y)| Vertex {
+            position: Vec4::new(x, y, z, 1.0),
+            color,
+            tex_coords: [Vec3::new((x + 1.0) / 2.0, 0.0, 1.0); 2],
+        })
+    }
+
+    #[test]
+    fn clipped_quad_blends_once_on_shared_edge() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::new(4, 4));
+        let mut depth = [1.0; 16];
+        let clip = Clip {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 3,
+        };
+        let mut target = Target::new(&mut canvas, &mut depth, false, VIEWPORT, clip);
+        let state = FragmentState {
+            blend: (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha),
+            ..Default::default()
+        };
+        let mut vertices = quad(0.0, Vec4::new(1.0, 0.0, 0.0, 0.5));
+        vertices[2].position.z = -2.0;
+        vertices[3].position.z = -2.0;
+        draw(&mut target, &mut vertices, &[[0, 1, 2], [2, 1, 3]], Mat4::IDENTITY, &state);
+        let red: Vec<_> = canvas.image().colors().iter().map(|p| p.r).collect();
+        assert_eq!(red, [0, 0, 0, 0, 0, 0, 0, 0, 0, 132, 132, 0, 0, 132, 132, 0]);
+    }
+
+    #[test]
+    fn perspective_sampling_and_alpha_test_precede_depth_write() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
+        let mut depth = [1.0; 16];
+        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let texture = Texture {
+            pixels: vec![ArgbPixel::to_color(0xffff0000), ArgbPixel::to_color(0x00ffffff)],
+            width: 2,
+            height: 1,
+            has_color: true,
+            has_alpha: true,
+            wrap_s: Wrap::Repeat,
+            wrap_t: Wrap::Clamp,
+            combine: Combine::Modulate,
+        };
+        let state = FragmentState {
+            textures: [Some(texture), None],
+            alpha_threshold: 1.0,
+            ..Default::default()
+        };
+        let indices = [[0, 1, 2], [2, 1, 3]];
+        let mut vertices = quad(0.0, Vec4::ONE);
+        for v in &mut vertices {
+            if v.position.x > 0.0 {
+                v.position *= 3.0;
+            }
+            v.tex_coords[0].x -= 1.0;
+        }
+        draw(&mut target, &mut vertices, &indices, Mat4::IDENTITY, &state);
+        draw(&mut target, &mut quad(0.5, Vec4::Y), &indices, Mat4::IDENTITY, &FragmentState::default());
+        let row = canvas.image().get_pixels(0, 1, 4);
+        assert_eq!(
+            row.into_iter().map(ArgbPixel::from_color).collect::<Vec<_>>(),
+            [0xffff0000, 0xffff0000, 0xffff0000, 0x0000ff00]
+        );
+    }
+
+    #[test]
+    fn equal_depth_and_independent_write_masks() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
+        let mut depth = [0.5; 16];
+        let mut target = Target::new(&mut canvas, &mut depth, true, VIEWPORT, VIEWPORT);
+        let indices = [[0, 1, 2], [2, 1, 3]];
+        let mut state = FragmentState {
+            alpha_write: false,
+            depth_write: false,
+            ..Default::default()
+        };
+        draw(&mut target, &mut quad(-1.0, Vec4::ONE), &indices, Mat4::IDENTITY, &state);
+        state.color_write = false;
+        state.alpha_write = true;
+        state.blend = (BlendFactor::SourceAlpha, BlendFactor::One);
+        draw(&mut target, &mut quad(0.0, Vec4::splat(0.5)), &indices, Mat4::IDENTITY, &state);
+        assert_eq!(ArgbPixel::from_color(canvas.image().get_pixel(1, 1)), 0x40ffffff);
+    }
+}

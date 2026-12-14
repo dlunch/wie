@@ -2486,6 +2486,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.34.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "glib"
 version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7776,6 +7785,7 @@ dependencies = [
  "bytemuck",
  "event-listener",
  "futures-test",
+ "glam",
  "hashbrown 0.17.2",
  "image",
  "libm",
@@ -7892,6 +7902,7 @@ dependencies = [
  "tracing",
  "wie-backend",
  "wie-jvm-support",
+ "wie-m3g",
  "wie-midp",
  "wie-midp-vendor",
  "wie-util",
@@ -7984,6 +7995,22 @@ dependencies = [
  "wie-wipi-c",
  "wie-wipi-java",
  "wipi-types",
+]
+
+[[package]]
+name = "wie-m3g"
+version = "0.3.3"
+dependencies = [
+ "glam",
+ "jvm",
+ "jvm-class-proto",
+ "rustjava-runtime",
+ "test-utils",
+ "tracing",
+ "wie-backend",
+ "wie-jvm-support",
+ "wie-midp",
+ "wie-util",
 ]
 
 [[package]]
