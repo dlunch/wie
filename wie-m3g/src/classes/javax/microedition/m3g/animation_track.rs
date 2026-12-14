@@ -5,7 +5,7 @@ use libm::roundf;
 
 use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::m3g::{AnimationController, Camera, KeyframeSequence, Object3D};
+use crate::classes::javax::microedition::m3g::{AnimationController, Camera, KeyframeSequence, Object3D, Sprite3D};
 
 // class javax.microedition.m3g.AnimationTrack
 #[java_class(name = "javax/microedition/m3g/AnimationTrack", extends = "javax/microedition/m3g/Object3D", public)]
@@ -259,7 +259,7 @@ impl AnimationTrack {
                     || is("javax/microedition/m3g/Texture2D")
                     || is("javax/microedition/m3g/VertexBuffer")
             }
-            Self::CROP => is("javax/microedition/m3g/Background"),
+            Self::CROP => is("javax/microedition/m3g/Background") || is("javax/microedition/m3g/Sprite3D"),
             Self::DENSITY => is("javax/microedition/m3g/Fog"),
             Self::AMBIENT_COLOR | Self::DIFFUSE_COLOR | Self::EMISSIVE_COLOR | Self::SPECULAR_COLOR | Self::SHININESS => {
                 is("javax/microedition/m3g/Material")
@@ -298,27 +298,18 @@ impl AnimationTrack {
                     .await
             }
             Self::CROP => {
-                jvm.put_field(target, "javax/microedition/m3g/Background", "cropX", "I", roundf(x) as i32)
-                    .await?;
-                jvm.put_field(target, "javax/microedition/m3g/Background", "cropY", "I", roundf(value[1]) as i32)
-                    .await?;
+                let (class, min, max) = if is("javax/microedition/m3g/Sprite3D") {
+                    ("javax/microedition/m3g/Sprite3D", -Sprite3D::MAX_CROP, Sprite3D::MAX_CROP)
+                } else {
+                    ("javax/microedition/m3g/Background", 0, i32::MAX)
+                };
+                jvm.put_field(target, class, "cropX", "I", roundf(x) as i32).await?;
+                jvm.put_field(target, class, "cropY", "I", roundf(value[1]) as i32).await?;
                 if value.len() == 4 {
-                    jvm.put_field(
-                        target,
-                        "javax/microedition/m3g/Background",
-                        "cropWidth",
-                        "I",
-                        roundf(value[2].max(0.0)) as i32,
-                    )
-                    .await?;
-                    jvm.put_field(
-                        target,
-                        "javax/microedition/m3g/Background",
-                        "cropHeight",
-                        "I",
-                        roundf(value[3].max(0.0)) as i32,
-                    )
-                    .await?;
+                    jvm.put_field(target, class, "cropWidth", "I", (roundf(value[2]) as i32).clamp(min, max))
+                        .await?;
+                    jvm.put_field(target, class, "cropHeight", "I", (roundf(value[3]) as i32).clamp(min, max))
+                        .await?;
                 }
                 Ok(())
             }

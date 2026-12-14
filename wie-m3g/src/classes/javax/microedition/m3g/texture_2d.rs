@@ -190,10 +190,9 @@ impl Texture2D {
         let image: ClassInstanceRef<Image2D> = jvm
             .get_field(this, "javax/microedition/m3g/Texture2D", "image", "Ljavax/microedition/m3g/Image2D;")
             .await?;
-        let (format, source) = Image2D::storage(jvm, &image).await?;
-        let pixels = Image::image(jvm, &source).await?;
+        let mut texture = Image2D::texture(jvm, &image, images).await?;
         let wrap = |mode: i32| if mode == Self::WRAP_CLAMP { Wrap::Clamp } else { Wrap::Repeat };
-        let combine = match jvm.get_field::<i32>(this, "javax/microedition/m3g/Texture2D", "blending", "I").await? {
+        texture.combine = match jvm.get_field::<i32>(this, "javax/microedition/m3g/Texture2D", "blending", "I").await? {
             Self::FUNC_REPLACE => Combine::Replace,
             Self::FUNC_ADD => Combine::Add,
             Self::FUNC_DECAL => Combine::Decal,
@@ -203,15 +202,8 @@ impl Texture2D {
             }
             _ => Combine::Modulate,
         };
-        Ok(Texture {
-            pixels: images.entry(image.identity()).or_insert_with(|| pixels.colors().into()).clone(),
-            width: pixels.width() as usize,
-            height: pixels.height() as usize,
-            has_color: format != Image2D::ALPHA,
-            has_alpha: matches!(format, Image2D::ALPHA | Image2D::LUMINANCE_ALPHA | Image2D::RGBA),
-            wrap_s: wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapS", "I").await?),
-            wrap_t: wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapT", "I").await?),
-            combine,
-        })
+        texture.wrap_s = wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapS", "I").await?);
+        texture.wrap_t = wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapT", "I").await?);
+        Ok(texture)
     }
 }

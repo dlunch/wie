@@ -93,6 +93,15 @@ impl Node {
         if target.is_null() || transform.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "target or transform").await);
         }
+        let Some(matrix) = Self::transform_to(jvm, this, target).await? else {
+            return Ok(false);
+        };
+        let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
+        jvm.store_array(&array, 0, matrix.transpose().to_cols_array()).await?;
+        Ok(true)
+    }
+
+    pub async fn transform_to(jvm: &Jvm, this: ClassInstanceRef<Node>, target: ClassInstanceRef<Node>) -> JvmResult<Option<Mat4>> {
         // Only the target branch below the common ancestor needs to be invertible.
         let mut path = BTreeMap::new();
         let mut node = this;
@@ -111,16 +120,14 @@ impl Node {
                 if dest.determinant() == 0.0 {
                     return Err(jvm.exception("java/lang/ArithmeticException", "singular target transform").await);
                 }
-                let array: ClassInstanceRef<Array<f32>> = jvm.get_field(&transform, "javax/microedition/m3g/Transform", "matrix", "[F").await?;
-                jvm.store_array(&array, 0, (dest.inverse() * *source).transpose().to_cols_array()).await?;
-                return Ok(true);
+                return Ok(Some(dest.inverse() * *source));
             }
             dest = Transformable::composite(jvm, &node).await? * dest;
             node = jvm
                 .get_field(&node, "javax/microedition/m3g/Node", "parent", "Ljavax/microedition/m3g/Node;")
                 .await?;
         }
-        Ok(false)
+        Ok(None)
     }
 
     pub async fn to_ancestor(jvm: &Jvm, mut node: ClassInstanceRef<Node>, ancestor: usize) -> JvmResult<Option<Mat4>> {
@@ -135,6 +142,20 @@ impl Node {
                 .await?;
         }
         Ok(None)
+    }
+
+    #[method(public)]
+    async fn is_rendering_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.m3g.Node::isRenderingEnabled({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Node", "rendering", "Z").await
+    }
+
+    #[method(public)]
+    async fn get_scope(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.m3g.Node::getScope({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Node", "scope", "I").await
     }
 
     #[method(public)]

@@ -294,41 +294,7 @@ impl M3GObjectDecoder {
         }
         let palette = input.bytes()?;
         let pixels = input.bytes()?;
-        let stride = match format {
-            Image2D::ALPHA | Image2D::LUMINANCE => 1,
-            Image2D::LUMINANCE_ALPHA => 2,
-            Image2D::RGB => 3,
-            Image2D::RGBA => 4,
-            _ => return Err(Invalid),
-        };
-        let palette = &palette[..palette.len().min(256 * stride)];
-        if width <= 0 || height <= 0 || !palette.len().is_multiple_of(stride) {
-            return Err(Invalid);
-        }
-        // Indexed pixels are one-byte palette indices.
-        let bytes_per_pixel = if palette.is_empty() { stride } else { 1 };
-        let pixel_length = width
-            .checked_mul(height)
-            .and_then(|count| count.checked_mul(bytes_per_pixel as i32))
-            .ok_or(Invalid)?;
-        let pixels = pixels.get(..pixel_length as usize).ok_or(Invalid)?;
-        let mut colors = Vec::new();
-        for pixel in pixels.chunks_exact(bytes_per_pixel) {
-            let pixel = if palette.is_empty() {
-                pixel
-            } else {
-                let offset = pixel[0] as usize * stride;
-                palette.get(offset..offset + stride).ok_or(Invalid)?
-            };
-            let argb = match format {
-                Image2D::ALPHA => [pixel[0], 255, 255, 255],
-                Image2D::LUMINANCE => [255, pixel[0], pixel[0], pixel[0]],
-                Image2D::LUMINANCE_ALPHA => [pixel[1], pixel[0], pixel[0], pixel[0]],
-                Image2D::RGB => [255, pixel[0], pixel[1], pixel[2]],
-                _ => [pixel[3], pixel[0], pixel[1], pixel[2]],
-            };
-            colors.push(i32::from_be_bytes(argb));
-        }
+        let colors = Image2D::decode(format, width, height, pixels, palette).ok_or(Invalid)?;
         Ok(Image2D::from_pixels(jvm, format, width, height, colors).await?)
     }
 
@@ -401,6 +367,7 @@ impl M3GObjectDecoder {
             ObjectType::Mesh => ("javax/microedition/m3g/Mesh", Inherits::Node),
             ObjectType::SkinnedMesh => ("javax/microedition/m3g/SkinnedMesh", Inherits::Node),
             ObjectType::Texture2D => ("javax/microedition/m3g/Texture2D", Inherits::Transformable),
+            ObjectType::Sprite3D => ("javax/microedition/m3g/Sprite3D", Inherits::Node),
             ObjectType::KeyframeSequence => ("javax/microedition/m3g/KeyframeSequence", Inherits::Object3D),
             ObjectType::VertexArray => ("javax/microedition/m3g/VertexArray", Inherits::Object3D),
             ObjectType::VertexBuffer => ("javax/microedition/m3g/VertexBuffer", Inherits::Object3D),
@@ -447,6 +414,20 @@ impl M3GObjectDecoder {
             ObjectType::Texture2D => {
                 let image = Self::reference(jvm, entries, input, "javax/microedition/m3g/Image2D")?;
                 jvm.new_class(class, "(Ljavax/microedition/m3g/Image2D;)V", (image,)).await?
+            }
+            ObjectType::Sprite3D => {
+                let image = Self::reference(jvm, entries, input, "javax/microedition/m3g/Image2D")?;
+                let appearance = Self::reference(jvm, entries, input, "javax/microedition/m3g/Appearance")?;
+                let sprite = jvm
+                    .new_class(
+                        class,
+                        "(ZLjavax/microedition/m3g/Image2D;Ljavax/microedition/m3g/Appearance;)V",
+                        (input.boolean()?, image, appearance),
+                    )
+                    .await?;
+                let crop = (input.uint()? as i32, input.uint()? as i32, input.uint()? as i32, input.uint()? as i32);
+                let _: () = jvm.invoke_virtual(&sprite, class, "setCrop", "(IIII)V", crop).await?;
+                sprite
             }
             ObjectType::KeyframeSequence => Self::sequence(jvm, input).await?,
             ObjectType::VertexArray => {

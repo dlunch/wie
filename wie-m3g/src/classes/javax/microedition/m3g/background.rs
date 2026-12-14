@@ -90,6 +90,14 @@ impl Background {
     }
 
     #[method(public)]
+    async fn get_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Image2D>> {
+        tracing::debug!("javax.microedition.m3g.Background::getImage({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/Background", "image", "Ljavax/microedition/m3g/Image2D;")
+            .await
+    }
+
+    #[method(public)]
     async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image2D>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Background::setImage({this:?}, {image:?})");
 
