@@ -8,7 +8,7 @@ use jvm::{
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String as JavaString;
 
-use wie_backend::canvas::{ArgbPixel, PixelType, decode_standard_image};
+use wie_backend::canvas::{ArgbPixel, PixelType, decode_png};
 use wie_jvm_support::{JvmSupport, WieJvmContext};
 
 use crate::{
@@ -166,8 +166,8 @@ impl M3GDecoder {
     }
 
     async fn decode(jvm: &Jvm, decoder: ClassInstanceRef<Self>, data: &[u8]) -> Result<ClassInstanceRef<Array<Object3D>>> {
-        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            let (image, color) = decode_standard_image(data).map_err(|_| Invalid)?;
+        let Ok((mut file, external)) = Reader::header(data) else {
+            let (image, color) = decode_png(data).map_err(|_| Invalid)?;
             let format = match (color.has_color(), color.has_alpha()) {
                 (false, false) => Image2D::LUMINANCE,
                 (false, true) => Image2D::LUMINANCE_ALPHA,
@@ -179,9 +179,7 @@ impl M3GDecoder {
             let roots = jvm.instantiate_array("Ljavax/microedition/m3g/Object3D;", 1).await?;
             jvm.store_array(&roots, 0, [object]).await?;
             return Ok(roots.into());
-        }
-
-        let (mut file, external) = Reader::header(data)?;
+        };
         // Indices 0 and 1 are reserved for null and the file header.
         let mut entries = vec![ClassInstanceRef::<Object3D>::new(None); 2];
         if external {
