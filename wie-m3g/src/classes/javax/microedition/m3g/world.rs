@@ -60,4 +60,12 @@ impl World {
         jvm.get_field(&this, "javax/microedition/m3g/World", "camera", "Ljavax/microedition/m3g/Camera;")
             .await
     }
+
+    #[method(public)]
+    async fn get_background(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Background>> {
+        tracing::debug!("javax.microedition.m3g.World::getBackground({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/m3g/World", "background", "Ljavax/microedition/m3g/Background;")
+            .await
+    }
 }

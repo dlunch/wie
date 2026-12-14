@@ -1,3 +1,4 @@
+use glam::{Mat4, Vec4};
 use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult};
 
 use test_utils::run_jvm_test;
@@ -488,6 +489,87 @@ fn pick_respects_facing_and_preserves_the_last_hit_on_a_miss() -> Result<()> {
                 .invoke_virtual(&hit, "javax/microedition/m3g/RayIntersection", "getDistance", "()F", ())
                 .await?;
             assert_eq!(distance, 0.5);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn align_replaces_orientation_in_the_translated_parent_frame() -> Result<()> {
+    run_jvm_test(
+        Box::new([wie_midp::get_protos().into(), wie_m3g::get_protos().into()]),
+        |jvm| async move {
+            let reference = jvm.new_class("javax/microedition/m3g/Group", "()V", ()).await?;
+            let parent = jvm.new_class("javax/microedition/m3g/Group", "()V", ()).await?;
+            let node = jvm.new_class("javax/microedition/m3g/Group", "()V", ()).await?;
+            for (group, child) in [(&reference, &parent), (&parent, &node)] {
+                let _: () = jvm
+                    .invoke_virtual(
+                        group,
+                        "javax/microedition/m3g/Group",
+                        "addChild",
+                        "(Ljavax/microedition/m3g/Node;)V",
+                        (child.clone(),),
+                    )
+                    .await?;
+            }
+            let _: () = jvm
+                .invoke_virtual(
+                    &parent,
+                    "javax/microedition/m3g/Transformable",
+                    "setTranslation",
+                    "(FFF)V",
+                    (-2.0f32, 0.0f32, 0.0f32),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &node,
+                    "javax/microedition/m3g/Transformable",
+                    "setOrientation",
+                    "(FFFF)V",
+                    (-90.0f32, 0.0f32, 1.0f32, 0.0f32),
+                )
+                .await?;
+            let origin: i32 = jvm.get_static_field("javax/microedition/m3g/Node", "ORIGIN", "I").await?;
+            let z_axis: i32 = jvm.get_static_field("javax/microedition/m3g/Node", "Z_AXIS", "I").await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &node,
+                    "javax/microedition/m3g/Node",
+                    "setAlignment",
+                    "(Ljavax/microedition/m3g/Node;ILjavax/microedition/m3g/Node;I)V",
+                    (reference.clone(), origin, reference, z_axis),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &node,
+                    "javax/microedition/m3g/Node",
+                    "align",
+                    "(Ljavax/microedition/m3g/Node;)V",
+                    (ClassInstanceRef::<Node>::new(None),),
+                )
+                .await?;
+
+            let transform = jvm.new_class("javax/microedition/m3g/Transform", "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &node,
+                    "javax/microedition/m3g/Transformable",
+                    "getCompositeTransform",
+                    "(Ljavax/microedition/m3g/Transform;)V",
+                    (transform.clone(),),
+                )
+                .await?;
+            let output = jvm.instantiate_array("F", 16).await?;
+            let _: () = jvm
+                .invoke_virtual(&transform, "javax/microedition/m3g/Transform", "get", "([F)V", (output.clone(),))
+                .await?;
+            let values: Vec<f32> = jvm.load_array(&output, 0, 16).await?;
+            let matrix = Mat4::from_cols_slice(&values).transpose();
+            assert!(matrix.z_axis.abs_diff_eq(Vec4::X, 1e-6), "{matrix:?}");
+            assert!(matrix.y_axis.abs_diff_eq(Vec4::Z, 1e-6), "{matrix:?}");
             Ok(())
         },
     )

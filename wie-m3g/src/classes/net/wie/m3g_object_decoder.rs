@@ -294,7 +294,7 @@ impl M3GObjectDecoder {
         }
         let palette = input.bytes()?;
         let pixels = input.bytes()?;
-        let colors = Image2D::decode(format, width, height, pixels, palette).ok_or(Invalid)?;
+        let colors = Image2D::decode(format, width, height, pixels, (!palette.is_empty()).then_some(palette)).ok_or(Invalid)?;
         Ok(Image2D::from_pixels(jvm, format, width, height, colors).await?)
     }
 
