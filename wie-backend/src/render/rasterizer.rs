@@ -106,6 +106,7 @@ pub fn line(target: &mut Target, vertices: [ScreenVertex; 2], state: &FragmentSt
 
 /// Texturing, fog, alpha test and blending for a fragment that passed the depth test; `weights` are the
 /// perspective-correct weights of `vertices`. Returns whether the fragment passed the alpha test.
+#[inline]
 fn write_fragment(state: &FragmentState, pixel: &mut Color, has_alpha: bool, mut src: Vec4, vertices: &[ScreenVertex], weights: &[f32]) -> bool {
     for (unit, texture) in state.textures.iter().enumerate() {
         if let Some(texture) = texture {

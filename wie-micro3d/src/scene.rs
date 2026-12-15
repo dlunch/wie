@@ -22,18 +22,17 @@ use crate::{
     primitive::{Blend, Command, PrimitiveAttribute},
 };
 
-const ENVIRONMENT_LIGHTING: i32 = 1;
-
 /// The Render attribute word (MascotCapsule v3 Effect3D ENV_ATTR_*). The field is the guest's raw value.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(transparent)]
 pub struct EnvironmentAttribute(pub i32);
 
 impl EnvironmentAttribute {
+    const LIGHTING: Self = Self(1);
     pub const SEMI_TRANSPARENT: Self = Self(8);
 
     pub fn lighting(self) -> bool {
-        self.0 & ENVIRONMENT_LIGHTING != 0
+        self.0 & Self::LIGHTING.0 != 0
     }
 
     pub fn semi_transparent(self) -> bool {
