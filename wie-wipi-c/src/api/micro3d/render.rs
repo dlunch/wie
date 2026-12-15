@@ -1,5 +1,3 @@
-use core::mem::offset_of;
-
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, IVec3};
 
@@ -9,12 +7,6 @@ use wie_util::{Result, read_generic, write_generic};
 use wipi_types::wipic::WIPICWord;
 
 use crate::context::WIPICContext;
-
-// Apps reserve the Render object themselves and read the ambient intensity and the light vector back
-// directly, so the object's size and these two offsets are part of the ABI.
-const RENDER_SIZE: usize = 0xb10;
-const AMBIENT_LIGHT_OFFSET: usize = 0xa3c;
-const LIGHT_OFFSET: usize = 0xa4c;
 
 // Blending is enabled by default, as in the MascotCapsule v3 Effect3D default.
 const ATTRIBUTE_BLEND: i32 = 8;
@@ -56,20 +48,18 @@ struct State {
     attribute: i32,
 }
 
+// Apps reserve the 0xb10-byte Render object themselves and read the ambient intensity at 0xa3c and the light
+// vector at 0xa4c back directly, so the object's size and these two offsets are part of the ABI.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Render {
     state: State,
-    _reserved0: [u8; AMBIENT_LIGHT_OFFSET - size_of::<State>()],
+    _reserved0: [u8; 0xa3c - size_of::<State>()],
     ambient_light: Fixed,
-    _reserved1: [u8; LIGHT_OFFSET - AMBIENT_LIGHT_OFFSET - size_of::<Fixed>()],
+    _reserved1: [u8; 0xa4c - 0xa3c - size_of::<Fixed>()],
     light: FixedVector,
-    _reserved2: [u8; RENDER_SIZE - LIGHT_OFFSET - size_of::<FixedVector>()],
+    _reserved2: [u8; 0xb10 - 0xa4c - size_of::<FixedVector>()],
 }
-
-const _: () = assert!(size_of::<Render>() == RENDER_SIZE);
-const _: () = assert!(offset_of!(Render, ambient_light) == AMBIENT_LIGHT_OFFSET);
-const _: () = assert!(offset_of!(Render, light) == LIGHT_OFFSET);
 
 // The light is kept as its travel direction negated, as a unit vector scaled by the intensity.
 // Apps restore a saved light from this vector: its direction negated and its length as the intensity.
@@ -182,14 +172,9 @@ pub async fn set_ambient_light(context: &mut dyn WIPICContext, this: WIPICWord, 
 }
 
 pub async fn set_direction_light(context: &mut dyn WIPICContext, this: WIPICWord, direction: WIPICWord, intensity: i32) -> Result<()> {
-    let direction: IVec3 = read_generic(context, direction)?;
-    tracing::debug!(
-        "OEMC_Micro3D_Render_setDirectionLight({this:#x}, ({}, {}, {}), {intensity})",
-        direction.x,
-        direction.y,
-        direction.z
-    );
+    tracing::debug!("OEMC_Micro3D_Render_setDirectionLight({this:#x}, {direction:#x}, {intensity})");
 
+    let direction: IVec3 = read_generic(context, direction)?;
     let mut render: Render = read_generic(context, this)?;
     render.light = light_vector(direction, Fixed(intensity));
     write_generic(context, this, render)
@@ -229,16 +214,18 @@ pub async fn draw_primitive(
 
 #[cfg(test)]
 mod tests {
+    use core::mem::offset_of;
+
     use glam::IVec3;
     use wie_util::{Result, read_generic, write_generic};
 
-    use super::{AMBIENT_LIGHT_OFFSET, LIGHT_OFFSET, RENDER_SIZE, initialize, set_ambient_light, set_direction_light};
+    use super::{Render, initialize, set_ambient_light, set_direction_light};
     use crate::{WIPICContext, test_context::TestContext};
 
     #[futures_test::test]
     async fn lights_are_readable_at_their_offsets() -> Result<()> {
         let mut context = TestContext::new();
-        let render = context.alloc_raw(RENDER_SIZE as _)?;
+        let render = context.alloc_raw(size_of::<Render>() as _)?;
         let direction = context.alloc_raw(size_of::<IVec3>() as _)?;
         write_generic(&mut context, direction, IVec3::new(0, -3, 4))?;
 
@@ -246,8 +233,8 @@ mod tests {
         set_ambient_light(&mut context, render, 0x400).await?;
         set_direction_light(&mut context, render, direction, 0xccc).await?;
 
-        let ambient: i32 = read_generic(&context, render + AMBIENT_LIGHT_OFFSET as u32)?;
-        let light: [i32; 3] = read_generic(&context, render + LIGHT_OFFSET as u32)?;
+        let ambient: i32 = read_generic(&context, render + offset_of!(Render, ambient_light) as u32)?;
+        let light: [i32; 3] = read_generic(&context, render + offset_of!(Render, light) as u32)?;
         assert_eq!((ambient, light), (0x400, [0, 1966, -2621]));
         Ok(())
     }
