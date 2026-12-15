@@ -1,4 +1,4 @@
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{boxed::Box, string::String, vec, vec::Vec};
 
 mod framebuffer;
 mod grp_context;
@@ -34,6 +34,8 @@ const CONTEXT_OFFSET_MASK: u32 = 1 << 1;
 // whereas explicitly selecting alpha 0 leaves the destination untouched.
 const CONTEXT_XOR_MASK: u32 = 1 << 2;
 const CONTEXT_ALPHA_MASK: u32 = 1 << 3;
+// Set once a transparent pixel is selected, so a zeroed context still draws black source pixels.
+const CONTEXT_TRANS_PIXEL_MASK: u32 = 1 << 4;
 const FRAMEBUFFER_DEPTH: u32 = 16; // XXX hardcode to 16bpp as some apps require a 16bpp framebuffer
 
 pub async fn fill_polygon(
@@ -137,6 +139,7 @@ pub async fn set_context(context: &mut dyn WIPICContext, p_grp_ctx: WIPICWord, o
         }
         WIPICGraphicsContextIdx::TransPixelIdx => {
             grp_ctx.transpxl = pv as _;
+            grp_ctx.mask |= CONTEXT_TRANS_PIXEL_MASK;
         }
         WIPICGraphicsContextIdx::AlphaIdx => {
             grp_ctx.alpha = pv as _;
@@ -436,7 +439,7 @@ pub async fn draw_image(
     } else {
         read_generic(context, context.data_ptr(image.mask)?)?
     };
-    let src_image = image_buffer(context, img, mask)?;
+    let src_image = transparent_pixel_image(&gctx, &FrameBuffer(img), image_buffer(context, img, mask)?);
     let [dx, dy] = context_position(&gctx, dx, dy);
     let clip = context_clip(&gctx, &framebuffer);
 
@@ -620,7 +623,35 @@ pub async fn copy_frame_buffer(
         width: w as u32,
         height: h as u32,
     };
+    if gctx.mask & CONTEXT_TRANS_PIXEL_MASK != 0 {
+        let image = transparent_pixel_image(&gctx, &src_framebuffer, src_framebuffer.image(context)?);
+        return dst_framebuffer
+            .draw(context, &gctx, move |canvas| {
+                canvas.draw(dx, dy, area.width, area.height, &*image, sx, sy, clip)
+            })
+            .await;
+    }
     dst_framebuffer.copy_from(context, &src_framebuffer, (dx, dy), area, clip, &gctx).await
+}
+
+// The transparent pixel is a value in the source's pixel format; matching source pixels are not drawn.
+fn transparent_pixel_image(gctx: &WIPICGraphicsContext, source: &FrameBuffer, image: Box<dyn Image>) -> Box<dyn Image> {
+    if gctx.mask & CONTEXT_TRANS_PIXEL_MASK == 0 {
+        return image;
+    }
+
+    let key = source.pixel_to_color(gctx.transpxl);
+    let colors = image
+        .colors()
+        .into_iter()
+        .map(|mut color| {
+            if (color.r, color.g, color.b) == (key.r, key.g, key.b) {
+                color.a = 0;
+            }
+            ArgbPixel::from_color(color)
+        })
+        .collect();
+    Box::new(VecImageBuffer::<ArgbPixel>::from_raw(image.width(), image.height(), colors))
 }
 
 pub async fn get_font(_: &mut dyn WIPICContext, face: i32, size: i32, style: i32) -> Result<i32> {
@@ -1223,6 +1254,43 @@ mod tests {
                 [0x07e0, expected, 0]
             );
         }
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn image_draws_skip_source_pixels_equal_to_the_context_transparent_pixel() -> Result<()> {
+        let mut context = TestContext::new();
+        let source = create_offscreen_framebuffer(&mut context, 3, 1).await?;
+        FrameBuffer(read_generic(&context, context.data_ptr(source)?)?).write(&mut context, &[0x1f, 0xf8, 0, 0, 0x1f, 0])?;
+        let destination = create_offscreen_framebuffer(&mut context, 3, 1).await?;
+        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
+        let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        init_context(&mut context, graphics).await?;
+        for (transparent, expected) in [
+            (None, [0xf81fu16, 0, 0x001f]),
+            (Some(0xf81f), [0x07e0, 0, 0x001f]),
+            (Some(0), [0xf81f, 0x07e0, 0x001f]),
+        ] {
+            if let Some(pixel) = transparent {
+                set_context(&mut context, graphics, WIPICGraphicsContextIdx::TransPixelIdx, pixel).await?;
+            }
+            framebuffer.write(&mut context, &[0xe0, 0x07, 0xe0, 0x07, 0xe0, 0x07])?;
+            copy_frame_buffer(&mut context, destination, 0, 0, 3, 1, source, 0, 0, graphics).await?;
+            assert_eq!(read_generic::<[u16; 3], _>(&context, context.data_ptr(framebuffer.0.buf)?)?, expected);
+        }
+
+        // The image mask still applies to pixels the transparent pixel (black here) keeps.
+        let buffer = context.alloc(PARTIAL_ALPHA_PNG.len() as u32)?;
+        context.write_bytes(context.data_ptr(buffer)?, PARTIAL_ALPHA_PNG)?;
+        let output = context.alloc_raw(4)?;
+        create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await?;
+        let image: WIPICIndirectPtr = read_generic(&context, output)?;
+        framebuffer.write(&mut context, &[0xe0, 0x07, 0xe0, 0x07, 0xe0, 0x07])?;
+        draw_image(&mut context, destination, 0, 0, 3, 1, image, 0, 0, graphics).await?;
+        assert_eq!(
+            read_generic::<[u16; 3], _>(&context, context.data_ptr(framebuffer.0.buf)?)?,
+            [0x07e0, 0x83f0, 0x07e0]
+        );
         Ok(())
     }
 
