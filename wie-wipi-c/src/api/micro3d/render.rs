@@ -185,7 +185,7 @@ pub async fn set_attribute(context: &mut dyn WIPICContext, this: WIPICWord, attr
     tracing::debug!("OEMC_Micro3D_Render_setAttribute({this:#x}, {attribute:#x})");
 
     let mut render: Render = read_generic(context, this)?;
-    render.state.attribute = EnvironmentAttribute(attribute);
+    render.state.attribute = EnvironmentAttribute::from_bits_retain(attribute);
     write_generic(context, this, render)
 }
 
@@ -193,7 +193,7 @@ pub async fn get_attribute(context: &mut dyn WIPICContext, this: WIPICWord) -> R
     tracing::debug!("OEMC_Micro3D_Render_getAttribute({this:#x})");
 
     let render: Render = read_generic(context, this)?;
-    Ok(render.state.attribute.0)
+    Ok(render.state.attribute.bits())
 }
 
 pub async fn set_ambient_light(context: &mut dyn WIPICContext, this: WIPICWord, intensity: i32) -> Result<()> {
@@ -312,7 +312,7 @@ pub async fn draw_primitive(
         _ => return Ok(0),
     };
     let layout = Layout {
-        view: state.view,
+        view: state.view.into(),
         projection,
         center: (state.center_x, state.center_y),
         target_size: (state.vram.width, state.vram.height),
@@ -323,7 +323,6 @@ pub async fn draw_primitive(
         light: render.light,
     };
     let [coords, normals, texture_coords, colors] = &arrays;
-    // Colours are 0x00RRGGBB.
     let colors: Vec<_> = colors.iter().map(|&color| Rgb8Pixel::to_color(color as u32)).collect();
     let primitives = Primitives {
         command,

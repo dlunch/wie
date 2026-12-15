@@ -1,3 +1,4 @@
+use bitflags::bitflags;
 use bytemuck::{Pod, Zeroable};
 
 // A drawPrimitive command word holds the primitive type in bits 24-31, the primitive count in bits 16-23 and
@@ -14,32 +15,22 @@ const NORMAL_PER_FACE: u32 = 0x200;
 const COLOR_MASK: u32 = 0xc00;
 const COLOR_PER_FACE: u32 = 0x800;
 const TEXTURE_COORD: u32 = 0x3000;
-const ATTRIBUTE_LIGHTING: u32 = 0x1;
-const ATTRIBUTE_COLOR_KEY: u32 = 0x10;
-const BLEND_MASK: u32 = 0x60;
-const ATTRIBUTE_MASK: u32 = ATTRIBUTE_LIGHTING | ATTRIBUTE_COLOR_KEY | BLEND_MASK;
 
-/// The attribute bits of a command word (PATTR_*).
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(transparent)]
-pub struct PrimitiveAttribute(u32);
+bitflags! {
+    /// The attribute bits of a command word (PATTR_*).
+    #[derive(Clone, Copy, Pod, Zeroable)]
+    #[repr(transparent)]
+    pub struct PrimitiveAttribute: u32 {
+        const LIGHTING = 0x1;
+        const COLOR_KEY = 0x10;
+        /// The two-bit blend mode field.
+        const BLEND = 0x60;
+    }
+}
 
 impl PrimitiveAttribute {
-    pub fn lighting(self) -> bool {
-        self.0 & ATTRIBUTE_LIGHTING != 0
-    }
-
-    pub fn color_key(self) -> bool {
-        self.0 & ATTRIBUTE_COLOR_KEY != 0
-    }
-
     pub fn blend(self) -> Blend {
-        Blend(self.0 & BLEND_MASK)
-    }
-
-    /// The same attributes without blending.
-    pub fn opaque(self) -> Self {
-        Self(self.0 & !BLEND_MASK)
+        Blend((self & Self::BLEND).bits())
     }
 }
 
@@ -72,8 +63,8 @@ impl Command {
             PRIMITIVE_QUADS => 4,
             _ => 0,
         };
-        let attribute = PrimitiveAttribute(word & ATTRIBUTE_MASK);
-        let known = NORMAL_PER_FACE | COLOR_PER_FACE | TEXTURE_COORD | ATTRIBUTE_MASK;
+        let attribute = PrimitiveAttribute::from_bits_truncate(word);
+        let known = NORMAL_PER_FACE | COLOR_PER_FACE | TEXTURE_COORD | PrimitiveAttribute::all().bits();
         let supported = vertices != 0
             && matches!(word & NORMAL_MASK, 0 | NORMAL_PER_FACE)
             && matches!(word & COLOR_MASK, 0 | COLOR_PER_FACE)
@@ -115,8 +106,8 @@ mod tests {
     #[test]
     fn decode_reads_kind_count_data_and_attributes() {
         let textured = Command::decode(0x0402_3201).unwrap();
-        assert_eq!((textured.vertices, textured.count, textured.attribute.lighting()), (4, 2, true));
-        assert!(textured.attribute.blend() == Blend::NORMAL);
+        assert_eq!((textured.vertices, textured.count), (4, 2));
+        assert!(textured.attribute.contains(PrimitiveAttribute::LIGHTING) && textured.attribute.blend() == Blend::NORMAL);
         assert_eq!(textured.array_lengths(), [24, 6, 16, 0]);
 
         let line = Command::decode(0x0201_0820).unwrap();

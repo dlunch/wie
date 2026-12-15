@@ -26,7 +26,6 @@ struct Interface {
 #[repr(C)]
 struct IAllocatorVtbl {
     alloc: WIPICWord,
-    // Not usable: apps implement it as a plain alloc.
     realloc: WIPICWord,
     free: WIPICWord,
 }

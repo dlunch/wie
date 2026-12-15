@@ -3,8 +3,9 @@ use alloc::{
     vec::Vec,
 };
 
+use bitflags::bitflags;
 use bytemuck::{Pod, Zeroable};
-use glam::{IVec3, Vec2, Vec3, Vec4};
+use glam::{DAffine3, DVec3, IVec3, Vec2, Vec3, Vec4};
 
 use wie_backend::{
     canvas::Color,
@@ -18,25 +19,17 @@ use wie_backend::{
 use wie_util::Result;
 
 use crate::{
-    fixed::{Affine, Angle, Fixed, FixedVector},
+    fixed::{Angle, Fixed, FixedVector},
     primitive::{Blend, Command, PrimitiveAttribute},
 };
 
-/// The Render attribute word (MascotCapsule v3 Effect3D ENV_ATTR_*). The field is the guest's raw value.
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(transparent)]
-pub struct EnvironmentAttribute(pub i32);
-
-impl EnvironmentAttribute {
-    const LIGHTING: Self = Self(1);
-    pub const SEMI_TRANSPARENT: Self = Self(8);
-
-    pub fn lighting(self) -> bool {
-        self.0 & Self::LIGHTING.0 != 0
-    }
-
-    pub fn semi_transparent(self) -> bool {
-        self.0 & Self::SEMI_TRANSPARENT.0 != 0
+bitflags! {
+    /// The Render attribute word (MascotCapsule v3 Effect3D ENV_ATTR_*).
+    #[derive(Clone, Copy, Pod, Zeroable)]
+    #[repr(transparent)]
+    pub struct EnvironmentAttribute: i32 {
+        const LIGHTING = 1;
+        const SEMI_TRANSPARENT = 8;
     }
 }
 
@@ -51,7 +44,7 @@ pub enum Projection {
 }
 
 pub struct Layout {
-    pub view: Affine,
+    pub view: DAffine3,
     pub projection: Projection,
     pub center: (i32, i32),
     pub target_size: (u32, u32),
@@ -108,31 +101,29 @@ pub struct Polygon {
 pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitives, out: &mut Vec<Polygon>) {
     let command = &primitives.command;
     // Lines are never lit (MascotCapsule v3 programming manual §4.4.2).
-    let lit = command.attribute.lighting() && command.normals && command.vertices > 2 && effect.attribute.lighting();
+    let lit = command.attribute.contains(PrimitiveAttribute::LIGHTING)
+        && command.normals
+        && command.vertices > 2
+        && effect.attribute.contains(EnvironmentAttribute::LIGHTING);
     // Blend modes apply only while semi-transparency is enabled (programming manual §4.6.3).
-    let attribute = if effect.attribute.semi_transparent() {
+    let attribute = if effect.attribute.contains(EnvironmentAttribute::SEMI_TRANSPARENT) {
         command.attribute
     } else {
-        command.attribute.opaque()
+        command.attribute - PrimitiveAttribute::BLEND
     };
-    let fractions = |vector: [Fixed; 3]| Vec3::from_array(vector.map(|fraction| fraction.to_f64() as f32));
-    let rotation = layout.view.rows.map(|row| fractions(row.rotation));
-    let light = fractions([effect.light.x, effect.light.y, effect.light.z]);
+    let light = DVec3::from(effect.light).as_vec3();
 
     for index in 0..command.count {
         let mut vertices: Vec<ViewVertex> = (index * command.vertices..(index + 1) * command.vertices)
             .map(|vertex| {
-                let position = layout.view.transform(primitives.coords[vertex]);
+                let position = layout.view.transform_point3(primitives.coords[vertex].as_dvec3()).as_vec3();
                 let texture_coord = if command.texture_coords {
                     let [u, v] = primitives.texture_coords[vertex];
                     Vec2::new(u as f32, v as f32)
                 } else {
                     Vec2::ZERO
                 };
-                ViewVertex {
-                    position: Vec3::new(position.x as f32, position.y as f32, position.z as f32),
-                    texture_coord,
-                }
+                ViewVertex { position, texture_coord }
             })
             .collect();
         let depth = vertices.iter().map(|vertex| vertex.position.z).sum::<f32>() / vertices.len() as f32;
@@ -143,9 +134,9 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
             Vec3::ONE
         };
         if lit {
-            let normal = primitives.normals[index];
-            let normal = fractions([normal.x, normal.y, normal.z]);
-            let normal = Vec3::new(rotation[0].dot(normal), rotation[1].dot(normal), rotation[2].dot(normal)).normalize_or_zero();
+            let normal = (layout.view.matrix3 * DVec3::from(primitives.normals[index]))
+                .as_vec3()
+                .normalize_or_zero();
             // The lit colour saturates before texturing, as in fixed-function OpenGL lighting.
             let shade = effect.ambient.to_f64() as f32 + normal.dot(light).max(0.0);
             color = (color * shade).min(Vec3::ONE);
@@ -252,7 +243,11 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
             _ => (BlendFactor::One, BlendFactor::Zero),
         };
         // The colour key drops texels with alpha 0, palette index 0.
-        state.alpha_threshold = if polygon.attribute.color_key() { 0.5 } else { 0.0 };
+        state.alpha_threshold = if polygon.attribute.contains(PrimitiveAttribute::COLOR_KEY) {
+            0.5
+        } else {
+            0.0
+        };
 
         let (texture_width, texture_height) = state.textures[0]
             .as_ref()
@@ -289,20 +284,18 @@ mod tests {
 
     use wie_backend::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, PixelType, Rgb8Pixel, VecImageBuffer};
 
-    use glam::DAffine3;
-
     use super::*;
 
     #[test]
     fn flush_draws_nearer_polygons_over_farther_ones() {
         let layout = Layout {
-            view: DAffine3::IDENTITY.into(),
+            view: DAffine3::IDENTITY,
             projection: Projection::Orthographic { width: 4, height: 4 },
             center: (0, 0),
             target_size: (4, 4),
         };
         let effect = Effect {
-            attribute: EnvironmentAttribute(0),
+            attribute: EnvironmentAttribute::empty(),
             ambient: Fixed::ONE,
             light: Zeroable::zeroed(),
         };
@@ -344,7 +337,7 @@ mod tests {
     #[test]
     fn submit_drops_polygons_before_the_near_plane_and_clips_crossing_ones() {
         let layout = Layout {
-            view: DAffine3::IDENTITY.into(),
+            view: DAffine3::IDENTITY,
             projection: Projection::Perspective {
                 near: 10,
                 far: 1000,
@@ -354,7 +347,7 @@ mod tests {
             target_size: (240, 320),
         };
         let effect = Effect {
-            attribute: EnvironmentAttribute(0),
+            attribute: EnvironmentAttribute::empty(),
             ambient: Fixed::ONE,
             light: Zeroable::zeroed(),
         };

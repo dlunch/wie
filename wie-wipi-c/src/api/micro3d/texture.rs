@@ -11,9 +11,6 @@ use wipi_types::wipic::WIPICWord;
 use super::{IIstreamVtbl, Interface, alloc, free};
 use crate::context::WIPICContext;
 
-// Apps reserve 0x58 bytes per Texture object.
-const TEXTURE_SIZE: usize = 0x58;
-
 const BMP_MAGIC: u16 = 0x4d42;
 
 // The start of a BMP file: "BM" and the file size (bfSize).
@@ -33,15 +30,14 @@ struct State {
     bmp_length: WIPICWord,
 }
 
-// All-zero bytes are the empty state: apps finalize objects they never initialized.
+// Apps reserve 0x58 bytes per Texture object. All-zero bytes are the empty state: apps finalize objects they never
+// initialized.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct TextureObject {
     state: State,
-    _reserved: [u8; TEXTURE_SIZE - size_of::<State>()],
+    _reserved: [u8; 0x58 - size_of::<State>()],
 }
-
-const _: () = assert!(size_of::<TextureObject>() == TEXTURE_SIZE);
 
 /// Decodes the BMP held by the Texture object at `address`, if one is loaded.
 pub fn decode(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<RenderTexture>> {
@@ -108,7 +104,6 @@ pub async fn load_bmp_data(context: &mut dyn WIPICContext, this: WIPICWord, stre
         return Ok(0);
     }
 
-    // A reload replaces the previous image.
     if state.bmp != 0 {
         free(context, state.allocator, state.bmp).await?;
     }
