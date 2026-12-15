@@ -4,13 +4,13 @@ use bytemuck::{Pod, Zeroable, cast_slice, cast_slice_mut};
 use glam::{DVec3, IVec3};
 
 use wie_backend::{
-    canvas::{Canvas, Clip, ImageBufferCanvas, Rgb565Pixel, VecImageBuffer},
+    canvas::{Canvas, Clip, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer},
     render::target::Target,
 };
 use wie_micro3d::{
     fixed::{Affine, Angle, Fixed, FixedVector},
     primitive::Command,
-    scene::{self, ATTRIBUTE_BLEND, Effect, Layout, Polygon, Primitives, Projection},
+    scene::{self, Effect, EnvironmentAttribute, Layout, Polygon, Primitives, Projection},
 };
 use wie_util::{Result, read_generic, write_generic};
 
@@ -70,7 +70,7 @@ struct State {
     center_x: i32,
     center_y: i32,
     projection: ProjectionState,
-    attribute: i32,
+    attribute: EnvironmentAttribute,
     // Guest address of the bound Texture object.
     texture: WIPICWord,
     queue: Queue,
@@ -101,7 +101,7 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
     let mut render = Render::zeroed();
     render.state.allocator = allocator;
     // Blending is enabled by default, as in the MascotCapsule v3 Effect3D default.
-    render.state.attribute = ATTRIBUTE_BLEND;
+    render.state.attribute = EnvironmentAttribute::SEMI_TRANSPARENT;
     // MascotCapsule v3 Light() defaults: direction +z at full intensity, no ambient light.
     render.light = light_vector(IVec3::Z, Fixed::ONE);
     write_generic(context, this, render)
@@ -185,7 +185,7 @@ pub async fn set_attribute(context: &mut dyn WIPICContext, this: WIPICWord, attr
     tracing::debug!("OEMC_Micro3D_Render_setAttribute({this:#x}, {attribute:#x})");
 
     let mut render: Render = read_generic(context, this)?;
-    render.state.attribute = attribute;
+    render.state.attribute = EnvironmentAttribute(attribute);
     write_generic(context, this, render)
 }
 
@@ -193,7 +193,7 @@ pub async fn get_attribute(context: &mut dyn WIPICContext, this: WIPICWord) -> R
     tracing::debug!("OEMC_Micro3D_Render_getAttribute({this:#x})");
 
     let render: Render = read_generic(context, this)?;
-    Ok(render.state.attribute)
+    Ok(render.state.attribute.0)
 }
 
 pub async fn set_ambient_light(context: &mut dyn WIPICContext, this: WIPICWord, intensity: i32) -> Result<()> {
@@ -241,29 +241,22 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
 
     let mut polygons = vec![Polygon::zeroed(); queue.length as usize];
     context.read_bytes(queue.address, cast_slice_mut(&mut polygons))?;
-    let rows = scene::touched_rows(&polygons);
-    let (top, bottom) = (rows.start.max(0), rows.end.min(vram.height as i32));
-    if top >= bottom {
-        return Ok(1);
-    }
 
-    // The target holds only the rows the polygons touch; vram pixels are RGB565 with the pitch counted in pixels.
+    // Vram pixels are RGB565 with the pitch counted in pixels.
     let row_pixels = vram.pitch as u32;
-    let row_count = (bottom - top) as u32;
-    let rows_address = vram.buffer + top as u32 * row_pixels * size_of::<u16>() as u32;
-    let mut pixels = vec![0u16; (row_pixels * row_count) as usize];
-    context.read_bytes(rows_address, cast_slice_mut(&mut pixels))?;
-    let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::from_raw(row_pixels, row_count, pixels));
+    let mut pixels = vec![0u16; (row_pixels * vram.height) as usize];
+    context.read_bytes(vram.buffer, cast_slice_mut(&mut pixels))?;
+    let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::from_raw(row_pixels, vram.height, pixels));
     let clip = Clip {
         x: 0,
         y: 0,
         width: vram.width,
-        height: row_count,
+        height: vram.height,
     };
     let mut target = Target::new(&mut canvas, None, false, clip, clip);
     let reader: &dyn WIPICContext = context;
-    scene::flush(&mut polygons, &mut target, top, |handle| texture::decode(reader, handle))?;
-    context.write_bytes(rows_address, &canvas.image().raw())?;
+    scene::flush(&mut polygons, &mut target, |handle| texture::decode(reader, handle))?;
+    context.write_bytes(vram.buffer, &canvas.image().raw())?;
     Ok(1)
 }
 
@@ -330,12 +323,14 @@ pub async fn draw_primitive(
         light: render.light,
     };
     let [coords, normals, texture_coords, colors] = &arrays;
+    // Colours are 0x00RRGGBB.
+    let colors: Vec<_> = colors.iter().map(|&color| Rgb8Pixel::to_color(color as u32)).collect();
     let primitives = Primitives {
         command,
         coords: cast_slice(coords),
         normals: cast_slice(normals),
         texture_coords: cast_slice(texture_coords),
-        colors: cast_slice(colors),
+        colors: &colors,
         texture: state.texture,
     };
     let mut polygons = Vec::new();

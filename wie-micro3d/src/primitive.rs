@@ -1,3 +1,5 @@
+use bytemuck::{Pod, Zeroable};
+
 // A drawPrimitive command word holds the primitive type in bits 24-31, the primitive count in bits 16-23 and
 // data and attribute flags below (MascotCapsule v3 Graphics3D PRIMITVE_*, PDATA_* and PATTR_* constants).
 const PRIMITIVE_MASK: u32 = 0xff00_0000;
@@ -15,9 +17,42 @@ const TEXTURE_COORD: u32 = 0x3000;
 const ATTRIBUTE_LIGHTING: u32 = 0x1;
 const ATTRIBUTE_COLOR_KEY: u32 = 0x10;
 const BLEND_MASK: u32 = 0x60;
-pub const BLEND_NORMAL: u32 = 0;
-pub const BLEND_HALF: u32 = 0x20;
-pub const BLEND_ADD: u32 = 0x40;
+const ATTRIBUTE_MASK: u32 = ATTRIBUTE_LIGHTING | ATTRIBUTE_COLOR_KEY | BLEND_MASK;
+
+/// The attribute bits of a command word (PATTR_*).
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(transparent)]
+pub struct PrimitiveAttribute(u32);
+
+impl PrimitiveAttribute {
+    pub fn lighting(self) -> bool {
+        self.0 & ATTRIBUTE_LIGHTING != 0
+    }
+
+    pub fn color_key(self) -> bool {
+        self.0 & ATTRIBUTE_COLOR_KEY != 0
+    }
+
+    pub fn blend(self) -> Blend {
+        Blend(self.0 & BLEND_MASK)
+    }
+
+    /// The same attributes without blending.
+    pub fn opaque(self) -> Self {
+        Self(self.0 & !BLEND_MASK)
+    }
+}
+
+/// A blend mode, as its command word bits.
+#[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
+#[repr(transparent)]
+pub struct Blend(u32);
+
+impl Blend {
+    pub const NORMAL: Self = Self(0);
+    pub const HALF: Self = Self(0x20);
+    pub const ADD: Self = Self(0x40);
+}
 
 pub struct Command {
     /// 2 for lines, 3 for triangles, 4 for quads.
@@ -26,9 +61,7 @@ pub struct Command {
     pub normals: bool,
     pub texture_coords: bool,
     pub colors: bool,
-    pub lighting: bool,
-    pub color_key: bool,
-    pub blend: u32,
+    pub attribute: PrimitiveAttribute,
 }
 
 impl Command {
@@ -39,12 +72,13 @@ impl Command {
             PRIMITIVE_QUADS => 4,
             _ => 0,
         };
-        let known = NORMAL_PER_FACE | COLOR_PER_FACE | TEXTURE_COORD | ATTRIBUTE_LIGHTING | ATTRIBUTE_COLOR_KEY | BLEND_MASK;
+        let attribute = PrimitiveAttribute(word & ATTRIBUTE_MASK);
+        let known = NORMAL_PER_FACE | COLOR_PER_FACE | TEXTURE_COORD | ATTRIBUTE_MASK;
         let supported = vertices != 0
             && matches!(word & NORMAL_MASK, 0 | NORMAL_PER_FACE)
             && matches!(word & COLOR_MASK, 0 | COLOR_PER_FACE)
             && matches!(word & TEXTURE_COORD, 0 | TEXTURE_COORD)
-            && matches!(word & BLEND_MASK, BLEND_NORMAL | BLEND_HALF | BLEND_ADD)
+            && matches!(attribute.blend(), Blend::NORMAL | Blend::HALF | Blend::ADD)
             && word & FLAGS_MASK & !known == 0;
         if !supported {
             tracing::warn!("Unsupported primitive command {word:#x}");
@@ -57,9 +91,7 @@ impl Command {
             normals: word & NORMAL_MASK != 0,
             texture_coords: word & TEXTURE_COORD != 0,
             colors: word & COLOR_MASK != 0,
-            lighting: word & ATTRIBUTE_LIGHTING != 0,
-            color_key: word & ATTRIBUTE_COLOR_KEY != 0,
-            blend: word & BLEND_MASK,
+            attribute,
         })
     }
 
@@ -83,14 +115,13 @@ mod tests {
     #[test]
     fn decode_reads_kind_count_data_and_attributes() {
         let textured = Command::decode(0x0402_3201).unwrap();
-        assert_eq!(
-            (textured.vertices, textured.count, textured.lighting, textured.blend),
-            (4, 2, true, BLEND_NORMAL)
-        );
+        assert_eq!((textured.vertices, textured.count, textured.attribute.lighting()), (4, 2, true));
+        assert!(textured.attribute.blend() == Blend::NORMAL);
         assert_eq!(textured.array_lengths(), [24, 6, 16, 0]);
 
         let line = Command::decode(0x0201_0820).unwrap();
-        assert_eq!((line.vertices, line.blend), (2, BLEND_HALF));
+        assert_eq!(line.vertices, 2);
+        assert!(line.attribute.blend() == Blend::HALF);
         assert_eq!(line.array_lengths(), [6, 0, 0, 1]);
 
         // Per-vertex normals, sub blending and points are not drawn.

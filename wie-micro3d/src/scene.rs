@@ -2,27 +2,44 @@ use alloc::{
     collections::{BTreeMap, btree_map::Entry},
     vec::Vec,
 };
-use core::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec4};
 
-use wie_backend::render::{
-    fragment::{BlendFactor, Cull, FragmentState},
-    rasterizer::{self, ScreenVertex},
-    target::Target,
-    texture::Texture,
+use wie_backend::{
+    canvas::Color,
+    render::{
+        fragment::{BlendFactor, Cull, FragmentState},
+        rasterizer::{self, ScreenVertex},
+        target::Target,
+        texture::Texture,
+    },
 };
 use wie_util::Result;
 
 use crate::{
     fixed::{Affine, Angle, Fixed, FixedVector},
-    primitive::{BLEND_ADD, BLEND_HALF, BLEND_NORMAL, Command},
+    primitive::{Blend, Command, PrimitiveAttribute},
 };
 
-// Render attribute bits (MascotCapsule v3 Effect3D ENV_ATTR_LIGHTING and ENV_ATTR_SEMI_TRANSPARENT).
-pub const ATTRIBUTE_LIGHTING: i32 = 1;
-pub const ATTRIBUTE_BLEND: i32 = 8;
+const ENVIRONMENT_LIGHTING: i32 = 1;
+
+/// The Render attribute word (MascotCapsule v3 Effect3D ENV_ATTR_*). The field is the guest's raw value.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(transparent)]
+pub struct EnvironmentAttribute(pub i32);
+
+impl EnvironmentAttribute {
+    pub const SEMI_TRANSPARENT: Self = Self(8);
+
+    pub fn lighting(self) -> bool {
+        self.0 & ENVIRONMENT_LIGHTING != 0
+    }
+
+    pub fn semi_transparent(self) -> bool {
+        self.0 & Self::SEMI_TRANSPARENT.0 != 0
+    }
+}
 
 // A quad clipped by both the near and the far plane.
 const MAX_VERTICES: usize = 6;
@@ -42,7 +59,7 @@ pub struct Layout {
 }
 
 pub struct Effect {
-    pub attribute: i32,
+    pub attribute: EnvironmentAttribute,
     pub ambient: Fixed,
     /// The light's travel direction negated, scaled by its intensity, in view space.
     pub light: FixedVector,
@@ -54,8 +71,7 @@ pub struct Primitives<'a> {
     pub normals: &'a [FixedVector],
     /// Texel coordinates, origin at the top-left texel.
     pub texture_coords: &'a [[i32; 2]],
-    /// 0x00RRGGBB.
-    pub colors: &'a [u32],
+    pub colors: &'a [Color],
     /// Caller's handle of the bound texture, 0 if none.
     pub texture: u32,
 }
@@ -82,8 +98,7 @@ struct PolygonVertex {
 pub struct Polygon {
     depth: f32,
     texture: u32,
-    blend: u32,
-    color_key: u32,
+    attribute: PrimitiveAttribute,
     color: [f32; 3],
     vertex_count: u32,
     vertices: [PolygonVertex; MAX_VERTICES],
@@ -94,12 +109,12 @@ pub struct Polygon {
 pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitives, out: &mut Vec<Polygon>) {
     let command = &primitives.command;
     // Lines are never lit (MascotCapsule v3 programming manual §4.4.2).
-    let lit = command.lighting && command.normals && command.vertices > 2 && effect.attribute & ATTRIBUTE_LIGHTING != 0;
+    let lit = command.attribute.lighting() && command.normals && command.vertices > 2 && effect.attribute.lighting();
     // Blend modes apply only while semi-transparency is enabled (programming manual §4.6.3).
-    let blend = if effect.attribute & ATTRIBUTE_BLEND != 0 {
-        command.blend
+    let attribute = if effect.attribute.semi_transparent() {
+        command.attribute
     } else {
-        BLEND_NORMAL
+        command.attribute.opaque()
     };
     let fractions = |vector: [Fixed; 3]| Vec3::from_array(vector.map(|fraction| fraction.to_f64() as f32));
     let rotation = layout.view.rows.map(|row| fractions(row.rotation));
@@ -124,8 +139,7 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
         let depth = vertices.iter().map(|vertex| vertex.position.z).sum::<f32>() / vertices.len() as f32;
 
         let mut color = if command.colors {
-            let rgb = primitives.colors[index];
-            Vec3::new((rgb >> 16 & 0xff) as f32, (rgb >> 8 & 0xff) as f32, (rgb & 0xff) as f32) / 255.0
+            Vec4::from(primitives.colors[index]).truncate()
         } else {
             Vec3::ONE
         };
@@ -178,8 +192,7 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
         let mut polygon = Polygon {
             depth,
             texture: if command.texture_coords { primitives.texture } else { 0 },
-            blend,
-            color_key: command.color_key as u32,
+            attribute,
             color: color.to_array(),
             vertex_count: projected.len() as u32,
             ..Zeroable::zeroed()
@@ -217,18 +230,9 @@ fn clip(vertices: Vec<ViewVertex>, closed: bool, plane: f32, keep: impl Fn(f32) 
     out
 }
 
-/// Screen rows that `flush` may write.
-pub fn touched_rows(polygons: &[Polygon]) -> Range<i32> {
-    let ys = polygons
-        .iter()
-        .flat_map(|polygon| polygon.vertices[..polygon.vertex_count as usize].iter().map(|vertex| vertex.y));
-    let (top, bottom) = ys.fold((f32::MAX, f32::MIN), |(top, bottom), y| (top.min(y), bottom.max(y)));
-    libm::floorf(top) as i32..libm::ceilf(bottom) as i32 + 1
-}
-
 /// Draws the polygons far to near without a depth buffer (painter's algorithm, MascotCapsule v3 programming
-/// manual §4.2.4). The target's row 0 is screen row `top`; `texture` resolves the handles given at submission.
-pub fn flush(polygons: &mut [Polygon], target: &mut Target, top: i32, mut texture: impl FnMut(u32) -> Result<Option<Texture>>) -> Result<()> {
+/// manual §4.2.4); `texture` resolves the handles given at submission.
+pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl FnMut(u32) -> Result<Option<Texture>>) -> Result<()> {
     polygons.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
     let mut states = BTreeMap::new();
@@ -243,13 +247,13 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, top: i32, mut textur
                 ..Default::default()
             }),
         };
-        state.blend = match polygon.blend {
-            BLEND_HALF => (BlendFactor::Constant(0.5), BlendFactor::Constant(0.5)),
-            BLEND_ADD => (BlendFactor::One, BlendFactor::One),
+        state.blend = match polygon.attribute.blend() {
+            Blend::HALF => (BlendFactor::Constant(0.5), BlendFactor::Constant(0.5)),
+            Blend::ADD => (BlendFactor::One, BlendFactor::One),
             _ => (BlendFactor::One, BlendFactor::Zero),
         };
         // The colour key drops texels with alpha 0, palette index 0.
-        state.alpha_threshold = if polygon.color_key != 0 { 0.5 } else { 0.0 };
+        state.alpha_threshold = if polygon.attribute.color_key() { 0.5 } else { 0.0 };
 
         let (texture_width, texture_height) = state.textures[0]
             .as_ref()
@@ -258,7 +262,7 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, top: i32, mut textur
         let vertices: Vec<ScreenVertex> = polygon.vertices[..polygon.vertex_count as usize]
             .iter()
             .map(|vertex| ScreenVertex {
-                position: Vec3::new(vertex.x, vertex.y - top as f32, 0.0),
+                position: Vec3::new(vertex.x, vertex.y, 0.0),
                 inv_w: vertex.inv_w,
                 colors: [color; 2],
                 eye_z: 0.0,
@@ -282,11 +286,61 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, top: i32, mut textur
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec::Vec;
+    use alloc::{vec, vec::Vec};
+
+    use wie_backend::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, PixelType, Rgb8Pixel, VecImageBuffer};
 
     use glam::DAffine3;
 
     use super::*;
+
+    #[test]
+    fn flush_draws_nearer_polygons_over_farther_ones() {
+        let layout = Layout {
+            view: DAffine3::IDENTITY.into(),
+            projection: Projection::Orthographic { width: 4, height: 4 },
+            center: (0, 0),
+            target_size: (4, 4),
+        };
+        let effect = Effect {
+            attribute: EnvironmentAttribute(0),
+            ambient: Fixed::ONE,
+            light: Zeroable::zeroed(),
+        };
+        // The nearer red quad covers pixels 0-1 and is submitted first; the farther green one covers pixels 1-2.
+        let quad = |offset: i32, z: i32| {
+            [(0, 0), (2, 0), (2, 2), (0, 2)].map(|(x, y)| IVec3 {
+                x: x + offset,
+                y: y + offset,
+                z,
+            })
+        };
+        let coords = [quad(0, 1), quad(1, 10)].concat();
+        let colors = [0xff0000, 0x00ff00].map(Rgb8Pixel::to_color);
+        let primitives = Primitives {
+            command: Command::decode(0x0402_0800).unwrap(),
+            coords: &coords,
+            normals: &[],
+            texture_coords: &[],
+            colors: &colors,
+            texture: 0,
+        };
+        let mut polygons = Vec::new();
+        submit_primitives(&layout, &effect, &primitives, &mut polygons);
+
+        let background = 0xff0000ff;
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(4, 4, vec![background; 16]));
+        let clip = Clip {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 4,
+        };
+        flush(&mut polygons, &mut Target::new(&mut canvas, None, false, clip, clip), |_| Ok(None)).unwrap();
+
+        let pixel = |x, y| ArgbPixel::from_color(canvas.image().get_pixel(x, y));
+        assert_eq!([pixel(1, 1), pixel(2, 2), pixel(3, 3)], [0xffff0000, 0xff00ff00, background]);
+    }
 
     #[test]
     fn submit_drops_polygons_before_the_near_plane_and_clips_crossing_ones() {
@@ -301,7 +355,7 @@ mod tests {
             target_size: (240, 320),
         };
         let effect = Effect {
-            attribute: 0,
+            attribute: EnvironmentAttribute(0),
             ambient: Fixed::ONE,
             light: Zeroable::zeroed(),
         };
