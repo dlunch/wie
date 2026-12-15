@@ -14,7 +14,7 @@ use wipi_types::wipic::{WIPICError, WIPICFramebuffer, WIPICIndirectPtr, WIPICWor
 use wie_backend::{Instant, System};
 use wie_util::{ByteRead, ByteWrite, Result, WieError};
 
-use crate::{WIPICContext, WIPICMethodBody, WIPICMethodError, WIPICMethodResult};
+use crate::{WIPICContext, WIPICMethodBody, WIPICMethodError, WIPICMethodResult, api::graphics::PixelOrder};
 
 const TEST_MEMORY_SIZE: usize = 0x20000;
 const TEST_ALLOC_START: usize = 0x10000;
@@ -139,6 +139,10 @@ impl WIPICContext for TestContext {
 
     fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody) {
         self.timers.push_back((due, callback));
+    }
+
+    fn pixel_operation_order(&self) -> PixelOrder {
+        PixelOrder::SourceFirst
     }
 }
 

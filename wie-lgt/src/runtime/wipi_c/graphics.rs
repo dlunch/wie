@@ -13,7 +13,7 @@ use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
     WIPICContext,
     api::graphics::{
-        FrameBuffer, PixelOperation, PixelOrder, copy_rgb_pixels, decode_image_planes, image_buffer, read_polygon_points, read_rgb_pixels, read_text,
+        FrameBuffer, PixelOperation, copy_rgb_pixels, decode_image_planes, image_buffer, read_polygon_points, read_rgb_pixels, read_text,
     },
 };
 
@@ -266,7 +266,6 @@ fn normalize_context(
             address => PixelOperation::Guest {
                 address,
                 param: raw.pixel_param,
-                order: PixelOrder::DestinationFirst,
             },
         },
     }

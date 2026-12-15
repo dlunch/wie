@@ -7,6 +7,7 @@ use wie_util::{ByteRead, ByteWrite, Result};
 
 use crate::{
     WIPICMethodBody,
+    api::graphics::PixelOrder,
     method::{ParamConverter, ResultConverter},
 };
 
@@ -25,6 +26,8 @@ pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>>;
     async fn read_resource(&self, name: &str) -> Result<Vec<u8>>;
     fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody);
+    /// Operand order of guest pixel operations, which differs between platform ABIs.
+    fn pixel_operation_order(&self) -> PixelOrder;
 }
 
 pub struct WIPICResult {

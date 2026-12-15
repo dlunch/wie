@@ -8,7 +8,7 @@ use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
 use wie_backend::{Event, Instant, System};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICContext, WIPICMethodBody};
+use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
 // The handset handle is the word immediately before the payload. MC_GETDPTR
 // dereferences it, and native callers can also address the following bytes inline.
@@ -132,6 +132,10 @@ impl WIPICContext for SktWIPICContext {
             }));
             Ok(())
         });
+    }
+
+    fn pixel_operation_order(&self) -> PixelOrder {
+        PixelOrder::DestinationFirst
     }
 }
 

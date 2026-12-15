@@ -11,7 +11,7 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICContext, WIPICMethodBody};
+use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
 use crate::runtime::{KtfJvmSupport, with_arm_context};
 
@@ -206,6 +206,10 @@ impl WIPICContext for KtfWIPICContext {
                 Ok(())
             }
         }))
+    }
+
+    fn pixel_operation_order(&self) -> PixelOrder {
+        PixelOrder::SourceFirst
     }
 }
 
