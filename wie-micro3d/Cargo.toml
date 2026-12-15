@@ -8,4 +8,4 @@ repository.workspace = true
 
 [dependencies]
 bytemuck = { workspace = true }
-libm = { version = "^0.2" }
+libm = { workspace = true }
