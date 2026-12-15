@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DAffine3, DVec3, IVec3, Vec2, Vec3, Vec4};
 
 use wie_backend::{
-    canvas::Color,
+    canvas::{PixelType, Rgb8Pixel},
     render::{
         fragment::{BlendFactor, Cull, FragmentState},
         rasterizer::{self, ScreenVertex},
@@ -63,7 +63,7 @@ pub struct Primitives<'a> {
     pub normals: &'a [FixedVector],
     /// Texel coordinates, origin at the top-left texel.
     pub texture_coords: &'a [[i32; 2]],
-    pub colors: &'a [Color],
+    pub colors: &'a [<Rgb8Pixel as PixelType>::DataType],
     /// Caller's handle of the bound texture, 0 if none.
     pub texture: u32,
 }
@@ -129,7 +129,7 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
         let depth = vertices.iter().map(|vertex| vertex.position.z).sum::<f32>() / vertices.len() as f32;
 
         let mut color = if command.colors {
-            Vec4::from(primitives.colors[index]).truncate()
+            Vec4::from(Rgb8Pixel::to_color(primitives.colors[index])).truncate()
         } else {
             Vec3::ONE
         };
@@ -282,7 +282,7 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
 mod tests {
     use alloc::{vec, vec::Vec};
 
-    use wie_backend::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, PixelType, Rgb8Pixel, VecImageBuffer};
+    use wie_backend::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, VecImageBuffer};
 
     use super::*;
 
@@ -308,13 +308,12 @@ mod tests {
             })
         };
         let coords = [quad(0, 1), quad(1, 10)].concat();
-        let colors = [0xff0000, 0x00ff00].map(Rgb8Pixel::to_color);
         let primitives = Primitives {
             command: Command::decode(0x0402_0800).unwrap(),
             coords: &coords,
             normals: &[],
             texture_coords: &[],
-            colors: &colors,
+            colors: &[0xff0000, 0x00ff00],
             texture: 0,
         };
         let mut polygons = Vec::new();

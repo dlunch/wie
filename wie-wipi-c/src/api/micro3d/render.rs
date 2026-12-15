@@ -4,7 +4,7 @@ use bytemuck::{Pod, Zeroable, cast_slice, cast_slice_mut};
 use glam::{DVec3, IVec3};
 
 use wie_backend::{
-    canvas::{Canvas, Clip, ImageBufferCanvas, PixelType, Rgb8Pixel, Rgb565Pixel, VecImageBuffer},
+    canvas::{Canvas, Clip, ImageBufferCanvas, Rgb565Pixel, VecImageBuffer},
     render::target::Target,
 };
 use wie_micro3d::{
@@ -323,13 +323,12 @@ pub async fn draw_primitive(
         light: render.light,
     };
     let [coords, normals, texture_coords, colors] = &arrays;
-    let colors: Vec<_> = colors.iter().map(|&color| Rgb8Pixel::to_color(color as u32)).collect();
     let primitives = Primitives {
         command,
         coords: cast_slice(coords),
         normals: cast_slice(normals),
         texture_coords: cast_slice(texture_coords),
-        colors: &colors,
+        colors: cast_slice(colors),
         texture: state.texture,
     };
     let mut polygons = Vec::new();
