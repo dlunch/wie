@@ -1,20 +1,73 @@
-use core::f64::consts::TAU;
+use core::{
+    f64::consts::TAU,
+    ops::{Mul, Neg},
+};
 
 use bytemuck::{Pod, Zeroable};
 
-/// 1.0 in the 4096-scaled fixed point that Micro3D uses for vectors and matrices.
-pub const ONE: i32 = 4096;
+/// A fraction in the 4096-scaled fixed point that Micro3D uses for sines, rotation elements, unit
+/// vectors and light intensities. The field is the guest's raw value.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(transparent)]
+pub struct Fixed(pub i32);
+
+impl Fixed {
+    pub const ONE: Self = Self(4096);
+    const ZERO: Self = Self(0);
+
+    fn from_f64(value: f64) -> Self {
+        Self(libm::round(value * f64::from(Self::ONE.0)) as i32)
+    }
+
+    fn to_f64(self) -> f64 {
+        f64::from(self.0) / f64::from(Self::ONE.0)
+    }
+
+    /// `Σ fractions[k]·values[k]` in the units of `values`, rounded half up once after summing the
+    /// exact products. `values` are plain integers or the raw values of fractions.
+    fn dot(fractions: [Self; 3], values: [i32; 3]) -> i32 {
+        let sum: i64 = fractions
+            .iter()
+            .zip(values)
+            .map(|(fraction, value)| i64::from(fraction.0) * i64::from(value))
+            .sum();
+        ((sum + 2048) >> 12) as i32
+    }
+}
+
+/// Rounds toward negative infinity.
+impl Mul for Fixed {
+    type Output = Self;
+
+    fn mul(self, other: Self) -> Self {
+        Self(((i64::from(self.0) * i64::from(other.0)) >> 12) as i32)
+    }
+}
+
+impl Neg for Fixed {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self(-self.0)
+    }
+}
 
 /// A full turn in Micro3D angle units.
 const FULL_TURN: i32 = 4096;
 
-pub fn sin(angle: i32) -> i32 {
-    let radians = f64::from(angle.rem_euclid(FULL_TURN)) * TAU / f64::from(FULL_TURN);
-    libm::round(libm::sin(radians) * f64::from(ONE)) as i32
-}
+/// An angle in units of 1/4096 of a full turn. The field is the guest's raw value.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(transparent)]
+pub struct Angle(pub i32);
 
-pub fn cos(angle: i32) -> i32 {
-    sin(angle.rem_euclid(FULL_TURN) + FULL_TURN / 4)
+impl Angle {
+    pub fn sin(self) -> Fixed {
+        Fixed::from_f64(libm::sin(f64::from(self.0.rem_euclid(FULL_TURN)) * TAU / f64::from(FULL_TURN)))
+    }
+
+    pub fn cos(self) -> Fixed {
+        Angle(self.0.rem_euclid(FULL_TURN) + FULL_TURN / 4).sin()
+    }
 }
 
 /// The integer nearest to the square root of `x`, at most 65535.
@@ -25,6 +78,7 @@ pub fn sqrt(x: u32) -> i32 {
     nearest.min(65535) as i32
 }
 
+/// A vector of plain integers: a position, or a direction of any length.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub struct Vector {
@@ -45,86 +99,116 @@ impl Vector {
         }
     }
 
-    /// Scales the vector to length `ONE`; the zero vector becomes +z.
-    pub fn normalize(self) -> Self {
+    /// Scales the vector to length `Fixed::ONE`; the zero vector becomes +z.
+    pub fn normalize(self) -> FixedVector {
         let [x, y, z] = [self.x, self.y, self.z].map(f64::from);
         let length = libm::sqrt(x * x + y * y + z * z);
         if length == 0.0 {
-            return Self { x: 0, y: 0, z: ONE };
+            return FixedVector {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+                z: Fixed::ONE,
+            };
         }
 
-        let [x, y, z] = [x, y, z].map(|component| libm::round(component * f64::from(ONE) / length) as i32);
-        Self { x, y, z }
+        let [x, y, z] = [x, y, z].map(|component| Fixed::from_f64(component / length));
+        FixedVector { x, y, z }
     }
+}
+
+/// A vector of fractions: a unit direction, a rotation axis or a light vector.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub struct FixedVector {
+    pub x: Fixed,
+    pub y: Fixed,
+    pub z: Fixed,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub struct AffineRow {
+    pub rotation: [Fixed; 3],
+    pub translation: i32,
 }
 
 /// A 3x4 affine transform: a 3x3 rotation and scale in columns 0-2, translation in column 3.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub struct Affine {
-    pub rows: [[i32; 4]; 3],
+    pub rows: [AffineRow; 3],
 }
 
 impl Affine {
     pub const IDENTITY: Self = Self {
-        rows: [[ONE, 0, 0, 0], [0, ONE, 0, 0], [0, 0, ONE, 0]],
+        rows: [
+            AffineRow {
+                rotation: [Fixed::ONE, Fixed::ZERO, Fixed::ZERO],
+                translation: 0,
+            },
+            AffineRow {
+                rotation: [Fixed::ZERO, Fixed::ONE, Fixed::ZERO],
+                translation: 0,
+            },
+            AffineRow {
+                rotation: [Fixed::ZERO, Fixed::ZERO, Fixed::ONE],
+                translation: 0,
+            },
+        ],
     };
 
     /// `self · other`: `other` is applied first.
     pub fn multiply(self, other: Self) -> Self {
-        let mut result = Self::zeroed();
-        for (row, result_row) in self.rows.iter().zip(&mut result.rows) {
-            for (column, element) in result_row.iter_mut().enumerate() {
-                let sum: i64 = (0..3).map(|k| i64::from(row[k]) * i64::from(other.rows[k][column])).sum();
-                let translation = if column == 3 { i64::from(row[3]) } else { 0 };
-                *element = (((sum + 2048) >> 12) + translation) as i32;
-            }
-        }
-        result
+        let rows = self.rows.map(|row| AffineRow {
+            rotation: [0, 1, 2].map(|column| {
+                let column = other.rows.map(|other_row| other_row.rotation[column].0);
+                Fixed(Fixed::dot(row.rotation, column))
+            }),
+            translation: Fixed::dot(row.rotation, other.rows.map(|other_row| other_row.translation)).wrapping_add(row.translation),
+        });
+        Self { rows }
     }
 
     pub fn transform(self, point: Vector) -> Vector {
-        let [x, y, z] = self.rows.map(|row| {
-            let sum = i64::from(row[0]) * i64::from(point.x) + i64::from(row[1]) * i64::from(point.y) + i64::from(row[2]) * i64::from(point.z);
-            (((sum + 2048) >> 12) + i64::from(row[3])) as i32
-        });
+        let [x, y, z] = self
+            .rows
+            .map(|row| Fixed::dot(row.rotation, [point.x, point.y, point.z]).wrapping_add(row.translation));
         Vector { x, y, z }
     }
 
     // Rotations are counter-clockwise seen from the positive axis and leave the fourth column untouched
     // (MascotCapsule v3 AffineTrans.rotationX/Y/Z).
-    pub fn set_rotation_x(&mut self, angle: i32) {
-        let (s, c) = (sin(angle), cos(angle));
-        self.set_rotation([[ONE, 0, 0], [0, c, -s], [0, s, c]]);
+    pub fn set_rotation_x(&mut self, angle: Angle) {
+        let (s, c) = (angle.sin(), angle.cos());
+        self.set_rotation([[Fixed::ONE, Fixed::ZERO, Fixed::ZERO], [Fixed::ZERO, c, -s], [Fixed::ZERO, s, c]]);
     }
 
-    pub fn set_rotation_y(&mut self, angle: i32) {
-        let (s, c) = (sin(angle), cos(angle));
-        self.set_rotation([[c, 0, s], [0, ONE, 0], [-s, 0, c]]);
+    pub fn set_rotation_y(&mut self, angle: Angle) {
+        let (s, c) = (angle.sin(), angle.cos());
+        self.set_rotation([[c, Fixed::ZERO, s], [Fixed::ZERO, Fixed::ONE, Fixed::ZERO], [-s, Fixed::ZERO, c]]);
     }
 
-    pub fn set_rotation_z(&mut self, angle: i32) {
-        let (s, c) = (sin(angle), cos(angle));
-        self.set_rotation([[c, -s, 0], [s, c, 0], [0, 0, ONE]]);
+    pub fn set_rotation_z(&mut self, angle: Angle) {
+        let (s, c) = (angle.sin(), angle.cos());
+        self.set_rotation([[c, -s, Fixed::ZERO], [s, c, Fixed::ZERO], [Fixed::ZERO, Fixed::ZERO, Fixed::ONE]]);
     }
 
-    /// Rotation by `angle` around `axis`, which is used as given (`ONE` is unit length).
-    pub fn set_rotation_axis(&mut self, axis: Vector, angle: i32) {
-        let one = f64::from(ONE);
-        let (s, c) = (f64::from(sin(angle)) / one, f64::from(cos(angle)) / one);
-        let [x, y, z] = [axis.x, axis.y, axis.z].map(|component| f64::from(component) / one);
+    /// Rotation by `angle` around `axis`, which is used as given (`Fixed::ONE` is unit length).
+    pub fn set_rotation_axis(&mut self, axis: FixedVector, angle: Angle) {
+        let (s, c) = (angle.sin().to_f64(), angle.cos().to_f64());
+        let [x, y, z] = [axis.x, axis.y, axis.z].map(Fixed::to_f64);
         let t = 1.0 - c;
         let rotation = [
             [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
             [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
             [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
         ];
-        self.set_rotation(rotation.map(|row| row.map(|element| libm::round(element * one) as i32)));
+        self.set_rotation(rotation.map(|row| row.map(Fixed::from_f64)));
     }
 
-    fn set_rotation(&mut self, rotation: [[i32; 3]; 3]) {
+    fn set_rotation(&mut self, rotation: [[Fixed; 3]; 3]) {
         for (row, elements) in self.rows.iter_mut().zip(rotation) {
-            row[..3].copy_from_slice(&elements);
+            row.rotation = elements;
         }
     }
 
@@ -133,9 +217,19 @@ impl Affine {
     pub fn view(position: Vector, look: Vector, up: Vector) -> Self {
         let z = look.normalize();
         let x = look.cross(up).normalize();
-        let y = look.cross(x).normalize();
+        // The raw components of x are x scaled by ONE, a scale that normalize removes.
+        let y = look
+            .cross(Vector {
+                x: x.x.0,
+                y: x.y.0,
+                z: x.z.0,
+            })
+            .normalize();
         let mut view = Self {
-            rows: [x, y, z].map(|axis| [axis.x, axis.y, axis.z, 0]),
+            rows: [x, y, z].map(|axis| AffineRow {
+                rotation: [axis.x, axis.y, axis.z],
+                translation: 0,
+            }),
         };
 
         let origin = view.transform(Vector {
@@ -144,7 +238,7 @@ impl Affine {
             z: -position.z,
         });
         for (row, translation) in view.rows.iter_mut().zip([origin.x, origin.y, origin.z]) {
-            row[3] = translation;
+            row.translation = translation;
         }
         view
     }
@@ -152,13 +246,15 @@ impl Affine {
 
 #[cfg(test)]
 mod tests {
+    use bytemuck::cast;
+
     use super::*;
 
     #[test]
     fn sin_and_cos_round_to_the_nearest_value() {
         let angles = [0, 256, 512, 1024, 2048, 3072, -256, 4096 + 256];
-        assert_eq!(angles.map(sin), [0, 1567, 2896, 4096, 0, -4096, -1567, 1567]);
-        assert_eq!([0, 1024, 2048, -1024].map(cos), [4096, 0, -4096, 0]);
+        assert_eq!(angles.map(|angle| Angle(angle).sin().0), [0, 1567, 2896, 4096, 0, -4096, -1567, 1567]);
+        assert_eq!([0, 1024, 2048, -1024].map(|angle| Angle(angle).cos().0), [4096, 0, -4096, 0]);
     }
 
     #[test]
@@ -168,30 +264,25 @@ mod tests {
 
     #[test]
     fn normalize_scales_to_unit_length() {
-        let normalized = Vector { x: 3, y: 4, z: 0 }.normalize();
-        assert_eq!([normalized.x, normalized.y, normalized.z], [2458, 3277, 0]);
+        let normalized: [i32; 3] = cast(Vector { x: 3, y: 4, z: 0 }.normalize());
+        assert_eq!(normalized, [2458, 3277, 0]);
 
-        let zero = Vector { x: 0, y: 0, z: 0 }.normalize();
-        assert_eq!([zero.x, zero.y, zero.z], [0, 0, 4096]);
+        let zero: [i32; 3] = cast(Vector { x: 0, y: 0, z: 0 }.normalize());
+        assert_eq!(zero, [0, 0, 4096]);
     }
 
     #[test]
     fn multiply_rounds_half_up_and_applies_the_right_operand_first() {
-        let half = Affine {
-            rows: [[2048, 0, 0, 10], [0, 2048, 0, 20], [0, 0, 2048, 30]],
-        };
-        let shift = Affine {
-            rows: [[4096, 0, 0, 1], [0, 4096, 0, -1], [0, 0, 4096, 3]],
-        };
+        let half: Affine = cast([[2048, 0, 0, 10], [0, 2048, 0, 20], [0, 0, 2048, 30]]);
+        let shift: Affine = cast([[4096, 0, 0, 1], [0, 4096, 0, -1], [0, 0, 4096, 3]]);
 
-        assert_eq!(half.multiply(shift).rows, [[2048, 0, 0, 11], [0, 2048, 0, 20], [0, 0, 2048, 32]]);
+        let product: [[i32; 4]; 3] = cast(half.multiply(shift));
+        assert_eq!(product, [[2048, 0, 0, 11], [0, 2048, 0, 20], [0, 0, 2048, 32]]);
     }
 
     #[test]
     fn transform_rounds_half_up_before_translating() {
-        let half = Affine {
-            rows: [[2048, 0, 0, 10], [0, 2048, 0, 20], [0, 0, 2048, 30]],
-        };
+        let half: Affine = cast([[2048, 0, 0, 10], [0, 2048, 0, 20], [0, 0, 2048, 30]]);
 
         let point = half.transform(Vector { x: 1, y: -1, z: 3 });
         assert_eq!([point.x, point.y, point.z], [11, 20, 32]);
@@ -199,8 +290,12 @@ mod tests {
 
     #[test]
     fn view_maps_y_down_and_z_forward() {
-        let view = Affine::view(Vector { x: 1, y: 2, z: 3 }, Vector { x: 0, y: 0, z: 1 }, Vector { x: 0, y: 1, z: 0 });
+        let view: [[i32; 4]; 3] = cast(Affine::view(
+            Vector { x: 1, y: 2, z: 3 },
+            Vector { x: 0, y: 0, z: 1 },
+            Vector { x: 0, y: 1, z: 0 },
+        ));
 
-        assert_eq!(view.rows, [[-4096, 0, 0, 1], [0, -4096, 0, 2], [0, 0, 4096, -3]]);
+        assert_eq!(view, [[-4096, 0, 0, 1], [0, -4096, 0, 2], [0, 0, 4096, -3]]);
     }
 }

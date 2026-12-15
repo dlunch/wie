@@ -1,4 +1,4 @@
-use wie_micro3d::fixed::{Affine, Vector};
+use wie_micro3d::fixed::{Affine, Angle, FixedVector, Vector};
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
@@ -39,7 +39,7 @@ pub async fn set_rotate_x(context: &mut dyn WIPICContext, this: WIPICWord, angle
     tracing::debug!("OEMC_Micro3D_Atrans3i_setRotateX({this:#x}, {angle})");
 
     let mut transform: Affine = read_generic(context, this)?;
-    transform.set_rotation_x(angle);
+    transform.set_rotation_x(Angle(angle));
     write_generic(context, this, transform)
 }
 
@@ -47,7 +47,7 @@ pub async fn set_rotate_y(context: &mut dyn WIPICContext, this: WIPICWord, angle
     tracing::debug!("OEMC_Micro3D_Atrans3i_setRotateY({this:#x}, {angle})");
 
     let mut transform: Affine = read_generic(context, this)?;
-    transform.set_rotation_y(angle);
+    transform.set_rotation_y(Angle(angle));
     write_generic(context, this, transform)
 }
 
@@ -55,7 +55,7 @@ pub async fn set_rotate_z(context: &mut dyn WIPICContext, this: WIPICWord, angle
     tracing::debug!("OEMC_Micro3D_Atrans3i_setRotateZ({this:#x}, {angle})");
 
     let mut transform: Affine = read_generic(context, this)?;
-    transform.set_rotation_z(angle);
+    transform.set_rotation_z(Angle(angle));
     write_generic(context, this, transform)
 }
 
@@ -63,8 +63,8 @@ pub async fn set_rotate_v(context: &mut dyn WIPICContext, this: WIPICWord, axis:
     tracing::debug!("OEMC_Micro3D_Atrans3i_setRotateV({this:#x}, {axis:#x}, {angle})");
 
     let mut transform: Affine = read_generic(context, this)?;
-    let axis: Vector = read_generic(context, axis)?;
-    transform.set_rotation_axis(axis, angle);
+    let axis: FixedVector = read_generic(context, axis)?;
+    transform.set_rotation_axis(axis, Angle(angle));
     write_generic(context, this, transform)
 }
 

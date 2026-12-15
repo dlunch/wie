@@ -2,7 +2,7 @@ use core::mem::offset_of;
 
 use bytemuck::{Pod, Zeroable};
 
-use wie_micro3d::fixed::{Affine, ONE, Vector};
+use wie_micro3d::fixed::{Affine, Angle, Fixed, FixedVector, Vector};
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
@@ -37,7 +37,7 @@ struct Projection {
     kind: u32,
     near: i32,
     far: i32,
-    angle: i32,
+    angle: Angle,
     width: i32,
     height: i32,
 }
@@ -60,22 +60,25 @@ struct State {
 struct Render {
     state: State,
     _reserved0: [u8; AMBIENT_LIGHT_OFFSET - size_of::<State>()],
-    ambient_light: i32,
-    _reserved1: [u8; LIGHT_OFFSET - AMBIENT_LIGHT_OFFSET - size_of::<i32>()],
-    light: Vector,
-    _reserved2: [u8; RENDER_SIZE - LIGHT_OFFSET - size_of::<Vector>()],
+    ambient_light: Fixed,
+    _reserved1: [u8; LIGHT_OFFSET - AMBIENT_LIGHT_OFFSET - size_of::<Fixed>()],
+    light: FixedVector,
+    _reserved2: [u8; RENDER_SIZE - LIGHT_OFFSET - size_of::<FixedVector>()],
 }
 
 const _: () = assert!(size_of::<Render>() == RENDER_SIZE);
 const _: () = assert!(offset_of!(Render, ambient_light) == AMBIENT_LIGHT_OFFSET);
 const _: () = assert!(offset_of!(Render, light) == LIGHT_OFFSET);
 
-// The light is kept as its travel direction negated, as a unit vector scaled by the intensity (ONE = 1.0).
+// The light is kept as its travel direction negated, as a unit vector scaled by the intensity.
 // Apps restore a saved light from this vector: its direction negated and its length as the intensity.
-fn light_vector(direction: Vector, intensity: i32) -> Vector {
+fn light_vector(direction: Vector, intensity: Fixed) -> FixedVector {
     let unit = direction.normalize();
-    let [x, y, z] = [unit.x, unit.y, unit.z].map(|component| ((-i64::from(component) * i64::from(intensity)) >> 12) as i32);
-    Vector { x, y, z }
+    FixedVector {
+        x: -unit.x * intensity,
+        y: -unit.y * intensity,
+        z: -unit.z * intensity,
+    }
 }
 
 pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocator: WIPICWord) -> Result<()> {
@@ -85,7 +88,7 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
     render.state.allocator = allocator;
     render.state.attribute = ATTRIBUTE_BLEND;
     // MascotCapsule v3 Light() defaults: direction +z at full intensity, no ambient light.
-    render.light = light_vector(Vector { x: 0, y: 0, z: ONE }, ONE);
+    render.light = light_vector(Vector { x: 0, y: 0, z: 1 }, Fixed::ONE);
     write_generic(context, this, render)
 }
 
@@ -140,7 +143,7 @@ pub async fn set_perspective_fov(context: &mut dyn WIPICContext, this: WIPICWord
         kind: PROJECTION_PERSPECTIVE,
         near,
         far,
-        angle,
+        angle: Angle(angle),
         ..Zeroable::zeroed()
     };
     write_generic(context, this, render)
@@ -178,7 +181,7 @@ pub async fn set_ambient_light(context: &mut dyn WIPICContext, this: WIPICWord, 
     tracing::debug!("OEMC_Micro3D_Render_setAmbientLight({this:#x}, {intensity})");
 
     let mut render: Render = read_generic(context, this)?;
-    render.ambient_light = intensity;
+    render.ambient_light = Fixed(intensity);
     write_generic(context, this, render)
 }
 
@@ -192,7 +195,7 @@ pub async fn set_direction_light(context: &mut dyn WIPICContext, this: WIPICWord
     );
 
     let mut render: Render = read_generic(context, this)?;
-    render.light = light_vector(direction, intensity);
+    render.light = light_vector(direction, Fixed(intensity));
     write_generic(context, this, render)
 }
 
@@ -248,8 +251,8 @@ mod tests {
         set_direction_light(&mut context, render, direction, 0xccc).await?;
 
         let ambient: i32 = read_generic(&context, render + AMBIENT_LIGHT_OFFSET as u32)?;
-        let light: Vector = read_generic(&context, render + LIGHT_OFFSET as u32)?;
-        assert_eq!((ambient, [light.x, light.y, light.z]), (0x400, [0, 1965, -2621]));
+        let light: [i32; 3] = read_generic(&context, render + LIGHT_OFFSET as u32)?;
+        assert_eq!((ambient, light), (0x400, [0, 1965, -2621]));
         Ok(())
     }
 }
