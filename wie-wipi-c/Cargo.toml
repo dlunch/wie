@@ -10,6 +10,7 @@ repository.workspace = true
 async-trait = { workspace = true }
 bytemuck = { workspace = true, features = ["min_const_generics"] }
 encoding_rs = { workspace = true }
+glam = { workspace = true }
 tracing = { workspace = true }
 
 wipi-types = { workspace = true }

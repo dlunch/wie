@@ -1,8 +1,9 @@
 use core::mem::offset_of;
 
 use bytemuck::{Pod, Zeroable};
+use glam::{DVec3, IVec3};
 
-use wie_micro3d::fixed::{Affine, Angle, Fixed, FixedVector, Vector};
+use wie_micro3d::fixed::{self, Affine, Angle, Fixed, FixedVector};
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
@@ -72,13 +73,8 @@ const _: () = assert!(offset_of!(Render, light) == LIGHT_OFFSET);
 
 // The light is kept as its travel direction negated, as a unit vector scaled by the intensity.
 // Apps restore a saved light from this vector: its direction negated and its length as the intensity.
-fn light_vector(direction: Vector, intensity: Fixed) -> FixedVector {
-    let unit = direction.normalize();
-    FixedVector {
-        x: -unit.x * intensity,
-        y: -unit.y * intensity,
-        z: -unit.z * intensity,
-    }
+fn light_vector(direction: IVec3, intensity: Fixed) -> FixedVector {
+    (DVec3::from(fixed::normalize(direction)) * -intensity.to_f64()).into()
 }
 
 pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocator: WIPICWord) -> Result<()> {
@@ -88,7 +84,7 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
     render.state.allocator = allocator;
     render.state.attribute = ATTRIBUTE_BLEND;
     // MascotCapsule v3 Light() defaults: direction +z at full intensity, no ambient light.
-    render.light = light_vector(Vector { x: 0, y: 0, z: 1 }, Fixed::ONE);
+    render.light = light_vector(IVec3::Z, Fixed::ONE);
     write_generic(context, this, render)
 }
 
@@ -186,7 +182,7 @@ pub async fn set_ambient_light(context: &mut dyn WIPICContext, this: WIPICWord, 
 }
 
 pub async fn set_direction_light(context: &mut dyn WIPICContext, this: WIPICWord, direction: WIPICWord, intensity: i32) -> Result<()> {
-    let direction: Vector = read_generic(context, direction)?;
+    let direction: IVec3 = read_generic(context, direction)?;
     tracing::debug!(
         "OEMC_Micro3D_Render_setDirectionLight({this:#x}, ({}, {}, {}), {intensity})",
         direction.x,
@@ -233,7 +229,7 @@ pub async fn draw_primitive(
 
 #[cfg(test)]
 mod tests {
-    use wie_micro3d::fixed::Vector;
+    use glam::IVec3;
     use wie_util::{Result, read_generic, write_generic};
 
     use super::{AMBIENT_LIGHT_OFFSET, LIGHT_OFFSET, RENDER_SIZE, initialize, set_ambient_light, set_direction_light};
@@ -243,8 +239,8 @@ mod tests {
     async fn lights_are_readable_at_their_offsets() -> Result<()> {
         let mut context = TestContext::new();
         let render = context.alloc_raw(RENDER_SIZE as _)?;
-        let direction = context.alloc_raw(size_of::<Vector>() as _)?;
-        write_generic(&mut context, direction, Vector { x: 0, y: -3, z: 4 })?;
+        let direction = context.alloc_raw(size_of::<IVec3>() as _)?;
+        write_generic(&mut context, direction, IVec3::new(0, -3, 4))?;
 
         initialize(&mut context, render, 1).await?;
         set_ambient_light(&mut context, render, 0x400).await?;
