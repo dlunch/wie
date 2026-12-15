@@ -10,6 +10,7 @@ pub enum BlendFactor {
     OneMinusSourceAlpha,
     SourceColor,
     DestinationColor,
+    Constant(f32),
 }
 
 impl BlendFactor {
@@ -21,6 +22,7 @@ impl BlendFactor {
             Self::OneMinusSourceAlpha => Vec4::splat(1.0 - src.w),
             Self::SourceColor => src,
             Self::DestinationColor => dst,
+            Self::Constant(value) => Vec4::splat(value),
         }
     }
 }

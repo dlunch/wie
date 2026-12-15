@@ -1,5 +1,7 @@
 use glam::{I64Vec2, Vec3, Vec4};
 
+use crate::canvas::Color;
+
 use super::{fragment::FragmentState, target::Target, texture::TEXTURE_UNITS};
 
 #[derive(Clone, Copy)]
@@ -60,38 +62,80 @@ pub fn triangle(target: &mut Target, vertices: [ScreenVertex; 3], state: &Fragme
             }
             let perspective = bary * inv_w;
             let weights = perspective / perspective.element_sum();
-            let mut src = ca + (cb - ca) * weights.y + (cc - ca) * weights.z;
-            for (unit, texture) in state.textures.iter().enumerate() {
-                if let Some(texture) = texture {
-                    let coord = a.tex_coords[unit] * weights.x + b.tex_coords[unit] * weights.y + c.tex_coords[unit] * weights.z;
-                    src = texture.apply(src, coord);
-                }
-            }
-            if let Some(fog) = &state.fog {
-                let distance = weights.dot(Vec3::new(a.eye_z, b.eye_z, c.eye_z)).abs();
-                src = fog.apply(src, distance);
-            }
-            if src.w < state.alpha_threshold {
-                continue;
-            }
-            if state.depth_write
+            let color = ca + (cb - ca) * weights.y + (cc - ca) * weights.z;
+            if write_fragment(state, pixel, has_alpha, color, &[a, b, c], &weights.to_array())
+                && state.depth_write
                 && let Some(buffer) = &mut depths
             {
                 buffer[i] = depth;
             }
-            let dst = Vec4::from(*pixel);
-            let (sf, df) = state.blend;
-            let out = ((src * sf.value(src, dst) + dst * df.value(src, dst)).clamp(Vec4::ZERO, Vec4::ONE) * 255.0).round();
-            if state.color_write {
-                pixel.r = out.x as u8;
-                pixel.g = out.y as u8;
-                pixel.b = out.z as u8;
-            }
-            if !has_alpha && state.color_write {
-                pixel.a = 255;
-            } else if has_alpha && state.alpha_write {
-                pixel.a = out.w as u8;
-            }
         }
     });
+}
+
+/// A one-pixel-wide line that covers its start point and leaves out its end point, so connected segments
+/// meet without overlapping.
+pub fn line(target: &mut Target, vertices: [ScreenVertex; 2], state: &FragmentState) {
+    let [a, b] = vertices;
+    let delta = b.position - a.position;
+    let steps = libm::roundf(delta.x.abs().max(delta.y.abs())) as i32;
+    for step in 0..steps {
+        let t = step as f32 / steps as f32;
+        let position = a.position + delta * t;
+        let (x, y) = (libm::floorf(position.x) as i32, libm::floorf(position.y) as i32);
+        let far = t * b.inv_w;
+        let weight = far / ((1.0 - t) * a.inv_w + far);
+        let depth = position.z.clamp(0.0, 1.0);
+        target.draw_rows(x..x + 1, y..y + 1, |_, _, row, mut depths, has_alpha| {
+            if state.depth_test
+                && let Some(buffer) = &depths
+                && depth > buffer[0]
+            {
+                return;
+            }
+            let color = a.colors[0].lerp(b.colors[0], weight);
+            if write_fragment(state, &mut row[0], has_alpha, color, &[a, b], &[1.0 - weight, weight])
+                && state.depth_write
+                && let Some(buffer) = &mut depths
+            {
+                buffer[0] = depth;
+            }
+        });
+    }
+}
+
+/// Texturing, fog, alpha test and blending for a fragment that passed the depth test; `weights` are the
+/// perspective-correct weights of `vertices`. Returns whether the fragment passed the alpha test.
+fn write_fragment(state: &FragmentState, pixel: &mut Color, has_alpha: bool, mut src: Vec4, vertices: &[ScreenVertex], weights: &[f32]) -> bool {
+    for (unit, texture) in state.textures.iter().enumerate() {
+        if let Some(texture) = texture {
+            let coord = vertices
+                .iter()
+                .zip(weights)
+                .map(|(vertex, weight)| vertex.tex_coords[unit] * *weight)
+                .sum();
+            src = texture.apply(src, coord);
+        }
+    }
+    if let Some(fog) = &state.fog {
+        let distance: f32 = vertices.iter().zip(weights).map(|(vertex, weight)| vertex.eye_z * weight).sum();
+        src = fog.apply(src, distance.abs());
+    }
+    if src.w < state.alpha_threshold {
+        return false;
+    }
+    let dst = Vec4::from(*pixel);
+    let (sf, df) = state.blend;
+    let out = ((src * sf.value(src, dst) + dst * df.value(src, dst)).clamp(Vec4::ZERO, Vec4::ONE) * 255.0).round();
+    if state.color_write {
+        pixel.r = out.x as u8;
+        pixel.g = out.y as u8;
+        pixel.b = out.z as u8;
+    }
+    if !has_alpha && state.color_write {
+        pixel.a = 255;
+    } else if has_alpha && state.alpha_write {
+        pixel.a = out.w as u8;
+    }
+    true
 }
