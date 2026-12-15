@@ -7,6 +7,8 @@ pub mod texture;
 pub mod util3d;
 pub mod vec3i;
 
+use alloc::vec::Vec;
+
 use bytemuck::{Pod, Zeroable};
 
 use wie_util::{Result, read_generic};
@@ -53,4 +55,42 @@ async fn free(context: &mut dyn WIPICContext, allocator: WIPICWord, address: WIP
     let vtbl: IAllocatorVtbl = read_generic(context, interface.vtbl)?;
     context.call_function(vtbl.free, &[allocator, address]).await?;
     Ok(())
+}
+
+// A block from an object's allocator holding a loaded file.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Block {
+    address: WIPICWord,
+    length: WIPICWord,
+}
+
+/// Copies the rest of `stream` into a new block from `allocator`, or returns None if the stream is empty or the
+/// allocation fails.
+async fn load_stream(context: &mut dyn WIPICContext, allocator: WIPICWord, stream: WIPICWord) -> Result<Option<Block>> {
+    // The files carry no total length and readBytes reads nothing on a short stream, so the stream is read a byte
+    // at a time. Apps' readSint8 returns 0 past the end, so only a 0 needs the fail flag to tell it from data.
+    let interface: Interface = read_generic(context, stream)?;
+    let vtbl: IIstreamVtbl = read_generic(context, interface.vtbl)?;
+    let mut data = Vec::new();
+    loop {
+        let byte = context.call_function(vtbl.read_sint8, &[stream]).await? as u8;
+        if byte == 0 && context.call_function(vtbl.fail, &[stream]).await? != 0 {
+            break;
+        }
+        data.push(byte);
+    }
+    if data.is_empty() {
+        return Ok(None);
+    }
+
+    let address = alloc(context, allocator, data.len() as WIPICWord).await?;
+    if address == 0 {
+        return Ok(None);
+    }
+    context.write_bytes(address, &data)?;
+    Ok(Some(Block {
+        address,
+        length: data.len() as WIPICWord,
+    }))
 }

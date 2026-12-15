@@ -10,13 +10,13 @@ use wie_backend::{
 use wie_micro3d::{
     fixed::{Affine, Angle, Fixed, FixedVector},
     primitive::Command,
-    scene::{self, Effect, EnvironmentAttribute, Layout, Polygon, Primitives, Projection},
+    scene::{self, Effect, EnvironmentAttribute, Figure, Layout, Polygon, Primitives, Projection},
 };
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
 
-use super::{alloc, free, texture};
+use super::{alloc, figure, free, texture};
 use crate::context::WIPICContext;
 
 const PROJECTION_PERSPECTIVE: u32 = 1;
@@ -260,10 +260,24 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
     Ok(1)
 }
 
-pub async fn draw_figure(_context: &mut dyn WIPICContext, this: WIPICWord, figure: WIPICWord) -> Result<WIPICWord> {
-    tracing::warn!("stub OEMC_Micro3D_Render_drawFigure({this:#x}, {figure:#x})");
+pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure: WIPICWord) -> Result<WIPICWord> {
+    tracing::debug!("OEMC_Micro3D_Render_drawFigure({this:#x}, {figure:#x})");
 
-    Ok(1)
+    let Some((model, posture)) = figure::decode(context, figure)? else {
+        return Ok(0);
+    };
+    let render: Render = read_generic(context, this)?;
+    let Some((layout, effect)) = layout_and_effect(&render) else {
+        return Ok(0);
+    };
+    let figure = Figure {
+        model: &model,
+        posture: &posture,
+        texture: render.state.texture,
+    };
+    let mut polygons = Vec::new();
+    scene::submit_figure(&layout, &effect, &figure, &mut polygons);
+    enqueue(context, this, render, &polygons).await
 }
 
 pub async fn draw_primitive(
@@ -297,8 +311,27 @@ pub async fn draw_primitive(
         context.read_bytes(array.array, cast_slice_mut(values))?;
     }
 
-    let mut render: Render = read_generic(context, this)?;
-    let state = render.state;
+    let render: Render = read_generic(context, this)?;
+    let Some((layout, effect)) = layout_and_effect(&render) else {
+        return Ok(0);
+    };
+    let [coords, normals, texture_coords, colors] = &arrays;
+    let primitives = Primitives {
+        command,
+        coords: cast_slice(coords),
+        normals: cast_slice(normals),
+        texture_coords: cast_slice(texture_coords),
+        colors: cast_slice(colors),
+        texture: render.state.texture,
+    };
+    let mut polygons = Vec::new();
+    scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
+    enqueue(context, this, render, &polygons).await
+}
+
+/// The Render's current layout and effect, or None until a projection is set.
+fn layout_and_effect(render: &Render) -> Option<(Layout, Effect)> {
+    let state = &render.state;
     let projection = match state.projection.kind {
         PROJECTION_PERSPECTIVE => Projection::Perspective {
             near: state.projection.near,
@@ -309,7 +342,7 @@ pub async fn draw_primitive(
             width: state.projection.width,
             height: state.projection.height,
         },
-        _ => return Ok(0),
+        _ => return None,
     };
     let layout = Layout {
         view: state.view.into(),
@@ -322,24 +355,18 @@ pub async fn draw_primitive(
         ambient: render.ambient_light,
         light: render.light,
     };
-    let [coords, normals, texture_coords, colors] = &arrays;
-    let primitives = Primitives {
-        command,
-        coords: cast_slice(coords),
-        normals: cast_slice(normals),
-        texture_coords: cast_slice(texture_coords),
-        colors: cast_slice(colors),
-        texture: state.texture,
-    };
-    let mut polygons = Vec::new();
-    scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
+    Some((layout, effect))
+}
 
+/// Appends `polygons` to the Render's queue for the next flush.
+async fn enqueue(context: &mut dyn WIPICContext, this: WIPICWord, mut render: Render, polygons: &[Polygon]) -> Result<WIPICWord> {
+    let allocator = render.state.allocator;
     // The queue grows by moving to a larger block: apps' realloc does not keep the contents.
     let queue = &mut render.state.queue;
     let length = queue.length + polygons.len() as u32;
     if length > queue.capacity {
         let capacity = length.max(queue.capacity * 2);
-        let address = alloc(context, state.allocator, capacity * size_of::<Polygon>() as u32).await?;
+        let address = alloc(context, allocator, capacity * size_of::<Polygon>() as u32).await?;
         if address == 0 {
             return Ok(0);
         }
@@ -347,12 +374,12 @@ pub async fn draw_primitive(
             let mut queued = vec![0u8; queue.length as usize * size_of::<Polygon>()];
             context.read_bytes(queue.address, &mut queued)?;
             context.write_bytes(address, &queued)?;
-            free(context, state.allocator, queue.address).await?;
+            free(context, allocator, queue.address).await?;
         }
         queue.address = address;
         queue.capacity = capacity;
     }
-    context.write_bytes(queue.address + queue.length * size_of::<Polygon>() as u32, cast_slice(&polygons))?;
+    context.write_bytes(queue.address + queue.length * size_of::<Polygon>() as u32, cast_slice(polygons))?;
     queue.length = length;
     write_generic(context, this, render)?;
     Ok(1)

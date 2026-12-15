@@ -29,6 +29,12 @@ bitflags! {
 }
 
 impl PrimitiveAttribute {
+    pub fn new(color_key: bool, blend: Blend) -> Self {
+        let mut attribute = Self::from_bits_retain(blend.0);
+        attribute.set(Self::COLOR_KEY, color_key);
+        attribute
+    }
+
     pub fn blend(self) -> Blend {
         Blend((self & Self::BLEND).bits())
     }
