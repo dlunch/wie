@@ -73,7 +73,7 @@ pub enum Paint {
 
 pub struct Face {
     pub material: Material,
-    /// The first `vertex_count` (3 or 4) entries are used.
+    /// The first `vertex_count` (3 or 4) entries are used, in order around the polygon.
     pub vertices: [usize; 4],
     pub vertex_count: usize,
     pub paint: Paint,
@@ -156,6 +156,8 @@ impl Model {
                 for vertex in &mut vertices[..vertex_count] {
                     *vertex = bits.unsigned(index_bits) as usize;
                 }
+                // Quads are stored in strip order, the fourth vertex opposite the first, in every model examined.
+                vertices[2..vertex_count].reverse();
                 let color = palette[bits.unsigned(color_index_bits) as usize];
                 faces.push(Face {
                     material,
@@ -178,6 +180,9 @@ impl Model {
                 for coord in &mut texture_coords[..vertex_count] {
                     *coord = [(); 2].map(|_| bits.unsigned(texture_coord_bits) as i32);
                 }
+                // Strip order, as for colour quads.
+                vertices[2..vertex_count].reverse();
+                texture_coords[2..vertex_count].reverse();
                 faces.push(Face {
                     material,
                     vertices,
