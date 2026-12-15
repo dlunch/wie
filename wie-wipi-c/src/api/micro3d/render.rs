@@ -1,7 +1,7 @@
 use alloc::{vec, vec::Vec};
 
 use bytemuck::{Pod, Zeroable, cast_slice, cast_slice_mut};
-use glam::{DVec3, IVec3};
+use glam::IVec3;
 
 use wie_backend::{
     canvas::{Canvas, Clip, ImageBufferCanvas, Rgb565Pixel, VecImageBuffer},
@@ -89,12 +89,6 @@ struct Render {
     _reserved2: [u8; 0xb10 - 0xa4c - size_of::<FixedVector>()],
 }
 
-// The light is kept as its travel direction negated, as a unit vector scaled by the intensity.
-// Apps restore a saved light from this vector: its direction negated and its length as the intensity.
-fn light_vector(direction: IVec3, intensity: Fixed) -> FixedVector {
-    (DVec3::from(FixedVector::unit(direction)) * -intensity.to_f64()).into()
-}
-
 pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocator: WIPICWord) -> Result<()> {
     tracing::debug!("OEMC_Micro3D_Render_initialize({this:#x}, {allocator:#x})");
 
@@ -103,7 +97,7 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
     // Blending is enabled by default, as in the MascotCapsule v3 Effect3D default.
     render.state.attribute = EnvironmentAttribute::SEMI_TRANSPARENT;
     // MascotCapsule v3 Light() defaults: direction +z at full intensity, no ambient light.
-    render.light = light_vector(IVec3::Z, Fixed::ONE);
+    render.light = Effect::light_vector(IVec3::Z, Fixed::ONE);
     write_generic(context, this, render)
 }
 
@@ -209,7 +203,8 @@ pub async fn set_direction_light(context: &mut dyn WIPICContext, this: WIPICWord
 
     let direction: IVec3 = read_generic(context, direction)?;
     let mut render: Render = read_generic(context, this)?;
-    render.light = light_vector(direction, Fixed(intensity));
+    // Apps restore a saved light from this vector: its direction negated and its length as the intensity.
+    render.light = Effect::light_vector(direction, Fixed(intensity));
     write_generic(context, this, render)
 }
 
