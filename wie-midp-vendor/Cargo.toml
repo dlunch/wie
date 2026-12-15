@@ -7,6 +7,8 @@ description.workspace = true
 repository.workspace = true
 
 [dependencies]
+bytemuck = { workspace = true }
+glam = { workspace = true }
 tracing = { workspace = true }
 
 jvm = { workspace = true }
@@ -15,6 +17,7 @@ rustjava-runtime = { workspace = true }
 
 wie-backend = { workspace = true }
 wie-jvm-support = { workspace = true }
+wie-micro3d = { workspace = true }
 wie-midp = { workspace = true }
 
 [dev-dependencies]

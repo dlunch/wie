@@ -8054,6 +8054,8 @@ dependencies = [
 name = "wie-midp-vendor"
 version = "0.3.4"
 dependencies = [
+ "bytemuck",
+ "glam",
  "jvm",
  "jvm-class-proto",
  "rustjava-runtime",
@@ -8061,6 +8063,7 @@ dependencies = [
  "tracing",
  "wie-backend",
  "wie-jvm-support",
+ "wie-micro3d",
  "wie-midp",
  "wie-util",
 ]
