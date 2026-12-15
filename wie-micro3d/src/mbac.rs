@@ -1,5 +1,6 @@
 use alloc::vec::Vec;
 
+use bitflags::bitflags;
 use glam::{DAffine3, DVec3, IVec3};
 
 use wie_backend::canvas::Color;
@@ -24,44 +25,34 @@ const VERTEX_COMPONENT_BITS: [u32; 4] = [8, 10, 13, 16];
 const NORMAL_ONE: i32 = 64;
 const NORMAL_AXES: [[i32; 3]; 6] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1]];
 
-/// A polygon's attributes (BAC 4.2.4.1.3: transparent, blend mode, double-sided, lighting); the bit positions
-/// are those observed in model data.
-#[derive(Clone, Copy)]
-pub struct Material(u32);
+bitflags! {
+    /// A polygon's attributes (BAC 4.2.4.1.3); the bit positions are those observed in model data.
+    #[derive(Clone, Copy)]
+    pub struct Material: u32 {
+        /// Palette index 0 of the texture is transparent.
+        const TRANSPARENT = 0x01;
+        /// The two-bit blend mode field.
+        const BLEND = 0x06;
+        const DOUBLE_SIDED = 0x10;
+        const LIGHTING = 0x20;
+    }
+}
 
 impl Material {
-    const TRANSPARENT: u32 = 0x01;
-    const BLEND_MASK: u32 = 0x06;
     const BLEND_HALF: u32 = 0x02;
     const BLEND_ADD: u32 = 0x04;
-    const DOUBLE_SIDED: u32 = 0x10;
-    const LIGHTING: u32 = 0x20;
-    const KNOWN: u32 = Self::TRANSPARENT | Self::BLEND_MASK | Self::DOUBLE_SIDED | Self::LIGHTING;
-
-    /// Palette index 0 of the texture is transparent.
-    pub fn transparent(self) -> bool {
-        self.0 & Self::TRANSPARENT != 0
-    }
 
     pub fn blend(self) -> Blend {
-        match self.0 & Self::BLEND_MASK {
+        match (self & Self::BLEND).bits() {
             Self::BLEND_HALF => Blend::HALF,
             Self::BLEND_ADD => Blend::ADD,
             _ => Blend::NORMAL,
         }
     }
 
-    pub fn double_sided(self) -> bool {
-        self.0 & Self::DOUBLE_SIDED != 0
-    }
-
-    pub fn lighting(self) -> bool {
-        self.0 & Self::LIGHTING != 0
-    }
-
-    /// Subtractive blending and the other bits (such as specular) are not drawn.
+    /// Subtractive blending (both blend bits) and the other bits (such as specular) are not drawn.
     fn supported(self) -> bool {
-        self.0 & !Self::KNOWN == 0 && self.0 & Self::BLEND_MASK != Self::BLEND_MASK
+        Self::from_bits(self.bits()).is_some() && !self.contains(Self::BLEND)
     }
 }
 
@@ -150,7 +141,7 @@ impl Model {
                 .collect();
             for index in 0..color_triangles + color_quads {
                 // Colour polygons store the material without the transparency bit, which needs a texture.
-                let material = Material(bits.unsigned(material_bits) << 1);
+                let material = Material::from_bits_retain(bits.unsigned(material_bits) << 1);
                 let vertex_count = if index < color_triangles { 3 } else { 4 };
                 let mut vertices = [0; 4];
                 for vertex in &mut vertices[..vertex_count] {
@@ -170,7 +161,7 @@ impl Model {
         if textured_triangles + textured_quads > 0 {
             let [material_bits, index_bits, texture_coord_bits, _] = [(); 4].map(|_| bits.unsigned(8));
             for index in 0..textured_triangles + textured_quads {
-                let material = Material(bits.unsigned(material_bits));
+                let material = Material::from_bits_retain(bits.unsigned(material_bits));
                 let vertex_count = if index < textured_triangles { 3 } else { 4 };
                 let mut vertices = [0; 4];
                 for vertex in &mut vertices[..vertex_count] {
@@ -192,7 +183,7 @@ impl Model {
             }
         }
         if let Some(face) = faces.iter().find(|face| !face.material.supported()) {
-            tracing::warn!("Unsupported MBAC material {:#x}", face.material.0);
+            tracing::warn!("Unsupported MBAC material {:#x}", face.material.bits());
         }
         bits.align();
 
@@ -286,7 +277,7 @@ mod tests {
         );
         let [face] = &model.faces[..] else { panic!("one face expected") };
         let material = face.material;
-        assert!(material.transparent() && material.double_sided() && material.lighting() && material.blend() == Blend::NORMAL);
+        assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Blend::NORMAL);
         assert_eq!(face.vertices[..face.vertex_count], [0, 1, 2]);
         assert!(matches!(face.paint, Paint::Texture([[1, 2], [3, 4], [5, 6], _])));
         let [bone] = &model.bones[..] else { panic!("one bone expected") };

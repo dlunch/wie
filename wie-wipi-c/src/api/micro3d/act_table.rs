@@ -10,9 +10,6 @@ use wipi_types::wipic::WIPICWord;
 use super::{Block, free, load_stream};
 use crate::context::WIPICContext;
 
-// Apps reserve 0x28 bytes per ActTable object.
-const ACT_TABLE_SIZE: usize = 0x28;
-
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct State {
@@ -20,15 +17,14 @@ struct State {
     mtra: Block,
 }
 
-// All-zero bytes are the empty state: apps finalize objects they never initialized.
+// Apps reserve 0x28 bytes per ActTable object. All-zero bytes are the empty state: apps finalize objects they never
+// initialized.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct ActTableObject {
     state: State,
-    _reserved: [u8; ACT_TABLE_SIZE - size_of::<State>()],
+    _reserved: [u8; 0x28 - size_of::<State>()],
 }
-
-const _: () = assert!(size_of::<ActTableObject>() == ACT_TABLE_SIZE);
 
 /// Parses the MTRA held by the ActTable object at `address`, if one is loaded.
 pub fn decode(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<Animation>> {
@@ -67,7 +63,6 @@ pub async fn load_mtra_data(context: &mut dyn WIPICContext, this: WIPICWord, str
     let Some(mtra) = load_stream(context, state.allocator, stream).await? else {
         return Ok(0);
     };
-    // A reload replaces the previous animation.
     if state.mtra.address != 0 {
         free(context, state.allocator, state.mtra.address).await?;
     }

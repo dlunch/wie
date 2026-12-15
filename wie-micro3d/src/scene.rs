@@ -21,7 +21,7 @@ use wie_util::Result;
 
 use crate::{
     fixed::{Angle, Fixed, FixedVector},
-    mbac::{Model, Paint},
+    mbac::{Material, Model, Paint},
     primitive::{Blend, Command, PrimitiveAttribute},
 };
 
@@ -201,7 +201,7 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
                 ViewVertex {
                     position,
                     texture_coord: Vec2::new(u as f32, v as f32),
-                    shade: if face.material.lighting() { shade } else { 1.0 },
+                    shade: if face.material.contains(Material::LIGHTING) { shade } else { 1.0 },
                 }
             })
             .collect();
@@ -209,8 +209,8 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
             vertices,
             color,
             texture,
-            attribute: PrimitiveAttribute::new(face.material.transparent(), face.material.blend()),
-            cull_back: !face.material.double_sided(),
+            attribute: PrimitiveAttribute::new(face.material.contains(Material::TRANSPARENT), face.material.blend()),
+            cull_back: !face.material.contains(Material::DOUBLE_SIDED),
         };
         queue(layout, effect, shape, out);
     }

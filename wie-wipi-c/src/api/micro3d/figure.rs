@@ -11,9 +11,6 @@ use wipi_types::wipic::WIPICWord;
 use super::{Block, act_table, free, load_stream};
 use crate::context::WIPICContext;
 
-// Apps reserve 0xf0 bytes per Figure object.
-const FIGURE_SIZE: usize = 0xf0;
-
 // The last setPosture arguments; the figure is posed when drawn.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -32,15 +29,14 @@ struct State {
     posture: Posture,
 }
 
-// All-zero bytes are the empty state: apps finalize objects they never initialized.
+// Apps reserve 0xf0 bytes per Figure object. All-zero bytes are the empty state: apps finalize objects they never
+// initialized.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct FigureObject {
     state: State,
-    _reserved: [u8; FIGURE_SIZE - size_of::<State>()],
+    _reserved: [u8; 0xf0 - size_of::<State>()],
 }
-
-const _: () = assert!(size_of::<FigureObject>() == FIGURE_SIZE);
 
 /// Parses the MBAC held by the Figure object at `address` and poses it, if a model is loaded.
 pub fn decode(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<(Model, Vec<DAffine3>)>> {
@@ -88,7 +84,6 @@ pub async fn load_mbac_data(context: &mut dyn WIPICContext, this: WIPICWord, str
     let Some(mbac) = load_stream(context, state.allocator, stream).await? else {
         return Ok(0);
     };
-    // A reload replaces the previous model.
     if state.mbac.address != 0 {
         free(context, state.allocator, state.mbac.address).await?;
     }
