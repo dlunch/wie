@@ -35,12 +35,12 @@ impl Fixed {
     }
 }
 
-/// Rounds toward negative infinity.
+/// Rounds half up, like `dot`.
 impl Mul for Fixed {
     type Output = Self;
 
     fn mul(self, other: Self) -> Self {
-        Self(((i64::from(self.0) * i64::from(other.0)) >> 12) as i32)
+        Self(((i64::from(self.0) * i64::from(other.0) + 2048) >> 12) as i32)
     }
 }
 
@@ -217,7 +217,7 @@ impl Affine {
     pub fn view(position: Vector, look: Vector, up: Vector) -> Self {
         let z = look.normalize();
         let x = look.cross(up).normalize();
-        // The raw components of x are x scaled by ONE, a scale that normalize removes.
+        // A unit direction's raw components are a direction of length 4096, which is what Vector holds.
         let y = look
             .cross(Vector {
                 x: x.x.0,

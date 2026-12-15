@@ -252,7 +252,7 @@ mod tests {
 
         let ambient: i32 = read_generic(&context, render + AMBIENT_LIGHT_OFFSET as u32)?;
         let light: [i32; 3] = read_generic(&context, render + LIGHT_OFFSET as u32)?;
-        assert_eq!((ambient, light), (0x400, [0, 1965, -2621]));
+        assert_eq!((ambient, light), (0x400, [0, 1966, -2621]));
         Ok(())
     }
 }
