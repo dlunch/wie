@@ -9,4 +9,9 @@ repository.workspace = true
 [dependencies]
 bytemuck = { workspace = true }
 glam = { workspace = true }
+image = { version = "^0.25", features = ["bmp"], default-features = false }
 libm = { workspace = true }
+tracing = { workspace = true }
+
+wie-backend = { workspace = true }
+wie-util = { workspace = true }

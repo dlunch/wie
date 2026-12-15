@@ -8023,7 +8023,11 @@ version = "0.3.4"
 dependencies = [
  "bytemuck",
  "glam",
+ "image",
  "libm",
+ "tracing",
+ "wie-backend",
+ "wie-util",
 ]
 
 [[package]]

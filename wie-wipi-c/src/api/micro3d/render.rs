@@ -1,15 +1,23 @@
-use bytemuck::{Pod, Zeroable};
+use alloc::{vec, vec::Vec};
+
+use bytemuck::{Pod, Zeroable, cast_slice, cast_slice_mut};
 use glam::{DVec3, IVec3};
 
-use wie_micro3d::fixed::{Affine, Angle, Fixed, FixedVector};
+use wie_backend::{
+    canvas::{Canvas, Clip, ImageBufferCanvas, Rgb565Pixel, VecImageBuffer},
+    render::target::Target,
+};
+use wie_micro3d::{
+    fixed::{Affine, Angle, Fixed, FixedVector},
+    primitive::Command,
+    scene::{self, ATTRIBUTE_BLEND, Effect, Layout, Polygon, Primitives, Projection},
+};
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
 
+use super::{alloc, free, texture};
 use crate::context::WIPICContext;
-
-// Blending is enabled by default, as in the MascotCapsule v3 Effect3D default.
-const ATTRIBUTE_BLEND: i32 = 8;
 
 const PROJECTION_PERSPECTIVE: u32 = 1;
 const PROJECTION_ORTHOGRAPHIC: u32 = 2;
@@ -25,7 +33,7 @@ struct Vram {
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-struct Projection {
+struct ProjectionState {
     // PROJECTION_PERSPECTIVE or PROJECTION_ORTHOGRAPHIC; zero until a projection is set.
     kind: u32,
     near: i32,
@@ -33,6 +41,23 @@ struct Projection {
     angle: Angle,
     width: i32,
     height: i32,
+}
+
+// Polygons submitted since the last flush, in a block from the Render's allocator.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Queue {
+    address: WIPICWord,
+    length: WIPICWord,
+    capacity: WIPICWord,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct IntArray {
+    // The array's capacity; the command word gives the length used.
+    num: i32,
+    array: WIPICWord,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -44,8 +69,11 @@ struct State {
     view: Affine,
     center_x: i32,
     center_y: i32,
-    projection: Projection,
+    projection: ProjectionState,
     attribute: i32,
+    // Guest address of the bound Texture object.
+    texture: WIPICWord,
+    queue: Queue,
 }
 
 // Apps reserve the 0xb10-byte Render object themselves and read the ambient intensity at 0xa3c and the light
@@ -72,6 +100,7 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
 
     let mut render = Render::zeroed();
     render.state.allocator = allocator;
+    // Blending is enabled by default, as in the MascotCapsule v3 Effect3D default.
     render.state.attribute = ATTRIBUTE_BLEND;
     // MascotCapsule v3 Light() defaults: direction +z at full intensity, no ambient light.
     render.light = light_vector(IVec3::Z, Fixed::ONE);
@@ -81,6 +110,10 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
 pub async fn finalize(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<()> {
     tracing::debug!("OEMC_Micro3D_Render_finalize({this:#x})");
 
+    let state: State = read_generic(context, this)?;
+    if state.queue.address != 0 {
+        free(context, state.allocator, state.queue.address).await?;
+    }
     write_generic(context, this, Render::zeroed())
 }
 
@@ -125,7 +158,7 @@ pub async fn set_perspective_fov(context: &mut dyn WIPICContext, this: WIPICWord
     tracing::debug!("OEMC_Micro3D_Render_setPerspectiveFov({this:#x}, {near}, {far}, {angle})");
 
     let mut render: Render = read_generic(context, this)?;
-    render.state.projection = Projection {
+    render.state.projection = ProjectionState {
         kind: PROJECTION_PERSPECTIVE,
         near,
         far,
@@ -139,7 +172,7 @@ pub async fn set_orthographic_wh(context: &mut dyn WIPICContext, this: WIPICWord
     tracing::debug!("OEMC_Micro3D_Render_setOrthographicWH({this:#x}, {width}, {height})");
 
     let mut render: Render = read_generic(context, this)?;
-    render.state.projection = Projection {
+    render.state.projection = ProjectionState {
         kind: PROJECTION_ORTHOGRAPHIC,
         width,
         height,
@@ -180,15 +213,57 @@ pub async fn set_direction_light(context: &mut dyn WIPICContext, this: WIPICWord
     write_generic(context, this, render)
 }
 
-pub async fn set_texture(_context: &mut dyn WIPICContext, this: WIPICWord, texture: WIPICWord) -> Result<WIPICWord> {
-    tracing::warn!("stub OEMC_Micro3D_Render_setTexture({this:#x}, {texture:#x})");
+pub async fn set_texture(context: &mut dyn WIPICContext, this: WIPICWord, texture: WIPICWord) -> Result<WIPICWord> {
+    tracing::debug!("OEMC_Micro3D_Render_setTexture({this:#x}, {texture:#x})");
 
+    let mut render: Render = read_generic(context, this)?;
+    render.state.texture = texture;
+    write_generic(context, this, render)?;
     Ok(1)
 }
 
-pub async fn flush(_context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WIPICWord> {
-    tracing::warn!("stub OEMC_Micro3D_Render_flush({this:#x})");
+pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WIPICWord> {
+    tracing::debug!("OEMC_Micro3D_Render_flush({this:#x})");
 
+    let mut render: Render = read_generic(context, this)?;
+    let Render {
+        state: State { vram, queue, .. },
+        ..
+    } = render;
+    if queue.length == 0 {
+        return Ok(1);
+    }
+    render.state.queue.length = 0;
+    write_generic(context, this, render)?;
+    if vram.buffer == 0 {
+        return Ok(0);
+    }
+
+    let mut polygons = vec![Polygon::zeroed(); queue.length as usize];
+    context.read_bytes(queue.address, cast_slice_mut(&mut polygons))?;
+    let rows = scene::touched_rows(&polygons);
+    let (top, bottom) = (rows.start.max(0), rows.end.min(vram.height as i32));
+    if top >= bottom {
+        return Ok(1);
+    }
+
+    // The target holds only the rows the polygons touch; vram pixels are RGB565 with the pitch counted in pixels.
+    let row_pixels = vram.pitch as u32;
+    let row_count = (bottom - top) as u32;
+    let rows_address = vram.buffer + top as u32 * row_pixels * size_of::<u16>() as u32;
+    let mut pixels = vec![0u16; (row_pixels * row_count) as usize];
+    context.read_bytes(rows_address, cast_slice_mut(&mut pixels))?;
+    let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::from_raw(row_pixels, row_count, pixels));
+    let clip = Clip {
+        x: 0,
+        y: 0,
+        width: vram.width,
+        height: row_count,
+    };
+    let mut target = Target::new(&mut canvas, None, false, clip, clip);
+    let reader: &dyn WIPICContext = context;
+    scene::flush(&mut polygons, &mut target, top, |handle| texture::decode(reader, handle))?;
+    context.write_bytes(rows_address, &canvas.image().raw())?;
     Ok(1)
 }
 
@@ -199,16 +274,94 @@ pub async fn draw_figure(_context: &mut dyn WIPICContext, this: WIPICWord, figur
 }
 
 pub async fn draw_primitive(
-    _context: &mut dyn WIPICContext,
+    context: &mut dyn WIPICContext,
     this: WIPICWord,
-    primitive_type: i32,
+    command: WIPICWord,
     coord: WIPICWord,
     normal: WIPICWord,
     texcoord: WIPICWord,
     color: WIPICWord,
 ) -> Result<WIPICWord> {
-    tracing::warn!("stub OEMC_Micro3D_Render_drawPrimitive({this:#x}, {primitive_type:#x}, {coord:#x}, {normal:#x}, {texcoord:#x}, {color:#x})");
+    tracing::debug!("OEMC_Micro3D_Render_drawPrimitive({this:#x}, {command:#x}, {coord:#x}, {normal:#x}, {texcoord:#x}, {color:#x})");
 
+    let Some(command) = Command::decode(command) else {
+        return Ok(0);
+    };
+    let mut arrays: [Vec<i32>; 4] = Default::default();
+    for ((values, length), pointer) in arrays.iter_mut().zip(command.array_lengths()).zip([coord, normal, texcoord, color]) {
+        if length == 0 {
+            continue;
+        }
+        // An array shorter than the command needs draws nothing (Graphics3D.renderPrimitives).
+        if pointer == 0 {
+            return Ok(0);
+        }
+        let array: IntArray = read_generic(context, pointer)?;
+        if (array.num as usize) < length {
+            return Ok(0);
+        }
+        values.resize(length, 0);
+        context.read_bytes(array.array, cast_slice_mut(values))?;
+    }
+
+    let mut render: Render = read_generic(context, this)?;
+    let state = render.state;
+    let projection = match state.projection.kind {
+        PROJECTION_PERSPECTIVE => Projection::Perspective {
+            near: state.projection.near,
+            far: state.projection.far,
+            angle: state.projection.angle,
+        },
+        PROJECTION_ORTHOGRAPHIC => Projection::Orthographic {
+            width: state.projection.width,
+            height: state.projection.height,
+        },
+        _ => return Ok(0),
+    };
+    let layout = Layout {
+        view: state.view,
+        projection,
+        center: (state.center_x, state.center_y),
+        target_size: (state.vram.width, state.vram.height),
+    };
+    let effect = Effect {
+        attribute: state.attribute,
+        ambient: render.ambient_light,
+        light: render.light,
+    };
+    let [coords, normals, texture_coords, colors] = &arrays;
+    let primitives = Primitives {
+        command,
+        coords: cast_slice(coords),
+        normals: cast_slice(normals),
+        texture_coords: cast_slice(texture_coords),
+        colors: cast_slice(colors),
+        texture: state.texture,
+    };
+    let mut polygons = Vec::new();
+    scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
+
+    // The queue grows by moving to a larger block: apps' realloc does not keep the contents.
+    let queue = &mut render.state.queue;
+    let length = queue.length + polygons.len() as u32;
+    if length > queue.capacity {
+        let capacity = length.max(queue.capacity * 2);
+        let address = alloc(context, state.allocator, capacity * size_of::<Polygon>() as u32).await?;
+        if address == 0 {
+            return Ok(0);
+        }
+        if queue.address != 0 {
+            let mut queued = vec![0u8; queue.length as usize * size_of::<Polygon>()];
+            context.read_bytes(queue.address, &mut queued)?;
+            context.write_bytes(address, &queued)?;
+            free(context, state.allocator, queue.address).await?;
+        }
+        queue.address = address;
+        queue.capacity = capacity;
+    }
+    context.write_bytes(queue.address + queue.length * size_of::<Polygon>() as u32, cast_slice(&polygons))?;
+    queue.length = length;
+    write_generic(context, this, render)?;
     Ok(1)
 }
 
