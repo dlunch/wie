@@ -33,7 +33,7 @@ pub enum PixelOrder {
 pub enum PixelOperation {
     Alpha(u8),
     Xor,
-    Guest { address: u32, param: u32, order: PixelOrder },
+    Guest { address: u32, param: u32 },
 }
 
 impl From<&WIPICGraphicsContext> for PixelOperation {
@@ -42,7 +42,6 @@ impl From<&WIPICGraphicsContext> for PixelOperation {
             Self::Guest {
                 address: gc.pixel_op_func_ptr,
                 param: gc.param1,
-                order: PixelOrder::SourceFirst,
             }
         } else if gc.mask & super::CONTEXT_XOR_MASK != 0 {
             Self::Xor
@@ -185,8 +184,8 @@ impl FrameBuffer {
             let dst: u16 = read_generic(context, address)?;
             let src = Rgb565Pixel::from_color(color);
             let result = match operation {
-                PixelOperation::Guest { address, param, ref order } => {
-                    let (first, second) = match order {
+                PixelOperation::Guest { address, param } => {
+                    let (first, second) = match context.pixel_operation_order() {
                         PixelOrder::SourceFirst => (src, dst),
                         PixelOrder::DestinationFirst => (dst, src),
                     };
