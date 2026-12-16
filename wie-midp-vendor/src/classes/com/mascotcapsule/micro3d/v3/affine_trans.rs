@@ -67,6 +67,48 @@ impl AffineTrans {
         Self::set_affine(jvm, &this, affine).await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[method(public, final, name = "set")]
+    async fn set_components(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        m00: i32,
+        m01: i32,
+        m02: i32,
+        m03: i32,
+        m10: i32,
+        m11: i32,
+        m12: i32,
+        m13: i32,
+        m20: i32,
+        m21: i32,
+        m22: i32,
+        m23: i32,
+    ) -> JvmResult<()> {
+        tracing::debug!(
+            "com.mascotcapsule.micro3d.v3.AffineTrans::set({this:?}, {m00}, {m01}, {m02}, {m03}, {m10}, {m11}, {m12}, {m13}, {m20}, {m21}, {m22}, {m23})"
+        );
+
+        let affine = Affine {
+            rows: [
+                AffineRow {
+                    rotation: [Fixed(m00), Fixed(m01), Fixed(m02)],
+                    translation: m03,
+                },
+                AffineRow {
+                    rotation: [Fixed(m10), Fixed(m11), Fixed(m12)],
+                    translation: m13,
+                },
+                AffineRow {
+                    rotation: [Fixed(m20), Fixed(m21), Fixed(m22)],
+                    translation: m23,
+                },
+            ],
+        };
+        Self::set_affine(jvm, &this, affine).await
+    }
+
     #[method(public, final, name = "set")]
     async fn set_elements(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, a: ClassInstanceRef<Array<i32>>) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.AffineTrans::set({this:?}, {a:?})");
