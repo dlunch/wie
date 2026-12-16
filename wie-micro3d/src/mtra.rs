@@ -9,8 +9,6 @@ use crate::{
 };
 
 const VERSION: u8 = 5;
-// Version 4 has no pattern switch lists: the one version 4 file found parses exactly to its trailer that way.
-const VERSION_WITHOUT_PATTERN_SWITCHES: u8 = 4;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -81,7 +79,7 @@ pub struct Animation {
 impl Animation {
     pub fn parse(data: &[u8]) -> Option<Self> {
         let header: Header = pod_read_unaligned(data.get(..size_of::<Header>())?);
-        if header.version != VERSION && header.version != VERSION_WITHOUT_PATTERN_SWITCHES {
+        if header.version != VERSION {
             tracing::warn!("Unsupported MTRA version {}", header.version);
             return None;
         }
@@ -149,11 +147,9 @@ impl Animation {
                 };
                 segments.push(segment);
             }
-            if header.version == VERSION {
-                // Pattern switches follow their count. Figures are drawn with all patterns.
-                let switches = bits.unsigned(16) as usize;
-                bits.skip(switches * size_of::<PatternSwitch>() * 8);
-            }
+            // Pattern switches follow their count. Figures are drawn with all patterns.
+            let switches = bits.unsigned(16) as usize;
+            bits.skip(switches * size_of::<PatternSwitch>() * 8);
             actions.push(Action { last_frame, segments });
         }
 
@@ -255,19 +251,5 @@ mod tests {
         };
         assert_eq!(cast::<_, [i32; 3]>(constant.translation[0].value), [7, 8, 9]);
         assert_eq!(constant.roll[0].value.0, -5);
-    }
-
-    #[test]
-    fn parse_reads_version_4_without_pattern_switches() {
-        let mut data = Vec::from(*b"MT\x04\x00");
-        // 2 actions of 1 segment, each a frame count and an identity segment.
-        let words: [i16; 12] = [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        data.extend(words.iter().flat_map(|value| value.to_le_bytes()));
-        data.extend([10, 0, 1, 7, 0, 1]);
-
-        let animation = Animation::parse(&data).unwrap();
-
-        let frames: Vec<_> = animation.actions.iter().map(|action| action.last_frame.0).collect();
-        assert_eq!(frames, [10 << 16, 7 << 16]);
     }
 }
