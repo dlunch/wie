@@ -78,8 +78,8 @@ struct State {
     center_y: i32,
     projection: ProjectionState,
     attribute: EnvironmentAttribute,
-    // Guest address of the bound Texture object.
-    texture: Option<NonZeroU32>,
+    // Guest address of the bound Texture object, 0 if none.
+    texture: WIPICWord,
     queue: Queue,
 }
 
@@ -279,7 +279,7 @@ pub async fn set_texture(context: &mut dyn WIPICContext, this: WIPICWord, textur
     tracing::debug!("OEMC_Micro3D_Render_setTexture({this:#x}, {texture:#x})");
 
     let mut render: Render = read_generic(context, this)?;
-    render.state.texture = NonZeroU32::new(texture);
+    render.state.texture = texture;
     write_generic(context, this, render)?;
     Ok(1)
 }
@@ -335,7 +335,7 @@ pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure
     let scene_figure = Figure {
         model: &model,
         posture: &posture,
-        texture: render.state.texture,
+        texture: NonZeroU32::new(render.state.texture),
     };
     let mut polygons = Vec::new();
     scene::submit_figure(&layout, &render.effect(), &scene_figure, &mut polygons);
@@ -377,7 +377,7 @@ pub async fn draw_primitive(
     let Some(layout) = render.layout() else {
         return Ok(0);
     };
-    let primitives = Primitives::new(command, &arrays, render.state.texture);
+    let primitives = Primitives::new(command, &arrays, NonZeroU32::new(render.state.texture));
     let mut polygons = Vec::new();
     scene::submit_primitives(&layout, &render.effect(), &primitives, &mut polygons);
     render.enqueue(context, this, &polygons).await
