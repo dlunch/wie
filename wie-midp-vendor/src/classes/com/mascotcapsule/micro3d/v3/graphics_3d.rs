@@ -1,5 +1,4 @@
 use alloc::vec::Vec;
-use core::num::NonZeroU32;
 
 use bytemuck::{cast_slice, pod_collect_to_vec};
 use glam::IVec2;
@@ -10,7 +9,7 @@ use wie_backend::render::target::Target;
 use wie_jvm_support::{WieJvmContext, WieResultExt};
 use wie_micro3d::{
     primitive::Command,
-    scene::{self, Layout, Polygon, Primitives},
+    scene::{self, Layout, Polygon, Primitives, TextureHandle},
 };
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -262,16 +261,16 @@ impl Graphics3D {
     }
 
     /// The queue's handle of `texture`, adding it to the `textures` field if it is not there yet.
-    async fn texture_handle(jvm: &Jvm, this: &ClassInstanceRef<Self>, texture: ClassInstanceRef<Texture>) -> JvmResult<Option<NonZeroU32>> {
+    async fn texture_handle(jvm: &Jvm, this: &ClassInstanceRef<Self>, texture: ClassInstanceRef<Texture>) -> JvmResult<Option<TextureHandle>> {
         if texture.is_null() {
             return Ok(None);
         }
         let mut textures = Self::queued_textures(jvm, this).await?;
         if let Some(index) = textures.iter().position(|queued| queued.identity() == texture.identity()) {
-            return Ok(NonZeroU32::new(index as u32 + 1));
+            return Ok(TextureHandle::new(index as u32 + 1));
         }
         textures.push(texture);
-        let handle = NonZeroU32::new(textures.len() as u32);
+        let handle = TextureHandle::new(textures.len() as u32);
         let array = jvm.instantiate_array("Lcom/mascotcapsule/micro3d/v3/Texture;", textures.len()).await?;
         jvm.store_array(&array, 0, textures).await?;
         jvm.put_field(

@@ -66,6 +66,21 @@ impl Effect {
     }
 }
 
+/// A caller-chosen identifier of a texture, which `flush` hands back to be resolved.
+#[derive(Clone, Copy)]
+pub struct TextureHandle(NonZeroU32);
+
+impl TextureHandle {
+    /// None for 0.
+    pub fn new(value: u32) -> Option<Self> {
+        NonZeroU32::new(value).map(Self)
+    }
+
+    pub fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
 pub struct Primitives<'a> {
     command: Command,
     coords: &'a [IVec3],
@@ -73,13 +88,13 @@ pub struct Primitives<'a> {
     /// Texel coordinates, origin at the top-left texel.
     texture_coords: &'a [IVec2],
     colors: &'a [<Rgb8Pixel as PixelType>::DataType],
-    texture: Option<NonZeroU32>,
+    texture: Option<TextureHandle>,
 }
 
 impl<'a> Primitives<'a> {
     /// `arrays` are the coordinate, normal, texture coordinate and colour arrays with the lengths of
-    /// `command.array_lengths()`; `texture` is the caller's handle of the bound texture.
-    pub fn new(command: Command, arrays: &'a [Vec<i32>; 4], texture: Option<NonZeroU32>) -> Self {
+    /// `command.array_lengths()`.
+    pub fn new(command: Command, arrays: &'a [Vec<i32>; 4], texture: Option<TextureHandle>) -> Self {
         let [coords, normals, texture_coords, colors] = arrays;
         Self {
             command,
@@ -96,8 +111,7 @@ pub struct Figure<'a> {
     pub model: &'a Model,
     /// Each bone's transform into model space.
     pub posture: &'a [DAffine3],
-    /// Caller's handle of the bound texture.
-    pub texture: Option<NonZeroU32>,
+    pub texture: Option<TextureHandle>,
 }
 
 #[derive(Clone, Copy)]
@@ -112,7 +126,7 @@ struct ViewVertex {
 struct Shape {
     vertices: Vec<ViewVertex>,
     color: Vec3,
-    texture: Option<NonZeroU32>,
+    texture: Option<TextureHandle>,
     attribute: PrimitiveAttribute,
     /// Drops the polygon when its back faces the viewer.
     cull_back: bool,
@@ -307,7 +321,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
 
     let mut polygon = Polygon {
         depth,
-        texture,
+        texture: texture.map(|handle| handle.0),
         // Blend modes apply only while semi-transparency is enabled (programming manual §4.6.3).
         attribute: if effect.attribute.contains(EnvironmentAttribute::SEMI_TRANSPARENT) {
             attribute
@@ -354,7 +368,7 @@ fn clip(vertices: Vec<ViewVertex>, closed: bool, plane: f32, keep: impl Fn(f32) 
 /// Draws the polygons far to near without a depth buffer (painter's algorithm, MascotCapsule v3 programming
 /// manual §4.2.4); `texture` resolves the handles given at submission and is called at most once per distinct
 /// handle.
-pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl FnMut(NonZeroU32) -> Result<Option<Texture>>) -> Result<()> {
+pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl FnMut(TextureHandle) -> Result<Option<Texture>>) -> Result<()> {
     polygons.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
     let mut states = BTreeMap::new();
@@ -365,7 +379,7 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
                 cull: Cull::None,
                 textures: [
                     match polygon.texture {
-                        Some(handle) => texture(handle)?,
+                        Some(handle) => texture(TextureHandle(handle))?,
                         None => None,
                     },
                     None,

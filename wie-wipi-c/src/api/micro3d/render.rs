@@ -1,5 +1,4 @@
 use alloc::{vec, vec::Vec};
-use core::num::NonZeroU32;
 
 use bytemuck::{Pod, Zeroable, cast_slice, cast_slice_mut};
 use glam::{IVec2, IVec3};
@@ -11,7 +10,7 @@ use wie_backend::{
 use wie_micro3d::{
     fixed::{Affine, Angle, Fixed, FixedVector},
     primitive::Command,
-    scene::{self, Effect, EnvironmentAttribute, Figure, Layout, Polygon, Primitives, Projection},
+    scene::{self, Effect, EnvironmentAttribute, Figure, Layout, Polygon, Primitives, Projection, TextureHandle},
 };
 use wie_util::{Result, read_generic, write_generic};
 
@@ -335,7 +334,7 @@ pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure
     let scene_figure = Figure {
         model: &model,
         posture: &posture,
-        texture: NonZeroU32::new(render.state.texture),
+        texture: TextureHandle::new(render.state.texture),
     };
     let mut polygons = Vec::new();
     scene::submit_figure(&layout, &render.effect(), &scene_figure, &mut polygons);
@@ -377,7 +376,7 @@ pub async fn draw_primitive(
     let Some(layout) = render.layout() else {
         return Ok(0);
     };
-    let primitives = Primitives::new(command, &arrays, NonZeroU32::new(render.state.texture));
+    let primitives = Primitives::new(command, &arrays, TextureHandle::new(render.state.texture));
     let mut polygons = Vec::new();
     scene::submit_primitives(&layout, &render.effect(), &primitives, &mut polygons);
     render.enqueue(context, this, &polygons).await
