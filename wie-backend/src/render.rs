@@ -60,7 +60,7 @@ mod test {
         };
         let mut target = Target::new(&mut canvas, Some(&mut depth), false, VIEWPORT, clip);
         let state = FragmentState {
-            blend: (BlendFactor::Constant(0.5), BlendFactor::OneMinusSourceAlpha),
+            blend: (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha),
             ..Default::default()
         };
         let mut vertices = quad(0.0, Vec4::new(1.0, 0.0, 0.0, 0.5));

@@ -83,8 +83,7 @@ pub fn line(target: &mut Target, vertices: [ScreenVertex; 2], state: &FragmentSt
         let t = step as f32 / steps as f32;
         let position = a.position + delta * t;
         let (x, y) = (libm::floorf(position.x) as i32, libm::floorf(position.y) as i32);
-        let far = t * b.inv_w;
-        let weight = far / ((1.0 - t) * a.inv_w + far);
+        let weight = t * b.inv_w / (t * b.inv_w + (1.0 - t) * a.inv_w);
         let depth = position.z.clamp(0.0, 1.0);
         target.draw_rows(x..x + 1, y..y + 1, |_, _, row, mut depths, has_alpha| {
             if state.depth_test
