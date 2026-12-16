@@ -50,6 +50,9 @@ bitflags! {
         const BLEND = 0x06;
         const DOUBLE_SIDED = 0x10;
         const LIGHTING = 0x20;
+        /// Reflects the effect's sphere texture (the Reflect attribute of the MascotCapsule V3 user's manual p6). The
+        /// bit position is inferred from model data, not documented.
+        const SPECULAR = 0x40;
     }
 }
 
@@ -202,7 +205,7 @@ impl Model {
                 });
             }
         }
-        // Other bits (such as specular) are ignored.
+        // Other bits are ignored.
         if let Some(face) = faces.iter().find(|face| Material::from_bits(face.material.bits()).is_none()) {
             tracing::warn!("Unsupported MBAC material {:#x}", face.material.bits());
         }

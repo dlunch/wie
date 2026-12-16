@@ -18,7 +18,7 @@ pub struct Effect3D {
     light: ClassInstanceRef<Light>,
     #[field(private)]
     transparency: bool,
-    // Stored and returned, not drawn; null for none.
+    // Null for none.
     #[field(private)]
     sphereTexture: ClassInstanceRef<Texture>,
 }
@@ -131,7 +131,7 @@ impl Effect3D {
 
     #[method(public, final)]
     async fn set_sphere_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, tex: ClassInstanceRef<Texture>) -> JvmResult<()> {
-        tracing::warn!("stub com.mascotcapsule.micro3d.v3.Effect3D::setSphereTexture({this:?}, {tex:?})");
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setSphereTexture({this:?}, {tex:?})");
 
         if !tex.is_null() && Texture::is_for_model(jvm, &tex).await? {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "model texture").await);
@@ -174,6 +174,7 @@ impl Effect3D {
         .await
     }
 
+    /// The effect without a sphere texture handle, which the caller assigns.
     pub async fn effect(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Effect> {
         let transparency: bool = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Effect3D", "transparency", "Z").await?;
         let light: ClassInstanceRef<Light> = jvm
@@ -191,9 +192,23 @@ impl Effect3D {
         } else {
             (Fixed(0), FixedVector::zeroed())
         };
+        let sphere_texture: ClassInstanceRef<Texture> = jvm
+            .get_field(
+                this,
+                "com/mascotcapsule/micro3d/v3/Effect3D",
+                "sphereTexture",
+                "Lcom/mascotcapsule/micro3d/v3/Texture;",
+            )
+            .await?;
         let mut attribute = EnvironmentAttribute::empty();
         attribute.set(EnvironmentAttribute::LIGHTING, lit);
+        attribute.set(EnvironmentAttribute::SPHERE_MAP, !sphere_texture.is_null());
         attribute.set(EnvironmentAttribute::SEMI_TRANSPARENT, transparency);
-        Ok(Effect { attribute, ambient, light })
+        Ok(Effect {
+            attribute,
+            ambient,
+            light,
+            sphere_texture: None,
+        })
     }
 }

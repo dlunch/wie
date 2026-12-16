@@ -52,7 +52,8 @@ pub async fn finalize(context: &mut dyn WIPICContext, this: WIPICWord) -> Result
 pub async fn load_bmp_data(context: &mut dyn WIPICContext, this: WIPICWord, stream: WIPICWord, texture_type: i32) -> Result<WIPICWord> {
     tracing::debug!("OEMC_Micro3D_Texture_loadBmpData({this:#x}, {stream:#x}, {texture_type})");
 
-    if texture_type != 0 {
+    // Type 0 is a model texture, 1 a sphere map; both decode the same way.
+    if !matches!(texture_type, 0 | 1) {
         tracing::warn!("Unsupported texture type {texture_type}");
         return Ok(0);
     }

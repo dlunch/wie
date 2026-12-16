@@ -9,7 +9,7 @@ use wie_backend::render::target::Target;
 use wie_jvm_support::{WieJvmContext, WieResultExt};
 use wie_micro3d::{
     primitive::Command,
-    scene::{self, Layout, Polygon, Primitives, SpecialPrimitiveOrder, TextureHandle},
+    scene::{self, Effect, Layout, Polygon, Primitives, SpecialPrimitiveOrder, TextureHandle},
 };
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -137,7 +137,7 @@ impl Graphics3D {
             *content = jvm.load_array(array, 0, length).await?;
         }
         let layout = Self::target_layout(jvm, graphics, &layout, x, y).await?;
-        let effect = Effect3D::effect(jvm, &effect).await?;
+        let effect = Self::effect(jvm, &this, &effect).await?;
         let primitives = Primitives::new(command, &contents, Self::texture_handle(jvm, &this, texture).await?);
         let mut polygons = Self::queued(jvm, &this).await?;
         scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
@@ -176,7 +176,7 @@ impl Graphics3D {
             )
             .await?;
         let layout = Self::target_layout(jvm, graphics, &layout, x, y).await?;
-        let effect = Effect3D::effect(jvm, &effect).await?;
+        let effect = Self::effect(jvm, &this, &effect).await?;
         let scene_figure = scene::Figure {
             model: &model,
             posture: &posture,
@@ -280,6 +280,23 @@ impl Graphics3D {
             .await?;
         // The javadoc calls x and y the rendering position; they are taken as an offset of the layout's centre.
         FigureLayout::layout(jvm, layout, IVec2::new(width, height), IVec2::new(x + translate_x, y + translate_y)).await
+    }
+
+    /// The effect of `effect`, with the queue's handle of its sphere texture.
+    async fn effect(jvm: &Jvm, this: &ClassInstanceRef<Self>, effect: &ClassInstanceRef<Effect3D>) -> JvmResult<Effect> {
+        let sphere_texture = jvm
+            .invoke_virtual(
+                effect,
+                "com/mascotcapsule/micro3d/v3/Effect3D",
+                "getSphereTexture",
+                "()Lcom/mascotcapsule/micro3d/v3/Texture;",
+                (),
+            )
+            .await?;
+        Ok(Effect {
+            sphere_texture: Self::texture_handle(jvm, this, sphere_texture).await?,
+            ..Effect3D::effect(jvm, effect).await?
+        })
     }
 
     /// The queue's handle of `texture`, adding it to the `textures` field if it is not there yet.

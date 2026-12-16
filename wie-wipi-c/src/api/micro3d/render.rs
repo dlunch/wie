@@ -79,6 +79,8 @@ struct State {
     attribute: EnvironmentAttribute,
     // Guest address of the bound Texture object, 0 if none.
     texture: WIPICWord,
+    // Guest address of the sphere map's Texture object, 0 if none.
+    sphere_texture: WIPICWord,
     queue: Queue,
 }
 
@@ -127,6 +129,7 @@ impl Render {
             attribute: self.state.attribute,
             ambient: self.ambient_light,
             light: self.light,
+            sphere_texture: TextureHandle::new(self.state.sphere_texture),
         }
     }
 
@@ -282,6 +285,15 @@ pub async fn set_texture(context: &mut dyn WIPICContext, this: WIPICWord, textur
 
     let mut render: Render = read_generic(context, this)?;
     render.state.texture = texture;
+    write_generic(context, this, render)?;
+    Ok(1)
+}
+
+pub async fn set_sphere_texture(context: &mut dyn WIPICContext, this: WIPICWord, texture: WIPICWord) -> Result<WIPICWord> {
+    tracing::debug!("OEMC_Micro3D_Render_setSphereTexture({this:#x}, {texture:#x})");
+
+    let mut render: Render = read_generic(context, this)?;
+    render.state.sphere_texture = texture;
     write_generic(context, this, render)?;
     Ok(1)
 }

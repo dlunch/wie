@@ -14,7 +14,7 @@ use wie_backend::{
         fragment::{BlendEquation, BlendFactor, Cull, FragmentState},
         rasterizer::{self, ScreenVertex},
         target::Target,
-        texture::Texture,
+        texture::{Combine, Texture, Wrap},
     },
 };
 use wie_util::Result;
@@ -31,6 +31,7 @@ bitflags! {
     #[repr(transparent)]
     pub struct EnvironmentAttribute: i32 {
         const LIGHTING = 1;
+        const SPHERE_MAP = 2;
         const SEMI_TRANSPARENT = 8;
     }
 }
@@ -81,12 +82,19 @@ pub struct Effect {
     pub ambient: Fixed,
     /// The light's travel direction negated, scaled by its intensity, in view space.
     pub light: FixedVector,
+    /// The environment map added to sphere-mapped polygons while `attribute` has SPHERE_MAP.
+    pub sphere_texture: Option<TextureHandle>,
 }
 
 impl Effect {
     /// The `light` vector of a light travelling along `direction`, of any length, with `intensity`.
     pub fn light_vector(direction: IVec3, intensity: Fixed) -> FixedVector {
         (direction.as_dvec3().normalize_or(DVec3::Z) * -intensity.to_f64()).into()
+    }
+
+    /// The sphere texture, if sphere mapping is on.
+    fn sphere_map(&self) -> Option<TextureHandle> {
+        self.sphere_texture.filter(|_| self.attribute.contains(EnvironmentAttribute::SPHERE_MAP))
     }
 }
 
@@ -152,6 +160,8 @@ struct ViewVertex {
     texture_coord: Vec2,
     /// The lighting factor the colour is multiplied by; 1 when unlit.
     shade: f32,
+    /// The sphere texture coordinate, 0 to 1 across the texture.
+    sphere_coord: Vec2,
 }
 
 /// A point, line or polygon in view space with its paint, before clipping and projection.
@@ -159,6 +169,7 @@ struct Shape {
     vertices: Vec<ViewVertex>,
     color: Vec3,
     texture: Option<TextureHandle>,
+    sphere_texture: Option<TextureHandle>,
     attribute: PrimitiveAttribute,
     /// Drops the polygon when its back faces the viewer.
     cull_back: bool,
@@ -173,6 +184,7 @@ struct PolygonVertex {
     inv_w: f32,
     texture_coord: Vec2,
     shade: f32,
+    sphere_coord: Vec2,
 }
 
 /// A projected, lit point, line or polygon waiting for `flush`.
@@ -183,6 +195,7 @@ pub struct Polygon {
     /// 1 for a special primitive, 0 otherwise.
     special_primitive: u32,
     texture: Option<NonZeroU32>,
+    sphere_texture: Option<NonZeroU32>,
     attribute: PrimitiveAttribute,
     color: Vec3,
     vertex_count: u32,
@@ -202,6 +215,9 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
         && effect.attribute.contains(EnvironmentAttribute::LIGHTING);
     let light = DVec3::from(effect.light).as_vec3();
     let textured = command.texture_coords != Frequency::None;
+    let sphere_texture = effect
+        .sphere_map()
+        .filter(|_| command.attribute.contains(PrimitiveAttribute::SPHERE_MAP) && command.normals != Frequency::None && !special_primitive);
 
     for index in 0..command.count {
         let first = index * vertex_count;
@@ -210,19 +226,22 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
             sprite_corners(layout, primitives.coords[first], sprite)
         } else {
             (first..first + vertex_count)
-                .map(|vertex| ViewVertex {
-                    position: layout.view.transform_point3(primitives.coords[vertex].as_dvec3()).as_vec3(),
-                    texture_coord: if textured {
-                        primitives.texture_coords[vertex].as_vec2()
+                .map(|vertex| {
+                    let normal = if command.normals == Frequency::None {
+                        Vec3::ZERO
                     } else {
-                        Vec2::ZERO
-                    },
-                    shade: if lit {
-                        let normal = primitives.normals[command.normals.index(index, vertex)];
-                        shade(effect.ambient, light, &layout.view, DVec3::from(normal))
-                    } else {
-                        1.0
-                    },
+                        view_normal(&layout.view, DVec3::from(primitives.normals[command.normals.index(index, vertex)]))
+                    };
+                    ViewVertex {
+                        position: layout.view.transform_point3(primitives.coords[vertex].as_dvec3()).as_vec3(),
+                        texture_coord: if textured {
+                            primitives.texture_coords[vertex].as_vec2()
+                        } else {
+                            Vec2::ZERO
+                        },
+                        shade: if lit { shade(effect.ambient, light, normal) } else { 1.0 },
+                        sphere_coord: sphere_coord(normal),
+                    }
                 })
                 .collect()
         };
@@ -234,6 +253,7 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
                 Vec4::from(Rgb8Pixel::to_color(primitives.colors[command.colors.index(index, first)])).truncate()
             },
             texture: if textured { primitives.texture } else { None },
+            sphere_texture,
             attribute: command.attribute,
             cull_back: false,
             special_primitive,
@@ -278,6 +298,7 @@ fn sprite_corners(layout: &Layout, coord: IVec3, sprite: &Sprite) -> Vec<ViewVer
         position: center + rotation.rotate(corner * half_size).extend(0.0),
         texture_coord: texture_coord - 0.5,
         shade: 1.0,
+        sphere_coord: Vec2::ZERO,
     })
     .collect()
 }
@@ -292,22 +313,25 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
     }
     transforms.resize(model.vertices.len(), layout.view);
 
-    let normals = model
-        .normals
-        .as_ref()
-        .filter(|_| effect.attribute.contains(EnvironmentAttribute::LIGHTING));
+    let lit = effect.attribute.contains(EnvironmentAttribute::LIGHTING) && model.normals.is_some();
     let light = DVec3::from(effect.light).as_vec3();
-    let view_vertices: Vec<(Vec3, f32)> = model
+    let sphere_texture = effect.sphere_map().filter(|_| model.normals.is_some());
+    let view_vertices: Vec<ViewVertex> = model
         .vertices
         .iter()
         .zip(&transforms)
         .enumerate()
         .map(|(index, (&vertex, transform))| {
-            let position = transform.transform_point3(vertex.as_dvec3()).as_vec3();
-            (
-                position,
-                normals.map_or(1.0, |normals| shade(effect.ambient, light, transform, normals[index])),
-            )
+            let normal = model
+                .normals
+                .as_ref()
+                .map_or(Vec3::ZERO, |normals| view_normal(transform, normals[index]));
+            ViewVertex {
+                position: transform.transform_point3(vertex.as_dvec3()).as_vec3(),
+                texture_coord: Vec2::ZERO,
+                shade: if lit { shade(effect.ambient, light, normal) } else { 1.0 },
+                sphere_coord: sphere_coord(normal),
+            }
         })
         .collect();
 
@@ -320,11 +344,11 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
             .iter()
             .zip(texture_coords)
             .map(|(&index, texture_coord)| {
-                let (position, shade) = view_vertices[index];
+                let vertex = view_vertices[index];
                 ViewVertex {
-                    position,
                     texture_coord: texture_coord.as_vec2(),
-                    shade: if face.material.contains(Material::LIGHTING) { shade } else { 1.0 },
+                    shade: if face.material.contains(Material::LIGHTING) { vertex.shade } else { 1.0 },
+                    ..vertex
                 }
             })
             .collect();
@@ -332,6 +356,7 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
             vertices,
             color,
             texture,
+            sphere_texture: sphere_texture.filter(|_| face.material.contains(Material::SPECULAR)),
             attribute: PrimitiveAttribute::new(face.material.contains(Material::TRANSPARENT), face.material.blend()),
             cull_back: !face.material.contains(Material::DOUBLE_SIDED),
             special_primitive: false,
@@ -340,11 +365,21 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
     }
 }
 
-/// The diffuse lighting factor: `ambient` plus the cosine between the `light` vector and the normal turned into
-/// view space by `transform`.
-fn shade(ambient: Fixed, light: Vec3, transform: &DAffine3, normal: DVec3) -> f32 {
-    let normal = (transform.matrix3 * normal).as_vec3().normalize_or_zero();
+/// `normal` turned into view space by `transform`, of unit length.
+fn view_normal(transform: &DAffine3, normal: DVec3) -> Vec3 {
+    (transform.matrix3 * normal).as_vec3().normalize_or_zero()
+}
+
+/// The diffuse lighting factor: `ambient` plus the cosine between the `light` vector and the view-space `normal`.
+fn shade(ambient: Fixed, light: Vec3, normal: Vec3) -> f32 {
     ambient.to_f64() as f32 + normal.dot(light).max(0.0)
+}
+
+/// Where the view-space `normal` looks up the sphere texture: a circle touching the texture's edges whose centre is
+/// reflected by a normal facing the viewer and whose rim by a normal at right angles to the view direction
+/// (programming manual §5.2.1).
+fn sphere_coord(normal: Vec3) -> Vec2 {
+    (normal.truncate() + 1.0) / 2.0
 }
 
 /// Clips and projects a shape, drops it if it faces away, and queues what is left.
@@ -353,6 +388,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
         mut vertices,
         color,
         texture,
+        sphere_texture,
         attribute,
         cull_back,
         special_primitive,
@@ -374,6 +410,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
                 inv_w: 1.0 / w,
                 texture_coord: vertex.texture_coord,
                 shade: vertex.shade,
+                sphere_coord: vertex.sphere_coord,
             }
         })
         .collect();
@@ -396,6 +433,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
         depth,
         special_primitive: special_primitive as u32,
         texture: texture.map(|handle| handle.0),
+        sphere_texture: sphere_texture.map(|handle| handle.0),
         // Blend modes apply only while semi-transparency is enabled (programming manual §4.6.3).
         attribute: if effect.attribute.contains(EnvironmentAttribute::SEMI_TRANSPARENT) {
             attribute
@@ -429,6 +467,7 @@ fn clip(vertices: Vec<ViewVertex>, closed: bool, plane: f32, keep: impl Fn(f32) 
                 position: previous.position.lerp(current.position, t),
                 texture_coord: previous.texture_coord.lerp(current.texture_coord, t),
                 shade: previous.shade + (current.shade - previous.shade) * t,
+                sphere_coord: previous.sphere_coord.lerp(current.sphere_coord, t),
             });
         }
         if inside {
@@ -463,18 +502,31 @@ pub fn flush(
     };
     polygons.sort_by(|a, b| layer(a).cmp(&layer(b)).then(b.depth.total_cmp(&a.depth)));
 
+    let mut textures = BTreeMap::new();
+    let mut resolve = |handle: Option<NonZeroU32>| -> Result<Option<Texture>> {
+        let Some(handle) = handle else {
+            return Ok(None);
+        };
+        if let Entry::Vacant(entry) = textures.entry(handle) {
+            entry.insert(texture(TextureHandle(handle))?);
+        }
+        Ok(textures[&handle].clone())
+    };
     let mut states = BTreeMap::new();
     for polygon in polygons.iter() {
-        let state = match states.entry(polygon.texture) {
+        let state = match states.entry((polygon.texture, polygon.sphere_texture)) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(FragmentState {
                 cull: Cull::None,
                 textures: [
-                    match polygon.texture {
-                        Some(handle) => texture(TextureHandle(handle))?,
-                        None => None,
-                    },
-                    None,
+                    resolve(polygon.texture)?,
+                    // The sphere texture's colour is added to the polygon's (programming manual §5.2.1).
+                    resolve(polygon.sphere_texture)?.map(|sphere_texture| Texture {
+                        wrap_s: Wrap::Clamp,
+                        wrap_t: Wrap::Clamp,
+                        combine: Combine::Add,
+                        ..sphere_texture
+                    }),
                 ],
                 depth_test: false,
                 depth_write: false,
@@ -506,7 +558,7 @@ pub fn flush(
                 colors: [(polygon.color * vertex.shade).min(Vec3::ONE).extend(1.0); 2],
                 eye_z: 0.0,
                 // Texture coordinates address texel centres.
-                tex_coords: [((vertex.texture_coord + 0.5) / texture_size).extend(1.0), Vec3::ZERO],
+                tex_coords: [((vertex.texture_coord + 0.5) / texture_size).extend(1.0), vertex.sphere_coord.extend(1.0)],
             })
             .collect();
         match vertices[..] {
@@ -562,6 +614,7 @@ mod tests {
             attribute: EnvironmentAttribute::empty(),
             ambient: Fixed::ONE,
             light: Zeroable::zeroed(),
+            sphere_texture: None,
         };
         // The nearer red quad covers pixels 0-1 and is submitted first; the farther green one covers pixels 1-2.
         let quad = |offset: i32, z: i32| {
@@ -639,6 +692,7 @@ mod tests {
             attribute: EnvironmentAttribute::empty(),
             ambient: Fixed::ONE,
             light: Zeroable::zeroed(),
+            sphere_texture: None,
         };
         let coords = [
             IVec3::new(0, 0, 5),
@@ -680,6 +734,7 @@ mod tests {
             attribute: EnvironmentAttribute::LIGHTING,
             ambient: Fixed(0),
             light: Zeroable::zeroed(),
+            sphere_texture: None,
         };
         let model = Model {
             vertices: vec![IVec3::new(0, 0, 1), IVec3::new(2, 0, 1), IVec3::new(0, 2, 1)],
@@ -722,6 +777,7 @@ mod tests {
             attribute: EnvironmentAttribute::LIGHTING,
             ambient: Fixed(0),
             light: Effect::light_vector(IVec3::Z, Fixed::ONE),
+            sphere_texture: None,
         };
         // Only the first normal faces the light, which travels along +z.
         let arrays = [vec![0, 0, 1, 2, 0, 1, 0, 2, 1], vec![0, 0, -4096, 0, 0, 4096, 4096, 0, 0], vec![], vec![]];
@@ -736,6 +792,71 @@ mod tests {
             polygons[0].vertices[..3].iter().map(|vertex| vertex.shade).collect::<Vec<_>>(),
             [1.0, 0.0, 0.0]
         );
+    }
+
+    #[test]
+    fn sphere_maps_add_the_texel_the_view_space_normal_points_at() {
+        let layout = Layout {
+            view: DAffine3::IDENTITY,
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
+            center: IVec2::ZERO,
+            target_size: IVec2::new(4, 4),
+        };
+        // Sphere mapping needs no light.
+        let effect = Effect {
+            attribute: EnvironmentAttribute::SPHERE_MAP,
+            ambient: Fixed(0),
+            light: Zeroable::zeroed(),
+            sphere_texture: TextureHandle::new(1),
+        };
+        // Two black quads facing the viewer, the left one tilted up and left, the right one down and right.
+        let arrays = [
+            vec![0, 0, 1, 2, 0, 1, 2, 4, 1, 0, 4, 1, 2, 0, 1, 4, 0, 1, 4, 4, 1, 2, 4, 1],
+            vec![-4096, -4096, -4096, 4096, 4096, -4096],
+            vec![],
+            vec![0, 0],
+        ];
+        let mut polygons = Vec::new();
+        submit_primitives(
+            &layout,
+            &effect,
+            &Primitives::new(Command::decode(0x0402_0a02).unwrap(), &arrays, None),
+            &mut polygons,
+        );
+
+        let (red, green, blue, white) = (0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff);
+        let sphere_texture = Texture {
+            pixels: [red, green, blue, white].map(ArgbPixel::to_color).into(),
+            width: 2,
+            height: 2,
+            has_color: true,
+            has_alpha: false,
+            wrap_s: Wrap::Repeat,
+            wrap_t: Wrap::Repeat,
+            combine: Combine::Modulate,
+        };
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(4, 4, vec![0xff000000; 16]));
+        let clip = Clip {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 4,
+        };
+        flush(
+            &mut polygons,
+            &mut Target::new(&mut canvas, None, false, clip, clip),
+            SpecialPrimitiveOrder::OnTop,
+            |_| Ok(Some(sphere_texture.clone())),
+        )
+        .unwrap();
+
+        let pixel = |x, y| ArgbPixel::from_color(canvas.image().get_pixel(x, y));
+        assert_eq!([pixel(0, 0), pixel(3, 3)], [red, white]);
     }
 
     #[test]
@@ -756,6 +877,7 @@ mod tests {
             attribute: EnvironmentAttribute::empty(),
             ambient: Fixed::ONE,
             light: Zeroable::zeroed(),
+            sphere_texture: None,
         };
         // One view unit (two pixels) square around pixel (2, 2) showing texels (1, 1)-(2, 2), and two pixels
         // square around pixel (6, 6) showing texels (0, 0)-(1, 1).

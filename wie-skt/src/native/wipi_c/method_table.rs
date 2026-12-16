@@ -672,7 +672,7 @@ pub fn get_micro3d_render_method_table() -> [WIPICMethodBody; 27] {
         render::get_attribute.into_body(),
         render::set_ambient_light.into_body(),
         render::set_direction_light.into_body(),
-        gen_stub(14, "OEMC_Micro3D_Render_setSphereTexture"),
+        render::set_sphere_texture.into_body(),
         gen_stub(15, "OEMC_Micro3D_Render_setToonParam"),
         render::set_texture.into_body(),
         gen_stub(17, "OEMC_Micro3D_Render_setTextureArray"),

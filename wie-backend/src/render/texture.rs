@@ -6,11 +6,13 @@ use crate::canvas::Color;
 
 pub const TEXTURE_UNITS: usize = 2;
 
+#[derive(Clone)]
 pub enum Wrap {
     Clamp,
     Repeat,
 }
 
+#[derive(Clone)]
 pub enum Combine {
     Replace,
     Modulate,
@@ -19,6 +21,7 @@ pub enum Combine {
     Add,
 }
 
+#[derive(Clone)]
 pub struct Texture {
     pub pixels: Arc<[Color]>,
     pub width: usize,
