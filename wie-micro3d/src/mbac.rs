@@ -58,19 +58,13 @@ impl Material {
     const BLEND_HALF: u32 = 0x02;
     const BLEND_ADD: u32 = 0x04;
 
-    /// None for subtractive blending (both blend bits).
-    pub fn blend(self) -> Option<Blend> {
+    pub fn blend(self) -> Blend {
         match (self & Self::BLEND).bits() {
-            Self::BLEND_NORMAL => Some(Blend::Normal),
-            Self::BLEND_HALF => Some(Blend::Half),
-            Self::BLEND_ADD => Some(Blend::Add),
-            _ => None,
+            Self::BLEND_NORMAL => Blend::Normal,
+            Self::BLEND_HALF => Blend::Half,
+            Self::BLEND_ADD => Blend::Add,
+            _ => Blend::Sub,
         }
-    }
-
-    /// Subtractive blending is drawn as normal blending, and other bits (such as specular) are ignored.
-    fn supported(self) -> bool {
-        Self::from_bits(self.bits()).is_some() && self.blend().is_some()
     }
 }
 
@@ -208,7 +202,8 @@ impl Model {
                 });
             }
         }
-        if let Some(face) = faces.iter().find(|face| !face.material.supported()) {
+        // Other bits (such as specular) are ignored.
+        if let Some(face) = faces.iter().find(|face| Material::from_bits(face.material.bits()).is_none()) {
             tracing::warn!("Unsupported MBAC material {:#x}", face.material.bits());
         }
         bits.align();
@@ -292,7 +287,7 @@ mod tests {
         );
         let [face] = &model.faces[..] else { panic!("one face expected") };
         let material = face.material;
-        assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Some(Blend::Normal));
+        assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Blend::Normal);
         assert_eq!(face.vertices[..face.vertex_count], [0, 1, 2]);
         let Paint::Texture(texture_coords) = &face.paint else {
             panic!("textured face expected")

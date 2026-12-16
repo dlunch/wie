@@ -11,7 +11,7 @@ use glam::{DAffine3, DVec3, IVec2, IVec3, Vec2, Vec3, Vec4};
 use wie_backend::{
     canvas::{PixelType, Rgb8Pixel},
     render::{
-        fragment::{BlendFactor, Cull, FragmentState},
+        fragment::{BlendEquation, BlendFactor, Cull, FragmentState},
         rasterizer::{self, ScreenVertex},
         target::Target,
         texture::Texture,
@@ -22,7 +22,7 @@ use wie_util::Result;
 use crate::{
     fixed::{Angle, Fixed, FixedVector},
     mbac::{Material, Model, Paint},
-    primitive::{Blend, Command, PrimitiveAttribute},
+    primitive::{Blend, Command, Frequency, Primitive, PrimitiveAttribute, Sprite, SpriteFlags},
 };
 
 bitflags! {
@@ -49,6 +49,24 @@ pub enum Projection {
     Orthographic { near: i32, far: i32, width: i32, height: i32 },
     /// A view unit spans `x` pixels horizontally and `y` pixels vertically.
     OrthographicScale { near: i32, far: i32, x: Fixed, y: Fixed },
+}
+
+impl Projection {
+    /// The near and far planes, the pixels per view unit on a target of `size` pixels (at z = 1 for a perspective
+    /// projection), and whether x and y are divided by z.
+    fn parameters(&self, size: Vec2) -> (i32, i32, Vec2, bool) {
+        match *self {
+            Self::Perspective { near, far, angle } => (near, far, Vec2::splat(size.x / 2.0 / libm::tan(angle.radians() / 2.0) as f32), true),
+            Self::PerspectiveSize { near, far, width, height } => (
+                near,
+                far,
+                size * near as f32 / Vec2::new(width.to_f64() as f32, height.to_f64() as f32),
+                true,
+            ),
+            Self::Orthographic { near, far, width, height } => (near, far, size / Vec2::new(width as f32, height as f32), false),
+            Self::OrthographicScale { near, far, x, y } => (near, far, Vec2::new(x.to_f64() as f32, y.to_f64() as f32), false),
+        }
+    }
 }
 
 pub struct Layout {
@@ -91,8 +109,10 @@ pub struct Primitives<'a> {
     command: Command,
     coords: &'a [IVec3],
     normals: &'a [FixedVector],
-    /// Texel coordinates, origin at the top-left texel.
+    /// Texel coordinates, origin at the top-left texel; empty for point sprites.
     texture_coords: &'a [IVec2],
+    /// Empty except for point sprites.
+    sprites: &'a [Sprite],
     colors: &'a [<Rgb8Pixel as PixelType>::DataType],
     texture: Option<TextureHandle>,
 }
@@ -102,11 +122,17 @@ impl<'a> Primitives<'a> {
     /// `command.array_lengths()`.
     pub fn new(command: Command, arrays: &'a [Vec<i32>; 4], texture: Option<TextureHandle>) -> Self {
         let [coords, normals, texture_coords, colors] = arrays;
+        let (texture_coords, sprites) = if command.primitive == Primitive::PointSprites {
+            (&[][..], cast_slice(texture_coords))
+        } else {
+            (cast_slice(texture_coords), &[][..])
+        };
         Self {
             command,
             coords: cast_slice(coords),
             normals: cast_slice(normals),
-            texture_coords: cast_slice(texture_coords),
+            texture_coords,
+            sprites,
             colors: cast_slice(colors),
             texture,
         }
@@ -128,7 +154,7 @@ struct ViewVertex {
     shade: f32,
 }
 
-/// A line or polygon in view space with its paint, before clipping and projection.
+/// A point, line or polygon in view space with its paint, before clipping and projection.
 struct Shape {
     vertices: Vec<ViewVertex>,
     color: Vec3,
@@ -136,6 +162,8 @@ struct Shape {
     attribute: PrimitiveAttribute,
     /// Drops the polygon when its back faces the viewer.
     cull_back: bool,
+    /// A point, line or point sprite: a special primitive (MascotCapsule v3 programming manual §4.4.2).
+    special_primitive: bool,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -147,11 +175,13 @@ struct PolygonVertex {
     shade: f32,
 }
 
-/// A projected, lit line or polygon waiting for `flush`.
+/// A projected, lit point, line or polygon waiting for `flush`.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub struct Polygon {
     depth: f32,
+    /// 1 for a special primitive, 0 otherwise.
+    special_primitive: u32,
     texture: Option<NonZeroU32>,
     attribute: PrimitiveAttribute,
     color: Vec3,
@@ -163,47 +193,92 @@ pub struct Polygon {
 /// affect them.
 pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitives, out: &mut Vec<Polygon>) {
     let command = &primitives.command;
-    // Lines are never lit (MascotCapsule v3 programming manual §4.4.2).
+    let vertex_count = command.primitive.vertex_count();
+    // Points, lines and point sprites are never lit (MascotCapsule v3 programming manual §4.4.2).
+    let special_primitive = vertex_count < 3;
     let lit = command.attribute.contains(PrimitiveAttribute::LIGHTING)
-        && command.has_normals
-        && command.vertex_count > 2
+        && command.normals != Frequency::None
+        && !special_primitive
         && effect.attribute.contains(EnvironmentAttribute::LIGHTING);
     let light = DVec3::from(effect.light).as_vec3();
+    let textured = command.texture_coords != Frequency::None;
 
     for index in 0..command.count {
-        let shade = if lit {
-            shade(effect.ambient, light, &layout.view, DVec3::from(primitives.normals[index]))
+        let first = index * vertex_count;
+        let vertices = if command.primitive == Primitive::PointSprites {
+            let sprite = &primitives.sprites[command.texture_coords.index(index, first)];
+            sprite_corners(layout, primitives.coords[first], sprite)
         } else {
-            1.0
+            (first..first + vertex_count)
+                .map(|vertex| ViewVertex {
+                    position: layout.view.transform_point3(primitives.coords[vertex].as_dvec3()).as_vec3(),
+                    texture_coord: if textured {
+                        primitives.texture_coords[vertex].as_vec2()
+                    } else {
+                        Vec2::ZERO
+                    },
+                    shade: if lit {
+                        let normal = primitives.normals[command.normals.index(index, vertex)];
+                        shade(effect.ambient, light, &layout.view, DVec3::from(normal))
+                    } else {
+                        1.0
+                    },
+                })
+                .collect()
         };
-        let vertices = (index * command.vertex_count..(index + 1) * command.vertex_count)
-            .map(|vertex| {
-                let position = layout.view.transform_point3(primitives.coords[vertex].as_dvec3()).as_vec3();
-                let texture_coord = if command.has_texture_coords {
-                    primitives.texture_coords[vertex].as_vec2()
-                } else {
-                    Vec2::ZERO
-                };
-                ViewVertex {
-                    position,
-                    texture_coord,
-                    shade,
-                }
-            })
-            .collect();
         let shape = Shape {
             vertices,
-            color: if command.has_colors {
-                Vec4::from(Rgb8Pixel::to_color(primitives.colors[index])).truncate()
-            } else {
+            color: if command.colors == Frequency::None {
                 Vec3::ONE
+            } else {
+                Vec4::from(Rgb8Pixel::to_color(primitives.colors[command.colors.index(index, first)])).truncate()
             },
-            texture: if command.has_texture_coords { primitives.texture } else { None },
+            texture: if textured { primitives.texture } else { None },
             attribute: command.attribute,
             cull_back: false,
+            special_primitive,
         };
         queue(layout, effect, shape, out);
     }
+}
+
+/// A point sprite at `coord` as a rectangle facing the viewer in view space.
+fn sprite_corners(layout: &Layout, coord: IVec3, sprite: &Sprite) -> Vec<ViewVertex> {
+    let center = layout.view.transform_point3(coord.as_dvec3()).as_vec3();
+    let (_, _, scale, perspective) = layout.projection.parameters(layout.target_size.as_vec2());
+    let mut half_size = sprite.size.as_vec2() / 2.0;
+    if !sprite.flags.contains(SpriteFlags::PIXEL_SIZE) {
+        half_size *= Vec2::new(layout.view.matrix3.x_axis.length() as f32, layout.view.matrix3.y_axis.length() as f32);
+    }
+    // PIXEL_SIZE in a parallel projection and NO_PERSPECTIVE in a perspective one keep the size on screen, so the
+    // projection's scale and depth division are undone. The documents define neither a model size with
+    // NO_PERSPECTIVE nor a pixel size with perspective; both are assumed to take one view unit as one pixel.
+    let constant_screen_size = if perspective {
+        sprite.flags.contains(SpriteFlags::NO_PERSPECTIVE)
+    } else {
+        sprite.flags.contains(SpriteFlags::PIXEL_SIZE)
+    };
+    if constant_screen_size {
+        let depth = if perspective { center.z } else { 1.0 };
+        half_size *= depth / scale;
+    }
+
+    let rotation = Vec2::from_angle(sprite.angle.radians() as f32);
+    let [top_left, bottom_right] = sprite.texture_coords.map(|coord| coord.as_vec2());
+    // Polygon texture coordinates name texel centres; the sprite's corners are texel edges.
+    [
+        (Vec2::new(-1.0, -1.0), top_left),
+        (Vec2::new(1.0, -1.0), Vec2::new(bottom_right.x, top_left.y)),
+        (Vec2::new(1.0, 1.0), bottom_right),
+        (Vec2::new(-1.0, 1.0), Vec2::new(top_left.x, bottom_right.y)),
+    ]
+    .into_iter()
+    .map(|(corner, texture_coord)| ViewVertex {
+        position: center + rotation.rotate(corner * half_size).extend(0.0),
+        texture_coord: texture_coord - 0.5,
+        shade: 1.0,
+    })
+    .collect()
 }
 
 /// Transforms each vertex by its bone's posture, lights it, and queues the faces like `submit_primitives`.
@@ -256,12 +331,9 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
             vertices,
             color,
             texture,
-            // Subtractive blending is drawn as normal blending.
-            attribute: PrimitiveAttribute::new(
-                face.material.contains(Material::TRANSPARENT),
-                face.material.blend().unwrap_or(Blend::Normal),
-            ),
+            attribute: PrimitiveAttribute::new(face.material.contains(Material::TRANSPARENT), face.material.blend()),
             cull_back: !face.material.contains(Material::DOUBLE_SIDED),
+            special_primitive: false,
         };
         queue(layout, effect, shape, out);
     }
@@ -282,24 +354,14 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
         texture,
         attribute,
         cull_back,
+        special_primitive,
     } = shape;
     let depth = vertices.iter().map(|vertex| vertex.position.z).sum::<f32>() / vertices.len() as f32;
     let closed = vertices.len() > 2;
+    let minimum = vertices.len().min(3);
 
-    let size = layout.target_size.as_vec2();
     let center = layout.center.as_vec2();
-    // `scale` is pixels per view unit, at z = 1 for a perspective projection.
-    let (near, far, scale, perspective) = match layout.projection {
-        Projection::Perspective { near, far, angle } => (near, far, Vec2::splat(size.x / 2.0 / libm::tan(angle.radians() / 2.0) as f32), true),
-        Projection::PerspectiveSize { near, far, width, height } => (
-            near,
-            far,
-            size * near as f32 / Vec2::new(width.to_f64() as f32, height.to_f64() as f32),
-            true,
-        ),
-        Projection::Orthographic { near, far, width, height } => (near, far, size / Vec2::new(width as f32, height as f32), false),
-        Projection::OrthographicScale { near, far, x, y } => (near, far, Vec2::new(x.to_f64() as f32, y.to_f64() as f32), false),
-    };
+    let (near, far, scale, perspective) = layout.projection.parameters(layout.target_size.as_vec2());
     vertices = clip(vertices, closed, near as f32, |z| z >= near as f32);
     vertices = clip(vertices, closed, far as f32, |z| z <= far as f32);
     let projected: Vec<PolygonVertex> = vertices
@@ -314,7 +376,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
             }
         })
         .collect();
-    if projected.len() < if closed { 3 } else { 2 } {
+    if projected.len() < minimum {
         return;
     }
     if cull_back {
@@ -331,6 +393,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
 
     let mut polygon = Polygon {
         depth,
+        special_primitive: special_primitive as u32,
         texture: texture.map(|handle| handle.0),
         // Blend modes apply only while semi-transparency is enabled (programming manual §4.6.3).
         attribute: if effect.attribute.contains(EnvironmentAttribute::SEMI_TRANSPARENT) {
@@ -375,11 +438,29 @@ fn clip(vertices: Vec<ViewVertex>, closed: bool, plane: f32, keep: impl Fn(f32) 
     out
 }
 
+/// Where `flush` draws points, lines and point sprites, the special primitives of the MascotCapsule v3 programming
+/// manual §4.4.2.
+pub enum SpecialPrimitiveOrder {
+    /// Sorted by depth together with the polygons.
+    Depth,
+    /// After the polygons, sorted by depth among themselves.
+    OnTop,
+}
+
 /// Draws the polygons far to near without a depth buffer (painter's algorithm, MascotCapsule v3 programming
-/// manual §4.2.4); `texture` resolves the handles given at submission and is called at most once per distinct
-/// handle.
-pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl FnMut(TextureHandle) -> Result<Option<Texture>>) -> Result<()> {
-    polygons.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+/// manual §4.2.4), placing points, lines and point sprites by `order`; `texture` resolves the handles given at
+/// submission and is called at most once per distinct handle.
+pub fn flush(
+    polygons: &mut [Polygon],
+    target: &mut Target,
+    order: SpecialPrimitiveOrder,
+    mut texture: impl FnMut(TextureHandle) -> Result<Option<Texture>>,
+) -> Result<()> {
+    let layer = |polygon: &Polygon| match order {
+        SpecialPrimitiveOrder::Depth => 0,
+        SpecialPrimitiveOrder::OnTop => polygon.special_primitive,
+    };
+    polygons.sort_by(|a, b| layer(a).cmp(&layer(b)).then(b.depth.total_cmp(&a.depth)));
 
     let mut states = BTreeMap::new();
     for polygon in polygons.iter() {
@@ -399,10 +480,11 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
                 ..Default::default()
             }),
         };
-        state.blend = match polygon.attribute.blend() {
-            Some(Blend::Normal) | None => (BlendFactor::One, BlendFactor::Zero),
-            Some(Blend::Half) => (BlendFactor::Constant(0.5), BlendFactor::Constant(0.5)),
-            Some(Blend::Add) => (BlendFactor::One, BlendFactor::One),
+        (state.blend, state.blend_equation) = match polygon.attribute.blend() {
+            Blend::Normal => ((BlendFactor::One, BlendFactor::Zero), BlendEquation::Add),
+            Blend::Half => ((BlendFactor::Constant(0.5), BlendFactor::Constant(0.5)), BlendEquation::Add),
+            Blend::Add => ((BlendFactor::One, BlendFactor::One), BlendEquation::Add),
+            Blend::Sub => ((BlendFactor::One, BlendFactor::One), BlendEquation::ReverseSubtract),
         };
         // The colour key drops texels with alpha 0, palette index 0.
         state.alpha_threshold = if polygon.attribute.contains(PrimitiveAttribute::COLOR_KEY) {
@@ -426,11 +508,24 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
                 tex_coords: [((vertex.texture_coord + 0.5) / texture_size).extend(1.0), Vec3::ZERO],
             })
             .collect();
-        if let [start, end] = vertices[..] {
-            rasterizer::line(target, [start, end], state);
-        } else {
-            for index in 1..vertices.len() - 1 {
-                rasterizer::triangle(target, [vertices[0], vertices[index], vertices[index + 1]], state);
+        match vertices[..] {
+            // A point covers the one pixel that a line one pixel long starting at it covers.
+            [point] => rasterizer::line(
+                target,
+                [
+                    point,
+                    ScreenVertex {
+                        position: point.position + Vec3::X,
+                        ..point
+                    },
+                ],
+                state,
+            ),
+            [start, end] => rasterizer::line(target, [start, end], state),
+            _ => {
+                for index in 1..vertices.len() - 1 {
+                    rasterizer::triangle(target, [vertices[0], vertices[index], vertices[index + 1]], state);
+                }
             }
         }
     }
@@ -441,13 +536,16 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
 mod tests {
     use alloc::{vec, vec::Vec};
 
-    use wie_backend::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, VecImageBuffer};
+    use wie_backend::{
+        canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, VecImageBuffer},
+        render::texture::{Combine, Wrap},
+    };
 
     use super::*;
     use crate::mbac::Face;
 
     #[test]
-    fn flush_draws_nearer_polygons_over_farther_ones() {
+    fn flush_draws_nearer_polygons_over_farther_ones_and_special_primitives_on_top() {
         let layout = Layout {
             view: DAffine3::IDENTITY,
             projection: Projection::Orthographic {
@@ -478,11 +576,27 @@ mod tests {
             coords: &coords,
             normals: &[],
             texture_coords: &[],
+            sprites: &[],
             colors: &[0xff0000, 0x00ff00],
             texture: None,
         };
         let mut polygons = Vec::new();
         submit_primitives(&layout, &effect, &primitives, &mut polygons);
+        // A farther yellow line over pixels (0, 0)-(1, 0) and a white point at (0, 1), both on the red quad.
+        let line = [vec![0, 0, 50, 2, 0, 50], vec![], vec![], vec![0xffff00]];
+        submit_primitives(
+            &layout,
+            &effect,
+            &Primitives::new(Command::decode(0x0201_0400).unwrap(), &line, None),
+            &mut polygons,
+        );
+        let point = [vec![0, 1, 50], vec![], vec![], vec![0xffffff]];
+        submit_primitives(
+            &layout,
+            &effect,
+            &Primitives::new(Command::decode(0x0101_0400).unwrap(), &point, None),
+            &mut polygons,
+        );
 
         let background = 0xff0000ff;
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(4, 4, vec![background; 16]));
@@ -492,10 +606,20 @@ mod tests {
             width: 4,
             height: 4,
         };
-        flush(&mut polygons, &mut Target::new(&mut canvas, None, false, clip, clip), |_| Ok(None)).unwrap();
+        flush(
+            &mut polygons,
+            &mut Target::new(&mut canvas, None, false, clip, clip),
+            SpecialPrimitiveOrder::OnTop,
+            |_| Ok(None),
+        )
+        .unwrap();
 
         let pixel = |x, y| ArgbPixel::from_color(canvas.image().get_pixel(x, y));
         assert_eq!([pixel(1, 1), pixel(2, 2), pixel(3, 3)], [0xffff0000, 0xff00ff00, background]);
+        assert_eq!(
+            [pixel(0, 0), pixel(1, 0), pixel(2, 0), pixel(0, 1)],
+            [0xffffff00, 0xffffff00, background, 0xffffffff]
+        );
     }
 
     #[test]
@@ -528,6 +652,7 @@ mod tests {
             coords: &coords,
             normals: &[],
             texture_coords: &[],
+            sprites: &[],
             colors: &[],
             texture: None,
         };
@@ -577,5 +702,116 @@ mod tests {
 
         let [polygon] = &polygons[..] else { panic!("one polygon expected") };
         assert!(polygon.vertices[..3].iter().all(|vertex| vertex.shade == 1.0));
+    }
+
+    #[test]
+    fn submit_shades_per_vertex_normals() {
+        let layout = Layout {
+            view: DAffine3::IDENTITY,
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
+            center: IVec2::ZERO,
+            target_size: IVec2::new(4, 4),
+        };
+        let effect = Effect {
+            attribute: EnvironmentAttribute::LIGHTING,
+            ambient: Fixed(0),
+            light: Effect::light_vector(IVec3::Z, Fixed::ONE),
+        };
+        // Only the first normal faces the light, which travels along +z.
+        let arrays = [vec![0, 0, 1, 2, 0, 1, 0, 2, 1], vec![0, 0, -4096, 0, 0, 4096, 4096, 0, 0], vec![], vec![]];
+        let mut polygons = Vec::new();
+        submit_primitives(
+            &layout,
+            &effect,
+            &Primitives::new(Command::decode(0x0301_0301).unwrap(), &arrays, None),
+            &mut polygons,
+        );
+        assert_eq!(
+            polygons[0].vertices[..3].iter().map(|vertex| vertex.shade).collect::<Vec<_>>(),
+            [1.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn point_sprites_cover_their_size_and_map_their_texel_rectangle() {
+        // Two pixels per view unit.
+        let layout = Layout {
+            view: DAffine3::IDENTITY,
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
+            center: IVec2::new(4, 4),
+            target_size: IVec2::new(8, 8),
+        };
+        let effect = Effect {
+            attribute: EnvironmentAttribute::empty(),
+            ambient: Fixed::ONE,
+            light: Zeroable::zeroed(),
+        };
+        // One view unit (two pixels) square around pixel (2, 2) showing texels (1, 1)-(2, 2), and two pixels
+        // square around pixel (6, 6) showing texels (0, 0)-(1, 1).
+        let arrays = [
+            vec![-1, -1, 10, 1, 1, 10],
+            vec![],
+            vec![1, 1, 0, 1, 1, 3, 3, 0, 2, 2, 0, 0, 0, 2, 2, 1],
+            vec![],
+        ];
+        let mut polygons = Vec::new();
+        submit_primitives(
+            &layout,
+            &effect,
+            &Primitives::new(Command::decode(0x0502_2000).unwrap(), &arrays, TextureHandle::new(1)),
+            &mut polygons,
+        );
+
+        let texel = |x: u32, y: u32| 0xff000000 | (x * 0x40) << 16 | (y * 0x40) << 8;
+        let texture = || Texture {
+            pixels: (0..16).map(|index| ArgbPixel::to_color(texel(index % 4, index / 4))).collect(),
+            width: 4,
+            height: 4,
+            has_color: true,
+            has_alpha: false,
+            wrap_s: Wrap::Clamp,
+            wrap_t: Wrap::Clamp,
+            combine: Combine::Replace,
+        };
+        let background = 0xff0000ff;
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(8, 8, vec![background; 64]));
+        let clip = Clip {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        };
+        flush(
+            &mut polygons,
+            &mut Target::new(&mut canvas, None, false, clip, clip),
+            SpecialPrimitiveOrder::OnTop,
+            |_| Ok(Some(texture())),
+        )
+        .unwrap();
+
+        let diagonal: Vec<_> = (0..8).map(|i| ArgbPixel::from_color(canvas.image().get_pixel(i, i))).collect();
+        assert_eq!(
+            diagonal,
+            [
+                background,
+                texel(1, 1),
+                texel(2, 2),
+                background,
+                background,
+                texel(0, 0),
+                texel(1, 1),
+                background
+            ]
+        );
     }
 }
