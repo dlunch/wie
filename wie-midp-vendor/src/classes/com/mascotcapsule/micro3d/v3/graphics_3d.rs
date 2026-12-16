@@ -142,9 +142,7 @@ impl Graphics3D {
         for ((content, array), length) in contents.iter_mut().zip(&arrays).zip(command.array_lengths()) {
             *content = jvm.load_array(array, 0, length).await?;
         }
-        let Some(layout) = Self::target_layout(jvm, graphics, &layout, x, y).await? else {
-            return Ok(());
-        };
+        let layout = Self::target_layout(jvm, graphics, &layout, x, y).await?;
         let effect = Effect3D::effect(jvm, &effect).await?;
         let primitives = Primitives::new(command, &contents, Self::texture_handle(jvm, &this, texture).await?);
         let mut polygons = Self::queued(jvm, &this).await?;
@@ -183,9 +181,7 @@ impl Graphics3D {
                 (),
             )
             .await?;
-        let Some(layout) = Self::target_layout(jvm, graphics, &layout, x, y).await? else {
-            return Ok(());
-        };
+        let layout = Self::target_layout(jvm, graphics, &layout, x, y).await?;
         let effect = Effect3D::effect(jvm, &effect).await?;
         let scene_figure = scene::Figure {
             model: &model,
@@ -264,14 +260,14 @@ impl Graphics3D {
     }
 
     /// The layout for the bound image, with the layout's centre moved by the rendering position and the Graphics
-    /// translation; None for a projection the engine does not draw.
+    /// translation.
     async fn target_layout(
         jvm: &Jvm,
         mut graphics: ClassInstanceRef<Graphics>,
         layout: &ClassInstanceRef<FigureLayout>,
         x: i32,
         y: i32,
-    ) -> JvmResult<Option<Layout>> {
+    ) -> JvmResult<Layout> {
         let image = Graphics::image(jvm, &mut graphics).await?;
         let width: i32 = jvm
             .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getWidth", "()I", ())
@@ -482,6 +478,84 @@ mod tests {
                 .await?;
             let red = 0xffff0000u32 as i32;
             assert_eq!(row(&jvm, &image).await?, [white, white, white, white, red, red, red, red]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn parallel_and_near_plane_projections_map_view_units_to_pixels() {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
+            let (white, red) = (0xffffffffu32 as i32, 0xffff0000u32 as i32);
+            let right_half = [white, white, white, white, red, red, red, red];
+            // Each projection puts the quad of x 0..100 at distance 100 on the right half of the row, as the camera
+            // layout's 90° field of view does; a zero-sized area keeps that field of view. 4096 is one pixel per view
+            // unit for both the scale and the near-plane size.
+            for (name, descriptor, args, expected) in [
+                ("setPerspective", "(IIII)V", vec![1.into(), 1000.into(), 8192.into(), 8192.into()], right_half),
+                ("setParallelSize", "(II)V", vec![200.into(), 200.into()], right_half),
+                ("setScale", "(II)V", vec![164.into(), 164.into()], right_half),
+                ("setParallelSize", "(II)V", vec![0.into(), 0.into()], right_half),
+            ] {
+                let image: ClassInstanceRef<Image> = jvm
+                    .invoke_static("javax/microedition/lcdui/Image", "createImage", "(II)Ljavax/microedition/lcdui/Image;", (8, 8))
+                    .await?;
+                let graphics: ClassInstanceRef<Graphics> = jvm
+                    .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getGraphics", "()Ljavax/microedition/lcdui/Graphics;", ())
+                    .await?;
+                let layout = camera_layout(&jvm).await?;
+                let _: () = jvm
+                    .invoke_virtual(&layout, "com/mascotcapsule/micro3d/v3/FigureLayout", name, descriptor, args)
+                    .await?;
+                let effect = jvm.new_class("com/mascotcapsule/micro3d/v3/Effect3D", "()V", ()).await?;
+                let graphics_3d = jvm.new_class("com/mascotcapsule/micro3d/v3/Graphics3D", "()V", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &graphics_3d,
+                        "com/mascotcapsule/micro3d/v3/Graphics3D",
+                        "bind",
+                        "(Ljavax/microedition/lcdui/Graphics;)V",
+                        (graphics.clone(),),
+                    )
+                    .await?;
+                let coords = jvm.instantiate_array("I", 12).await?;
+                jvm.store_array(&coords, 0, [0, -50, 0, 100, -50, 0, 100, 50, 0, 0, 50, 0]).await?;
+                let colors = jvm.instantiate_array("I", 1).await?;
+                jvm.store_array(&colors, 0, [0xff0000]).await?;
+                let unused = jvm.instantiate_array("I", 0).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &graphics_3d,
+                        "com/mascotcapsule/micro3d/v3/Graphics3D",
+                        "renderPrimitives",
+                        "(Lcom/mascotcapsule/micro3d/v3/Texture;IILcom/mascotcapsule/micro3d/v3/FigureLayout;Lcom/mascotcapsule/micro3d/v3/Effect3D;II[I[I[I[I)V",
+                        [
+                            JavaValue::Object(None),
+                            0.into(),
+                            0.into(),
+                            layout.into(),
+                            effect.into(),
+                            0x0400_0800.into(),
+                            1.into(),
+                            coords.into(),
+                            unused.clone().into(),
+                            unused.into(),
+                            colors.into(),
+                        ],
+                    )
+                    .await?;
+                let _: () = jvm.invoke_virtual(&graphics_3d, "com/mascotcapsule/micro3d/v3/Graphics3D", "flush", "()V", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &graphics_3d,
+                        "com/mascotcapsule/micro3d/v3/Graphics3D",
+                        "release",
+                        "(Ljavax/microedition/lcdui/Graphics;)V",
+                        (graphics,),
+                    )
+                    .await?;
+                assert_eq!(row(&jvm, &image).await?, expected, "{name}{descriptor}");
+            }
             Ok(())
         })
         .unwrap();
