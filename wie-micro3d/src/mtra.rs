@@ -67,7 +67,7 @@ pub struct Action {
 }
 
 pub struct Animation {
-    actions: Vec<Action>,
+    pub actions: Vec<Action>,
 }
 
 impl Animation {

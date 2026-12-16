@@ -16,16 +16,29 @@ pub struct ActionTable {
 #[java_methods]
 impl ActionTable {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
-        tracing::debug!("com.mascotcapsule.micro3d.v3.ActionTable::<init>({this:?}, {name:?})");
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, b: ClassInstanceRef<Array<i8>>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.ActionTable::<init>({this:?}, {b:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        let bytes = super::resource(jvm, &name).await?;
+        let Some(bytes) = super::bytes(jvm, &b).await? else {
+            return Err(jvm.exception("java/lang/NullPointerException", "b").await);
+        };
         if Animation::parse(&bytes).is_none() {
             return Err(jvm.exception("java/lang/RuntimeException", "action data").await);
         }
+        // A copy, as apps reuse their load buffers.
         let mtra = super::byte_array(jvm, &bytes).await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/ActionTable", "mtra", "[B", mtra).await
+    }
+
+    #[method(constructor, public)]
+    async fn init_with_resource(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.ActionTable::<init>({this:?}, {name:?})");
+
+        let bytes = super::resource(jvm, &name).await?;
+        let b = super::byte_array(jvm, &bytes).await?;
+        jvm.invoke_special(&this, "com/mascotcapsule/micro3d/v3/ActionTable", "<init>", "([B)V", (b,))
+            .await
     }
 
     #[method(public, final)]
@@ -51,6 +64,22 @@ impl ActionTable {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "idx").await);
         };
         Ok(action.last_frame.0)
+    }
+
+    #[method(public, final)]
+    async fn get_num_actions(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.ActionTable::getNumActions({this:?})");
+
+        let animation = Self::animation(jvm, &this).await?;
+        Ok(animation.map_or(0, |animation| animation.actions.len() as i32))
+    }
+
+    #[method(public, final)]
+    async fn get_num_frame(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, idx: i32) -> JvmResult<i32> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.ActionTable::getNumFrame({this:?}, {idx})");
+
+        jvm.invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/ActionTable", "getNumFrames", "(I)I", (idx,))
+            .await
     }
 
     /// The parsed actions, or None after dispose.
