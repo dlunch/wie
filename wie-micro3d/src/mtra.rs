@@ -60,17 +60,10 @@ pub enum Segment {
 }
 
 pub struct Action {
-    /// The last frame; `frame_count` itself is a valid frame.
-    pub frame_count: u16,
+    /// The highest frame, which getNumFrames returns (programming manual §4.3.2).
+    pub last_frame: Frame,
     /// One per bone of the model.
     pub segments: Vec<Segment>,
-}
-
-impl Action {
-    /// The maximum frame value, in setPosture's units (programming manual §4.3.2).
-    pub fn end_frame(&self) -> Frame {
-        Frame::new(self.frame_count)
-    }
 }
 
 pub struct Animation {
@@ -91,7 +84,7 @@ impl Animation {
 
         let mut actions = Vec::with_capacity(action_count);
         for _ in 0..action_count {
-            let frame_count = bits.unsigned(16) as u16;
+            let last_frame = Frame::new(bits.unsigned(16) as u16);
             let mut segments = Vec::with_capacity(segment_count);
             for _ in 0..segment_count {
                 let segment = match bits.unsigned(8) {
@@ -138,7 +131,7 @@ impl Animation {
             // Pattern switches follow their count. Figures are drawn with all patterns.
             let switches = bits.unsigned(16) as usize;
             bits.skip(switches * size_of::<PatternSwitch>() * 8);
-            actions.push(Action { frame_count, segments });
+            actions.push(Action { last_frame, segments });
         }
 
         Some(Self { actions })
@@ -213,7 +206,7 @@ mod tests {
         let [first, second] = &animation.actions[..] else {
             panic!("two actions expected")
         };
-        assert_eq!((first.frame_count, second.frame_count), (10, 7));
+        assert_eq!((first.last_frame.0, second.last_frame.0), (10 << 16, 7 << 16));
         let [Segment::Matrix(matrix), Segment::Identity, Segment::Keyed(keyed)] = &first.segments[..] else {
             panic!("matrix, identity and keyed segments expected")
         };

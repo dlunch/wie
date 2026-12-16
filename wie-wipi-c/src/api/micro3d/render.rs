@@ -1,7 +1,8 @@
 use alloc::{vec, vec::Vec};
+use core::num::NonZeroU32;
 
 use bytemuck::{Pod, Zeroable, cast_slice, cast_slice_mut};
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 
 use wie_backend::{
     canvas::{Canvas, Clip, ImageBufferCanvas, Rgb565Pixel, VecImageBuffer},
@@ -72,7 +73,7 @@ struct State {
     projection: ProjectionState,
     attribute: EnvironmentAttribute,
     // Guest address of the bound Texture object.
-    texture: WIPICWord,
+    texture: Option<NonZeroU32>,
     queue: Queue,
 }
 
@@ -212,7 +213,7 @@ pub async fn set_texture(context: &mut dyn WIPICContext, this: WIPICWord, textur
     tracing::debug!("OEMC_Micro3D_Render_setTexture({this:#x}, {texture:#x})");
 
     let mut render: Render = read_generic(context, this)?;
-    render.state.texture = texture;
+    render.state.texture = NonZeroU32::new(texture);
     write_generic(context, this, render)?;
     Ok(1)
 }
@@ -250,7 +251,7 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
     };
     let mut target = Target::new(&mut canvas, None, false, clip, clip);
     let reader: &dyn WIPICContext = context;
-    scene::flush(&mut polygons, &mut target, |handle| texture::texture(reader, handle))?;
+    scene::flush(&mut polygons, &mut target, |handle| texture::texture(reader, handle.get()))?;
     context.write_bytes(vram.buffer, &canvas.image().raw())?;
     Ok(1)
 }
@@ -310,15 +311,7 @@ pub async fn draw_primitive(
     let Some((layout, effect)) = layout_and_effect(&render) else {
         return Ok(0);
     };
-    let [coords, normals, texture_coords, colors] = &arrays;
-    let primitives = Primitives {
-        command,
-        coords: cast_slice(coords),
-        normals: cast_slice(normals),
-        texture_coords: cast_slice(texture_coords),
-        colors: cast_slice(colors),
-        texture: render.state.texture,
-    };
+    let primitives = Primitives::new(command, &arrays, render.state.texture);
     let mut polygons = Vec::new();
     scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
     enqueue(context, this, render, &polygons).await
@@ -342,8 +335,8 @@ fn layout_and_effect(render: &Render) -> Option<(Layout, Effect)> {
     let layout = Layout {
         view: state.view.into(),
         projection,
-        center: (state.center_x, state.center_y),
-        target_size: (state.vram.width, state.vram.height),
+        center: IVec2::new(state.center_x, state.center_y),
+        target_size: IVec2::new(state.vram.width as i32, state.vram.height as i32),
     };
     let effect = Effect {
         attribute: state.attribute,

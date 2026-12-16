@@ -29,25 +29,36 @@ bitflags! {
 }
 
 impl PrimitiveAttribute {
+    const BLEND_NORMAL: u32 = 0;
+    const BLEND_HALF: u32 = 0x20;
+    const BLEND_ADD: u32 = 0x40;
+
     pub fn new(color_key: bool, blend: Blend) -> Self {
-        let mut attribute = Self::from_bits_retain(blend.0);
+        let mut attribute = Self::from_bits_retain(match blend {
+            Blend::Normal => Self::BLEND_NORMAL,
+            Blend::Half => Self::BLEND_HALF,
+            Blend::Add => Self::BLEND_ADD,
+        });
         attribute.set(Self::COLOR_KEY, color_key);
         attribute
     }
 
-    pub fn blend(self) -> Blend {
-        Blend((self & Self::BLEND).bits())
+    /// None for subtractive blending (both blend bits).
+    pub fn blend(self) -> Option<Blend> {
+        match (self & Self::BLEND).bits() {
+            Self::BLEND_NORMAL => Some(Blend::Normal),
+            Self::BLEND_HALF => Some(Blend::Half),
+            Self::BLEND_ADD => Some(Blend::Add),
+            _ => None,
+        }
     }
 }
 
-/// A blend mode, as its command word bits.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Blend(u32);
-
-impl Blend {
-    pub const NORMAL: Self = Self(0);
-    pub const HALF: Self = Self(0x20);
-    pub const ADD: Self = Self(0x40);
+pub enum Blend {
+    Normal,
+    Half,
+    Add,
 }
 
 pub struct Command {
@@ -76,7 +87,7 @@ impl Command {
         let supported = matches!(word & NORMAL_MASK, 0 | NORMAL_PER_FACE)
             && matches!(word & COLOR_MASK, 0 | COLOR_PER_FACE)
             && matches!(word & TEXTURE_COORD, 0 | TEXTURE_COORD)
-            && matches!(attribute.blend(), Blend::NORMAL | Blend::HALF | Blend::ADD)
+            && attribute.blend().is_some()
             && word & FLAGS_MASK & !known == 0;
         if !supported {
             tracing::warn!("Unsupported primitive command {word:#x}");
@@ -114,12 +125,12 @@ mod tests {
     fn decode_reads_kind_count_data_and_attributes() {
         let textured = Command::decode(0x0402_3201).unwrap();
         assert_eq!((textured.vertex_count, textured.count), (4, 2));
-        assert!(textured.attribute.contains(PrimitiveAttribute::LIGHTING) && textured.attribute.blend() == Blend::NORMAL);
+        assert!(textured.attribute.contains(PrimitiveAttribute::LIGHTING) && textured.attribute.blend() == Some(Blend::Normal));
         assert_eq!(textured.array_lengths(), [24, 6, 16, 0]);
 
         let line = Command::decode(0x0201_0820).unwrap();
         assert_eq!(line.vertex_count, 2);
-        assert!(line.attribute.blend() == Blend::HALF);
+        assert!(line.attribute.blend() == Some(Blend::Half));
         assert_eq!(line.array_lengths(), [6, 0, 0, 1]);
 
         // Per-vertex normals, sub blending and points are not drawn.

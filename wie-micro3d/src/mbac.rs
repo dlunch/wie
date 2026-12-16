@@ -53,21 +53,23 @@ bitflags! {
 }
 
 impl Material {
+    const BLEND_NORMAL: u32 = 0;
     const BLEND_HALF: u32 = 0x02;
     const BLEND_ADD: u32 = 0x04;
 
-    pub fn blend(self) -> Blend {
+    /// None for subtractive blending (both blend bits).
+    pub fn blend(self) -> Option<Blend> {
         match (self & Self::BLEND).bits() {
-            Self::BLEND_HALF => Blend::HALF,
-            Self::BLEND_ADD => Blend::ADD,
-            _ => Blend::NORMAL,
+            Self::BLEND_NORMAL => Some(Blend::Normal),
+            Self::BLEND_HALF => Some(Blend::Half),
+            Self::BLEND_ADD => Some(Blend::Add),
+            _ => None,
         }
     }
 
-    /// Subtractive blending (both blend bits) is drawn as normal blending, and other bits (such as specular) are
-    /// ignored.
+    /// Subtractive blending is drawn as normal blending, and other bits (such as specular) are ignored.
     fn supported(self) -> bool {
-        Self::from_bits(self.bits()).is_some() && !self.contains(Self::BLEND)
+        Self::from_bits(self.bits()).is_some() && self.blend().is_some()
     }
 }
 
@@ -286,7 +288,7 @@ mod tests {
         );
         let [face] = &model.faces[..] else { panic!("one face expected") };
         let material = face.material;
-        assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Blend::NORMAL);
+        assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Some(Blend::Normal));
         assert_eq!(face.vertices[..face.vertex_count], [0, 1, 2]);
         let Paint::Texture(texture_coords) = &face.paint else {
             panic!("textured face expected")

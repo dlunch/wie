@@ -28,18 +28,18 @@ impl Fixed {
 pub struct Angle(pub i32);
 
 impl Angle {
-    const FULL_TURN: Self = Self(4096);
+    const FULL_TURN: i32 = 4096;
 
     pub fn radians(self) -> f64 {
-        f64::from(self.0) * TAU / f64::from(Self::FULL_TURN.0)
+        f64::from(self.0) * TAU / f64::from(Self::FULL_TURN)
     }
 
     pub fn sin(self) -> Fixed {
-        Fixed::from_f64(libm::sin(Angle(self.0.rem_euclid(Self::FULL_TURN.0)).radians()))
+        Fixed::from_f64(libm::sin(self.radians()))
     }
 
     pub fn cos(self) -> Fixed {
-        Angle(self.0.rem_euclid(Self::FULL_TURN.0) + Self::FULL_TURN.0 / 4).sin()
+        Fixed::from_f64(libm::cos(self.radians()))
     }
 }
 

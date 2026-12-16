@@ -1,4 +1,4 @@
-use glam::DAffine3;
+use glam::{DAffine3, IVec2};
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
@@ -101,7 +101,7 @@ impl FigureLayout {
 
     /// The layout for a target of `target_size` pixels, with the centre moved by `offset`; None for a projection the
     /// engine does not draw.
-    pub async fn layout(jvm: &Jvm, this: &ClassInstanceRef<Self>, target_size: (u32, u32), offset: (i32, i32)) -> JvmResult<Option<Layout>> {
+    pub async fn layout(jvm: &Jvm, this: &ClassInstanceRef<Self>, target_size: IVec2, offset: IVec2) -> JvmResult<Option<Layout>> {
         let projection: i32 = jvm
             .get_field(this, "com/mascotcapsule/micro3d/v3/FigureLayout", "projection", "I")
             .await?;
@@ -132,7 +132,7 @@ impl FigureLayout {
                 far: jvm.get_field(this, "com/mascotcapsule/micro3d/v3/FigureLayout", "far", "I").await?,
                 angle: Angle(jvm.get_field(this, "com/mascotcapsule/micro3d/v3/FigureLayout", "angle", "I").await?),
             },
-            center: (center_x + offset.0, center_y + offset.1),
+            center: IVec2::new(center_x, center_y) + offset,
             target_size,
         }))
     }

@@ -72,7 +72,7 @@ pub async fn get_num_frames(context: &mut dyn WIPICContext, this: WIPICWord, act
     let Some(action) = animation.action(action) else {
         return Ok(0);
     };
-    Ok(action.end_frame().0)
+    Ok(action.last_frame.0)
 }
 
 pub async fn is_locked(_context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WIPICWord> {

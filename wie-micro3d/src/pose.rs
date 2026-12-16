@@ -84,7 +84,7 @@ mod tests {
         ];
         // The child moves from x 0 to 20 over frames 0-10, with its +z axis turned to +x.
         let action = Action {
-            frame_count: 10,
+            last_frame: Frame::new(10),
             segments: vec![
                 Segment::Identity,
                 Segment::Keyed(Channels {

@@ -2,10 +2,10 @@ use alloc::{
     collections::{BTreeMap, btree_map::Entry},
     vec::Vec,
 };
-use core::iter;
+use core::{iter, num::NonZeroU32};
 
 use bitflags::bitflags;
-use bytemuck::{Pod, Zeroable};
+use bytemuck::{Pod, Zeroable, cast_slice};
 use glam::{DAffine3, DVec3, IVec2, IVec3, Vec2, Vec3, Vec4};
 
 use wie_backend::{
@@ -48,8 +48,8 @@ pub enum Projection {
 pub struct Layout {
     pub view: DAffine3,
     pub projection: Projection,
-    pub center: (i32, i32),
-    pub target_size: (u32, u32),
+    pub center: IVec2,
+    pub target_size: IVec2,
 }
 
 pub struct Effect {
@@ -67,22 +67,37 @@ impl Effect {
 }
 
 pub struct Primitives<'a> {
-    pub command: Command,
-    pub coords: &'a [IVec3],
-    pub normals: &'a [FixedVector],
+    command: Command,
+    coords: &'a [IVec3],
+    normals: &'a [FixedVector],
     /// Texel coordinates, origin at the top-left texel.
-    pub texture_coords: &'a [IVec2],
-    pub colors: &'a [<Rgb8Pixel as PixelType>::DataType],
-    /// Caller's handle of the bound texture, 0 if none.
-    pub texture: u32,
+    texture_coords: &'a [IVec2],
+    colors: &'a [<Rgb8Pixel as PixelType>::DataType],
+    texture: Option<NonZeroU32>,
+}
+
+impl<'a> Primitives<'a> {
+    /// `arrays` are the coordinate, normal, texture coordinate and colour arrays with the lengths of
+    /// `command.array_lengths()`; `texture` is the caller's handle of the bound texture.
+    pub fn new(command: Command, arrays: &'a [Vec<i32>; 4], texture: Option<NonZeroU32>) -> Self {
+        let [coords, normals, texture_coords, colors] = arrays;
+        Self {
+            command,
+            coords: cast_slice(coords),
+            normals: cast_slice(normals),
+            texture_coords: cast_slice(texture_coords),
+            colors: cast_slice(colors),
+            texture,
+        }
+    }
 }
 
 pub struct Figure<'a> {
     pub model: &'a Model,
     /// Each bone's transform into model space.
     pub posture: &'a [DAffine3],
-    /// Caller's handle of the bound texture, 0 if none.
-    pub texture: u32,
+    /// Caller's handle of the bound texture.
+    pub texture: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Copy)]
@@ -97,7 +112,7 @@ struct ViewVertex {
 struct Shape {
     vertices: Vec<ViewVertex>,
     color: Vec3,
-    texture: u32,
+    texture: Option<NonZeroU32>,
     attribute: PrimitiveAttribute,
     /// Drops the polygon when its back faces the viewer.
     cull_back: bool,
@@ -117,7 +132,7 @@ struct PolygonVertex {
 #[repr(C)]
 pub struct Polygon {
     depth: f32,
-    texture: u32,
+    texture: Option<NonZeroU32>,
     attribute: PrimitiveAttribute,
     color: Vec3,
     vertex_count: u32,
@@ -163,7 +178,7 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
             } else {
                 Vec3::ONE
             },
-            texture: if command.has_texture_coords { primitives.texture } else { 0 },
+            texture: if command.has_texture_coords { primitives.texture } else { None },
             attribute: command.attribute,
             cull_back: false,
         };
@@ -196,7 +211,7 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
 
     for face in &model.faces {
         let (color, texture, texture_coords) = match face.paint {
-            Paint::Color(color) => (Vec4::from(color).truncate(), 0, [IVec2::ZERO; 4]),
+            Paint::Color(color) => (Vec4::from(color).truncate(), None, [IVec2::ZERO; 4]),
             Paint::Texture(texture_coords) => (Vec3::ONE, figure.texture, texture_coords),
         };
         let vertices = face.vertices[..face.vertex_count]
@@ -215,7 +230,11 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
             vertices,
             color,
             texture,
-            attribute: PrimitiveAttribute::new(face.material.contains(Material::TRANSPARENT), face.material.blend()),
+            // Subtractive blending is drawn as normal blending.
+            attribute: PrimitiveAttribute::new(
+                face.material.contains(Material::TRANSPARENT),
+                face.material.blend().unwrap_or(Blend::Normal),
+            ),
             cull_back: !face.material.contains(Material::DOUBLE_SIDED),
         };
         queue(layout, effect, shape, out);
@@ -241,8 +260,8 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
     let depth = vertices.iter().map(|vertex| vertex.position.z).sum::<f32>() / vertices.len() as f32;
     let closed = vertices.len() > 2;
 
-    let size = Vec2::new(layout.target_size.0 as f32, layout.target_size.1 as f32);
-    let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
+    let size = layout.target_size.as_vec2();
+    let center = layout.center.as_vec2();
     let projected: Vec<PolygonVertex> = match layout.projection {
         Projection::Perspective { near, far, angle } => {
             vertices = clip(vertices, closed, near as f32, |z| z >= near as f32);
@@ -333,8 +352,9 @@ fn clip(vertices: Vec<ViewVertex>, closed: bool, plane: f32, keep: impl Fn(f32) 
 }
 
 /// Draws the polygons far to near without a depth buffer (painter's algorithm, MascotCapsule v3 programming
-/// manual §4.2.4); `texture` resolves the handles given at submission.
-pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl FnMut(u32) -> Result<Option<Texture>>) -> Result<()> {
+/// manual §4.2.4); `texture` resolves the handles given at submission and is called at most once per distinct
+/// handle.
+pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl FnMut(NonZeroU32) -> Result<Option<Texture>>) -> Result<()> {
     polygons.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
     let mut states = BTreeMap::new();
@@ -343,16 +363,22 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(FragmentState {
                 cull: Cull::None,
-                textures: [if polygon.texture == 0 { None } else { texture(polygon.texture)? }, None],
+                textures: [
+                    match polygon.texture {
+                        Some(handle) => texture(handle)?,
+                        None => None,
+                    },
+                    None,
+                ],
                 depth_test: false,
                 depth_write: false,
                 ..Default::default()
             }),
         };
         state.blend = match polygon.attribute.blend() {
-            Blend::HALF => (BlendFactor::Constant(0.5), BlendFactor::Constant(0.5)),
-            Blend::ADD => (BlendFactor::One, BlendFactor::One),
-            _ => (BlendFactor::One, BlendFactor::Zero),
+            Some(Blend::Normal) | None => (BlendFactor::One, BlendFactor::Zero),
+            Some(Blend::Half) => (BlendFactor::Constant(0.5), BlendFactor::Constant(0.5)),
+            Some(Blend::Add) => (BlendFactor::One, BlendFactor::One),
         };
         // The colour key drops texels with alpha 0, palette index 0.
         state.alpha_threshold = if polygon.attribute.contains(PrimitiveAttribute::COLOR_KEY) {
@@ -400,8 +426,8 @@ mod tests {
         let layout = Layout {
             view: DAffine3::IDENTITY,
             projection: Projection::Orthographic { width: 4, height: 4 },
-            center: (0, 0),
-            target_size: (4, 4),
+            center: IVec2::ZERO,
+            target_size: IVec2::new(4, 4),
         };
         let effect = Effect {
             attribute: EnvironmentAttribute::empty(),
@@ -423,7 +449,7 @@ mod tests {
             normals: &[],
             texture_coords: &[],
             colors: &[0xff0000, 0x00ff00],
-            texture: 0,
+            texture: None,
         };
         let mut polygons = Vec::new();
         submit_primitives(&layout, &effect, &primitives, &mut polygons);
@@ -451,8 +477,8 @@ mod tests {
                 far: 1000,
                 angle: Angle(1024),
             },
-            center: (0, 0),
-            target_size: (240, 320),
+            center: IVec2::ZERO,
+            target_size: IVec2::new(240, 320),
         };
         let effect = Effect {
             attribute: EnvironmentAttribute::empty(),
@@ -473,7 +499,7 @@ mod tests {
             normals: &[],
             texture_coords: &[],
             colors: &[],
-            texture: 0,
+            texture: None,
         };
 
         let mut polygons = Vec::new();

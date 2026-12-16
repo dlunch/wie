@@ -50,7 +50,7 @@ impl ActionTable {
         let Some(action) = animation.as_ref().and_then(|animation| animation.action(idx)) else {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "idx").await);
         };
-        Ok(action.end_frame().0)
+        Ok(action.last_frame.0)
     }
 
     /// The parsed actions, or None after dispose.
