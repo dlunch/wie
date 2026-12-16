@@ -965,9 +965,9 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "classfile"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7814fd20b35bb10b7869d3856c9853627b05891563849a25623d5eb3b0c8531e"
+checksum = "9b298a6a34d32406c998ef65b4d54de9de1ce211c1585baeb2027d95630df95d"
 dependencies = [
  "jvm-types",
  "nom",
@@ -3194,9 +3194,9 @@ dependencies = [
 
 [[package]]
 name = "jvm"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e03c4e8db8deb3f0794dd840d4fc71c0f009915b45bb5ee7a51c607d1561fada"
+checksum = "1208b37b2a1fe40934b40c3cc290c2655cc14494288da4981ded6f403fee926f"
 dependencies = [
  "anyhow",
  "async-recursion",
@@ -3212,9 +3212,9 @@ dependencies = [
 
 [[package]]
 name = "jvm-bytecode"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51b1306065835f6f9809ed5974b8e84c88a64ec6d6e9ad7ae636c64e588b93b2"
+checksum = "a70cbcf4d03301a1eede82bd3f9b3a4f1f3df87a6b08fd56270509c50bfd1744"
 dependencies = [
  "async-recursion",
  "async-trait",
@@ -3230,9 +3230,9 @@ dependencies = [
 
 [[package]]
 name = "jvm-class-proto"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8184118ea879883df58e7851f012b669256c846bf24b64ae7e6c7e4f1d994435"
+checksum = "18db441ec0fa9a8662022d50fbac702d0d9731e288f192a31ce7564f1961f4a4"
 dependencies = [
  "async-trait",
  "jvm",
@@ -3242,9 +3242,9 @@ dependencies = [
 
 [[package]]
 name = "jvm-class-proto-macros"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1e422f0a594df6514891385af620cfbadb58b0905fb52b2289b512094c0d140"
+checksum = "d8ffa013267e7fedf9a561add84b352a9da00b80e3b3ab83f0758972fd83f9a5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3253,9 +3253,9 @@ dependencies = [
 
 [[package]]
 name = "jvm-types"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71eb265c3f007438b9104b07580248b46eabaa3384da791c1a4ffbc917075c6b"
+checksum = "fa8610c9d79ee406d7b579ab3396a34351535a6969b375d967dbd3b17a51775f"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -5098,9 +5098,9 @@ dependencies = [
 
 [[package]]
 name = "rustjava-runtime"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c723cd12beaa06a7ae0e38e6130ffbf04b5f76b5f7376781b989cb126b1fb051"
+checksum = "8c642e2848e3166bf391771ee59d5a7b0b1e08981357481f21fd739094cc6c6a"
 dependencies = [
  "async-trait",
  "bytemuck",
