@@ -40,7 +40,7 @@ impl Figure {
         if Model::parse(&bytes).is_none() {
             return Err(jvm.exception("java/lang/RuntimeException", "model data").await);
         }
-        // A copy, as apps reuse their load buffers.
+        // A copy: later changes to the caller's array do not reach the loaded data.
         let mbac = super::byte_array(jvm, &bytes).await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B", mbac).await
     }
