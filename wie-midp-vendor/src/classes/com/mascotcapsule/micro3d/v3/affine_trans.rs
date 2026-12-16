@@ -1,4 +1,3 @@
-use bytemuck::Zeroable;
 use glam::{DAffine3, DMat3};
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
@@ -39,9 +38,6 @@ pub struct AffineTrans {
 
 #[java_methods]
 impl AffineTrans {
-    // Row by row; the fourth column is the translation.
-    const ELEMENTS: [[&str; 4]; 3] = [["m00", "m01", "m02", "m03"], ["m10", "m11", "m12", "m13"], ["m20", "m21", "m22", "m23"]];
-
     #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.AffineTrans::<init>({this:?})");
@@ -131,25 +127,63 @@ impl AffineTrans {
         if this.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "affine transform").await);
         }
-        let mut affine = Affine::zeroed();
-        for (row, names) in affine.rows.iter_mut().zip(Self::ELEMENTS) {
-            for (element, name) in row.rotation.iter_mut().zip(names) {
-                *element = Fixed(jvm.get_field(this, "com/mascotcapsule/micro3d/v3/AffineTrans", name, "I").await?);
-            }
-            row.translation = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/AffineTrans", names[3], "I").await?;
-        }
-        Ok(affine)
+        let class = "com/mascotcapsule/micro3d/v3/AffineTrans";
+        let rows = [
+            AffineRow {
+                rotation: [
+                    Fixed(jvm.get_field(this, class, "m00", "I").await?),
+                    Fixed(jvm.get_field(this, class, "m01", "I").await?),
+                    Fixed(jvm.get_field(this, class, "m02", "I").await?),
+                ],
+                translation: jvm.get_field(this, class, "m03", "I").await?,
+            },
+            AffineRow {
+                rotation: [
+                    Fixed(jvm.get_field(this, class, "m10", "I").await?),
+                    Fixed(jvm.get_field(this, class, "m11", "I").await?),
+                    Fixed(jvm.get_field(this, class, "m12", "I").await?),
+                ],
+                translation: jvm.get_field(this, class, "m13", "I").await?,
+            },
+            AffineRow {
+                rotation: [
+                    Fixed(jvm.get_field(this, class, "m20", "I").await?),
+                    Fixed(jvm.get_field(this, class, "m21", "I").await?),
+                    Fixed(jvm.get_field(this, class, "m22", "I").await?),
+                ],
+                translation: jvm.get_field(this, class, "m23", "I").await?,
+            },
+        ];
+        Ok(Affine { rows })
     }
 
     async fn set_affine(jvm: &Jvm, this: &ClassInstanceRef<Self>, affine: Affine) -> JvmResult<()> {
-        for (AffineRow { rotation, translation }, names) in affine.rows.into_iter().zip(Self::ELEMENTS) {
-            for (element, name) in rotation.into_iter().zip(names) {
-                jvm.put_field(this, "com/mascotcapsule/micro3d/v3/AffineTrans", name, "I", element.0)
-                    .await?;
-            }
-            jvm.put_field(this, "com/mascotcapsule/micro3d/v3/AffineTrans", names[3], "I", translation)
-                .await?;
-        }
-        Ok(())
+        let class = "com/mascotcapsule/micro3d/v3/AffineTrans";
+        let [
+            AffineRow {
+                rotation: [m00, m01, m02],
+                translation: m03,
+            },
+            AffineRow {
+                rotation: [m10, m11, m12],
+                translation: m13,
+            },
+            AffineRow {
+                rotation: [m20, m21, m22],
+                translation: m23,
+            },
+        ] = affine.rows;
+        jvm.put_field(this, class, "m00", "I", m00.0).await?;
+        jvm.put_field(this, class, "m01", "I", m01.0).await?;
+        jvm.put_field(this, class, "m02", "I", m02.0).await?;
+        jvm.put_field(this, class, "m03", "I", m03).await?;
+        jvm.put_field(this, class, "m10", "I", m10.0).await?;
+        jvm.put_field(this, class, "m11", "I", m11.0).await?;
+        jvm.put_field(this, class, "m12", "I", m12.0).await?;
+        jvm.put_field(this, class, "m13", "I", m13).await?;
+        jvm.put_field(this, class, "m20", "I", m20.0).await?;
+        jvm.put_field(this, class, "m21", "I", m21.0).await?;
+        jvm.put_field(this, class, "m22", "I", m22.0).await?;
+        jvm.put_field(this, class, "m23", "I", m23).await
     }
 }

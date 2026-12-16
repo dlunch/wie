@@ -35,8 +35,7 @@ impl Figure {
         if Model::parse(&bytes).is_none() {
             return Err(jvm.exception("java/lang/RuntimeException", "model data").await);
         }
-        let mbac = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&mbac, 0, cast_slice::<u8, i8>(&bytes).iter().copied()).await?;
+        let mbac = super::byte_array(jvm, &bytes).await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B", mbac).await
     }
 
@@ -90,11 +89,7 @@ impl Figure {
             return Err(jvm.exception("java/lang/NullPointerException", "act").await);
         }
         let animation = ActionTable::animation(jvm, &act).await?;
-        let action = animation
-            .as_ref()
-            .zip(usize::try_from(action).ok())
-            .and_then(|(animation, action)| animation.actions.get(action));
-        let Some(action) = action else {
+        let Some(action) = animation.as_ref().and_then(|animation| animation.action(action)) else {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "action").await);
         };
         let Some(model) = Self::model(jvm, &this).await? else {
@@ -132,11 +127,7 @@ impl Figure {
     }
 
     async fn model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<Model>> {
-        let mbac: ClassInstanceRef<Array<i8>> = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B").await?;
-        if mbac.is_null() {
-            return Ok(None);
-        }
-        let bytes: Vec<i8> = jvm.load_array(&mbac, 0, jvm.array_length(&mbac).await?).await?;
-        Ok(Model::parse(cast_slice(&bytes)))
+        let mbac = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B").await?;
+        Ok(super::bytes(jvm, &mbac).await?.and_then(|mbac| Model::parse(&mbac)))
     }
 }

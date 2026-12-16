@@ -16,7 +16,7 @@ use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
 
-use super::{alloc, figure, free, texture};
+use super::{IAllocator, figure, texture};
 use crate::context::WIPICContext;
 
 const PROJECTION_PERSPECTIVE: u32 = 1;
@@ -64,7 +64,7 @@ struct IntArray {
 #[repr(C)]
 struct State {
     // Apps treat a non-zero first word as a live object.
-    allocator: WIPICWord,
+    allocator: IAllocator,
     vram: Vram,
     view: Affine,
     center_x: i32,
@@ -93,7 +93,7 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
     tracing::debug!("OEMC_Micro3D_Render_initialize({this:#x}, {allocator:#x})");
 
     let mut render = Render::zeroed();
-    render.state.allocator = allocator;
+    render.state.allocator = IAllocator(allocator);
     // Blending is enabled by default, as in the MascotCapsule v3 Effect3D default.
     render.state.attribute = EnvironmentAttribute::SEMI_TRANSPARENT;
     // MascotCapsule v3 Light() defaults: direction +z at full intensity, no ambient light.
@@ -106,7 +106,7 @@ pub async fn finalize(context: &mut dyn WIPICContext, this: WIPICWord) -> Result
 
     let state: State = read_generic(context, this)?;
     if state.queue.address != 0 {
-        free(context, state.allocator, state.queue.address).await?;
+        state.allocator.free(context, state.queue.address).await?;
     }
     write_generic(context, this, Render::zeroed())
 }
@@ -250,7 +250,7 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
     };
     let mut target = Target::new(&mut canvas, None, false, clip, clip);
     let reader: &dyn WIPICContext = context;
-    scene::flush(&mut polygons, &mut target, |handle| texture::decode(reader, handle))?;
+    scene::flush(&mut polygons, &mut target, |handle| texture::texture(reader, handle))?;
     context.write_bytes(vram.buffer, &canvas.image().raw())?;
     Ok(1)
 }
@@ -258,20 +258,20 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
 pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure: WIPICWord) -> Result<WIPICWord> {
     tracing::debug!("OEMC_Micro3D_Render_drawFigure({this:#x}, {figure:#x})");
 
-    let Some((model, posture)) = figure::decode(context, figure)? else {
+    let Some((model, posture)) = figure::posed_model(context, figure)? else {
         return Ok(0);
     };
     let render: Render = read_generic(context, this)?;
     let Some((layout, effect)) = layout_and_effect(&render) else {
         return Ok(0);
     };
-    let figure = Figure {
+    let scene_figure = Figure {
         model: &model,
         posture: &posture,
         texture: render.state.texture,
     };
     let mut polygons = Vec::new();
-    scene::submit_figure(&layout, &effect, &figure, &mut polygons);
+    scene::submit_figure(&layout, &effect, &scene_figure, &mut polygons);
     enqueue(context, this, render, &polygons).await
 }
 
@@ -361,7 +361,7 @@ async fn enqueue(context: &mut dyn WIPICContext, this: WIPICWord, mut render: Re
     let length = queue.length + polygons.len() as u32;
     if length > queue.capacity {
         let capacity = length.max(queue.capacity * 2);
-        let address = alloc(context, allocator, capacity * size_of::<Polygon>() as u32).await?;
+        let address = allocator.alloc(context, capacity * size_of::<Polygon>() as u32).await?;
         if address == 0 {
             return Ok(0);
         }
@@ -369,7 +369,7 @@ async fn enqueue(context: &mut dyn WIPICContext, this: WIPICWord, mut render: Re
             let mut queued = vec![0u8; queue.length as usize * size_of::<Polygon>()];
             context.read_bytes(queue.address, &mut queued)?;
             context.write_bytes(address, &queued)?;
-            free(context, allocator, queue.address).await?;
+            allocator.free(context, queue.address).await?;
         }
         queue.address = address;
         queue.capacity = capacity;

@@ -125,13 +125,14 @@ impl Graphics3D {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "command").await);
         }
         let graphics = Self::bound_graphics(jvm, &this).await?;
-        // The count is a separate argument here; the command word carries it in bits 16-23 (Graphics3D.drawCommandList).
-        let Some(command) = Command::decode(command as u32 | (num_primitives as u32) << 16) else {
+        let Some(mut command) = Command::decode(command as u32) else {
             return Ok(());
         };
+        // The count is a separate argument here; drawCommandList's command words carry it.
+        command.count = num_primitives as usize;
         // Points, lines and point sprites go on top of everything else (programming manual §4.4.2), which the
         // queue does not order.
-        if command.vertices == 2 {
+        if command.vertex_count == 2 {
             tracing::warn!("Unsupported primitive lines");
             return Ok(());
         }
@@ -184,13 +185,13 @@ impl Graphics3D {
             return Ok(());
         };
         let effect = Effect3D::effect(jvm, &effect).await?;
-        let figure = scene::Figure {
+        let scene_figure = scene::Figure {
             model: &model,
             posture: &posture,
             texture: Self::texture_handle(jvm, &this, texture).await?,
         };
         let mut polygons = Self::queued(jvm, &this).await?;
-        scene::submit_figure(&layout, &effect, &figure, &mut polygons);
+        scene::submit_figure(&layout, &effect, &scene_figure, &mut polygons);
         Self::set_queue(jvm, &this, &polygons).await
     }
 
@@ -298,18 +299,12 @@ impl Graphics3D {
     }
 
     async fn queued(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<Polygon>> {
-        let queue: ClassInstanceRef<Array<i8>> = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B").await?;
-        if queue.is_null() {
-            return Ok(Vec::new());
-        }
-        let bytes: Vec<i8> = jvm.load_array(&queue, 0, jvm.array_length(&queue).await?).await?;
-        Ok(pod_collect_to_vec(&bytes))
+        let queue = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B").await?;
+        Ok(super::bytes(jvm, &queue).await?.map_or(Vec::new(), |bytes| pod_collect_to_vec(&bytes)))
     }
 
     async fn set_queue(jvm: &Jvm, this: &ClassInstanceRef<Self>, polygons: &[Polygon]) -> JvmResult<()> {
-        let bytes: &[i8] = cast_slice(polygons);
-        let queue = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&queue, 0, bytes.iter().copied()).await?;
+        let queue = super::byte_array(jvm, cast_slice(polygons)).await?;
         jvm.put_field(this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B", queue).await
     }
 

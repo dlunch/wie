@@ -1,17 +1,17 @@
 use alloc::vec::Vec;
 
 use bitflags::bitflags;
+use bytemuck::{Pod, Zeroable, pod_read_unaligned};
 use glam::{DAffine3, DVec3, IVec2, IVec3};
 
 use wie_backend::canvas::Color;
 
-use crate::{bits::Bits, fixed::FixedVector, primitive::Blend};
+use crate::{bits::Bits, primitive::Blend};
 
 // The layout this parser reads: version 5 with bit-packed vertices and normals, polygon format 3 and bone
 // format 1.
 const VERSION: u8 = 5;
 const FORMATS: [u8; 4] = [2, 2, 3, 1];
-const HEADER_BITS: usize = 64;
 
 // Vertex chunks hold up to 64 vertices whose components all have one of these sizes.
 const VERTEX_COMPONENT_BITS: [u32; 4] = [8, 10, 13, 16];
@@ -19,7 +19,25 @@ const VERTEX_COMPONENT_BITS: [u32; 4] = [8, 10, 13, 16];
 // Normals are stored with 64 = 1.0; an x of -64 marks one of the six axis directions instead, in the order
 // observed on a sphere model.
 const NORMAL_ONE: i32 = 64;
-const NORMAL_AXES: [[i32; 3]; 6] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1]];
+const NORMAL_AXES: [DVec3; 6] = [DVec3::X, DVec3::Y, DVec3::Z, DVec3::NEG_X, DVec3::NEG_Y, DVec3::NEG_Z];
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Header {
+    _magic: [u8; 2],
+    version: u8,
+    _reserved: u8,
+    formats: [u8; 4],
+    vertex_count: u16,
+    textured_triangles: u16,
+    textured_quads: u16,
+    bone_count: u16,
+    color_triangles: u16,
+    color_quads: u16,
+    texture_count: u16,
+    pattern_count: u16,
+    color_count: u16,
+}
 
 bitflags! {
     /// A polygon's attributes (BAC 4.2.4.1.3); the bit positions are those observed in model data.
@@ -46,7 +64,8 @@ impl Material {
         }
     }
 
-    /// Subtractive blending (both blend bits) and the other bits (such as specular) are not drawn.
+    /// Subtractive blending (both blend bits) is drawn as normal blending, and other bits (such as specular) are
+    /// ignored.
     fn supported(self) -> bool {
         Self::from_bits(self.bits()).is_some() && !self.contains(Self::BLEND)
     }
@@ -75,23 +94,30 @@ pub struct Bone {
 
 pub struct Model {
     pub vertices: Vec<IVec3>,
-    pub normals: Vec<FixedVector>,
+    pub normals: Vec<DVec3>,
     pub faces: Vec<Face>,
     pub bones: Vec<Bone>,
 }
 
 impl Model {
     pub fn parse(data: &[u8]) -> Option<Self> {
-        if data[2] != VERSION || data[4..8] != FORMATS {
-            tracing::warn!("Unsupported MBAC version {} formats {:?}", data[2], &data[4..8]);
+        let header: Header = pod_read_unaligned(data.get(..size_of::<Header>())?);
+        if header.version != VERSION || header.formats != FORMATS {
+            tracing::warn!("Unsupported MBAC version {} formats {:?}", header.version, header.formats);
             return None;
         }
+        let count = |value: u16| usize::from(u16::from_le(value));
+        let vertex_count = count(header.vertex_count);
+        let textured_triangles = count(header.textured_triangles);
+        let textured_quads = count(header.textured_quads);
+        let bone_count = count(header.bone_count);
+        let color_triangles = count(header.color_triangles);
+        let color_quads = count(header.color_quads);
+        let texture_count = count(header.texture_count);
+        let pattern_count = count(header.pattern_count);
+        let color_count = count(header.color_count);
 
-        let mut bits = Bits::new(data);
-        bits.skip(HEADER_BITS);
-        let [vertex_count, textured_triangles, textured_quads, bone_count, color_triangles, color_quads] =
-            [(); 6].map(|_| bits.unsigned(16) as usize);
-        let [texture_count, pattern_count, color_count] = [(); 3].map(|_| bits.unsigned(16) as usize);
+        let mut bits = Bits::new(&data[size_of::<Header>()..]);
         if texture_count > 1 || pattern_count > 1 {
             tracing::warn!("MBAC with {texture_count} textures and {pattern_count} patterns: all are drawn with the first texture");
         }
@@ -112,16 +138,14 @@ impl Model {
         let normals = (0..vertex_count)
             .map(|_| {
                 let x = bits.signed(7);
-                let normal = if x == -NORMAL_ONE {
-                    NORMAL_AXES[bits.unsigned(3) as usize].map(|component| f64::from(component * NORMAL_ONE))
-                } else {
-                    let y = bits.signed(7);
-                    let z = libm::sqrt(f64::from((NORMAL_ONE * NORMAL_ONE - x * x - y * y).max(0)));
-                    // The sign bit set means negative z, as observed on a sphere model.
-                    let z = if bits.unsigned(1) == 1 { -z } else { z };
-                    [f64::from(x), f64::from(y), z]
-                };
-                FixedVector::from(DVec3::from_array(normal) / f64::from(NORMAL_ONE))
+                if x == -NORMAL_ONE {
+                    return NORMAL_AXES[bits.unsigned(3) as usize];
+                }
+                let y = bits.signed(7);
+                let z = libm::sqrt(f64::from((NORMAL_ONE * NORMAL_ONE - x * x - y * y).max(0)));
+                // The sign bit set means negative z, as observed on a sphere model.
+                let z = if bits.unsigned(1) == 1 { -z } else { z };
+                DVec3::new(f64::from(x), f64::from(y), z) / f64::from(NORMAL_ONE)
             })
             .collect();
         bits.align();
@@ -257,8 +281,8 @@ mod tests {
 
         assert_eq!(cast_slice::<_, [i32; 3]>(&model.vertices), [[1, -2, 3], [300, -400, 500], [-511, 0, 7]]);
         assert_eq!(
-            cast_slice::<_, [i32; 3]>(&model.normals),
-            [[0, 0, 4096], [0, 0, -4096], [1536, -2048, 3197]]
+            model.normals,
+            [DVec3::Z, DVec3::NEG_Z, DVec3::new(24.0, -32.0, libm::sqrt(2496.0)) / 64.0]
         );
         let [face] = &model.faces[..] else { panic!("one face expected") };
         let material = face.material;

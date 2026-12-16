@@ -62,7 +62,7 @@ pub struct Effect {
 impl Effect {
     /// The `light` vector of a light travelling along `direction`, of any length, with `intensity`.
     pub fn light_vector(direction: IVec3, intensity: Fixed) -> FixedVector {
-        (DVec3::from(FixedVector::unit(direction)) * -intensity.to_f64()).into()
+        (direction.as_dvec3().normalize_or(DVec3::Z) * -intensity.to_f64()).into()
     }
 }
 
@@ -130,20 +130,21 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
     let command = &primitives.command;
     // Lines are never lit (MascotCapsule v3 programming manual §4.4.2).
     let lit = command.attribute.contains(PrimitiveAttribute::LIGHTING)
-        && command.normals
-        && command.vertices > 2
+        && command.has_normals
+        && command.vertex_count > 2
         && effect.attribute.contains(EnvironmentAttribute::LIGHTING);
+    let light = DVec3::from(effect.light).as_vec3();
 
     for index in 0..command.count {
         let shade = if lit {
-            shade(effect, &layout.view, primitives.normals[index])
+            shade(effect.ambient, light, &layout.view, DVec3::from(primitives.normals[index]))
         } else {
             1.0
         };
-        let vertices = (index * command.vertices..(index + 1) * command.vertices)
+        let vertices = (index * command.vertex_count..(index + 1) * command.vertex_count)
             .map(|vertex| {
                 let position = layout.view.transform_point3(primitives.coords[vertex].as_dvec3()).as_vec3();
-                let texture_coord = if command.texture_coords {
+                let texture_coord = if command.has_texture_coords {
                     primitives.texture_coords[vertex].as_vec2()
                 } else {
                     Vec2::ZERO
@@ -157,12 +158,12 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
             .collect();
         let shape = Shape {
             vertices,
-            color: if command.colors {
+            color: if command.has_colors {
                 Vec4::from(Rgb8Pixel::to_color(primitives.colors[index])).truncate()
             } else {
                 Vec3::ONE
             },
-            texture: if command.texture_coords { primitives.texture } else { 0 },
+            texture: if command.has_texture_coords { primitives.texture } else { 0 },
             attribute: command.attribute,
             cull_back: false,
         };
@@ -181,6 +182,7 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
     transforms.resize(model.vertices.len(), layout.view);
 
     let lit = effect.attribute.contains(EnvironmentAttribute::LIGHTING);
+    let light = DVec3::from(effect.light).as_vec3();
     let view_vertices: Vec<(Vec3, f32)> = model
         .vertices
         .iter()
@@ -188,7 +190,7 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
         .zip(&transforms)
         .map(|((&vertex, &normal), transform)| {
             let position = transform.transform_point3(vertex.as_dvec3()).as_vec3();
-            (position, if lit { shade(effect, transform, normal) } else { 1.0 })
+            (position, if lit { shade(effect.ambient, light, transform, normal) } else { 1.0 })
         })
         .collect();
 
@@ -220,12 +222,11 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
     }
 }
 
-/// The diffuse lighting factor: ambient intensity plus the cosine between the light vector and the normal turned
-/// into view space by `transform`.
-fn shade(effect: &Effect, transform: &DAffine3, normal: FixedVector) -> f32 {
-    let normal = (transform.matrix3 * DVec3::from(normal)).as_vec3().normalize_or_zero();
-    let light = DVec3::from(effect.light).as_vec3();
-    effect.ambient.to_f64() as f32 + normal.dot(light).max(0.0)
+/// The diffuse lighting factor: `ambient` plus the cosine between the `light` vector and the normal turned into
+/// view space by `transform`.
+fn shade(ambient: Fixed, light: Vec3, transform: &DAffine3, normal: DVec3) -> f32 {
+    let normal = (transform.matrix3 * normal).as_vec3().normalize_or_zero();
+    ambient.to_f64() as f32 + normal.dot(light).max(0.0)
 }
 
 /// Clips and projects a shape, drops it if it faces away, and queues what is left.
@@ -238,13 +239,12 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
         cull_back,
     } = shape;
     let depth = vertices.iter().map(|vertex| vertex.position.z).sum::<f32>() / vertices.len() as f32;
-    let corners = vertices.len();
+    let closed = vertices.len() > 2;
 
     let size = Vec2::new(layout.target_size.0 as f32, layout.target_size.1 as f32);
     let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
     let projected: Vec<PolygonVertex> = match layout.projection {
         Projection::Perspective { near, far, angle } => {
-            let closed = corners > 2;
             vertices = clip(vertices, closed, near as f32, |z| z >= near as f32);
             vertices = clip(vertices, closed, far as f32, |z| z <= far as f32);
             let scale = size.x / 2.0 / libm::tan(angle.radians() / 2.0) as f32;
@@ -271,7 +271,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
             })
             .collect(),
     };
-    if projected.len() < corners.min(3) {
+    if projected.len() < if closed { 3 } else { 2 } {
         return;
     }
     if cull_back {

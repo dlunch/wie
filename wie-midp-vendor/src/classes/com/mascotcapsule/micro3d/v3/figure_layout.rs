@@ -40,7 +40,7 @@ impl FigureLayout {
         tracing::debug!("com.mascotcapsule.micro3d.v3.FigureLayout::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        // No transform, parallel projection at scale 512, centre (0, 0) (FigureLayout()).
+        // Parallel projection (FigureLayout()).
         jvm.put_field(
             &this,
             "com/mascotcapsule/micro3d/v3/FigureLayout",

@@ -35,7 +35,6 @@ fn segment_transform(segment: &Segment, frame: Frame) -> DAffine3 {
         Segment::Keyed(channels) => channels,
     };
     let Channels { translation, rotation, roll } = channels;
-    let frame = frame.to_f64();
 
     // Roll about +z, then turn +z to the rotate vector by the shortest arc, then translate (TRA 4.2.3).
     let roll = sample(roll, frame, Angle::radians);
@@ -47,15 +46,15 @@ fn segment_transform(segment: &Segment, frame: Frame) -> DAffine3 {
 
 /// Interpolates linearly between the keys around `frame`; before the first and after the last key that key
 /// holds, and without keys the value is zero.
-fn sample<T: Copy, V>(keys: &[Key<T>], frame: f64, value: impl Fn(T) -> V) -> V
+fn sample<T: Copy, V>(keys: &[Key<T>], frame: Frame, value: impl Fn(T) -> V) -> V
 where
     V: Copy + Default + Add<Output = V> + Sub<Output = V> + Mul<f64, Output = V>,
 {
-    let next = keys.partition_point(|key| f64::from(key.frame) <= frame);
+    let next = keys.partition_point(|key| key.frame <= frame);
     let (Some(before), Some(after)) = (next.checked_sub(1).and_then(|index| keys.get(index)), keys.get(next)) else {
         return keys.get(next.saturating_sub(1)).map_or(V::default(), |key| value(key.value));
     };
-    let t = (frame - f64::from(before.frame)) / f64::from(after.frame - before.frame);
+    let t = f64::from(frame.0 - before.frame.0) / f64::from(after.frame.0 - before.frame.0);
     let (start, end) = (value(before.value), value(after.value));
     start + (end - start) * t
 }
@@ -91,16 +90,16 @@ mod tests {
                 Segment::Keyed(Channels {
                     translation: vec![
                         Key {
-                            frame: 0,
+                            frame: Frame(0),
                             value: IVec3::new(0, 0, 0),
                         },
                         Key {
-                            frame: 10,
+                            frame: Frame::new(10),
                             value: IVec3::new(20, 0, 0),
                         },
                     ],
                     rotation: vec![Key {
-                        frame: 0,
+                        frame: Frame(0),
                         value: IVec3::new(4096, 0, 0),
                     }],
                     roll: Vec::new(),
