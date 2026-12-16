@@ -24,19 +24,38 @@ impl Texture {
         jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
+        b: ClassInstanceRef<Array<i8>>,
+        is_for_model: bool,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Texture::<init>({this:?}, {b:?}, {is_for_model})");
+
+        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        let Some(bytes) = super::bytes(jvm, &b).await? else {
+            return Err(jvm.exception("java/lang/NullPointerException", "b").await);
+        };
+        if texture::decode(&bytes).is_none() {
+            return Err(jvm.exception("java/lang/RuntimeException", "texture data").await);
+        }
+        // A copy: later changes to the caller's array do not reach the loaded data.
+        let bmp = super::byte_array(jvm, &bytes).await?;
+        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Texture", "bmp", "[B", bmp).await?;
+        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Texture", "isForModel", "Z", is_for_model)
+            .await
+    }
+
+    #[method(constructor, public)]
+    async fn init_with_resource(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
         name: ClassInstanceRef<String>,
         is_for_model: bool,
     ) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Texture::<init>({this:?}, {name:?}, {is_for_model})");
 
-        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
         let bytes = super::resource(jvm, &name).await?;
-        if texture::decode(&bytes).is_none() {
-            return Err(jvm.exception("java/lang/RuntimeException", "texture data").await);
-        }
-        let bmp = super::byte_array(jvm, &bytes).await?;
-        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Texture", "bmp", "[B", bmp).await?;
-        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Texture", "isForModel", "Z", is_for_model)
+        let b = super::byte_array(jvm, &bytes).await?;
+        jvm.invoke_special(&this, "com/mascotcapsule/micro3d/v3/Texture", "<init>", "([BZ)V", (b, is_for_model))
             .await
     }
 

@@ -30,16 +30,29 @@ pub struct Figure {
 #[java_methods]
 impl Figure {
     #[method(constructor, public)]
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
-        tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::<init>({this:?}, {name:?})");
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, b: ClassInstanceRef<Array<i8>>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::<init>({this:?}, {b:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        let bytes = super::resource(jvm, &name).await?;
+        let Some(bytes) = super::bytes(jvm, &b).await? else {
+            return Err(jvm.exception("java/lang/NullPointerException", "b").await);
+        };
         if Model::parse(&bytes).is_none() {
             return Err(jvm.exception("java/lang/RuntimeException", "model data").await);
         }
+        // A copy: later changes to the caller's array do not reach the loaded data.
         let mbac = super::byte_array(jvm, &bytes).await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B", mbac).await
+    }
+
+    #[method(constructor, public)]
+    async fn init_with_resource(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, name: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::<init>({this:?}, {name:?})");
+
+        let bytes = super::resource(jvm, &name).await?;
+        let b = super::byte_array(jvm, &bytes).await?;
+        jvm.invoke_special(&this, "com/mascotcapsule/micro3d/v3/Figure", "<init>", "([B)V", (b,))
+            .await
     }
 
     #[method(public, final)]
@@ -85,6 +98,34 @@ impl Figure {
             "texture",
             "Lcom/mascotcapsule/micro3d/v3/Texture;",
             t,
+        )
+        .await
+    }
+
+    #[method(public, final, name = "setTexture")]
+    async fn set_textures(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, t: ClassInstanceRef<Array<Texture>>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::setTexture({this:?}, {t:?})");
+
+        if t.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "t").await);
+        }
+        let textures: Vec<ClassInstanceRef<Texture>> = jvm.load_array(&t, 0, jvm.array_length(&t).await?).await?;
+        for texture in &textures {
+            if texture.is_null() {
+                return Err(jvm.exception("java/lang/NullPointerException", "t").await);
+            }
+            if !Texture::is_for_model(jvm, texture).await? {
+                return Err(jvm.exception("java/lang/IllegalArgumentException", "environment map").await);
+            }
+        }
+        // Polygons of every texture index are drawn with the first texture.
+        let first = textures.into_iter().next().unwrap_or(ClassInstanceRef::new(None));
+        jvm.put_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Figure",
+            "texture",
+            "Lcom/mascotcapsule/micro3d/v3/Texture;",
+            first,
         )
         .await
     }
