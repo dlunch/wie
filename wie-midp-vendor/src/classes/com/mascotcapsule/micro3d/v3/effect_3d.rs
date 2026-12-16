@@ -8,9 +8,14 @@ use wie_micro3d::{
     scene::{Effect, EnvironmentAttribute},
 };
 
+use crate::classes::com::mascotcapsule::micro3d::v3::Light;
+
 // class com.mascotcapsule.micro3d.v3.Effect3D
 #[java_class(name = "com/mascotcapsule/micro3d/v3/Effect3D", public)]
 pub struct Effect3D {
+    // Null for no light.
+    #[field(private)]
+    light: ClassInstanceRef<Light>,
     #[field(private)]
     transparency: bool,
 }
@@ -43,17 +48,41 @@ impl Effect3D {
         Ok(())
     }
 
+    #[method(public, final)]
+    async fn set_light(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, light: ClassInstanceRef<Light>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setLight({this:?}, {light:?})");
+
+        // The effect keeps the reference, as FigureLayout keeps its transform.
+        jvm.put_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Effect3D",
+            "light",
+            "Lcom/mascotcapsule/micro3d/v3/Light;",
+            light,
+        )
+        .await
+    }
+
     pub async fn effect(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Effect> {
         let transparency: bool = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Effect3D", "transparency", "Z").await?;
-        Ok(Effect {
-            attribute: if transparency {
-                EnvironmentAttribute::SEMI_TRANSPARENT
-            } else {
-                EnvironmentAttribute::empty()
-            },
-            // Without a light nothing is lit, so the light terms are unused.
-            ambient: Fixed(0),
-            light: FixedVector::zeroed(),
-        })
+        let light: ClassInstanceRef<Light> = jvm
+            .get_field(
+                this,
+                "com/mascotcapsule/micro3d/v3/Effect3D",
+                "light",
+                "Lcom/mascotcapsule/micro3d/v3/Light;",
+            )
+            .await?;
+        let lit = !light.is_null();
+        // Without a light nothing is lit, so the light terms are unused.
+        let (ambient, light) = if lit {
+            Light::terms(jvm, &light).await?
+        } else {
+            (Fixed(0), FixedVector::zeroed())
+        };
+        let mut attribute = EnvironmentAttribute::empty();
+        attribute.set(EnvironmentAttribute::LIGHTING, lit);
+        attribute.set(EnvironmentAttribute::SEMI_TRANSPARENT, transparency);
+        Ok(Effect { attribute, ambient, light })
     }
 }

@@ -59,6 +59,13 @@ pub struct Effect {
     pub light: FixedVector,
 }
 
+impl Effect {
+    /// The `light` vector of a light travelling along `direction`, of any length, with `intensity`.
+    pub fn light_vector(direction: IVec3, intensity: Fixed) -> FixedVector {
+        (DVec3::from(FixedVector::unit(direction)) * -intensity.to_f64()).into()
+    }
+}
+
 pub struct Primitives<'a> {
     pub command: Command,
     pub coords: &'a [IVec3],

@@ -65,6 +65,20 @@ impl AffineTrans {
         Self::set_affine(jvm, &this, product).await
     }
 
+    #[method(public, final, name = "mul")]
+    async fn mul_pair(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        a1: ClassInstanceRef<AffineTrans>,
+        a2: ClassInstanceRef<AffineTrans>,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.AffineTrans::mul({this:?}, {a1:?}, {a2:?})");
+
+        let product = Self::affine(jvm, &a1).await?.multiply(Self::affine(jvm, &a2).await?);
+        Self::set_affine(jvm, &this, product).await
+    }
+
     #[method(public, final)]
     async fn rotation_x(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, r: i32) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.AffineTrans::rotationX({this:?}, {r})");

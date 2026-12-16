@@ -8,11 +8,11 @@ use wie_backend::render::target::Target;
 use wie_jvm_support::{WieJvmContext, WieResultExt};
 use wie_micro3d::{
     primitive::Command,
-    scene::{self, Polygon, Primitives},
+    scene::{self, Layout, Polygon, Primitives},
 };
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
-use crate::classes::com::mascotcapsule::micro3d::v3::{Effect3D, FigureLayout, Texture};
+use crate::classes::com::mascotcapsule::micro3d::v3::{Effect3D, Figure, FigureLayout, Texture};
 
 // class com.mascotcapsule.micro3d.v3.Graphics3D
 #[java_class(name = "com/mascotcapsule/micro3d/v3/Graphics3D", public)]
@@ -22,6 +22,9 @@ pub struct Graphics3D {
     // Polygons registered since the last flush, as the bytes of `Polygon`s; null when empty.
     #[field(private)]
     queue: ClassInstanceRef<Array<i8>>,
+    // Textures of the queued polygons: handle n is element n - 1, handle 0 is none; null when empty.
+    #[field(private)]
+    textures: ClassInstanceRef<Array<Texture>>,
 }
 
 #[java_methods]
@@ -121,7 +124,7 @@ impl Graphics3D {
         if command < 0 || !(1..=Self::MAX_PRIMITIVES).contains(&num_primitives) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "command").await);
         }
-        let mut graphics = Self::bound_graphics(jvm, &this).await?;
+        let graphics = Self::bound_graphics(jvm, &this).await?;
         // The count is a separate argument here; the command word carries it in bits 16-23 (Graphics3D.drawCommandList).
         let Some(command) = Command::decode(command as u32 | (num_primitives as u32) << 16) else {
             return Ok(());
@@ -137,6 +140,107 @@ impl Graphics3D {
         for ((content, array), length) in contents.iter_mut().zip(&arrays).zip(command.array_lengths()) {
             *content = jvm.load_array(array, 0, length).await?;
         }
+        let Some(layout) = Self::target_layout(jvm, graphics, &layout, x, y).await? else {
+            return Ok(());
+        };
+        let effect = Effect3D::effect(jvm, &effect).await?;
+        let [coords, normals, texture_coords, colors] = &contents;
+        let primitives = Primitives {
+            command,
+            coords: cast_slice(coords),
+            normals: cast_slice(normals),
+            texture_coords: cast_slice(texture_coords),
+            colors: cast_slice(colors),
+            texture: Self::texture_handle(jvm, &this, texture).await?,
+        };
+        let mut polygons = Self::queued(jvm, &this).await?;
+        scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
+        Self::set_queue(jvm, &this, &polygons).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[method(public, final)]
+    async fn render_figure(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        figure: ClassInstanceRef<Figure>,
+        x: i32,
+        y: i32,
+        layout: ClassInstanceRef<FigureLayout>,
+        effect: ClassInstanceRef<Effect3D>,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Graphics3D::renderFigure({this:?}, {figure:?}, {x}, {y}, {layout:?}, {effect:?})");
+
+        if figure.is_null() || layout.is_null() || effect.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "argument").await);
+        }
+        let graphics = Self::bound_graphics(jvm, &this).await?;
+        // A disposed figure draws nothing (Figure.dispose).
+        let Some((model, posture, texture)) = Figure::posed_model(jvm, &figure).await? else {
+            return Ok(());
+        };
+        let Some(layout) = Self::target_layout(jvm, graphics, &layout, x, y).await? else {
+            return Ok(());
+        };
+        let effect = Effect3D::effect(jvm, &effect).await?;
+        let figure = scene::Figure {
+            model: &model,
+            posture: &posture,
+            texture: Self::texture_handle(jvm, &this, texture).await?,
+        };
+        let mut polygons = Self::queued(jvm, &this).await?;
+        scene::submit_figure(&layout, &effect, &figure, &mut polygons);
+        Self::set_queue(jvm, &this, &polygons).await
+    }
+
+    #[method(public, final)]
+    async fn flush(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Graphics3D::flush({this:?})");
+
+        let mut graphics = Self::bound_graphics(jvm, &this).await?;
+        let mut polygons = Self::queued(jvm, &this).await?;
+        let textures = Self::queued_textures(jvm, &this).await?;
+        jvm.put_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Graphics3D",
+            "queue",
+            "[B",
+            ClassInstanceRef::<Array<i8>>::new(None),
+        )
+        .await?;
+        jvm.put_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Graphics3D",
+            "textures",
+            "[Lcom/mascotcapsule/micro3d/v3/Texture;",
+            ClassInstanceRef::<Array<Texture>>::new(None),
+        )
+        .await?;
+        let mut images = Vec::with_capacity(textures.len());
+        for texture in &textures {
+            images.push(Texture::texture(jvm, texture).await?);
+        }
+
+        let image = Graphics::image(jvm, &mut graphics).await?;
+        let clip = Graphics::clip(jvm, &graphics).await?;
+        let mut canvas = Image::canvas(jvm, &image).await?;
+        let mut target = Target::new(&mut *canvas, None, false, clip, clip);
+        // The engine asks for each handle once.
+        scene::flush(&mut polygons, &mut target, |handle| Ok(images[handle as usize - 1].take()))
+            .or_java_exception(jvm, "java/lang/RuntimeException")
+            .await
+    }
+
+    /// The layout for the bound image, with the layout's centre moved by the rendering position and the Graphics
+    /// translation; None for a projection the engine does not draw.
+    async fn target_layout(
+        jvm: &Jvm,
+        mut graphics: ClassInstanceRef<Graphics>,
+        layout: &ClassInstanceRef<FigureLayout>,
+        x: i32,
+        y: i32,
+    ) -> JvmResult<Option<Layout>> {
         let image = Graphics::image(jvm, &mut graphics).await?;
         let width: i32 = jvm
             .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getWidth", "()I", ())
@@ -151,51 +255,31 @@ impl Graphics3D {
             .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateY", "()I", ())
             .await?;
         // The javadoc calls x and y the rendering position; they are taken as an offset of the layout's centre.
-        let Some(layout) = FigureLayout::layout(jvm, &layout, (width as u32, height as u32), (x + translate_x, y + translate_y)).await? else {
-            return Ok(());
-        };
-        let effect = Effect3D::effect(jvm, &effect).await?;
-        let [coords, normals, texture_coords, colors] = &contents;
-        let primitives = Primitives {
-            command,
-            coords: cast_slice(coords),
-            normals: cast_slice(normals),
-            texture_coords: cast_slice(texture_coords),
-            colors: cast_slice(colors),
-            texture: 0,
-        };
-        let mut polygons = Self::queued(jvm, &this).await?;
-        scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
-
-        let bytes: &[i8] = cast_slice(&polygons);
-        let queue = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&queue, 0, bytes.iter().copied()).await?;
-        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B", queue)
-            .await
+        FigureLayout::layout(jvm, layout, (width as u32, height as u32), (x + translate_x, y + translate_y)).await
     }
 
-    #[method(public, final)]
-    async fn flush(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::debug!("com.mascotcapsule.micro3d.v3.Graphics3D::flush({this:?})");
-
-        let mut graphics = Self::bound_graphics(jvm, &this).await?;
-        let mut polygons = Self::queued(jvm, &this).await?;
+    /// The queue's handle of `texture`, adding it to the `textures` field if it is not there yet.
+    async fn texture_handle(jvm: &Jvm, this: &ClassInstanceRef<Self>, texture: ClassInstanceRef<Texture>) -> JvmResult<u32> {
+        if texture.is_null() {
+            return Ok(0);
+        }
+        let mut textures = Self::queued_textures(jvm, this).await?;
+        if let Some(index) = textures.iter().position(|queued| queued.identity() == texture.identity()) {
+            return Ok(index as u32 + 1);
+        }
+        textures.push(texture);
+        let handle = textures.len() as u32;
+        let array = jvm.instantiate_array("Lcom/mascotcapsule/micro3d/v3/Texture;", textures.len()).await?;
+        jvm.store_array(&array, 0, textures).await?;
         jvm.put_field(
-            &this,
+            this,
             "com/mascotcapsule/micro3d/v3/Graphics3D",
-            "queue",
-            "[B",
-            ClassInstanceRef::<Array<i8>>::new(None),
+            "textures",
+            "[Lcom/mascotcapsule/micro3d/v3/Texture;",
+            array,
         )
         .await?;
-
-        let image = Graphics::image(jvm, &mut graphics).await?;
-        let clip = Graphics::clip(jvm, &graphics).await?;
-        let mut canvas = Image::canvas(jvm, &image).await?;
-        let mut target = Target::new(&mut *canvas, None, false, clip, clip);
-        scene::flush(&mut polygons, &mut target, |_| Ok(None))
-            .or_java_exception(jvm, "java/lang/RuntimeException")
-            .await
+        Ok(handle)
     }
 
     async fn bound_graphics(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Graphics>> {
@@ -221,14 +305,37 @@ impl Graphics3D {
         let bytes: Vec<i8> = jvm.load_array(&queue, 0, jvm.array_length(&queue).await?).await?;
         Ok(pod_collect_to_vec(&bytes))
     }
+
+    async fn set_queue(jvm: &Jvm, this: &ClassInstanceRef<Self>, polygons: &[Polygon]) -> JvmResult<()> {
+        let bytes: &[i8] = cast_slice(polygons);
+        let queue = jvm.instantiate_array("B", bytes.len()).await?;
+        jvm.store_array(&queue, 0, bytes.iter().copied()).await?;
+        jvm.put_field(this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B", queue).await
+    }
+
+    async fn queued_textures(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<ClassInstanceRef<Texture>>> {
+        let textures: ClassInstanceRef<Array<Texture>> = jvm
+            .get_field(
+                this,
+                "com/mascotcapsule/micro3d/v3/Graphics3D",
+                "textures",
+                "[Lcom/mascotcapsule/micro3d/v3/Texture;",
+            )
+            .await?;
+        if textures.is_null() {
+            return Ok(Vec::new());
+        }
+        jvm.load_array(&textures, 0, jvm.array_length(&textures).await?).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, vec, vec::Vec};
+    use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 
-    use jvm::{Array, ClassInstanceRef, JavaValue, Jvm, Result as JvmResult};
-    use test_utils::run_jvm_test;
+    use jvm::{Array, ClassInstance, ClassInstanceRef, JavaValue, Jvm, Result as JvmResult, runtime::JavaLangString};
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
+    use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
     use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
     async fn row(jvm: &Jvm, image: &ClassInstanceRef<Image>) -> JvmResult<Vec<i32>> {
@@ -245,6 +352,47 @@ mod tests {
         jvm.load_array(&pixels, 0, 8).await
     }
 
+    // A layout for an 8x8 target with its centre in the middle and a camera 100 units behind the origin, looking along
+    // +z with y down. Its 90° field of view puts x = 100 at distance 100 on the right edge.
+    async fn camera_layout(jvm: &Jvm) -> JvmResult<Arc<dyn ClassInstance>> {
+        let trans = jvm.new_class("com/mascotcapsule/micro3d/v3/AffineTrans", "()V", ()).await?;
+        let pos = jvm.new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, 0, -100)).await?;
+        let look = jvm.new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, 0, 4096)).await?;
+        let up = jvm.new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, -4096, 0)).await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &trans,
+                "com/mascotcapsule/micro3d/v3/AffineTrans",
+                "lookAt",
+                "(Lcom/mascotcapsule/micro3d/v3/Vector3D;Lcom/mascotcapsule/micro3d/v3/Vector3D;Lcom/mascotcapsule/micro3d/v3/Vector3D;)V",
+                (pos, look, up),
+            )
+            .await?;
+        let layout = jvm.new_class("com/mascotcapsule/micro3d/v3/FigureLayout", "()V", ()).await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &layout,
+                "com/mascotcapsule/micro3d/v3/FigureLayout",
+                "setAffineTrans",
+                "(Lcom/mascotcapsule/micro3d/v3/AffineTrans;)V",
+                (trans,),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &layout,
+                "com/mascotcapsule/micro3d/v3/FigureLayout",
+                "setPerspective",
+                "(III)V",
+                (1, 1000, 1024),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&layout, "com/mascotcapsule/micro3d/v3/FigureLayout", "setCenter", "(II)V", (4, 4))
+            .await?;
+        Ok(layout)
+    }
+
     #[test]
     fn render_primitives_draws_through_the_layout_camera_at_flush() {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
@@ -254,37 +402,7 @@ mod tests {
             let graphics: ClassInstanceRef<Graphics> = jvm
                 .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getGraphics", "()Ljavax/microedition/lcdui/Graphics;", ())
                 .await?;
-            // A camera 100 units behind the origin, looking along +z with y down.
-            let trans = jvm.new_class("com/mascotcapsule/micro3d/v3/AffineTrans", "()V", ()).await?;
-            let pos = jvm.new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, 0, -100)).await?;
-            let look = jvm.new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, 0, 4096)).await?;
-            let up = jvm.new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, -4096, 0)).await?;
-            let _: () = jvm
-                .invoke_virtual(
-                    &trans,
-                    "com/mascotcapsule/micro3d/v3/AffineTrans",
-                    "lookAt",
-                    "(Lcom/mascotcapsule/micro3d/v3/Vector3D;Lcom/mascotcapsule/micro3d/v3/Vector3D;Lcom/mascotcapsule/micro3d/v3/Vector3D;)V",
-                    (pos, look, up),
-                )
-                .await?;
-            let layout = jvm.new_class("com/mascotcapsule/micro3d/v3/FigureLayout", "()V", ()).await?;
-            let _: () = jvm
-                .invoke_virtual(
-                    &layout,
-                    "com/mascotcapsule/micro3d/v3/FigureLayout",
-                    "setAffineTrans",
-                    "(Lcom/mascotcapsule/micro3d/v3/AffineTrans;)V",
-                    (trans,),
-                )
-                .await?;
-            // A 90° field of view over 8 pixels: x = 100 at distance 100 lands on the right edge.
-            let _: () = jvm
-                .invoke_virtual(&layout, "com/mascotcapsule/micro3d/v3/FigureLayout", "setPerspective", "(III)V", (1, 1000, 1024))
-                .await?;
-            let _: () = jvm
-                .invoke_virtual(&layout, "com/mascotcapsule/micro3d/v3/FigureLayout", "setCenter", "(II)V", (4, 4))
-                .await?;
+            let layout = camera_layout(&jvm).await?;
             let effect = jvm.new_class("com/mascotcapsule/micro3d/v3/Effect3D", "()V", ()).await?;
             let graphics_3d = jvm.new_class("com/mascotcapsule/micro3d/v3/Graphics3D", "()V", ()).await?;
             let _: () = jvm
@@ -339,6 +457,135 @@ mod tests {
                 .await?;
             let red = 0xffff0000u32 as i32;
             assert_eq!(row(&jvm, &image).await?, [white, white, white, white, red, red, red, red]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn render_figure_draws_the_posed_lit_textured_model_at_flush() {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |_, system| async move {
+            // quad.mbac: one lit, double-sided quad textured with texel (0, 0), covering x 0..100 and y -50..50 on one
+            // bone. shift.mtra: one action moving that bone by -100 on x. red.bmp: a single red texel.
+            system.filesystem().add_virtual(
+                "micro3d.jar",
+                include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/micro3d.jar")).to_vec(),
+            );
+            let jvm = JvmSupport::new_jvm(
+                &system,
+                Some("micro3d.jar"),
+                Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]),
+                &[],
+                RustJavaJvmImplementation,
+            )
+            .await
+            .unwrap();
+            let image: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Image",
+                    "createImage",
+                    "(II)Ljavax/microedition/lcdui/Image;",
+                    (8, 8),
+                )
+                .await?;
+            let graphics: ClassInstanceRef<Graphics> = jvm
+                .invoke_virtual(
+                    &image,
+                    "javax/microedition/lcdui/Image",
+                    "getGraphics",
+                    "()Ljavax/microedition/lcdui/Graphics;",
+                    (),
+                )
+                .await?;
+
+            let name = JavaLangString::from_rust_string(&jvm, "/quad.mbac").await?;
+            let figure = jvm
+                .new_class("com/mascotcapsule/micro3d/v3/Figure", "(Ljava/lang/String;)V", (name,))
+                .await?;
+            let name = JavaLangString::from_rust_string(&jvm, "/red.bmp").await?;
+            let texture = jvm
+                .new_class("com/mascotcapsule/micro3d/v3/Texture", "(Ljava/lang/String;Z)V", (name, true))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &figure,
+                    "com/mascotcapsule/micro3d/v3/Figure",
+                    "setTexture",
+                    "(Lcom/mascotcapsule/micro3d/v3/Texture;)V",
+                    (texture,),
+                )
+                .await?;
+            let name = JavaLangString::from_rust_string(&jvm, "/shift.mtra").await?;
+            let action_table = jvm
+                .new_class("com/mascotcapsule/micro3d/v3/ActionTable", "(Ljava/lang/String;)V", (name,))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &figure,
+                    "com/mascotcapsule/micro3d/v3/Figure",
+                    "setPosture",
+                    "(Lcom/mascotcapsule/micro3d/v3/ActionTable;II)V",
+                    (action_table, 0, 0),
+                )
+                .await?;
+
+            // Half ambient light and no directional light: the texel is drawn at half intensity.
+            let direction = jvm.new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, 0, 4096)).await?;
+            let light = jvm
+                .new_class(
+                    "com/mascotcapsule/micro3d/v3/Light",
+                    "(Lcom/mascotcapsule/micro3d/v3/Vector3D;II)V",
+                    (direction, 0, 2048),
+                )
+                .await?;
+            let effect = jvm.new_class("com/mascotcapsule/micro3d/v3/Effect3D", "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &effect,
+                    "com/mascotcapsule/micro3d/v3/Effect3D",
+                    "setLight",
+                    "(Lcom/mascotcapsule/micro3d/v3/Light;)V",
+                    (light,),
+                )
+                .await?;
+            let layout = camera_layout(&jvm).await?;
+            let graphics_3d = jvm.new_class("com/mascotcapsule/micro3d/v3/Graphics3D", "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &graphics_3d,
+                    "com/mascotcapsule/micro3d/v3/Graphics3D",
+                    "bind",
+                    "(Ljavax/microedition/lcdui/Graphics;)V",
+                    (graphics.clone(),),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &graphics_3d,
+                    "com/mascotcapsule/micro3d/v3/Graphics3D",
+                    "renderFigure",
+                    "(Lcom/mascotcapsule/micro3d/v3/Figure;IILcom/mascotcapsule/micro3d/v3/FigureLayout;Lcom/mascotcapsule/micro3d/v3/Effect3D;)V",
+                    (figure, 0, 0, layout, effect),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&graphics_3d, "com/mascotcapsule/micro3d/v3/Graphics3D", "flush", "()V", ())
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &graphics_3d,
+                    "com/mascotcapsule/micro3d/v3/Graphics3D",
+                    "release",
+                    "(Ljavax/microedition/lcdui/Graphics;)V",
+                    (graphics,),
+                )
+                .await?;
+
+            let (dark_red, white) = (0xff800000u32 as i32, 0xffffffffu32 as i32);
+            assert_eq!(
+                row(&jvm, &image).await?,
+                [dark_red, dark_red, dark_red, dark_red, white, white, white, white]
+            );
             Ok(())
         })
         .unwrap();
