@@ -172,9 +172,17 @@ impl Graphics3D {
         }
         let graphics = Self::bound_graphics(jvm, &this).await?;
         // A disposed figure draws nothing (Figure.dispose).
-        let Some((model, posture, texture)) = Figure::posed_model(jvm, &figure).await? else {
+        let Some((model, posture)) = Figure::posed_model(jvm, &figure).await? else {
             return Ok(());
         };
+        let texture = jvm
+            .get_field(
+                &figure,
+                "com/mascotcapsule/micro3d/v3/Figure",
+                "texture",
+                "Lcom/mascotcapsule/micro3d/v3/Texture;",
+            )
+            .await?;
         let Some(layout) = Self::target_layout(jvm, graphics, &layout, x, y).await? else {
             return Ok(());
         };
