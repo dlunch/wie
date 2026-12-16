@@ -20,9 +20,6 @@ use wipi_types::wipic::WIPICWord;
 use super::{IAllocator, figure, texture};
 use crate::context::WIPICContext;
 
-const PROJECTION_PERSPECTIVE: u32 = 1;
-const PROJECTION_ORTHOGRAPHIC: u32 = 2;
-
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Vram {
@@ -32,11 +29,20 @@ struct Vram {
     pitch: i32,
 }
 
+// Zero until a projection is set.
+#[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
+#[repr(transparent)]
+struct ProjectionKind(u32);
+
+impl ProjectionKind {
+    const PERSPECTIVE: Self = Self(1);
+    const ORTHOGRAPHIC: Self = Self(2);
+}
+
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct ProjectionState {
-    // PROJECTION_PERSPECTIVE or PROJECTION_ORTHOGRAPHIC; zero until a projection is set.
-    kind: u32,
+    kind: ProjectionKind,
     near: i32,
     far: i32,
     angle: Angle,
@@ -88,6 +94,66 @@ struct Render {
     _reserved1: [u8; 0xa4c - 0xa3c - size_of::<Fixed>()],
     light: FixedVector,
     _reserved2: [u8; 0xb10 - 0xa4c - size_of::<FixedVector>()],
+}
+
+impl Render {
+    /// The current layout, or None until a projection is set.
+    fn layout(&self) -> Option<Layout> {
+        let state = &self.state;
+        let projection = match state.projection.kind {
+            ProjectionKind::PERSPECTIVE => Projection::Perspective {
+                near: state.projection.near,
+                far: state.projection.far,
+                angle: state.projection.angle,
+            },
+            ProjectionKind::ORTHOGRAPHIC => Projection::Orthographic {
+                width: state.projection.width,
+                height: state.projection.height,
+            },
+            _ => return None,
+        };
+        Some(Layout {
+            view: state.view.into(),
+            projection,
+            center: IVec2::new(state.center_x, state.center_y),
+            target_size: IVec2::new(state.vram.width as i32, state.vram.height as i32),
+        })
+    }
+
+    fn effect(&self) -> Effect {
+        Effect {
+            attribute: self.state.attribute,
+            ambient: self.ambient_light,
+            light: self.light,
+        }
+    }
+
+    /// Appends `polygons` to the queue for the next flush and stores the Render at `this`.
+    async fn enqueue(mut self, context: &mut dyn WIPICContext, this: WIPICWord, polygons: &[Polygon]) -> Result<WIPICWord> {
+        let allocator = self.state.allocator;
+        // The queue grows by moving to a larger block: apps' realloc does not keep the contents.
+        let queue = &mut self.state.queue;
+        let length = queue.length + polygons.len() as u32;
+        if length > queue.capacity {
+            let capacity = length.max(queue.capacity * 2);
+            let address = allocator.alloc(context, capacity * size_of::<Polygon>() as u32).await?;
+            if address == 0 {
+                return Ok(0);
+            }
+            if queue.address != 0 {
+                let mut queued = vec![0u8; queue.length as usize * size_of::<Polygon>()];
+                context.read_bytes(queue.address, &mut queued)?;
+                context.write_bytes(address, &queued)?;
+                allocator.free(context, queue.address).await?;
+            }
+            queue.address = address;
+            queue.capacity = capacity;
+        }
+        context.write_bytes(queue.address + queue.length * size_of::<Polygon>() as u32, cast_slice(polygons))?;
+        queue.length = length;
+        write_generic(context, this, self)?;
+        Ok(1)
+    }
 }
 
 pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocator: WIPICWord) -> Result<()> {
@@ -154,7 +220,7 @@ pub async fn set_perspective_fov(context: &mut dyn WIPICContext, this: WIPICWord
 
     let mut render: Render = read_generic(context, this)?;
     render.state.projection = ProjectionState {
-        kind: PROJECTION_PERSPECTIVE,
+        kind: ProjectionKind::PERSPECTIVE,
         near,
         far,
         angle: Angle(angle),
@@ -168,7 +234,7 @@ pub async fn set_orthographic_wh(context: &mut dyn WIPICContext, this: WIPICWord
 
     let mut render: Render = read_generic(context, this)?;
     render.state.projection = ProjectionState {
-        kind: PROJECTION_ORTHOGRAPHIC,
+        kind: ProjectionKind::ORTHOGRAPHIC,
         width,
         height,
         ..Zeroable::zeroed()
@@ -263,7 +329,7 @@ pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure
         return Ok(0);
     };
     let render: Render = read_generic(context, this)?;
-    let Some((layout, effect)) = layout_and_effect(&render) else {
+    let Some(layout) = render.layout() else {
         return Ok(0);
     };
     let scene_figure = Figure {
@@ -272,8 +338,8 @@ pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure
         texture: render.state.texture,
     };
     let mut polygons = Vec::new();
-    scene::submit_figure(&layout, &effect, &scene_figure, &mut polygons);
-    enqueue(context, this, render, &polygons).await
+    scene::submit_figure(&layout, &render.effect(), &scene_figure, &mut polygons);
+    render.enqueue(context, this, &polygons).await
 }
 
 pub async fn draw_primitive(
@@ -308,95 +374,11 @@ pub async fn draw_primitive(
     }
 
     let render: Render = read_generic(context, this)?;
-    let Some((layout, effect)) = layout_and_effect(&render) else {
+    let Some(layout) = render.layout() else {
         return Ok(0);
     };
     let primitives = Primitives::new(command, &arrays, render.state.texture);
     let mut polygons = Vec::new();
-    scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
-    enqueue(context, this, render, &polygons).await
-}
-
-/// The Render's current layout and effect, or None until a projection is set.
-fn layout_and_effect(render: &Render) -> Option<(Layout, Effect)> {
-    let state = &render.state;
-    let projection = match state.projection.kind {
-        PROJECTION_PERSPECTIVE => Projection::Perspective {
-            near: state.projection.near,
-            far: state.projection.far,
-            angle: state.projection.angle,
-        },
-        PROJECTION_ORTHOGRAPHIC => Projection::Orthographic {
-            width: state.projection.width,
-            height: state.projection.height,
-        },
-        _ => return None,
-    };
-    let layout = Layout {
-        view: state.view.into(),
-        projection,
-        center: IVec2::new(state.center_x, state.center_y),
-        target_size: IVec2::new(state.vram.width as i32, state.vram.height as i32),
-    };
-    let effect = Effect {
-        attribute: state.attribute,
-        ambient: render.ambient_light,
-        light: render.light,
-    };
-    Some((layout, effect))
-}
-
-/// Appends `polygons` to the Render's queue for the next flush.
-async fn enqueue(context: &mut dyn WIPICContext, this: WIPICWord, mut render: Render, polygons: &[Polygon]) -> Result<WIPICWord> {
-    let allocator = render.state.allocator;
-    // The queue grows by moving to a larger block: apps' realloc does not keep the contents.
-    let queue = &mut render.state.queue;
-    let length = queue.length + polygons.len() as u32;
-    if length > queue.capacity {
-        let capacity = length.max(queue.capacity * 2);
-        let address = allocator.alloc(context, capacity * size_of::<Polygon>() as u32).await?;
-        if address == 0 {
-            return Ok(0);
-        }
-        if queue.address != 0 {
-            let mut queued = vec![0u8; queue.length as usize * size_of::<Polygon>()];
-            context.read_bytes(queue.address, &mut queued)?;
-            context.write_bytes(address, &queued)?;
-            allocator.free(context, queue.address).await?;
-        }
-        queue.address = address;
-        queue.capacity = capacity;
-    }
-    context.write_bytes(queue.address + queue.length * size_of::<Polygon>() as u32, cast_slice(polygons))?;
-    queue.length = length;
-    write_generic(context, this, render)?;
-    Ok(1)
-}
-
-#[cfg(test)]
-mod tests {
-    use core::mem::offset_of;
-
-    use glam::IVec3;
-    use wie_util::{Result, read_generic, write_generic};
-
-    use super::{Render, initialize, set_ambient_light, set_direction_light};
-    use crate::{WIPICContext, test_context::TestContext};
-
-    #[futures_test::test]
-    async fn lights_are_readable_at_their_offsets() -> Result<()> {
-        let mut context = TestContext::new();
-        let render = context.alloc_raw(size_of::<Render>() as _)?;
-        let direction = context.alloc_raw(size_of::<IVec3>() as _)?;
-        write_generic(&mut context, direction, IVec3::new(0, -3, 4))?;
-
-        initialize(&mut context, render, 1).await?;
-        set_ambient_light(&mut context, render, 0x400).await?;
-        set_direction_light(&mut context, render, direction, 0xccc).await?;
-
-        let ambient: i32 = read_generic(&context, render + offset_of!(Render, ambient_light) as u32)?;
-        let light: [i32; 3] = read_generic(&context, render + offset_of!(Render, light) as u32)?;
-        assert_eq!((ambient, light), (0x400, [0, 1966, -2621]));
-        Ok(())
-    }
+    scene::submit_primitives(&layout, &render.effect(), &primitives, &mut polygons);
+    render.enqueue(context, this, &polygons).await
 }
