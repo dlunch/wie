@@ -24,7 +24,7 @@ mod test {
     use crate::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, PixelType, Rgb565Pixel, VecImageBuffer};
 
     use super::{
-        fragment::{BlendFactor, Cull, Falloff, Fog, FragmentState},
+        fragment::{BlendEquation, BlendFactor, Cull, Falloff, Fog, FragmentState},
         lighting::{Light, LightSource, Material, Spot},
         rasterizer::{ScreenVertex, line},
         target::Target,
@@ -85,6 +85,20 @@ mod test {
         line(&mut target, [start, end], &FragmentState::default());
         let diagonal: Vec<_> = (0..4).map(|i| ArgbPixel::from_color(canvas.image().get_pixel(i, i))).collect();
         assert_eq!(diagonal, [0xffff0000, 0xffaa5500, 0xff55aa00, 0]);
+    }
+
+    #[test]
+    fn reverse_subtract_takes_the_source_from_the_destination_and_stops_at_zero() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(4, 4, vec![0xff804020; 16]));
+        let mut target = Target::new(&mut canvas, None, false, VIEWPORT, VIEWPORT);
+        let state = FragmentState {
+            blend: (BlendFactor::One, BlendFactor::One),
+            blend_equation: BlendEquation::ReverseSubtract,
+            ..Default::default()
+        };
+        let color = Vec4::from(ArgbPixel::to_color(0xff408000));
+        draw(&mut target, &quad(0.0, color), &[[0, 1, 2], [2, 1, 3]], &VertexState::default(), &state);
+        assert_eq!(ArgbPixel::from_color(canvas.image().get_pixel(1, 1)), 0xff400020);
     }
 
     #[test]

@@ -2,7 +2,11 @@ use glam::{I64Vec2, Vec3, Vec4};
 
 use crate::canvas::Color;
 
-use super::{fragment::FragmentState, target::Target, texture::TEXTURE_UNITS};
+use super::{
+    fragment::{BlendEquation, FragmentState},
+    target::Target,
+    texture::TEXTURE_UNITS,
+};
 
 #[derive(Clone, Copy)]
 pub struct ScreenVertex {
@@ -126,7 +130,12 @@ fn write_fragment(state: &FragmentState, pixel: &mut Color, has_alpha: bool, mut
     }
     let dst = Vec4::from(*pixel);
     let (sf, df) = state.blend;
-    let out = ((src * sf.value(src, dst) + dst * df.value(src, dst)).clamp(Vec4::ZERO, Vec4::ONE) * 255.0).round();
+    let (source, destination) = (src * sf.value(src, dst), dst * df.value(src, dst));
+    let blended = match state.blend_equation {
+        BlendEquation::Add => source + destination,
+        BlendEquation::ReverseSubtract => destination - source,
+    };
+    let out = (blended.clamp(Vec4::ZERO, Vec4::ONE) * 255.0).round();
     if state.color_write {
         pixel.r = out.x as u8;
         pixel.g = out.y as u8;
