@@ -29,14 +29,19 @@ bitflags! {
 }
 
 impl PrimitiveAttribute {
+    pub fn new(color_key: bool, blend: Blend) -> Self {
+        let mut attribute = Self::from_bits_retain(blend.0);
+        attribute.set(Self::COLOR_KEY, color_key);
+        attribute
+    }
+
     pub fn blend(self) -> Blend {
         Blend((self & Self::BLEND).bits())
     }
 }
 
 /// A blend mode, as its command word bits.
-#[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
-#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Blend(u32);
 
 impl Blend {

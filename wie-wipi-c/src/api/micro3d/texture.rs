@@ -8,26 +8,14 @@ use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
 
-use super::{IIstreamVtbl, Interface, alloc, free};
+use super::{Block, free, load_stream};
 use crate::context::WIPICContext;
-
-const BMP_MAGIC: u16 = 0x4d42;
-
-// The start of a BMP file: "BM" and the file size (bfSize).
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C, packed)]
-struct BmpStart {
-    magic: u16,
-    length: u32,
-}
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct State {
     allocator: WIPICWord,
-    // A block from `allocator` holding the BMP file.
-    bmp: WIPICWord,
-    bmp_length: WIPICWord,
+    bmp: Block,
 }
 
 // Apps reserve 0x58 bytes per Texture object. All-zero bytes are the empty state: apps finalize objects they never
@@ -42,12 +30,12 @@ struct TextureObject {
 /// Decodes the BMP held by the Texture object at `address`, if one is loaded.
 pub fn decode(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<RenderTexture>> {
     let state: State = read_generic(context, address)?;
-    if state.bmp == 0 {
+    if state.bmp.address == 0 {
         return Ok(None);
     }
 
-    let mut bmp = vec![0; state.bmp_length as usize];
-    context.read_bytes(state.bmp, &mut bmp)?;
+    let mut bmp = vec![0; state.bmp.length as usize];
+    context.read_bytes(state.bmp.address, &mut bmp)?;
     Ok(texture::decode(&bmp))
 }
 
@@ -63,8 +51,8 @@ pub async fn finalize(context: &mut dyn WIPICContext, this: WIPICWord) -> Result
     tracing::debug!("OEMC_Micro3D_Texture_finalize({this:#x})");
 
     let state: State = read_generic(context, this)?;
-    if state.bmp != 0 {
-        free(context, state.allocator, state.bmp).await?;
+    if state.bmp.address != 0 {
+        free(context, state.allocator, state.bmp.address).await?;
     }
     write_generic(context, this, TextureObject::zeroed())
 }
@@ -77,38 +65,14 @@ pub async fn load_bmp_data(context: &mut dyn WIPICContext, this: WIPICWord, stre
         return Ok(0);
     }
 
-    // The app frees the stream's buffer after this call, so the whole file is copied now; the BMP header gives
-    // its length.
-    let interface: Interface = read_generic(context, stream)?;
-    let vtbl: IIstreamVtbl = read_generic(context, interface.vtbl)?;
-    let magic = context.call_function(vtbl.read_sint16, &[stream]).await? as u16;
-    let length = context.call_function(vtbl.read_sint32, &[stream]).await?;
-    let start_size = size_of::<BmpStart>() as u32;
-    if magic != BMP_MAGIC || length < start_size {
-        tracing::warn!("Not a BMP stream: {magic:#x}, {length}");
-        return Ok(0);
-    }
-
     let mut state: State = read_generic(context, this)?;
-    let bmp = alloc(context, state.allocator, length).await?;
-    if bmp == 0 {
+    let Some(bmp) = load_stream(context, state.allocator, stream).await? else {
         return Ok(0);
-    }
-    write_generic(context, bmp, BmpStart { magic, length })?;
-    context
-        .call_function(vtbl.read_bytes, &[stream, bmp + start_size, length - start_size])
-        .await?;
-    if context.call_function(vtbl.fail, &[stream]).await? != 0 {
-        tracing::warn!("BMP stream shorter than {length} bytes");
-        free(context, state.allocator, bmp).await?;
-        return Ok(0);
-    }
-
-    if state.bmp != 0 {
-        free(context, state.allocator, state.bmp).await?;
+    };
+    if state.bmp.address != 0 {
+        free(context, state.allocator, state.bmp.address).await?;
     }
     state.bmp = bmp;
-    state.bmp_length = length;
     write_generic(context, this, state)?;
     Ok(1)
 }
