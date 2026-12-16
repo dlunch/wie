@@ -176,11 +176,12 @@ impl Graphics3D {
             return Ok(());
         };
         let texture = jvm
-            .get_field(
+            .invoke_virtual(
                 &figure,
                 "com/mascotcapsule/micro3d/v3/Figure",
-                "texture",
-                "Lcom/mascotcapsule/micro3d/v3/Texture;",
+                "getTexture",
+                "()Lcom/mascotcapsule/micro3d/v3/Texture;",
+                (),
             )
             .await?;
         let Some(layout) = Self::target_layout(jvm, graphics, &layout, x, y).await? else {

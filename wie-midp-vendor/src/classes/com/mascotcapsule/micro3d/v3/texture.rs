@@ -54,6 +54,10 @@ impl Texture {
         .await
     }
 
+    pub async fn is_for_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<bool> {
+        jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Texture", "isForModel", "Z").await
+    }
+
     /// The decoded image, or None after dispose.
     pub async fn texture(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<RenderTexture>> {
         let bmp = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Texture", "bmp", "[B").await?;

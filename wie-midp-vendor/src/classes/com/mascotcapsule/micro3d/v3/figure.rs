@@ -57,14 +57,26 @@ impl Figure {
     }
 
     #[method(public, final)]
+    async fn get_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Texture>> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::getTexture({this:?})");
+
+        jvm.get_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Figure",
+            "texture",
+            "Lcom/mascotcapsule/micro3d/v3/Texture;",
+        )
+        .await
+    }
+
+    #[method(public, final)]
     async fn set_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, t: ClassInstanceRef<Texture>) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::setTexture({this:?}, {t:?})");
 
         if t.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "texture").await);
         }
-        let is_for_model: bool = jvm.get_field(&t, "com/mascotcapsule/micro3d/v3/Texture", "isForModel", "Z").await?;
-        if !is_for_model {
+        if !Texture::is_for_model(jvm, &t).await? {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "environment map").await);
         }
         jvm.put_field(
