@@ -234,11 +234,6 @@ pub async fn set_perspective_fov(context: &mut dyn WIPICContext, this: WIPICWord
 pub async fn set_orthographic_wh(context: &mut dyn WIPICContext, this: WIPICWord, width: i32, height: i32) -> Result<()> {
     tracing::debug!("OEMC_Micro3D_Render_setOrthographicWH({this:#x}, {width}, {height})");
 
-    // The native engine ignores a size that is not positive.
-    if width <= 0 || height <= 0 {
-        return Ok(());
-    }
-
     let mut render: Render = read_generic(context, this)?;
     render.state.projection = ProjectionState {
         kind: ProjectionKind::ORTHOGRAPHIC,
