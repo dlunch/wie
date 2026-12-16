@@ -772,24 +772,7 @@ pub fn decode_image(data: &[u8]) -> Result<Box<dyn Image>> {
         && data[28..30] == [8, 0]
         && matches!(data[51..54], [0 | 1, 0, 0])
     {
-        let mut decoder = BmpDecoder::new(Cursor::new(data)).map_err(|error| WieError::FatalError(error.to_string()))?;
-        let palette = decoder
-            .get_palette()
-            .ok_or_else(|| WieError::FatalError("Indexed BMP palette missing".into()))?
-            .to_vec();
-        decoder.set_indexed_color(true);
-        let indices = DynamicImage::from_decoder(decoder)
-            .map_err(|error| WieError::FatalError(error.to_string()))?
-            .into_luma8();
-        let pixels = indices
-            .pixels()
-            .map(|pixel| {
-                let index = pixel.0[0];
-                let [r, g, b] = palette[index as usize];
-                u32::from_le_bytes([b, g, r, if index == data[50] { 0 } else { 255 }])
-            })
-            .collect();
-        return Ok(Box::new(VecImageBuffer::<ArgbPixel>::from_raw(indices.width(), indices.height(), pixels)));
+        return Ok(Box::new(decode_indexed_bmp(data, data[50])?));
     }
 
     let image = ImageReader::new(Cursor::new(&data))
@@ -806,6 +789,32 @@ pub fn decode_image(data: &[u8]) -> Result<Box<dyn Image>> {
         rgba.height(),
         pod_collect_to_vec(&data),
     )) as Box<_>)
+}
+
+/// Decodes an 8-bit indexed BMP, giving the pixels of palette index `transparent` alpha 0.
+pub fn decode_indexed_bmp(data: &[u8], transparent: u8) -> Result<VecImageBuffer<ArgbPixel>> {
+    extern crate std; // XXX
+
+    use std::io::Cursor;
+
+    let mut decoder = BmpDecoder::new(Cursor::new(data)).map_err(|error| WieError::FatalError(error.to_string()))?;
+    let palette = decoder
+        .get_palette()
+        .ok_or_else(|| WieError::FatalError("Indexed BMP palette missing".into()))?
+        .to_vec();
+    decoder.set_indexed_color(true);
+    let indices = DynamicImage::from_decoder(decoder)
+        .map_err(|error| WieError::FatalError(error.to_string()))?
+        .into_luma8();
+    let pixels = indices
+        .pixels()
+        .map(|pixel| {
+            let index = pixel.0[0];
+            let [r, g, b] = palette[index as usize];
+            u32::from_le_bytes([b, g, r, if index == transparent { 0 } else { 255 }])
+        })
+        .collect();
+    Ok(VecImageBuffer::from_raw(indices.width(), indices.height(), pixels))
 }
 
 pub fn encode_bmp(image: &dyn Image) -> Result<Vec<u8>> {

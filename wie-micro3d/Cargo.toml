@@ -7,6 +7,11 @@ description.workspace = true
 repository.workspace = true
 
 [dependencies]
+bitflags = { workspace = true, features = ["bytemuck"] }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 libm = { workspace = true }
+tracing = { workspace = true }
+
+wie-backend = { workspace = true }
+wie-util = { workspace = true }

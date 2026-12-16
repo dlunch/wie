@@ -26,6 +26,7 @@ mod test {
     use super::{
         fragment::{BlendFactor, Cull, Falloff, Fog, FragmentState},
         lighting::{Light, LightSource, Material, Spot},
+        rasterizer::{ScreenVertex, line},
         target::Target,
         texture::{Combine, Texture, Wrap},
         vertex::{Vertex, VertexState, draw},
@@ -59,7 +60,7 @@ mod test {
         };
         let mut target = Target::new(&mut canvas, Some(&mut depth), false, VIEWPORT, clip);
         let state = FragmentState {
-            blend: (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha),
+            blend: (BlendFactor::Constant(0.5), BlendFactor::OneMinusSourceAlpha),
             ..Default::default()
         };
         let mut vertices = quad(0.0, Vec4::new(1.0, 0.0, 0.0, 0.5));
@@ -68,6 +69,22 @@ mod test {
         draw(&mut target, &vertices, &[[0, 1, 2], [2, 1, 3]], &VertexState::default(), &state);
         let red: Vec<_> = canvas.image().colors().iter().map(|p| p.r).collect();
         assert_eq!(red, [0, 0, 0, 0, 0, 0, 0, 0, 0, 132, 132, 0, 0, 132, 132, 0]);
+    }
+
+    #[test]
+    fn line_interpolates_colour_and_leaves_out_its_end_point() {
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(4, 4));
+        let mut target = Target::new(&mut canvas, None, false, VIEWPORT, VIEWPORT);
+        let [start, end] = [(0.5, Vec4::new(1.0, 0.0, 0.0, 1.0)), (3.5, Vec4::new(0.0, 1.0, 0.0, 1.0))].map(|(xy, color)| ScreenVertex {
+            position: Vec3::new(xy, xy, 0.0),
+            inv_w: 1.0,
+            colors: [color; 2],
+            eye_z: 0.0,
+            tex_coords: [Vec3::ZERO; 2],
+        });
+        line(&mut target, [start, end], &FragmentState::default());
+        let diagonal: Vec<_> = (0..4).map(|i| ArgbPixel::from_color(canvas.image().get_pixel(i, i))).collect();
+        assert_eq!(diagonal, [0xffff0000, 0xffaa5500, 0xff55aa00, 0]);
     }
 
     #[test]
