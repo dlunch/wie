@@ -265,7 +265,8 @@ fn sprite_corners(layout: &Layout, coord: IVec3, sprite: &Sprite) -> Vec<ViewVer
 
     let rotation = Vec2::from_angle(sprite.angle.radians() as f32);
     let [top_left, bottom_right] = sprite.texture_coords.map(|coord| coord.as_vec2());
-    // Polygon texture coordinates name texel centres; the sprite's corners are texel edges.
+    // Polygon texture coordinates name texel centres. The sprite's corners are assumed to be texel edges: the
+    // documents do not say, and the pixel-size sprites seen in use come with a texel rectangle of exactly their size.
     [
         (Vec2::new(-1.0, -1.0), top_left),
         (Vec2::new(1.0, -1.0), Vec2::new(bottom_right.x, top_left.y)),
