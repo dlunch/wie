@@ -6,11 +6,12 @@ mod figure_layout;
 mod graphics_3d;
 mod light;
 mod texture;
+mod util_3d;
 mod vector_3d;
 
 pub use {
     action_table::ActionTable, affine_trans::AffineTrans, effect_3d::Effect3D, figure::Figure, figure_layout::FigureLayout, graphics_3d::Graphics3D,
-    light::Light, texture::Texture, vector_3d::Vector3D,
+    light::Light, texture::Texture, util_3d::Util3D, vector_3d::Vector3D,
 };
 
 use alloc::vec::Vec;

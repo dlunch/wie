@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 59] {
+pub fn get_protos() -> [WieJavaClassProto; 60] {
     [
         classes::com::mascotcapsule::micro3d::v3::ActionTable::as_proto(),
         classes::com::mascotcapsule::micro3d::v3::AffineTrans::as_proto(),
@@ -15,6 +15,7 @@ pub fn get_protos() -> [WieJavaClassProto; 59] {
         classes::com::mascotcapsule::micro3d::v3::Graphics3D::as_proto(),
         classes::com::mascotcapsule::micro3d::v3::Light::as_proto(),
         classes::com::mascotcapsule::micro3d::v3::Texture::as_proto(),
+        classes::com::mascotcapsule::micro3d::v3::Util3D::as_proto(),
         classes::com::mascotcapsule::micro3d::v3::Vector3D::as_proto(),
         classes::com::nokia::mid::sound::Sound::as_proto(),
         classes::com::nokia::mid::sound::SoundListener::as_proto(),
