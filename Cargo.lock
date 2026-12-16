@@ -2491,6 +2491,7 @@ version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 dependencies = [
+ "bytemuck",
  "libm",
 ]
 
@@ -8017,6 +8018,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wie-micro3d"
+version = "0.3.4"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "libm",
+]
+
+[[package]]
 name = "wie-midp"
 version = "0.3.4"
 dependencies = [
@@ -8134,9 +8144,11 @@ dependencies = [
  "bytemuck",
  "encoding_rs",
  "futures-test",
+ "glam",
  "test-utils",
  "tracing",
  "wie-backend",
+ "wie-micro3d",
  "wie-util",
  "wipi-types",
 ]
@@ -8706,9 +8718,9 @@ dependencies = [
 
 [[package]]
 name = "wipi-types"
-version = "0.0.16"
+version = "0.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "460c9fd43e6a76a93ca9cfdbc6ff2f5f098de15640bfcd42cb26ec6d027b72ac"
+checksum = "dd1b82c0e435752a815c76030ce0b6508a928a78bb9e2374aa1e3c5216419709"
 dependencies = [
  "bytemuck",
  "cfg-if",

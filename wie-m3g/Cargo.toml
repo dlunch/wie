@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 glam = { workspace = true }
-libm = { version = "^0.2" }
+libm = { workspace = true }
 miniz_oxide = { version = "^0.9" }
 tracing = { workspace = true }
 

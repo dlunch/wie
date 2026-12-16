@@ -69,12 +69,13 @@ bytemuck = { version = "^1.25", default-features = false, features = ["derive"] 
 clap = { version = "^4.6", features = ["derive"] }
 encoding_rs = { version = "^0.8", default-features = false, features = ["alloc"] }
 futures = { version = "^0.3", default-features = false, features = ["alloc"] }
-glam = { version = "^0.34", default-features = false, features = ["f64", "i64", "libm", "scalar-math"] }
+glam = { version = "^0.34", default-features = false, features = ["bytemuck", "f64", "i32", "i64", "libm", "scalar-math"] }
 jvm = { version = "^0.8.0" }
 jvm-bytecode = { version = "^0.8.0" }
 jvm-class-proto = { version = "^0.8.0" }
 jvm-types = { version = "^0.8.0" }
 lazy_static = { version = "^1.5", default-features = false }
+libm = { version = "^0.2" }
 midly = { version = "^0.5", default-features = false }
 rustjava-runtime = { version = "^0.8.0" }
 serde = { version = "^1", default-features = false, features = ["derive", "alloc"] }
@@ -95,7 +96,7 @@ spin = { version = "^0.12", features = ["spin_mutex", "rwlock"], default-feature
 toml = { version = "^1", default-features = false, features = ["parse", "serde"] }
 tracing = { version = "^0.1", default-features = false, features = ["attributes"] }
 tracing-subscriber = { version = "^0.3", features = ["env-filter", "time"] }
-wipi-types = { version = "^0.0.16" }
+wipi-types = { version = "^0.0.17" }
 zip = { version = "^9.0", features = ["deflate"], default-features = false }
 
 wie = { version = "0.3.4", path = ".", default-features = false }
@@ -106,6 +107,7 @@ wie-j2me = { version = "0.3.4", path = "wie-j2me" }
 wie-ktf = { version = "0.3.4", path = "wie-ktf" }
 wie-lgt = { version = "0.3.4", path = "wie-lgt" }
 wie-m3g = { version = "0.3.4", path = "wie-m3g" }
+wie-micro3d = { version = "0.3.4", path = "wie-micro3d" }
 wie-midp = { version = "0.3.4", path = "wie-midp" }
 wie-midp-vendor = { version = "0.3.4", path = "wie-midp-vendor" }
 wie-skt = { version = "0.3.4", path = "wie-skt" }

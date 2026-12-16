@@ -10,12 +10,12 @@ repository.workspace = true
 bytemuck = { workspace = true }
 encoding_rs = { workspace = true }
 futures = { workspace = true }
+libm = { workspace = true }
 spin = { workspace = true }
 tracing = { workspace = true }
 
 event-listener = { version = "^5.4", default-features = false }
 jiff = { version = "^1.0", default-features = false }
-libm = { version = "^0.2" }
 
 wie-backend = { workspace = true }
 wie-util = { workspace = true }

@@ -1,0 +1,12 @@
+[package]
+name = "wie-micro3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytemuck = { workspace = true }
+glam = { workspace = true }
+libm = { workspace = true }
