@@ -7,7 +7,7 @@ pub mod texture;
 pub mod util3d;
 pub mod vec3i;
 
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 use bytemuck::{Pod, Zeroable};
 
@@ -38,23 +38,29 @@ struct IIstreamVtbl {
     read_sint8: WIPICWord,
     read_sint16: WIPICWord,
     read_sint32: WIPICWord,
-    // All-or-nothing: on a short stream it sets the fail flag and reads nothing.
     read_bytes: WIPICWord,
     skip_bytes: WIPICWord,
     fail: WIPICWord,
 }
 
-async fn alloc(context: &mut dyn WIPICContext, allocator: WIPICWord, size: WIPICWord) -> Result<WIPICWord> {
-    let interface: Interface = read_generic(context, allocator)?;
-    let vtbl: IAllocatorVtbl = read_generic(context, interface.vtbl)?;
-    context.call_function(vtbl.alloc, &[allocator, size]).await
-}
+// Guest address of the allocator interface an object was initialized with.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(transparent)]
+struct IAllocator(WIPICWord);
 
-async fn free(context: &mut dyn WIPICContext, allocator: WIPICWord, address: WIPICWord) -> Result<()> {
-    let interface: Interface = read_generic(context, allocator)?;
-    let vtbl: IAllocatorVtbl = read_generic(context, interface.vtbl)?;
-    context.call_function(vtbl.free, &[allocator, address]).await?;
-    Ok(())
+impl IAllocator {
+    async fn alloc(self, context: &mut dyn WIPICContext, size: WIPICWord) -> Result<WIPICWord> {
+        let interface: Interface = read_generic(context, self.0)?;
+        let vtbl: IAllocatorVtbl = read_generic(context, interface.vtbl)?;
+        context.call_function(vtbl.alloc, &[self.0, size]).await
+    }
+
+    async fn free(self, context: &mut dyn WIPICContext, address: WIPICWord) -> Result<()> {
+        let interface: Interface = read_generic(context, self.0)?;
+        let vtbl: IAllocatorVtbl = read_generic(context, interface.vtbl)?;
+        context.call_function(vtbl.free, &[self.0, address]).await?;
+        Ok(())
+    }
 }
 
 // A block from an object's allocator holding a loaded file.
@@ -65,9 +71,21 @@ struct Block {
     length: WIPICWord,
 }
 
+impl Block {
+    /// The file's bytes, or None if no file is loaded.
+    fn read(self, context: &dyn WIPICContext) -> Result<Option<Vec<u8>>> {
+        if self.address == 0 {
+            return Ok(None);
+        }
+        let mut data = vec![0; self.length as usize];
+        context.read_bytes(self.address, &mut data)?;
+        Ok(Some(data))
+    }
+}
+
 /// Copies the rest of `stream` into a new block from `allocator`, or returns None if the stream is empty or the
 /// allocation fails.
-async fn load_stream(context: &mut dyn WIPICContext, allocator: WIPICWord, stream: WIPICWord) -> Result<Option<Block>> {
+async fn load_stream(context: &mut dyn WIPICContext, allocator: IAllocator, stream: WIPICWord) -> Result<Option<Block>> {
     // The files carry no total length and readBytes reads nothing on a short stream, so the stream is read a byte
     // at a time. Apps' readSint8 returns 0 past the end, so only a 0 needs the fail flag to tell it from data.
     let interface: Interface = read_generic(context, stream)?;
@@ -84,7 +102,7 @@ async fn load_stream(context: &mut dyn WIPICContext, allocator: WIPICWord, strea
         return Ok(None);
     }
 
-    let address = alloc(context, allocator, data.len() as WIPICWord).await?;
+    let address = allocator.alloc(context, data.len() as WIPICWord).await?;
     if address == 0 {
         return Ok(None);
     }

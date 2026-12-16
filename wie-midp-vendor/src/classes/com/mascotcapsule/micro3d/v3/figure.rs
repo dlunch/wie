@@ -1,13 +1,12 @@
 use alloc::vec::Vec;
 
-use bytemuck::{cast_slice, pod_collect_to_vec};
 use glam::DAffine3;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
-use wie_micro3d::{fixed::Affine, mbac::Model, mtra::Frame, pose::pose};
+use wie_micro3d::{mbac::Model, mtra::Frame, pose::pose};
 
 use crate::classes::com::mascotcapsule::micro3d::v3::{ActionTable, Texture};
 
@@ -19,9 +18,13 @@ pub struct Figure {
     mbac: ClassInstanceRef<Array<i8>>,
     #[field(private)]
     texture: ClassInstanceRef<Texture>,
-    // The bones' transforms from the last setPosture, as the ints of `Affine`s; null for the bind pose.
+    // The last setPosture arguments, posed when rendered; actionTable is null for the bind pose.
     #[field(private)]
-    posture: ClassInstanceRef<Array<i32>>,
+    actionTable: ClassInstanceRef<ActionTable>,
+    #[field(private)]
+    action: i32,
+    #[field(private)]
+    frame: i32,
 }
 
 #[java_methods]
@@ -35,8 +38,7 @@ impl Figure {
         if Model::parse(&bytes).is_none() {
             return Err(jvm.exception("java/lang/RuntimeException", "model data").await);
         }
-        let mbac = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&mbac, 0, cast_slice::<u8, i8>(&bytes).iter().copied()).await?;
+        let mbac = super::byte_array(jvm, &bytes).await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B", mbac).await
     }
 
@@ -55,14 +57,26 @@ impl Figure {
     }
 
     #[method(public, final)]
+    async fn get_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Texture>> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::getTexture({this:?})");
+
+        jvm.get_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Figure",
+            "texture",
+            "Lcom/mascotcapsule/micro3d/v3/Texture;",
+        )
+        .await
+    }
+
+    #[method(public, final)]
     async fn set_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, t: ClassInstanceRef<Texture>) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::setTexture({this:?}, {t:?})");
 
         if t.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "texture").await);
         }
-        let is_for_model: bool = jvm.get_field(&t, "com/mascotcapsule/micro3d/v3/Texture", "isForModel", "Z").await?;
-        if !is_for_model {
+        if !Texture::is_for_model(jvm, &t).await? {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "environment map").await);
         }
         jvm.put_field(
@@ -90,53 +104,47 @@ impl Figure {
             return Err(jvm.exception("java/lang/NullPointerException", "act").await);
         }
         let animation = ActionTable::animation(jvm, &act).await?;
-        let action = animation
-            .as_ref()
-            .zip(usize::try_from(action).ok())
-            .and_then(|(animation, action)| animation.actions.get(action));
-        let Some(action) = action else {
+        if animation.as_ref().and_then(|animation| animation.action(action)).is_none() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "action").await);
-        };
-        let Some(model) = Self::model(jvm, &this).await? else {
-            return Ok(());
-        };
-        // The pose is computed now, so later changes to the action table do not move the figure.
-        let posture: Vec<Affine> = pose(&model.bones, Some(action), Frame(frame)).into_iter().map(Affine::from).collect();
-        let ints: &[i32] = cast_slice(&posture);
-        let array = jvm.instantiate_array("I", ints.len()).await?;
-        jvm.store_array(&array, 0, ints.iter().copied()).await?;
-        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "posture", "[I", array).await
+        }
+        jvm.put_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Figure",
+            "actionTable",
+            "Lcom/mascotcapsule/micro3d/v3/ActionTable;",
+            act,
+        )
+        .await?;
+        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "action", "I", action).await?;
+        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "frame", "I", frame).await
     }
 
-    /// The model with its bones posed and the texture set for it, or None after dispose.
-    pub async fn posed_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<(Model, Vec<DAffine3>, ClassInstanceRef<Texture>)>> {
+    /// The model with its bones posed, or None after dispose; a disposed action table gives the bind pose.
+    pub async fn posed_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<(Model, Vec<DAffine3>)>> {
         let Some(model) = Self::model(jvm, this).await? else {
             return Ok(None);
         };
-        let posture: ClassInstanceRef<Array<i32>> = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "posture", "[I").await?;
-        let posture = if posture.is_null() {
-            pose(&model.bones, None, Frame(0))
-        } else {
-            let ints: Vec<i32> = jvm.load_array(&posture, 0, jvm.array_length(&posture).await?).await?;
-            pod_collect_to_vec::<_, Affine>(&ints).into_iter().map(DAffine3::from).collect()
-        };
-        let texture = jvm
+        let act: ClassInstanceRef<ActionTable> = jvm
             .get_field(
                 this,
                 "com/mascotcapsule/micro3d/v3/Figure",
-                "texture",
-                "Lcom/mascotcapsule/micro3d/v3/Texture;",
+                "actionTable",
+                "Lcom/mascotcapsule/micro3d/v3/ActionTable;",
             )
             .await?;
-        Ok(Some((model, posture, texture)))
+        let animation = if act.is_null() { None } else { ActionTable::animation(jvm, &act).await? };
+        let action: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "action", "I").await?;
+        let frame: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "frame", "I").await?;
+        let posture = pose(
+            &model.bones,
+            animation.as_ref().and_then(|animation| animation.action(action)),
+            Frame(frame),
+        );
+        Ok(Some((model, posture)))
     }
 
     async fn model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<Model>> {
-        let mbac: ClassInstanceRef<Array<i8>> = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B").await?;
-        if mbac.is_null() {
-            return Ok(None);
-        }
-        let bytes: Vec<i8> = jvm.load_array(&mbac, 0, jvm.array_length(&mbac).await?).await?;
-        Ok(Model::parse(cast_slice(&bytes)))
+        let mbac = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "mbac", "[B").await?;
+        Ok(super::bytes(jvm, &mbac).await?.and_then(|mbac| Model::parse(&mbac)))
     }
 }

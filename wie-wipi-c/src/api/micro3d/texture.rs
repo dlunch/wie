@@ -1,5 +1,3 @@
-use alloc::vec;
-
 use bytemuck::{Pod, Zeroable};
 
 use wie_backend::render::texture::Texture as RenderTexture;
@@ -8,13 +6,13 @@ use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
 
-use super::{Block, free, load_stream};
+use super::{Block, IAllocator, load_stream};
 use crate::context::WIPICContext;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct State {
-    allocator: WIPICWord,
+    allocator: IAllocator,
     bmp: Block,
 }
 
@@ -28,22 +26,16 @@ struct TextureObject {
 }
 
 /// Decodes the BMP held by the Texture object at `address`, if one is loaded.
-pub fn decode(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<RenderTexture>> {
+pub fn texture(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<RenderTexture>> {
     let state: State = read_generic(context, address)?;
-    if state.bmp.address == 0 {
-        return Ok(None);
-    }
-
-    let mut bmp = vec![0; state.bmp.length as usize];
-    context.read_bytes(state.bmp.address, &mut bmp)?;
-    Ok(texture::decode(&bmp))
+    Ok(state.bmp.read(context)?.and_then(|bmp| texture::decode(&bmp)))
 }
 
 pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocator: WIPICWord) -> Result<()> {
     tracing::debug!("OEMC_Micro3D_Texture_initialize({this:#x}, {allocator:#x})");
 
     let mut texture = TextureObject::zeroed();
-    texture.state.allocator = allocator;
+    texture.state.allocator = IAllocator(allocator);
     write_generic(context, this, texture)
 }
 
@@ -52,7 +44,7 @@ pub async fn finalize(context: &mut dyn WIPICContext, this: WIPICWord) -> Result
 
     let state: State = read_generic(context, this)?;
     if state.bmp.address != 0 {
-        free(context, state.allocator, state.bmp.address).await?;
+        state.allocator.free(context, state.bmp.address).await?;
     }
     write_generic(context, this, TextureObject::zeroed())
 }
@@ -70,7 +62,7 @@ pub async fn load_bmp_data(context: &mut dyn WIPICContext, this: WIPICWord, stre
         return Ok(0);
     };
     if state.bmp.address != 0 {
-        free(context, state.allocator, state.bmp.address).await?;
+        state.allocator.free(context, state.bmp.address).await?;
     }
     state.bmp = bmp;
     write_generic(context, this, state)?;

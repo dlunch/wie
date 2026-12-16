@@ -1,6 +1,3 @@
-use alloc::vec::Vec;
-
-use bytemuck::cast_slice;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
@@ -37,8 +34,7 @@ impl Texture {
         if texture::decode(&bytes).is_none() {
             return Err(jvm.exception("java/lang/RuntimeException", "texture data").await);
         }
-        let bmp = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&bmp, 0, cast_slice::<u8, i8>(&bytes).iter().copied()).await?;
+        let bmp = super::byte_array(jvm, &bytes).await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Texture", "bmp", "[B", bmp).await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Texture", "isForModel", "Z", is_for_model)
             .await
@@ -58,13 +54,13 @@ impl Texture {
         .await
     }
 
+    pub async fn is_for_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<bool> {
+        jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Texture", "isForModel", "Z").await
+    }
+
     /// The decoded image, or None after dispose.
     pub async fn texture(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<RenderTexture>> {
-        let bmp: ClassInstanceRef<Array<i8>> = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Texture", "bmp", "[B").await?;
-        if bmp.is_null() {
-            return Ok(None);
-        }
-        let bytes: Vec<i8> = jvm.load_array(&bmp, 0, jvm.array_length(&bmp).await?).await?;
-        Ok(texture::decode(cast_slice(&bytes)))
+        let bmp = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Texture", "bmp", "[B").await?;
+        Ok(super::bytes(jvm, &bmp).await?.and_then(|bmp| texture::decode(&bmp)))
     }
 }

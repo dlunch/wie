@@ -793,7 +793,7 @@ pub fn decode_image(data: &[u8]) -> Result<Box<dyn Image>> {
 
 /// Decodes an 8-bit indexed BMP, giving the pixels of palette index `transparent` alpha 0.
 pub fn decode_indexed_bmp(data: &[u8], transparent: u8) -> Result<VecImageBuffer<ArgbPixel>> {
-    extern crate std; // XXX
+    extern crate std;
 
     use std::io::Cursor;
 

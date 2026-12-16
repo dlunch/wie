@@ -35,11 +35,11 @@ impl Angle {
     }
 
     pub fn sin(self) -> Fixed {
-        Fixed::from_f64(libm::sin(Angle(self.0.rem_euclid(Self::FULL_TURN.0)).radians()))
+        Fixed::from_f64(libm::sin(self.radians()))
     }
 
     pub fn cos(self) -> Fixed {
-        Angle(self.0.rem_euclid(Self::FULL_TURN.0) + Self::FULL_TURN.0 / 4).sin()
+        Fixed::from_f64(libm::cos(self.radians()))
     }
 }
 
@@ -126,7 +126,7 @@ impl From<Affine> for DAffine3 {
     }
 }
 
-/// Rounds half up. Products of guest values are exact in f64, so this rounds like the guest's integer arithmetic.
+/// Rounds half up.
 impl From<DAffine3> for Affine {
     fn from(affine: DAffine3) -> Self {
         let rotation = affine.matrix3.transpose().to_cols_array_2d();
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn transform_rounds_half_up_before_translating() {
+    fn transform_rounds_half_up() {
         let half: Affine = cast([[2048, 0, 0, 10], [0, 2048, 0, 20], [0, 0, 2048, 30]]);
 
         let point = half.transform(IVec3::new(1, -1, 3));

@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
 use bytemuck::{cast_slice, pod_collect_to_vec};
+use glam::IVec2;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
@@ -8,7 +9,7 @@ use wie_backend::render::target::Target;
 use wie_jvm_support::{WieJvmContext, WieResultExt};
 use wie_micro3d::{
     primitive::Command,
-    scene::{self, Layout, Polygon, Primitives},
+    scene::{self, Layout, Polygon, Primitives, TextureHandle},
 };
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -22,7 +23,7 @@ pub struct Graphics3D {
     // Polygons registered since the last flush, as the bytes of `Polygon`s; null when empty.
     #[field(private)]
     queue: ClassInstanceRef<Array<i8>>,
-    // Textures of the queued polygons: handle n is element n - 1, handle 0 is none; null when empty.
+    // Textures of the queued polygons: handle n is element n - 1; null when empty.
     #[field(private)]
     textures: ClassInstanceRef<Array<Texture>>,
 }
@@ -125,13 +126,14 @@ impl Graphics3D {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "command").await);
         }
         let graphics = Self::bound_graphics(jvm, &this).await?;
-        // The count is a separate argument here; the command word carries it in bits 16-23 (Graphics3D.drawCommandList).
-        let Some(command) = Command::decode(command as u32 | (num_primitives as u32) << 16) else {
+        let Some(mut command) = Command::decode(command as u32) else {
             return Ok(());
         };
+        // The count is a separate argument here; drawCommandList's command words carry it.
+        command.count = num_primitives as usize;
         // Points, lines and point sprites go on top of everything else (programming manual §4.4.2), which the
         // queue does not order.
-        if command.vertices == 2 {
+        if command.vertex_count == 2 {
             tracing::warn!("Unsupported primitive lines");
             return Ok(());
         }
@@ -144,15 +146,7 @@ impl Graphics3D {
             return Ok(());
         };
         let effect = Effect3D::effect(jvm, &effect).await?;
-        let [coords, normals, texture_coords, colors] = &contents;
-        let primitives = Primitives {
-            command,
-            coords: cast_slice(coords),
-            normals: cast_slice(normals),
-            texture_coords: cast_slice(texture_coords),
-            colors: cast_slice(colors),
-            texture: Self::texture_handle(jvm, &this, texture).await?,
-        };
+        let primitives = Primitives::new(command, &contents, Self::texture_handle(jvm, &this, texture).await?);
         let mut polygons = Self::queued(jvm, &this).await?;
         scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
         Self::set_queue(jvm, &this, &polygons).await
@@ -177,20 +171,29 @@ impl Graphics3D {
         }
         let graphics = Self::bound_graphics(jvm, &this).await?;
         // A disposed figure draws nothing (Figure.dispose).
-        let Some((model, posture, texture)) = Figure::posed_model(jvm, &figure).await? else {
+        let Some((model, posture)) = Figure::posed_model(jvm, &figure).await? else {
             return Ok(());
         };
+        let texture = jvm
+            .invoke_virtual(
+                &figure,
+                "com/mascotcapsule/micro3d/v3/Figure",
+                "getTexture",
+                "()Lcom/mascotcapsule/micro3d/v3/Texture;",
+                (),
+            )
+            .await?;
         let Some(layout) = Self::target_layout(jvm, graphics, &layout, x, y).await? else {
             return Ok(());
         };
         let effect = Effect3D::effect(jvm, &effect).await?;
-        let figure = scene::Figure {
+        let scene_figure = scene::Figure {
             model: &model,
             posture: &posture,
             texture: Self::texture_handle(jvm, &this, texture).await?,
         };
         let mut polygons = Self::queued(jvm, &this).await?;
-        scene::submit_figure(&layout, &effect, &figure, &mut polygons);
+        scene::submit_figure(&layout, &effect, &scene_figure, &mut polygons);
         Self::set_queue(jvm, &this, &polygons).await
     }
 
@@ -226,8 +229,7 @@ impl Graphics3D {
         let clip = Graphics::clip(jvm, &graphics).await?;
         let mut canvas = Image::canvas(jvm, &image).await?;
         let mut target = Target::new(&mut *canvas, None, false, clip, clip);
-        // The engine asks for each handle once.
-        scene::flush(&mut polygons, &mut target, |handle| Ok(images[handle as usize - 1].take()))
+        scene::flush(&mut polygons, &mut target, |handle| Ok(images[handle.get() as usize - 1].take()))
             .or_java_exception(jvm, "java/lang/RuntimeException")
             .await
     }
@@ -255,20 +257,20 @@ impl Graphics3D {
             .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateY", "()I", ())
             .await?;
         // The javadoc calls x and y the rendering position; they are taken as an offset of the layout's centre.
-        FigureLayout::layout(jvm, layout, (width as u32, height as u32), (x + translate_x, y + translate_y)).await
+        FigureLayout::layout(jvm, layout, IVec2::new(width, height), IVec2::new(x + translate_x, y + translate_y)).await
     }
 
     /// The queue's handle of `texture`, adding it to the `textures` field if it is not there yet.
-    async fn texture_handle(jvm: &Jvm, this: &ClassInstanceRef<Self>, texture: ClassInstanceRef<Texture>) -> JvmResult<u32> {
+    async fn texture_handle(jvm: &Jvm, this: &ClassInstanceRef<Self>, texture: ClassInstanceRef<Texture>) -> JvmResult<Option<TextureHandle>> {
         if texture.is_null() {
-            return Ok(0);
+            return Ok(None);
         }
         let mut textures = Self::queued_textures(jvm, this).await?;
         if let Some(index) = textures.iter().position(|queued| queued.identity() == texture.identity()) {
-            return Ok(index as u32 + 1);
+            return Ok(TextureHandle::new(index as u32 + 1));
         }
         textures.push(texture);
-        let handle = textures.len() as u32;
+        let handle = TextureHandle::new(textures.len() as u32);
         let array = jvm.instantiate_array("Lcom/mascotcapsule/micro3d/v3/Texture;", textures.len()).await?;
         jvm.store_array(&array, 0, textures).await?;
         jvm.put_field(
@@ -298,18 +300,12 @@ impl Graphics3D {
     }
 
     async fn queued(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<Polygon>> {
-        let queue: ClassInstanceRef<Array<i8>> = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B").await?;
-        if queue.is_null() {
-            return Ok(Vec::new());
-        }
-        let bytes: Vec<i8> = jvm.load_array(&queue, 0, jvm.array_length(&queue).await?).await?;
-        Ok(pod_collect_to_vec(&bytes))
+        let queue = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B").await?;
+        Ok(super::bytes(jvm, &queue).await?.map_or(Vec::new(), |bytes| pod_collect_to_vec(&bytes)))
     }
 
     async fn set_queue(jvm: &Jvm, this: &ClassInstanceRef<Self>, polygons: &[Polygon]) -> JvmResult<()> {
-        let bytes: &[i8] = cast_slice(polygons);
-        let queue = jvm.instantiate_array("B", bytes.len()).await?;
-        jvm.store_array(&queue, 0, bytes.iter().copied()).await?;
+        let queue = super::byte_array(jvm, cast_slice(polygons)).await?;
         jvm.put_field(this, "com/mascotcapsule/micro3d/v3/Graphics3D", "queue", "[B", queue).await
     }
 

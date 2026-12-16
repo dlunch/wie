@@ -30,20 +30,17 @@ impl Effect3D {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::<init>({this:?})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-        // No light, normal shading, semi-transparency enabled (Effect3D()).
+        // Semi-transparency is enabled (Effect3D()).
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Effect3D", "transparency", "Z", true)
             .await
     }
 
     #[method(public, final)]
     async fn set_shading_type(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, shading: i32) -> JvmResult<()> {
-        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setShadingType({this:?}, {shading})");
+        tracing::warn!("stub com.mascotcapsule.micro3d.v3.Effect3D::setShadingType({this:?}, {shading})");
 
         if !matches!(shading, Self::NORMAL_SHADING | Self::TOON_SHADING) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "shading").await);
-        }
-        if shading == Self::TOON_SHADING {
-            tracing::warn!("stub toon shading is drawn as normal shading");
         }
         Ok(())
     }
@@ -52,7 +49,6 @@ impl Effect3D {
     async fn set_light(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, light: ClassInstanceRef<Light>) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setLight({this:?}, {light:?})");
 
-        // The effect keeps the reference, as FigureLayout keeps its transform.
         jvm.put_field(
             &this,
             "com/mascotcapsule/micro3d/v3/Effect3D",

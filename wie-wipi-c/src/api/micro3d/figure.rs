@@ -1,4 +1,4 @@
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 use bytemuck::{Pod, Zeroable};
 use glam::DAffine3;
@@ -8,7 +8,7 @@ use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
 
-use super::{Block, act_table, free, load_stream};
+use super::{Block, IAllocator, act_table, load_stream};
 use crate::context::WIPICContext;
 
 // The last setPosture arguments; the figure is posed when drawn.
@@ -24,7 +24,7 @@ struct Posture {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct State {
-    allocator: WIPICWord,
+    allocator: IAllocator,
     mbac: Block,
     posture: Posture,
 }
@@ -39,23 +39,18 @@ struct FigureObject {
 }
 
 /// Parses the MBAC held by the Figure object at `address` and poses it, if a model is loaded.
-pub fn decode(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<(Model, Vec<DAffine3>)>> {
+pub fn posed_model(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<(Model, Vec<DAffine3>)>> {
     let state: State = read_generic(context, address)?;
-    if state.mbac.address == 0 {
-        return Ok(None);
-    }
-
-    let mut mbac = vec![0; state.mbac.length as usize];
-    context.read_bytes(state.mbac.address, &mut mbac)?;
-    let Some(model) = Model::parse(&mbac) else {
+    let Some(model) = state.mbac.read(context)?.and_then(|mbac| Model::parse(&mbac)) else {
         return Ok(None);
     };
     let Posture { act_table, action, frame } = state.posture;
-    let animation = if act_table != 0 { act_table::decode(context, act_table)? } else { None };
-    let action = animation
-        .as_ref()
-        .and_then(|animation| usize::try_from(action).ok().and_then(|action| animation.actions.get(action)));
-    let posture = pose(&model.bones, action, frame);
+    let animation = if act_table != 0 {
+        act_table::animation(context, act_table)?
+    } else {
+        None
+    };
+    let posture = pose(&model.bones, animation.as_ref().and_then(|animation| animation.action(action)), frame);
     Ok(Some((model, posture)))
 }
 
@@ -63,7 +58,7 @@ pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocat
     tracing::debug!("OEMC_Micro3D_Figure_initialize({this:#x}, {allocator:#x})");
 
     let mut figure = FigureObject::zeroed();
-    figure.state.allocator = allocator;
+    figure.state.allocator = IAllocator(allocator);
     write_generic(context, this, figure)
 }
 
@@ -72,7 +67,7 @@ pub async fn finalize(context: &mut dyn WIPICContext, this: WIPICWord) -> Result
 
     let state: State = read_generic(context, this)?;
     if state.mbac.address != 0 {
-        free(context, state.allocator, state.mbac.address).await?;
+        state.allocator.free(context, state.mbac.address).await?;
     }
     write_generic(context, this, FigureObject::zeroed())
 }
@@ -85,7 +80,7 @@ pub async fn load_mbac_data(context: &mut dyn WIPICContext, this: WIPICWord, str
         return Ok(0);
     };
     if state.mbac.address != 0 {
-        free(context, state.allocator, state.mbac.address).await?;
+        state.allocator.free(context, state.mbac.address).await?;
     }
     state.mbac = mbac;
     write_generic(context, this, state)?;
