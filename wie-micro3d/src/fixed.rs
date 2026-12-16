@@ -28,10 +28,10 @@ impl Fixed {
 pub struct Angle(pub i32);
 
 impl Angle {
-    const FULL_TURN: i32 = 4096;
+    const FULL_TURN: Self = Self(4096);
 
     pub fn radians(self) -> f64 {
-        f64::from(self.0) * TAU / f64::from(Self::FULL_TURN)
+        f64::from(self.0) * TAU / f64::from(Self::FULL_TURN.0)
     }
 
     pub fn sin(self) -> Fixed {
