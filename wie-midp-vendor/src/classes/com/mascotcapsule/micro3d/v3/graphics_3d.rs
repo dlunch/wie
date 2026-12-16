@@ -197,6 +197,35 @@ impl Graphics3D {
         Self::set_queue(jvm, &this, &polygons).await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[method(public, final)]
+    async fn draw_figure(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        figure: ClassInstanceRef<Figure>,
+        x: i32,
+        y: i32,
+        layout: ClassInstanceRef<FigureLayout>,
+        effect: ClassInstanceRef<Effect3D>,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Graphics3D::drawFigure({this:?}, {figure:?}, {x}, {y}, {layout:?}, {effect:?})");
+
+        // Unlike renderFigure, drawFigure renders at once (Graphics3D.renderFigure); items registered before it are
+        // rendered with it.
+        let _: () = jvm
+            .invoke_virtual(
+                &this,
+                "com/mascotcapsule/micro3d/v3/Graphics3D",
+                "renderFigure",
+                "(Lcom/mascotcapsule/micro3d/v3/Figure;IILcom/mascotcapsule/micro3d/v3/FigureLayout;Lcom/mascotcapsule/micro3d/v3/Effect3D;)V",
+                (figure, x, y, layout, effect),
+            )
+            .await?;
+        jvm.invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Graphics3D", "flush", "()V", ())
+            .await
+    }
+
     #[method(public, final)]
     async fn flush(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Graphics3D::flush({this:?})");

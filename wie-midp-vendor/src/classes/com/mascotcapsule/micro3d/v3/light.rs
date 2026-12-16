@@ -23,7 +23,25 @@ pub struct Light {
 #[java_methods]
 impl Light {
     #[method(constructor, public)]
-    async fn init(
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Light::<init>({this:?})");
+
+        // Light(new Vector3D(0, 0, 4096), 4096, 0) (Light()).
+        let dir = jvm
+            .new_class("com/mascotcapsule/micro3d/v3/Vector3D", "(III)V", (0, 0, Fixed::ONE.0))
+            .await?;
+        jvm.invoke_special(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Light",
+            "<init>",
+            "(Lcom/mascotcapsule/micro3d/v3/Vector3D;II)V",
+            (dir, Fixed::ONE.0, 0),
+        )
+        .await
+    }
+
+    #[method(constructor, public)]
+    async fn init_with_terms(
         jvm: &Jvm,
         _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
@@ -48,6 +66,72 @@ impl Light {
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Light", "dirIntensity", "I", dir_intensity)
             .await?;
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Light", "ambIntensity", "I", amb_intensity)
+            .await
+    }
+
+    #[method(public, final)]
+    async fn set_parallel_light_direction(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        v: ClassInstanceRef<Vector3D>,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Light::setParallelLightDirection({this:?}, {v:?})");
+
+        if v.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "v").await);
+        }
+        jvm.put_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Light",
+            "direction",
+            "Lcom/mascotcapsule/micro3d/v3/Vector3D;",
+            v,
+        )
+        .await
+    }
+
+    #[method(public, final)]
+    async fn set_direction(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, v: ClassInstanceRef<Vector3D>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Light::setDirection({this:?}, {v:?})");
+
+        jvm.invoke_virtual(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Light",
+            "setParallelLightDirection",
+            "(Lcom/mascotcapsule/micro3d/v3/Vector3D;)V",
+            (v,),
+        )
+        .await
+    }
+
+    #[method(public, final)]
+    async fn set_parallel_light_intensity(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, p: i32) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Light::setParallelLightIntensity({this:?}, {p})");
+
+        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Light", "dirIntensity", "I", p).await
+    }
+
+    #[method(public, final)]
+    async fn set_dir_intensity(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, p: i32) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Light::setDirIntensity({this:?}, {p})");
+
+        jvm.invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Light", "setParallelLightIntensity", "(I)V", (p,))
+            .await
+    }
+
+    #[method(public, final)]
+    async fn set_ambient_intensity(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, p: i32) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Light::setAmbientIntensity({this:?}, {p})");
+
+        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Light", "ambIntensity", "I", p).await
+    }
+
+    #[method(public, final)]
+    async fn set_amb_intensity(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, p: i32) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Light::setAmbIntensity({this:?}, {p})");
+
+        jvm.invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Light", "setAmbientIntensity", "(I)V", (p,))
             .await
     }
 

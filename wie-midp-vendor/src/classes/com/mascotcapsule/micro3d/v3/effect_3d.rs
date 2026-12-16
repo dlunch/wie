@@ -8,7 +8,7 @@ use wie_micro3d::{
     scene::{Effect, EnvironmentAttribute},
 };
 
-use crate::classes::com::mascotcapsule::micro3d::v3::Light;
+use crate::classes::com::mascotcapsule::micro3d::v3::{Light, Texture};
 
 // class com.mascotcapsule.micro3d.v3.Effect3D
 #[java_class(name = "com/mascotcapsule/micro3d/v3/Effect3D", public)]
@@ -18,6 +18,9 @@ pub struct Effect3D {
     light: ClassInstanceRef<Light>,
     #[field(private)]
     transparency: bool,
+    // Stored and returned, not drawn; null for none.
+    #[field(private)]
+    sphereTexture: ClassInstanceRef<Texture>,
 }
 
 #[java_methods]
@@ -35,6 +38,50 @@ impl Effect3D {
             .await
     }
 
+    #[method(constructor, public)]
+    async fn init_with_settings(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        light: ClassInstanceRef<Light>,
+        shading: i32,
+        is_enable_trans: bool,
+        tex: ClassInstanceRef<Texture>,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::<init>({this:?}, {light:?}, {shading}, {is_enable_trans}, {tex:?})");
+
+        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &this,
+                "com/mascotcapsule/micro3d/v3/Effect3D",
+                "setLight",
+                "(Lcom/mascotcapsule/micro3d/v3/Light;)V",
+                (light,),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Effect3D", "setShadingType", "(I)V", (shading,))
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &this,
+                "com/mascotcapsule/micro3d/v3/Effect3D",
+                "setTransparency",
+                "(Z)V",
+                (is_enable_trans,),
+            )
+            .await?;
+        jvm.invoke_virtual(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Effect3D",
+            "setSphereTexture",
+            "(Lcom/mascotcapsule/micro3d/v3/Texture;)V",
+            (tex,),
+        )
+        .await
+    }
+
     #[method(public, final)]
     async fn set_shading_type(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, shading: i32) -> JvmResult<()> {
         tracing::warn!("stub com.mascotcapsule.micro3d.v3.Effect3D::setShadingType({this:?}, {shading})");
@@ -43,6 +90,74 @@ impl Effect3D {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "shading").await);
         }
         Ok(())
+    }
+
+    #[method(public, final)]
+    async fn set_shading(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, shading: i32) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setShading({this:?}, {shading})");
+
+        jvm.invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Effect3D", "setShadingType", "(I)V", (shading,))
+            .await
+    }
+
+    #[method(public, final)]
+    async fn set_transparency(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, is_enable: bool) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setTransparency({this:?}, {is_enable})");
+
+        jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Effect3D", "transparency", "Z", is_enable)
+            .await
+    }
+
+    #[method(public, final)]
+    async fn set_semi_transparent_enabled(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, is_enable: bool) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setSemiTransparentEnabled({this:?}, {is_enable})");
+
+        jvm.invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Effect3D", "setTransparency", "(Z)V", (is_enable,))
+            .await
+    }
+
+    #[method(public, final)]
+    async fn get_sphere_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Texture>> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::getSphereTexture({this:?})");
+
+        jvm.get_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Effect3D",
+            "sphereTexture",
+            "Lcom/mascotcapsule/micro3d/v3/Texture;",
+        )
+        .await
+    }
+
+    #[method(public, final)]
+    async fn set_sphere_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, tex: ClassInstanceRef<Texture>) -> JvmResult<()> {
+        tracing::warn!("stub com.mascotcapsule.micro3d.v3.Effect3D::setSphereTexture({this:?}, {tex:?})");
+
+        if !tex.is_null() && Texture::is_for_model(jvm, &tex).await? {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "model texture").await);
+        }
+        jvm.put_field(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Effect3D",
+            "sphereTexture",
+            "Lcom/mascotcapsule/micro3d/v3/Texture;",
+            tex,
+        )
+        .await
+    }
+
+    #[method(public, final)]
+    async fn set_sphere_map(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, tex: ClassInstanceRef<Texture>) -> JvmResult<()> {
+        tracing::debug!("com.mascotcapsule.micro3d.v3.Effect3D::setSphereMap({this:?}, {tex:?})");
+
+        jvm.invoke_virtual(
+            &this,
+            "com/mascotcapsule/micro3d/v3/Effect3D",
+            "setSphereTexture",
+            "(Lcom/mascotcapsule/micro3d/v3/Texture;)V",
+            (tex,),
+        )
+        .await
     }
 
     #[method(public, final)]
