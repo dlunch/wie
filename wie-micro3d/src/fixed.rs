@@ -3,8 +3,9 @@ use core::f64::consts::TAU;
 use bytemuck::{Pod, Zeroable};
 use glam::{DAffine3, DMat3, DVec3, IVec3};
 
-/// A fraction in the 4096-scaled fixed point that Micro3D uses for sines, rotation elements, unit
-/// vectors and light intensities. The field is the guest's raw value.
+/// A number in the 4096-scaled fixed point that Micro3D uses for sines, rotation elements, unit
+/// vectors, light intensities, projection scales and near-plane sizes. The field is the guest's raw
+/// value.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(transparent)]
 pub struct Fixed(pub i32);
