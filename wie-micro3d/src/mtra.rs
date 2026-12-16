@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
 use glam::{DAffine3, IVec3};
 
-use crate::{bits::Bits, fixed::Angle, mbac};
+use crate::{bits::Bits, fixed::Angle};
 
 const VERSION: u8 = 5;
 
@@ -74,7 +74,7 @@ impl Animation {
             let mut segments = Vec::with_capacity(segment_count);
             for _ in 0..segment_count {
                 let segment = match bits.unsigned(8) {
-                    0 => Segment::Matrix(mbac::matrix(&mut bits)),
+                    0 => Segment::Matrix(bits.matrix()),
                     1 => Segment::Identity,
                     3 => {
                         let translation = vector(&mut bits);

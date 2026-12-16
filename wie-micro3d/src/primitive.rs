@@ -41,8 +41,7 @@ impl PrimitiveAttribute {
 }
 
 /// A blend mode, as its command word bits.
-#[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
-#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Blend(u32);
 
 impl Blend {

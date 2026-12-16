@@ -6,7 +6,7 @@ use core::iter;
 
 use bitflags::bitflags;
 use bytemuck::{Pod, Zeroable};
-use glam::{DAffine3, DVec3, IVec3, Vec2, Vec3, Vec4};
+use glam::{DAffine3, DVec3, IVec2, IVec3, Vec2, Vec3, Vec4};
 
 use wie_backend::{
     canvas::{PixelType, Rgb8Pixel},
@@ -64,7 +64,7 @@ pub struct Primitives<'a> {
     pub coords: &'a [IVec3],
     pub normals: &'a [FixedVector],
     /// Texel coordinates, origin at the top-left texel.
-    pub texture_coords: &'a [[i32; 2]],
+    pub texture_coords: &'a [IVec2],
     pub colors: &'a [<Rgb8Pixel as PixelType>::DataType],
     /// Caller's handle of the bound texture, 0 if none.
     pub texture: u32,
@@ -99,11 +99,9 @@ struct Shape {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct PolygonVertex {
-    x: f32,
-    y: f32,
+    position: Vec2,
     inv_w: f32,
-    u: f32,
-    v: f32,
+    texture_coord: Vec2,
     shade: f32,
 }
 
@@ -114,7 +112,7 @@ pub struct Polygon {
     depth: f32,
     texture: u32,
     attribute: PrimitiveAttribute,
-    color: [f32; 3],
+    color: Vec3,
     vertex_count: u32,
     vertices: [PolygonVertex; MAX_VERTICES],
 }
@@ -139,8 +137,7 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
             .map(|vertex| {
                 let position = layout.view.transform_point3(primitives.coords[vertex].as_dvec3()).as_vec3();
                 let texture_coord = if command.texture_coords {
-                    let [u, v] = primitives.texture_coords[vertex];
-                    Vec2::new(u as f32, v as f32)
+                    primitives.texture_coords[vertex].as_vec2()
                 } else {
                     Vec2::ZERO
                 };
@@ -190,17 +187,17 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
 
     for face in &model.faces {
         let (color, texture, texture_coords) = match face.paint {
-            Paint::Color(color) => (Vec4::from(color).truncate(), 0, [[0; 2]; 4]),
+            Paint::Color(color) => (Vec4::from(color).truncate(), 0, [IVec2::ZERO; 4]),
             Paint::Texture(texture_coords) => (Vec3::ONE, figure.texture, texture_coords),
         };
         let vertices = face.vertices[..face.vertex_count]
             .iter()
             .zip(texture_coords)
-            .map(|(&index, [u, v])| {
+            .map(|(&index, texture_coord)| {
                 let (position, shade) = view_vertices[index];
                 ViewVertex {
                     position,
-                    texture_coord: Vec2::new(u as f32, v as f32),
+                    texture_coord: texture_coord.as_vec2(),
                     shade: if face.material.contains(Material::LIGHTING) { shade } else { 1.0 },
                 }
             })
@@ -236,22 +233,20 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
     let depth = vertices.iter().map(|vertex| vertex.position.z).sum::<f32>() / vertices.len() as f32;
     let corners = vertices.len();
 
-    let (width, height) = (layout.target_size.0 as f32, layout.target_size.1 as f32);
-    let (center_x, center_y) = (layout.center.0 as f32, layout.center.1 as f32);
+    let size = Vec2::new(layout.target_size.0 as f32, layout.target_size.1 as f32);
+    let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
     let projected: Vec<PolygonVertex> = match layout.projection {
         Projection::Perspective { near, far, angle } => {
             let closed = corners > 2;
             vertices = clip(vertices, closed, near as f32, |z| z >= near as f32);
             vertices = clip(vertices, closed, far as f32, |z| z <= far as f32);
-            let scale = width / 2.0 / libm::tan(angle.radians() / 2.0) as f32;
+            let scale = size.x / 2.0 / libm::tan(angle.radians() / 2.0) as f32;
             vertices
                 .iter()
                 .map(|vertex| PolygonVertex {
-                    x: center_x + scale * vertex.position.x / vertex.position.z,
-                    y: center_y + scale * vertex.position.y / vertex.position.z,
+                    position: center + scale * vertex.position.truncate() / vertex.position.z,
                     inv_w: 1.0 / vertex.position.z,
-                    u: vertex.texture_coord.x,
-                    v: vertex.texture_coord.y,
+                    texture_coord: vertex.texture_coord,
                     shade: vertex.shade,
                 })
                 .collect()
@@ -262,11 +257,9 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
         } => vertices
             .iter()
             .map(|vertex| PolygonVertex {
-                x: center_x + vertex.position.x * width / view_width as f32,
-                y: center_y + vertex.position.y * height / view_height as f32,
+                position: center + vertex.position.truncate() * size / Vec2::new(view_width as f32, view_height as f32),
                 inv_w: 1.0,
-                u: vertex.texture_coord.x,
-                v: vertex.texture_coord.y,
+                texture_coord: vertex.texture_coord,
                 shade: vertex.shade,
             })
             .collect(),
@@ -279,7 +272,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
         let area: f32 = projected
             .iter()
             .zip(projected.iter().cycle().skip(1))
-            .map(|(a, b)| a.x * b.y - b.x * a.y)
+            .map(|(a, b)| a.position.perp_dot(b.position))
             .sum();
         if area < 0.0 {
             return;
@@ -295,7 +288,7 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
         } else {
             attribute - PrimitiveAttribute::BLEND
         },
-        color: color.to_array(),
+        color,
         vertex_count: projected.len() as u32,
         ..Zeroable::zeroed()
     };
@@ -361,23 +354,19 @@ pub fn flush(polygons: &mut [Polygon], target: &mut Target, mut texture: impl Fn
             0.0
         };
 
-        let (texture_width, texture_height) = state.textures[0]
+        let texture_size = state.textures[0]
             .as_ref()
-            .map_or((1.0, 1.0), |texture| (texture.width as f32, texture.height as f32));
-        let color = Vec3::from_array(polygon.color);
+            .map_or(Vec2::ONE, |texture| Vec2::new(texture.width as f32, texture.height as f32));
         let vertices: Vec<ScreenVertex> = polygon.vertices[..polygon.vertex_count as usize]
             .iter()
             .map(|vertex| ScreenVertex {
-                position: Vec3::new(vertex.x, vertex.y, 0.0),
+                position: vertex.position.extend(0.0),
                 inv_w: vertex.inv_w,
                 // The lit colour saturates before texturing, as in fixed-function OpenGL lighting.
-                colors: [(color * vertex.shade).min(Vec3::ONE).extend(1.0); 2],
+                colors: [(polygon.color * vertex.shade).min(Vec3::ONE).extend(1.0); 2],
                 eye_z: 0.0,
                 // Texture coordinates address texel centres.
-                tex_coords: [
-                    Vec3::new((vertex.u + 0.5) / texture_width, (vertex.v + 0.5) / texture_height, 1.0),
-                    Vec3::ZERO,
-                ],
+                tex_coords: [((vertex.texture_coord + 0.5) / texture_size).extend(1.0), Vec3::ZERO],
             })
             .collect();
         if let [start, end] = vertices[..] {

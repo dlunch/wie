@@ -1,8 +1,10 @@
 use alloc::vec::Vec;
+use core::ops::{Add, Mul, Sub};
 
 use glam::{DAffine3, DMat3, DQuat, DVec3};
 
 use crate::{
+    fixed::Angle,
     mbac::Bone,
     mtra::{Action, Channels, Frame, Key, Segment},
 };
@@ -36,23 +38,26 @@ fn segment_transform(segment: &Segment, frame: Frame) -> DAffine3 {
     let frame = frame.to_f64();
 
     // Roll about +z, then turn +z to the rotate vector by the shortest arc, then translate (TRA 4.2.3).
-    let [roll] = sample(roll, frame, |angle| [angle.radians()]);
-    let direction = DVec3::from_array(sample(rotation, frame, |vector| vector.as_dvec3().to_array()));
+    let roll = sample(roll, frame, Angle::radians);
+    let direction = sample(rotation, frame, |vector| vector.as_dvec3());
     let turn = DQuat::from_rotation_arc(DVec3::Z, direction.normalize_or(DVec3::Z));
-    let translation = DVec3::from_array(sample(translation, frame, |vector| vector.as_dvec3().to_array()));
+    let translation = sample(translation, frame, |vector| vector.as_dvec3());
     DAffine3::from_mat3_translation(DMat3::from_quat(turn) * DMat3::from_rotation_z(roll), translation)
 }
 
 /// Interpolates linearly between the keys around `frame`; before the first and after the last key that key
 /// holds, and without keys the value is zero.
-fn sample<T: Copy, const N: usize>(keys: &[Key<T>], frame: f64, value: impl Fn(T) -> [f64; N]) -> [f64; N] {
+fn sample<T: Copy, V>(keys: &[Key<T>], frame: f64, value: impl Fn(T) -> V) -> V
+where
+    V: Copy + Default + Add<Output = V> + Sub<Output = V> + Mul<f64, Output = V>,
+{
     let next = keys.partition_point(|key| f64::from(key.frame) <= frame);
     let (Some(before), Some(after)) = (next.checked_sub(1).and_then(|index| keys.get(index)), keys.get(next)) else {
-        return keys.get(next.saturating_sub(1)).map_or([0.0; N], |key| value(key.value));
+        return keys.get(next.saturating_sub(1)).map_or(V::default(), |key| value(key.value));
     };
     let t = (frame - f64::from(before.frame)) / f64::from(after.frame - before.frame);
     let (start, end) = (value(before.value), value(after.value));
-    core::array::from_fn(|component| start[component] + (end[component] - start[component]) * t)
+    start + (end - start) * t
 }
 
 #[cfg(test)]

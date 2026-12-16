@@ -1,15 +1,11 @@
 use alloc::vec::Vec;
 
 use bitflags::bitflags;
-use glam::{DAffine3, DVec3, IVec3};
+use glam::{DAffine3, DVec3, IVec2, IVec3};
 
 use wie_backend::canvas::Color;
 
-use crate::{
-    bits::Bits,
-    fixed::{Affine, AffineRow, Fixed, FixedVector},
-    primitive::Blend,
-};
+use crate::{bits::Bits, fixed::FixedVector, primitive::Blend};
 
 // The layout this parser reads: version 5 with bit-packed vertices and normals, polygon format 3 and bone
 // format 1.
@@ -59,7 +55,7 @@ impl Material {
 pub enum Paint {
     Color(Color),
     /// Texel coordinates per vertex, origin at the top-left texel.
-    Texture([[i32; 2]; 4]),
+    Texture([IVec2; 4]),
 }
 
 pub struct Face {
@@ -167,9 +163,9 @@ impl Model {
                 for vertex in &mut vertices[..vertex_count] {
                     *vertex = bits.unsigned(index_bits) as usize;
                 }
-                let mut texture_coords = [[0; 2]; 4];
+                let mut texture_coords = [IVec2::ZERO; 4];
                 for coord in &mut texture_coords[..vertex_count] {
-                    *coord = [(); 2].map(|_| bits.unsigned(texture_coord_bits) as i32);
+                    *coord = IVec2::from_array([(); 2].map(|_| bits.unsigned(texture_coord_bits) as i32));
                 }
                 // Strip order, as for colour quads.
                 vertices[2..vertex_count].reverse();
@@ -194,7 +190,7 @@ impl Model {
                 Bone {
                     vertex_count,
                     parent,
-                    bind: matrix(&mut bits),
+                    bind: bits.matrix(),
                 }
             })
             .collect();
@@ -208,18 +204,6 @@ impl Model {
     }
 }
 
-/// A 3x4 matrix as 12 signed 16-bit row-major elements, rotation 4096 = 1.0 and translation in model units.
-pub fn matrix(bits: &mut Bits) -> DAffine3 {
-    let rows = [(); 3].map(|_| {
-        let rotation = [(); 3].map(|_| Fixed(bits.signed(16)));
-        AffineRow {
-            rotation,
-            translation: bits.signed(16),
-        }
-    });
-    Affine { rows }.into()
-}
-
 #[cfg(test)]
 mod tests {
     use alloc::vec::Vec;
@@ -227,6 +211,7 @@ mod tests {
     use bytemuck::{cast, cast_slice};
 
     use super::*;
+    use crate::fixed::Affine;
 
     // Packs each group of (value, width) fields least significant bit first, padding the group to a byte.
     fn pack(groups: &[&[(i32, u32)]]) -> Vec<u8> {
@@ -279,7 +264,10 @@ mod tests {
         let material = face.material;
         assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Blend::NORMAL);
         assert_eq!(face.vertices[..face.vertex_count], [0, 1, 2]);
-        assert!(matches!(face.paint, Paint::Texture([[1, 2], [3, 4], [5, 6], _])));
+        let Paint::Texture(texture_coords) = &face.paint else {
+            panic!("textured face expected")
+        };
+        assert_eq!(texture_coords[..3], [IVec2::new(1, 2), IVec2::new(3, 4), IVec2::new(5, 6)]);
         let [bone] = &model.bones[..] else { panic!("one bone expected") };
         assert_eq!((bone.vertex_count, bone.parent), (3, None));
         assert_eq!(

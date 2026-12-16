@@ -1,3 +1,7 @@
+use glam::DAffine3;
+
+use crate::fixed::{Affine, AffineRow, Fixed};
+
 /// Reads little-endian fields of up to 24 bits from a byte stream, least significant bit first. Byte-aligned
 /// 8- and 16-bit reads are plain little-endian integers. Reads past the end yield zero bits.
 pub struct Bits<'a> {
@@ -27,6 +31,15 @@ impl<'a> Bits<'a> {
 
     pub fn skip(&mut self, bits: usize) {
         self.position += bits;
+    }
+
+    /// A 3x4 matrix as 12 signed 16-bit row-major elements, rotation 4096 = 1.0 and translation in model units.
+    pub fn matrix(&mut self) -> DAffine3 {
+        let rows = [(); 3].map(|_| AffineRow {
+            rotation: [(); 3].map(|_| Fixed(self.signed(16))),
+            translation: self.signed(16),
+        });
+        Affine { rows }.into()
     }
 
     /// Moves to the next byte boundary.
