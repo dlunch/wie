@@ -5,8 +5,13 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 63] {
+pub fn get_protos() -> [WieJavaClassProto; 68] {
     [
+        classes::javax::bluetooth::BluetoothStateException::as_proto(),
+        classes::javax::bluetooth::DataElement::as_proto(),
+        classes::javax::bluetooth::DiscoveryListener::as_proto(),
+        classes::javax::bluetooth::LocalDevice::as_proto(),
+        classes::javax::bluetooth::UUID::as_proto(),
         classes::javax::microedition::io::Connection::as_proto(),
         classes::javax::microedition::io::ConnectionNotFoundException::as_proto(),
         classes::javax::microedition::io::Connector::as_proto(),
