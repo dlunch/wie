@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, IVec3};
 
-use wie_micro3d::fixed::{self, Affine, Angle, Fixed, FixedVector};
+use wie_micro3d::fixed::{Affine, Angle, Fixed, FixedVector};
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
@@ -64,7 +64,7 @@ struct Render {
 // The light is kept as its travel direction negated, as a unit vector scaled by the intensity.
 // Apps restore a saved light from this vector: its direction negated and its length as the intensity.
 fn light_vector(direction: IVec3, intensity: Fixed) -> FixedVector {
-    (DVec3::from(fixed::normalize(direction)) * -intensity.to_f64()).into()
+    (DVec3::from(FixedVector::unit(direction)) * -intensity.to_f64()).into()
 }
 
 pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocator: WIPICWord) -> Result<()> {

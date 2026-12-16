@@ -1,6 +1,6 @@
 use glam::IVec3;
 
-use wie_micro3d::fixed;
+use wie_micro3d::fixed::FixedVector;
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
@@ -19,5 +19,5 @@ pub async fn normalize12(context: &mut dyn WIPICContext, this: WIPICWord, src: W
     tracing::debug!("OEMC_Micro3D_Vec3i_normalize12({this:#x}, {src:#x})");
 
     let src: IVec3 = read_generic(context, src)?;
-    write_generic(context, this, fixed::normalize(src))
+    write_generic(context, this, FixedVector::unit(src))
 }

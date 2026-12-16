@@ -43,11 +43,6 @@ impl Angle {
     }
 }
 
-/// Scales `vector` to length `Fixed::ONE`; the zero vector becomes +z.
-pub fn normalize(vector: IVec3) -> FixedVector {
-    vector.as_dvec3().normalize_or(DVec3::Z).into()
-}
-
 /// A vector of fractions: a unit direction, a rotation axis or a light vector.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -55,6 +50,13 @@ pub struct FixedVector {
     pub x: Fixed,
     pub y: Fixed,
     pub z: Fixed,
+}
+
+impl FixedVector {
+    /// The direction of `vector` at length `Fixed::ONE`; the zero vector gives +z.
+    pub fn unit(vector: IVec3) -> Self {
+        vector.as_dvec3().normalize_or(DVec3::Z).into()
+    }
 }
 
 impl From<FixedVector> for DVec3 {
@@ -151,11 +153,11 @@ mod tests {
     }
 
     #[test]
-    fn normalize_scales_to_unit_length() {
-        let normalized: [i32; 3] = cast(normalize(IVec3::new(3, 4, 0)));
+    fn unit_scales_to_unit_length() {
+        let normalized: [i32; 3] = cast(FixedVector::unit(IVec3::new(3, 4, 0)));
         assert_eq!(normalized, [2458, 3277, 0]);
 
-        let zero: [i32; 3] = cast(normalize(IVec3::ZERO));
+        let zero: [i32; 3] = cast(FixedVector::unit(IVec3::ZERO));
         assert_eq!(zero, [0, 0, 4096]);
     }
 
