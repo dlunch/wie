@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::iter;
 
 use bitflags::bitflags;
 use bytemuck::{Pod, Zeroable, pod_read_unaligned};
@@ -73,8 +74,12 @@ impl Material {
 
 pub enum Paint {
     Color(Color),
-    /// Texel coordinates per vertex, origin at the top-left texel.
-    Texture([IVec2; 4]),
+    Texture {
+        /// Which of the model's textures the face samples.
+        index: usize,
+        /// Texel coordinates per vertex, origin at the top-left texel.
+        coords: [IVec2; 4],
+    },
 }
 
 pub struct Face {
@@ -119,11 +124,23 @@ impl Model {
         let color_count = count(header.color_count);
 
         let mut bits = Bits::new(&data[size_of::<Header>()..]);
-        if texture_count > 1 || pattern_count > 1 {
-            tracing::warn!("MBAC with {texture_count} textures and {pattern_count} patterns: all are drawn with the first texture");
+        if pattern_count > 1 {
+            tracing::warn!("MBAC with {pattern_count} patterns: all are drawn");
         }
-        // Per pattern, the colour polygon counts and the textured polygon counts of each texture.
-        bits.skip(pattern_count * (1 + texture_count) * 2 * 16);
+        // Per pattern, the colour (triangle, quad) counts, then the textured (triangle, quad) counts of each texture.
+        // The textured polygons are taken to follow the table's order (by pattern, then texture), all triangles before
+        // all quads: on the models with several patterns and textures, this order keeps each pattern's polygons on
+        // the same vertices, and texture-major order does not.
+        let mut triangle_textures = Vec::with_capacity(textured_triangles);
+        let mut quad_textures = Vec::with_capacity(textured_quads);
+        for _ in 0..pattern_count {
+            bits.skip(2 * 16);
+            for texture in 0..texture_count {
+                triangle_textures.extend(iter::repeat_n(texture, bits.unsigned(16) as usize));
+                quad_textures.extend(iter::repeat_n(texture, bits.unsigned(16) as usize));
+            }
+        }
+        let face_textures: Vec<usize> = triangle_textures.into_iter().chain(quad_textures).collect();
 
         let mut vertices = Vec::with_capacity(vertex_count);
         while vertices.len() < vertex_count {
@@ -183,7 +200,7 @@ impl Model {
         }
         if textured_triangles + textured_quads > 0 {
             let [material_bits, index_bits, texture_coord_bits, _] = [(); 4].map(|_| bits.unsigned(8));
-            for index in 0..textured_triangles + textured_quads {
+            for (index, texture) in face_textures.into_iter().enumerate() {
                 let material = Material::from_bits_retain(bits.unsigned(material_bits));
                 let vertex_count = if index < textured_triangles { 3 } else { 4 };
                 let mut vertices = [0; 4];
@@ -201,7 +218,10 @@ impl Model {
                     material,
                     vertices,
                     vertex_count,
-                    paint: Paint::Texture(texture_coords),
+                    paint: Paint::Texture {
+                        index: texture,
+                        coords: texture_coords,
+                    },
                 });
             }
         }
@@ -259,8 +279,9 @@ mod tests {
         let byte = |value: i32| (value, 8);
         let word = |value: i32| (value, 16);
         let header = [b'M', b'B', 5, 0, 2, 2, 3, 1].map(|value| byte(value.into()));
-        // 3 vertices, 1 textured triangle, 1 bone, 1 texture, 1 pattern; then the pattern table.
-        let counts = [3, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0].map(word);
+        // 3 vertices, 2 textured triangles and 1 quad, 1 bone, 2 textures, 1 pattern; then the pattern table: a triangle
+        // and the quad of texture 0, a triangle of texture 1.
+        let counts = [3, 2, 1, 1, 0, 0, 2, 1, 0, 0, 0, 1, 1, 1, 0].map(word);
         // One chunk of three vertices with 10-bit components.
         let vertices = [
             (0x42, 8),
@@ -276,8 +297,12 @@ mod tests {
         ];
         // The +z axis code, (0, 0, -1), and (24, -32, +z) / 64.
         let normals = [(-64, 7), (2, 3), (0, 7), (0, 7), (1, 1), (24, 7), (-32, 7), (0, 1)];
-        // Transparent, double-sided and lit, vertices 0-2, texel coordinates (1, 2), (3, 4), (5, 6).
-        let faces = [8, 8, 8, 0, 0x31, 0, 1, 2, 1, 2, 3, 4, 5, 6].map(byte);
+        // Transparent, double-sided and lit, vertices 0-2, texel coordinates (1, 2), (3, 4), (5, 6); then a triangle and
+        // a quad with material 0.
+        let faces = [
+            8, 8, 8, 0, 0x31, 0, 1, 2, 1, 2, 3, 4, 5, 6, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]
+        .map(byte);
         let bones = [3, -1, 4096, 0, 0, 10, 0, 4096, 0, 20, 0, 0, 4096, 30].map(word);
         let data = pack(&[&header, &counts, &vertices, &normals, &faces, &bones]);
 
@@ -288,14 +313,23 @@ mod tests {
             model.normals.unwrap(),
             [DVec3::Z, DVec3::NEG_Z, DVec3::new(24.0, -32.0, libm::sqrt(2496.0)) / 64.0]
         );
-        let [face] = &model.faces[..] else { panic!("one face expected") };
+        let texture_indices: Vec<usize> = model
+            .faces
+            .iter()
+            .map(|face| match face.paint {
+                Paint::Texture { index, .. } => index,
+                Paint::Color(_) => panic!("textured faces expected"),
+            })
+            .collect();
+        assert_eq!(texture_indices, [0, 1, 0]);
+        let face = &model.faces[0];
         let material = face.material;
         assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Blend::Normal);
         assert_eq!(face.vertices[..face.vertex_count], [0, 1, 2]);
-        let Paint::Texture(texture_coords) = &face.paint else {
+        let Paint::Texture { coords, .. } = &face.paint else {
             panic!("textured face expected")
         };
-        assert_eq!(texture_coords[..3], [IVec2::new(1, 2), IVec2::new(3, 4), IVec2::new(5, 6)]);
+        assert_eq!(coords[..3], [IVec2::new(1, 2), IVec2::new(3, 4), IVec2::new(5, 6)]);
         let [bone] = &model.bones[..] else { panic!("one bone expected") };
         assert_eq!((bone.vertex_count, bone.parent), (3, None));
         assert_eq!(

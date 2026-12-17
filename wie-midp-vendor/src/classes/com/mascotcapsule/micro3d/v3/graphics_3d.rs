@@ -186,21 +186,16 @@ impl Graphics3D {
         let Some((model, posture)) = Figure::posed_model(jvm, &figure).await? else {
             return Ok(());
         };
-        let texture = jvm
-            .invoke_virtual(
-                &figure,
-                "com/mascotcapsule/micro3d/v3/Figure",
-                "getTexture",
-                "()Lcom/mascotcapsule/micro3d/v3/Texture;",
-                (),
-            )
-            .await?;
+        let mut textures = Vec::new();
+        for texture in Figure::textures(jvm, &figure).await? {
+            textures.push(Self::texture_handle(jvm, &this, texture).await?);
+        }
         let layout = Self::target_layout(jvm, graphics, &layout, x, y).await?;
         let effect = Self::effect(jvm, &this, &effect).await?;
         let scene_figure = scene::Figure {
             model: &model,
             posture: &posture,
-            texture: Self::texture_handle(jvm, &this, texture).await?,
+            textures: &textures,
         };
         let mut polygons = Self::queued(jvm, &this).await?;
         scene::submit_figure(&layout, &effect, &scene_figure, &mut polygons);

@@ -352,7 +352,8 @@ pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure
     let scene_figure = Figure {
         model: &model,
         posture: &posture,
-        texture: TextureHandle::new(render.state.texture),
+        // drawFigure draws a figure's texture k with texture slot k; setTexture binds slot 0.
+        textures: &[TextureHandle::new(render.state.texture)],
     };
     let mut polygons = Vec::new();
     scene::submit_figure(&layout, &render.effect(), &scene_figure, &mut polygons);
