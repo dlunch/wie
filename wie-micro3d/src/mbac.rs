@@ -84,7 +84,7 @@ pub enum Paint {
 
 /// The patterns of a model drawn besides pattern 0, the base, which is always drawn: bit p selects pattern p, as in
 /// MTRA pattern switch lists. Of a model's up to 33 patterns, pattern 32 takes bit 0: the switch list of the one
-/// 33-pattern model found sets bits 1-31 in turn and then bit 0, as `1 << 32` gives in Java and C.
+/// 33-pattern model found sets bits 1-31 in turn and then bit 0, as `1 << 32` gives in Java.
 #[derive(Clone, Copy)]
 pub struct PatternMask(pub u32);
 
