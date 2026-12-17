@@ -342,7 +342,7 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
 pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure: WIPICWord) -> Result<WIPICWord> {
     tracing::debug!("OEMC_Micro3D_Render_drawFigure({this:#x}, {figure:#x})");
 
-    let Some((model, posture)) = figure::posed_model(context, figure)? else {
+    let Some((model, posture, patterns)) = figure::posed_model(context, figure)? else {
         return Ok(0);
     };
     let render: Render = read_generic(context, this)?;
@@ -354,6 +354,7 @@ pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure
         posture: &posture,
         // drawFigure draws a figure's texture k with texture slot k; setTexture binds slot 0.
         textures: &[TextureHandle::new(render.state.texture)],
+        patterns,
     };
     let mut polygons = Vec::new();
     scene::submit_figure(&layout, &render.effect(), &scene_figure, &mut polygons);

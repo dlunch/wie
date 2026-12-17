@@ -97,6 +97,7 @@ mod tests {
         // over frames 0-10, with its +z axis turned to +x.
         let action = Action {
             last_frame: Frame::new(10),
+            pattern_switches: Vec::new(),
             segments: vec![
                 Segment::Keyed(Channels {
                     translation: Vec::new(),

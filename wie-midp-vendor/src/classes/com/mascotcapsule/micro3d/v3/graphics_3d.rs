@@ -183,7 +183,7 @@ impl Graphics3D {
         }
         let graphics = Self::bound_graphics(jvm, &this).await?;
         // A disposed figure draws nothing (Figure.dispose).
-        let Some((model, posture)) = Figure::posed_model(jvm, &figure).await? else {
+        let Some((model, posture, patterns)) = Figure::posed_model(jvm, &figure).await? else {
             return Ok(());
         };
         let mut textures = Vec::new();
@@ -196,6 +196,7 @@ impl Graphics3D {
             model: &model,
             posture: &posture,
             textures: &textures,
+            patterns,
         };
         let mut polygons = Self::queued(jvm, &this).await?;
         scene::submit_figure(&layout, &effect, &scene_figure, &mut polygons);

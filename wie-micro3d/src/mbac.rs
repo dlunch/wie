@@ -82,7 +82,24 @@ pub enum Paint {
     },
 }
 
+/// The patterns of a model drawn besides pattern 0, the base, which is always drawn: bit p selects pattern p, as in
+/// MTRA pattern switch lists. Of a model's up to 33 patterns, pattern 32 takes bit 0: the switch list of the one
+/// 33-pattern model found sets bits 1-31 in turn and then bit 0, as `1 << 32` gives in Java and C.
+#[derive(Clone, Copy)]
+pub struct PatternMask(pub u32);
+
+impl PatternMask {
+    /// Only the base.
+    pub const BASE: Self = Self(0);
+
+    pub fn contains(self, pattern: usize) -> bool {
+        pattern == 0 || self.0 & 1u32.wrapping_shl(pattern as u32) != 0
+    }
+}
+
 pub struct Face {
+    /// The entry of the model's pattern table the face belongs to.
+    pub pattern: usize,
     pub material: Material,
     /// The first `vertex_count` (3 or 4) entries are used, in order around the polygon.
     pub vertices: [usize; 4],
@@ -124,23 +141,22 @@ impl Model {
         let color_count = count(header.color_count);
 
         let mut bits = Bits::new(&data[size_of::<Header>()..]);
-        if pattern_count > 1 {
-            tracing::warn!("MBAC with {pattern_count} patterns: all are drawn");
-        }
         // Per pattern, the colour (triangle, quad) counts, then the textured (triangle, quad) counts of each texture.
-        // The textured polygons are taken to follow the table's order (by pattern, then texture), all triangles before
-        // all quads: on the models with several patterns and textures, this order keeps each pattern's polygons on
-        // the same vertices, and texture-major order does not.
-        let mut triangle_textures = Vec::with_capacity(textured_triangles);
-        let mut quad_textures = Vec::with_capacity(textured_quads);
-        for _ in 0..pattern_count {
-            bits.skip(2 * 16);
+        // Each polygon block is taken to follow the table's order (by pattern, then texture), all triangles before all
+        // quads: on the models with several patterns and textures, this order keeps each pattern's polygons on the
+        // same vertices, and texture-major order does not.
+        let mut color_groups = [Vec::new(), Vec::new()];
+        let mut textured_groups = [Vec::new(), Vec::new()];
+        for pattern in 0..pattern_count {
+            for group in &mut color_groups {
+                group.extend(iter::repeat_n(pattern, bits.unsigned(16) as usize));
+            }
             for texture in 0..texture_count {
-                triangle_textures.extend(iter::repeat_n(texture, bits.unsigned(16) as usize));
-                quad_textures.extend(iter::repeat_n(texture, bits.unsigned(16) as usize));
+                for group in &mut textured_groups {
+                    group.extend(iter::repeat_n((pattern, texture), bits.unsigned(16) as usize));
+                }
             }
         }
-        let face_textures: Vec<usize> = triangle_textures.into_iter().chain(quad_textures).collect();
 
         let mut vertices = Vec::with_capacity(vertex_count);
         while vertices.len() < vertex_count {
@@ -179,7 +195,7 @@ impl Model {
                     Color { a: 0xff, r, g, b }
                 })
                 .collect();
-            for index in 0..color_triangles + color_quads {
+            for (index, pattern) in color_groups.concat().into_iter().enumerate() {
                 // Colour polygons store the material without the transparency bit, which needs a texture.
                 let material = Material::from_bits_retain(bits.unsigned(material_bits) << 1);
                 let vertex_count = if index < color_triangles { 3 } else { 4 };
@@ -191,6 +207,7 @@ impl Model {
                 vertices[2..vertex_count].reverse();
                 let color = palette[bits.unsigned(color_index_bits) as usize];
                 faces.push(Face {
+                    pattern,
                     material,
                     vertices,
                     vertex_count,
@@ -200,7 +217,7 @@ impl Model {
         }
         if textured_triangles + textured_quads > 0 {
             let [material_bits, index_bits, texture_coord_bits, _] = [(); 4].map(|_| bits.unsigned(8));
-            for (index, texture) in face_textures.into_iter().enumerate() {
+            for (index, (pattern, texture)) in textured_groups.concat().into_iter().enumerate() {
                 let material = Material::from_bits_retain(bits.unsigned(material_bits));
                 let vertex_count = if index < textured_triangles { 3 } else { 4 };
                 let mut vertices = [0; 4];
@@ -215,6 +232,7 @@ impl Model {
                 vertices[2..vertex_count].reverse();
                 texture_coords[2..vertex_count].reverse();
                 faces.push(Face {
+                    pattern,
                     material,
                     vertices,
                     vertex_count,
@@ -279,9 +297,9 @@ mod tests {
         let byte = |value: i32| (value, 8);
         let word = |value: i32| (value, 16);
         let header = [b'M', b'B', 5, 0, 2, 2, 3, 1].map(|value| byte(value.into()));
-        // 3 vertices, 2 textured triangles and 1 quad, 1 bone, 2 textures, 1 pattern; then the pattern table: a triangle
-        // and the quad of texture 0, a triangle of texture 1.
-        let counts = [3, 2, 1, 1, 0, 0, 2, 1, 0, 0, 0, 1, 1, 1, 0].map(word);
+        // 3 vertices, 2 textured triangles and 1 quad, 1 bone, 2 textures, 2 patterns; then the pattern table: a triangle
+        // of each texture in pattern 0, the quad of texture 0 in pattern 1.
+        let counts = [3, 2, 1, 1, 0, 0, 2, 2, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0].map(word);
         // One chunk of three vertices with 10-bit components.
         let vertices = [
             (0x42, 8),
@@ -313,15 +331,15 @@ mod tests {
             model.normals.unwrap(),
             [DVec3::Z, DVec3::NEG_Z, DVec3::new(24.0, -32.0, libm::sqrt(2496.0)) / 64.0]
         );
-        let texture_indices: Vec<usize> = model
+        let groups: Vec<(usize, usize)> = model
             .faces
             .iter()
             .map(|face| match face.paint {
-                Paint::Texture { index, .. } => index,
+                Paint::Texture { index, .. } => (face.pattern, index),
                 Paint::Color(_) => panic!("textured faces expected"),
             })
             .collect();
-        assert_eq!(texture_indices, [0, 1, 0]);
+        assert_eq!(groups, [(0, 0), (0, 1), (1, 0)]);
         let face = &model.faces[0];
         let material = face.material;
         assert!(material.contains(Material::TRANSPARENT | Material::DOUBLE_SIDED | Material::LIGHTING) && material.blend() == Blend::Normal);

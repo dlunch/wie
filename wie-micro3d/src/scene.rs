@@ -21,7 +21,7 @@ use wie_util::Result;
 
 use crate::{
     fixed::{Angle, Fixed, FixedVector},
-    mbac::{Material, Model, Paint},
+    mbac::{Material, Model, Paint, PatternMask},
     primitive::{Blend, Command, Frequency, Primitive, PrimitiveAttribute, Sprite, SpriteFlags},
 };
 
@@ -153,6 +153,7 @@ pub struct Figure<'a> {
     pub posture: &'a [DAffine3],
     /// The texture of each texture index of the model's faces; faces of an index without one are drawn untextured.
     pub textures: &'a [Option<TextureHandle>],
+    pub patterns: PatternMask,
 }
 
 #[derive(Clone, Copy)]
@@ -336,7 +337,7 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
         })
         .collect();
 
-    for face in &model.faces {
+    for face in model.faces.iter().filter(|face| figure.patterns.contains(face.pattern)) {
         let (color, texture, texture_coords) = match face.paint {
             Paint::Color(color) => (Vec4::from(color).truncate(), None, [IVec2::ZERO; 4]),
             Paint::Texture { index, coords } => (Vec3::ONE, figure.textures.get(index).copied().flatten(), coords),
@@ -741,6 +742,7 @@ mod tests {
             vertices: vec![IVec3::new(0, 0, 1), IVec3::new(2, 0, 1), IVec3::new(0, 2, 1)],
             normals: None,
             faces: vec![Face {
+                pattern: 0,
                 material: Material::LIGHTING,
                 vertices: [0, 1, 2, 0],
                 vertex_count: 3,
@@ -755,6 +757,7 @@ mod tests {
             model: &model,
             posture: &[],
             textures: &[],
+            patterns: PatternMask::BASE,
         };
 
         let mut polygons = Vec::new();
@@ -785,6 +788,7 @@ mod tests {
         };
         // A quad over pixels 0-1 of texture 1 and one over pixels 2-3 of texture 0.
         let face = |x: usize, index| Face {
+            pattern: 0,
             material: Material::empty(),
             vertices: [x, x + 1, x + 4, x + 3],
             vertex_count: 4,
@@ -803,6 +807,7 @@ mod tests {
             model: &model,
             posture: &[],
             textures: &[TextureHandle::new(1), TextureHandle::new(2)],
+            patterns: PatternMask::BASE,
         };
         let mut polygons = Vec::new();
         submit_figure(&layout, &effect, &figure, &mut polygons);
@@ -835,6 +840,63 @@ mod tests {
 
         let pixel = |x, y| ArgbPixel::from_color(canvas.image().get_pixel(x, y));
         assert_eq!([pixel(1, 1), pixel(2, 1)], [green, red]);
+    }
+
+    #[test]
+    fn figures_draw_the_base_and_the_selected_patterns() {
+        let layout = Layout {
+            view: DAffine3::IDENTITY,
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
+            center: IVec2::ZERO,
+            target_size: IVec2::new(4, 4),
+        };
+        let effect = Effect {
+            attribute: EnvironmentAttribute::empty(),
+            ambient: Fixed::ONE,
+            light: Zeroable::zeroed(),
+            sphere_texture: None,
+        };
+        // A triangle per pattern 0, 1, 2 and 32 at depth pattern + 1.
+        let patterns = [0, 1, 2, 32];
+        let model = Model {
+            vertices: patterns
+                .iter()
+                .flat_map(|&pattern| [(0, 0), (2, 0), (0, 2)].map(|(x, y)| IVec3::new(x, y, pattern as i32 + 1)))
+                .collect(),
+            normals: None,
+            faces: patterns
+                .iter()
+                .enumerate()
+                .map(|(index, &pattern)| Face {
+                    pattern,
+                    material: Material::DOUBLE_SIDED,
+                    vertices: [index * 3, index * 3 + 1, index * 3 + 2, 0],
+                    vertex_count: 3,
+                    paint: Paint::Texture {
+                        index: 0,
+                        coords: [IVec2::ZERO; 4],
+                    },
+                })
+                .collect(),
+            bones: Vec::new(),
+        };
+        let figure = Figure {
+            model: &model,
+            posture: &[],
+            textures: &[],
+            // Bit 0 selects pattern 32.
+            patterns: PatternMask(1 << 2 | 1),
+        };
+
+        let mut polygons = Vec::new();
+        submit_figure(&layout, &effect, &figure, &mut polygons);
+
+        assert_eq!(polygons.iter().map(|polygon| polygon.depth).collect::<Vec<_>>(), [1.0, 3.0, 33.0]);
     }
 
     #[test]

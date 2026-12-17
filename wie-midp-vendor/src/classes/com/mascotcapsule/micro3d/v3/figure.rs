@@ -6,7 +6,11 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
-use wie_micro3d::{mbac::Model, mtra::Frame, pose::pose};
+use wie_micro3d::{
+    mbac::{Model, PatternMask},
+    mtra::Frame,
+    pose::pose,
+};
 
 use crate::classes::com::mascotcapsule::micro3d::v3::{ActionTable, Texture};
 
@@ -150,8 +154,9 @@ impl Figure {
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "frame", "I", frame).await
     }
 
-    /// The model with its bones posed, or None after dispose; a disposed action table gives the bind pose.
-    pub async fn posed_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<(Model, Vec<DAffine3>)>> {
+    /// The model with its bones posed and the patterns its action shows, or None after dispose; a disposed action
+    /// table gives the bind pose and the base pattern.
+    pub async fn posed_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<(Model, Vec<DAffine3>, PatternMask)>> {
         let Some(model) = Self::model(jvm, this).await? else {
             return Ok(None);
         };
@@ -166,12 +171,10 @@ impl Figure {
         let animation = if act.is_null() { None } else { ActionTable::animation(jvm, &act).await? };
         let action: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "action", "I").await?;
         let frame: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "frame", "I").await?;
-        let posture = pose(
-            &model.bones,
-            animation.as_ref().and_then(|animation| animation.action(action)),
-            Frame(frame),
-        );
-        Ok(Some((model, posture)))
+        let action = animation.as_ref().and_then(|animation| animation.action(action));
+        let posture = pose(&model.bones, action, Frame(frame));
+        let patterns = action.map_or(PatternMask::BASE, |action| action.patterns(Frame(frame)));
+        Ok(Some((model, posture, patterns)))
     }
 
     /// The textures of the model's texture indices; empty until set.
