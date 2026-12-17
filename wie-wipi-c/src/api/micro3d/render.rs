@@ -10,7 +10,7 @@ use wie_backend::{
 use wie_micro3d::{
     fixed::{Affine, Angle, Fixed, FixedVector},
     primitive::Command,
-    scene::{self, Effect, EnvironmentAttribute, Figure, Layout, Polygon, Primitives, Projection, SpecialPrimitiveOrder, TextureHandle},
+    scene::{self, Effect, EnvironmentAttribute, Layout, Polygon, Primitives, Projection, SpecialPrimitiveOrder, TextureHandle},
 };
 use wie_util::{Result, read_generic, write_generic};
 
@@ -342,22 +342,17 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
 pub async fn draw_figure(context: &mut dyn WIPICContext, this: WIPICWord, figure: WIPICWord) -> Result<WIPICWord> {
     tracing::debug!("OEMC_Micro3D_Render_drawFigure({this:#x}, {figure:#x})");
 
-    let Some((model, posture, patterns)) = figure::posed_model(context, figure)? else {
+    let Some(posed_model) = figure::posed_model(context, figure)? else {
         return Ok(0);
     };
     let render: Render = read_generic(context, this)?;
     let Some(layout) = render.layout() else {
         return Ok(0);
     };
-    let scene_figure = Figure {
-        model: &model,
-        posture: &posture,
-        // drawFigure draws a figure's texture k with texture slot k; setTexture binds slot 0.
-        textures: &[TextureHandle::new(render.state.texture)],
-        patterns,
-    };
+    // drawFigure draws a figure's texture k with texture slot k; setTexture binds slot 0.
+    let textures = [TextureHandle::new(render.state.texture)];
     let mut polygons = Vec::new();
-    scene::submit_figure(&layout, &render.effect(), &scene_figure, &mut polygons);
+    scene::submit_figure(&layout, &render.effect(), &posed_model, &textures, &mut polygons);
     render.enqueue(context, this, &polygons).await
 }
 

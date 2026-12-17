@@ -5,13 +5,32 @@ use glam::{DAffine3, DMat3, DQuat, DVec3};
 
 use crate::{
     fixed::Angle,
-    mbac::Bone,
+    mbac::{Bone, Model, PatternMask},
     mtra::{Action, Channels, Frame, Key, Segment},
 };
 
+/// A model in the pose and with the patterns of an action frame.
+pub struct PosedModel {
+    pub model: Model,
+    /// Each bone's transform into model space.
+    pub posture: Vec<DAffine3>,
+    pub patterns: PatternMask,
+}
+
+impl PosedModel {
+    /// `model` at `frame` of `action`, or in its bind pose with only the base pattern without an action.
+    pub fn new(model: Model, action: Option<&Action>, frame: Frame) -> Self {
+        Self {
+            posture: pose(&model.bones, action, frame),
+            patterns: action.map_or(PatternMask::BASE, |action| action.patterns(frame)),
+            model,
+        }
+    }
+}
+
 /// The bones' transforms into model space for `action` at `frame`, or the bind pose without an action. An action
 /// is relative to each bone's frame (TRA 4.2.3), so bone i maps by World_parent · Bind_i · A_i(frame).
-pub fn pose(bones: &[Bone], action: Option<&Action>, frame: Frame) -> Vec<DAffine3> {
+fn pose(bones: &[Bone], action: Option<&Action>, frame: Frame) -> Vec<DAffine3> {
     let mut transforms: Vec<DAffine3> = Vec::with_capacity(bones.len());
     for (index, bone) in bones.iter().enumerate() {
         let local = match action.and_then(|action| action.segments.get(index)) {
