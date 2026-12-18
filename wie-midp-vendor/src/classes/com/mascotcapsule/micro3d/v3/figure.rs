@@ -6,7 +6,11 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
-use wie_micro3d::{mbac::Model, mtra::Frame, pose::pose};
+use wie_micro3d::{
+    mbac::{Model, PatternMask},
+    mtra::Frame,
+    pose::pose,
+};
 
 use crate::classes::com::mascotcapsule::micro3d::v3::{ActionTable, Texture};
 
@@ -16,8 +20,9 @@ pub struct Figure {
     // The MBAC file; null after dispose.
     #[field(private)]
     mbac: ClassInstanceRef<Array<i8>>,
+    // Texture k is drawn on the faces of the model's texture index k; null until set.
     #[field(private)]
-    texture: ClassInstanceRef<Texture>,
+    textures: ClassInstanceRef<Array<Texture>>,
     // The last setPosture arguments, posed when rendered; actionTable is null for the bind pose.
     #[field(private)]
     actionTable: ClassInstanceRef<ActionTable>,
@@ -73,31 +78,22 @@ impl Figure {
     async fn get_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Texture>> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::getTexture({this:?})");
 
-        jvm.get_field(
-            &this,
-            "com/mascotcapsule/micro3d/v3/Figure",
-            "texture",
-            "Lcom/mascotcapsule/micro3d/v3/Texture;",
-        )
-        .await
+        let textures = Self::textures(jvm, &this).await?;
+        Ok(textures.into_iter().next().unwrap_or(ClassInstanceRef::new(None)))
     }
 
     #[method(public, final)]
     async fn set_texture(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, t: ClassInstanceRef<Texture>) -> JvmResult<()> {
         tracing::debug!("com.mascotcapsule.micro3d.v3.Figure::setTexture({this:?}, {t:?})");
 
-        if t.is_null() {
-            return Err(jvm.exception("java/lang/NullPointerException", "texture").await);
-        }
-        if !Texture::is_for_model(jvm, &t).await? {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "environment map").await);
-        }
-        jvm.put_field(
+        let textures = jvm.instantiate_array("Lcom/mascotcapsule/micro3d/v3/Texture;", 1).await?;
+        jvm.store_array(&textures, 0, [t]).await?;
+        jvm.invoke_virtual(
             &this,
             "com/mascotcapsule/micro3d/v3/Figure",
-            "texture",
-            "Lcom/mascotcapsule/micro3d/v3/Texture;",
-            t,
+            "setTexture",
+            "([Lcom/mascotcapsule/micro3d/v3/Texture;)V",
+            (textures,),
         )
         .await
     }
@@ -118,14 +114,12 @@ impl Figure {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "environment map").await);
             }
         }
-        // Polygons of every texture index are drawn with the first texture.
-        let first = textures.into_iter().next().unwrap_or(ClassInstanceRef::new(None));
         jvm.put_field(
             &this,
             "com/mascotcapsule/micro3d/v3/Figure",
-            "texture",
-            "Lcom/mascotcapsule/micro3d/v3/Texture;",
-            first,
+            "textures",
+            "[Lcom/mascotcapsule/micro3d/v3/Texture;",
+            t,
         )
         .await
     }
@@ -160,8 +154,9 @@ impl Figure {
         jvm.put_field(&this, "com/mascotcapsule/micro3d/v3/Figure", "frame", "I", frame).await
     }
 
-    /// The model with its bones posed, or None after dispose; a disposed action table gives the bind pose.
-    pub async fn posed_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<(Model, Vec<DAffine3>)>> {
+    /// The model with its bones posed and the patterns its action shows, or None after dispose; a disposed action
+    /// table gives the bind pose and the base pattern.
+    pub async fn posed_model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<(Model, Vec<DAffine3>, PatternMask)>> {
         let Some(model) = Self::model(jvm, this).await? else {
             return Ok(None);
         };
@@ -176,12 +171,26 @@ impl Figure {
         let animation = if act.is_null() { None } else { ActionTable::animation(jvm, &act).await? };
         let action: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "action", "I").await?;
         let frame: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Figure", "frame", "I").await?;
-        let posture = pose(
-            &model.bones,
-            animation.as_ref().and_then(|animation| animation.action(action)),
-            Frame(frame),
-        );
-        Ok(Some((model, posture)))
+        let action = animation.as_ref().and_then(|animation| animation.action(action));
+        let posture = pose(&model.bones, action, Frame(frame));
+        let patterns = action.map_or(PatternMask::BASE, |action| action.patterns(Frame(frame)));
+        Ok(Some((model, posture, patterns)))
+    }
+
+    /// The textures of the model's texture indices; empty until set.
+    pub async fn textures(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Vec<ClassInstanceRef<Texture>>> {
+        let textures: ClassInstanceRef<Array<Texture>> = jvm
+            .get_field(
+                this,
+                "com/mascotcapsule/micro3d/v3/Figure",
+                "textures",
+                "[Lcom/mascotcapsule/micro3d/v3/Texture;",
+            )
+            .await?;
+        if textures.is_null() {
+            return Ok(Vec::new());
+        }
+        jvm.load_array(&textures, 0, jvm.array_length(&textures).await?).await
     }
 
     async fn model(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Option<Model>> {

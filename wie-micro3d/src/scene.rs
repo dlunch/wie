@@ -21,7 +21,7 @@ use wie_util::Result;
 
 use crate::{
     fixed::{Angle, Fixed, FixedVector},
-    mbac::{Material, Model, Paint},
+    mbac::{Material, Model, Paint, PatternMask},
     primitive::{Blend, Command, Frequency, Primitive, PrimitiveAttribute, Sprite, SpriteFlags},
 };
 
@@ -151,7 +151,9 @@ pub struct Figure<'a> {
     pub model: &'a Model,
     /// Each bone's transform into model space.
     pub posture: &'a [DAffine3],
-    pub texture: Option<TextureHandle>,
+    /// The texture of each texture index of the model's faces; faces of an index without one are drawn untextured.
+    pub textures: &'a [Option<TextureHandle>],
+    pub patterns: PatternMask,
 }
 
 #[derive(Clone, Copy)]
@@ -335,10 +337,10 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
         })
         .collect();
 
-    for face in &model.faces {
+    for face in model.faces.iter().filter(|face| figure.patterns.contains(face.pattern)) {
         let (color, texture, texture_coords) = match face.paint {
             Paint::Color(color) => (Vec4::from(color).truncate(), None, [IVec2::ZERO; 4]),
-            Paint::Texture(texture_coords) => (Vec3::ONE, figure.texture, texture_coords),
+            Paint::Texture { index, coords } => (Vec3::ONE, figure.textures.get(index).copied().flatten(), coords),
         };
         let vertices = face.vertices[..face.vertex_count]
             .iter()
@@ -740,17 +742,22 @@ mod tests {
             vertices: vec![IVec3::new(0, 0, 1), IVec3::new(2, 0, 1), IVec3::new(0, 2, 1)],
             normals: None,
             faces: vec![Face {
+                pattern: 0,
                 material: Material::LIGHTING,
                 vertices: [0, 1, 2, 0],
                 vertex_count: 3,
-                paint: Paint::Texture([IVec2::ZERO; 4]),
+                paint: Paint::Texture {
+                    index: 0,
+                    coords: [IVec2::ZERO; 4],
+                },
             }],
             bones: Vec::new(),
         };
         let figure = Figure {
             model: &model,
             posture: &[],
-            texture: None,
+            textures: &[],
+            patterns: PatternMask::BASE,
         };
 
         let mut polygons = Vec::new();
@@ -758,6 +765,138 @@ mod tests {
 
         let [polygon] = &polygons[..] else { panic!("one polygon expected") };
         assert!(polygon.vertices[..3].iter().all(|vertex| vertex.shade == 1.0));
+    }
+
+    #[test]
+    fn figure_faces_sample_the_texture_of_their_index() {
+        let layout = Layout {
+            view: DAffine3::IDENTITY,
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
+            center: IVec2::ZERO,
+            target_size: IVec2::new(4, 4),
+        };
+        let effect = Effect {
+            attribute: EnvironmentAttribute::empty(),
+            ambient: Fixed::ONE,
+            light: Zeroable::zeroed(),
+            sphere_texture: None,
+        };
+        // A quad over pixels 0-1 of texture 1 and one over pixels 2-3 of texture 0.
+        let face = |x: usize, index| Face {
+            pattern: 0,
+            material: Material::empty(),
+            vertices: [x, x + 1, x + 4, x + 3],
+            vertex_count: 4,
+            paint: Paint::Texture {
+                index,
+                coords: [IVec2::ZERO; 4],
+            },
+        };
+        let model = Model {
+            vertices: [(0, 0), (2, 0), (4, 0), (0, 4), (2, 4), (4, 4)].map(|(x, y)| IVec3::new(x, y, 1)).into(),
+            normals: None,
+            faces: vec![face(0, 1), face(1, 0)],
+            bones: Vec::new(),
+        };
+        let figure = Figure {
+            model: &model,
+            posture: &[],
+            textures: &[TextureHandle::new(1), TextureHandle::new(2)],
+            patterns: PatternMask::BASE,
+        };
+        let mut polygons = Vec::new();
+        submit_figure(&layout, &effect, &figure, &mut polygons);
+
+        let (red, green) = (0xffff0000, 0xff00ff00);
+        let texture = |color: u32| Texture {
+            pixels: [ArgbPixel::to_color(color)].into(),
+            width: 1,
+            height: 1,
+            has_color: true,
+            has_alpha: false,
+            wrap_s: Wrap::Clamp,
+            wrap_t: Wrap::Clamp,
+            combine: Combine::Modulate,
+        };
+        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::from_raw(4, 4, vec![0xff000000; 16]));
+        let clip = Clip {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 4,
+        };
+        flush(
+            &mut polygons,
+            &mut Target::new(&mut canvas, None, false, clip, clip),
+            SpecialPrimitiveOrder::OnTop,
+            |handle| Ok(Some(texture([red, green][handle.get() as usize - 1]))),
+        )
+        .unwrap();
+
+        let pixel = |x, y| ArgbPixel::from_color(canvas.image().get_pixel(x, y));
+        assert_eq!([pixel(1, 1), pixel(2, 1)], [green, red]);
+    }
+
+    #[test]
+    fn figures_draw_the_base_and_the_selected_patterns() {
+        let layout = Layout {
+            view: DAffine3::IDENTITY,
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
+            center: IVec2::ZERO,
+            target_size: IVec2::new(4, 4),
+        };
+        let effect = Effect {
+            attribute: EnvironmentAttribute::empty(),
+            ambient: Fixed::ONE,
+            light: Zeroable::zeroed(),
+            sphere_texture: None,
+        };
+        // A triangle per pattern 0, 1, 2 and 32 at depth pattern + 1.
+        let patterns = [0, 1, 2, 32];
+        let model = Model {
+            vertices: patterns
+                .iter()
+                .flat_map(|&pattern| [(0, 0), (2, 0), (0, 2)].map(|(x, y)| IVec3::new(x, y, pattern as i32 + 1)))
+                .collect(),
+            normals: None,
+            faces: patterns
+                .iter()
+                .enumerate()
+                .map(|(index, &pattern)| Face {
+                    pattern,
+                    material: Material::DOUBLE_SIDED,
+                    vertices: [index * 3, index * 3 + 1, index * 3 + 2, 0],
+                    vertex_count: 3,
+                    paint: Paint::Texture {
+                        index: 0,
+                        coords: [IVec2::ZERO; 4],
+                    },
+                })
+                .collect(),
+            bones: Vec::new(),
+        };
+        let figure = Figure {
+            model: &model,
+            posture: &[],
+            textures: &[],
+            // Bit 0 selects pattern 32.
+            patterns: PatternMask(1 << 2 | 1),
+        };
+
+        let mut polygons = Vec::new();
+        submit_figure(&layout, &effect, &figure, &mut polygons);
+
+        assert_eq!(polygons.iter().map(|polygon| polygon.depth).collect::<Vec<_>>(), [1.0, 3.0, 33.0]);
     }
 
     #[test]

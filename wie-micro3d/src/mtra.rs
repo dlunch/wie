@@ -6,6 +6,7 @@ use glam::{DAffine3, IVec3};
 use crate::{
     bits::Bits,
     fixed::{Angle, Fixed, FixedVector},
+    mbac::PatternMask,
 };
 
 const VERSION: u8 = 5;
@@ -20,14 +21,6 @@ struct Header {
     segment_count: u16,
     _segment_type_counts: [u16; 8],
     _key_data_size: u32,
-}
-
-// An entry of an action's pattern switch list.
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-struct PatternSwitch {
-    _frame: u16,
-    _mask: [u8; 4],
 }
 
 /// A frame number in 16.16 fixed point, as Figure.setPosture takes it (MascotCapsule v3 programming manual).
@@ -70,6 +63,19 @@ pub struct Action {
     pub last_frame: Frame,
     /// One per bone of the model.
     pub segments: Vec<Segment>,
+    /// The patterns drawn from each key's frame on (the TRA DynamicPolygons keys, TRA 4.2.4).
+    pub pattern_switches: Vec<Key<PatternMask>>,
+}
+
+impl Action {
+    /// The patterns of the last switch in list order at or before `frame`, or only the base before any.
+    pub fn patterns(&self, frame: Frame) -> PatternMask {
+        self.pattern_switches
+            .iter()
+            .rev()
+            .find(|key| key.frame <= frame)
+            .map_or(PatternMask::BASE, |key| key.value)
+    }
 }
 
 pub struct Animation {
@@ -147,10 +153,13 @@ impl Animation {
                 };
                 segments.push(segment);
             }
-            // Pattern switches follow their count. Figures are drawn with all patterns.
-            let switches = bits.unsigned(16) as usize;
-            bits.skip(switches * size_of::<PatternSwitch>() * 8);
-            actions.push(Action { last_frame, segments });
+            // A count, then per switch a 16-bit frame and a 32-bit mask.
+            let pattern_switches = keys(&mut bits, |bits| PatternMask(bits.unsigned(16) | bits.unsigned(16) << 16));
+            actions.push(Action {
+                last_frame,
+                segments,
+                pattern_switches,
+            });
         }
 
         Some(Self { actions })
@@ -186,7 +195,7 @@ mod tests {
     use crate::fixed::Affine;
 
     #[test]
-    fn parse_reads_each_segment_type_and_skips_pattern_switches() {
+    fn parse_reads_each_segment_type_and_pattern_switches() {
         let mut data = Vec::from(*b"MT\x05\x00");
         let words = |data: &mut Vec<u8>, values: &[i32]| data.extend(values.iter().flat_map(|&value| (value as i16).to_le_bytes()));
         // 2 actions of 4 segments; the per-type counts and the data size are not used.
@@ -207,8 +216,8 @@ mod tests {
                 1, 0, 10, 20, 30, 2, 0, 4096, 4096, 4096, 8, 8192, 2048, 4096, 1, 0, 0, 4096, 0, 1, 2, -100,
             ],
         );
-        // One pattern switch: frame 3, mask 0xff.
-        words(&mut data, &[1, 3, 0xff, 0]);
+        // Pattern switches: frame 0, patterns 1 and 2; frame 3, pattern 17.
+        words(&mut data, &[2, 0, 6, 0, 3, 0, 2]);
 
         words(&mut data, &[7]);
         data.push(3);
@@ -228,6 +237,9 @@ mod tests {
             panic!("two actions expected")
         };
         assert_eq!((first.last_frame.0, second.last_frame.0), (10 << 16, 7 << 16));
+        let patterns = [Frame(-1), Frame((3 << 16) - 1), Frame::new(3), Frame::new(10)].map(|frame| first.patterns(frame).0);
+        assert_eq!(patterns, [0, 6, 1 << 17, 1 << 17]);
+        assert!(second.pattern_switches.is_empty());
         let [Segment::Matrix(matrix), Segment::Identity, Segment::Keyed(keyed), Segment::Keyed(scaled)] = &first.segments[..] else {
             panic!("matrix, identity and keyed segments expected")
         };

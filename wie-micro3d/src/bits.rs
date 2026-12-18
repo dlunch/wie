@@ -29,10 +29,6 @@ impl<'a> Bits<'a> {
         ((self.unsigned(bits) << shift) as i32) >> shift
     }
 
-    pub fn skip(&mut self, bits: usize) {
-        self.position += bits;
-    }
-
     /// A 3x4 matrix as 12 signed 16-bit row-major elements, rotation 4096 = 1.0 and translation in model units.
     pub fn matrix(&mut self) -> DAffine3 {
         let rows = [(); 3].map(|_| AffineRow {
