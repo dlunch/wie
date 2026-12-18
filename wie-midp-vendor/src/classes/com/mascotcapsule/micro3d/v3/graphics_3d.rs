@@ -1,15 +1,16 @@
 use alloc::vec::Vec;
 
 use bytemuck::{cast_slice, pod_collect_to_vec};
-use glam::IVec2;
+use glam::{IVec2, IVec3};
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::render::target::Target;
 use wie_jvm_support::{WieJvmContext, WieResultExt};
 use wie_micro3d::{
+    fixed::Fixed,
     primitive::Command,
-    scene::{self, Layout, Polygon, Primitives, SpecialPrimitiveOrder, TextureHandle},
+    scene::{self, Effect, EnvironmentAttribute, Layout, Polygon, Primitives, SpecialPrimitiveOrder, TextureHandle},
 };
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -31,6 +32,25 @@ pub struct Graphics3D {
 #[java_methods]
 impl Graphics3D {
     const MAX_PRIMITIVES: i32 = 255;
+    // Command list words (Graphics3D COMMAND_*): the command is in the top byte, and some take an operand in the
+    // others. Primitive command words are positive.
+    const COMMAND_LIST_VERSION_1_0: u32 = 0xfe00_0001;
+    const COMMAND_MASK: u32 = 0xff00_0000;
+    const COMMAND_END: u32 = 0x8000_0000;
+    const COMMAND_NOP: u32 = 0x8100_0000;
+    const COMMAND_FLUSH: u32 = 0x8200_0000;
+    const COMMAND_ATTRIBUTE: u32 = 0x8300_0000;
+    const COMMAND_CLIP: u32 = 0x8400_0000;
+    const COMMAND_CENTER: u32 = 0x8500_0000;
+    const COMMAND_TEXTURE_INDEX: u32 = 0x8600_0000;
+    const COMMAND_AFFINE_INDEX: u32 = 0x8700_0000;
+    const COMMAND_PARALLEL_SCALE: u32 = 0x9000_0000;
+    const COMMAND_PARALLEL_SIZE: u32 = 0x9100_0000;
+    const COMMAND_PERSPECTIVE_FOV: u32 = 0x9200_0000;
+    const COMMAND_PERSPECTIVE_WH: u32 = 0x9300_0000;
+    const COMMAND_AMBIENT_LIGHT: u32 = 0xa000_0000;
+    const COMMAND_DIRECTION_LIGHT: u32 = 0xa100_0000;
+    const COMMAND_THRESHOLD: u32 = 0xaf00_0000;
 
     #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
@@ -137,7 +157,7 @@ impl Graphics3D {
             *content = jvm.load_array(array, 0, length).await?;
         }
         let layout = Self::target_layout(jvm, graphics, &layout, x, y).await?;
-        let effect = Effect3D::effect(jvm, &effect).await?;
+        let effect = Self::effect(jvm, &this, &effect).await?;
         let primitives = Primitives::new(command, &contents, Self::texture_handle(jvm, &this, texture).await?);
         let mut polygons = Self::queued(jvm, &this).await?;
         scene::submit_primitives(&layout, &effect, &primitives, &mut polygons);
@@ -176,7 +196,7 @@ impl Graphics3D {
             )
             .await?;
         let layout = Self::target_layout(jvm, graphics, &layout, x, y).await?;
-        let effect = Effect3D::effect(jvm, &effect).await?;
+        let effect = Self::effect(jvm, &this, &effect).await?;
         let scene_figure = scene::Figure {
             model: &model,
             posture: &posture,
@@ -214,6 +234,163 @@ impl Graphics3D {
             .await?;
         jvm.invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Graphics3D", "flush", "()V", ())
             .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[method(public, final)]
+    async fn draw_command_list(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        texture: ClassInstanceRef<Texture>,
+        x: i32,
+        y: i32,
+        layout: ClassInstanceRef<FigureLayout>,
+        effect: ClassInstanceRef<Effect3D>,
+        command_list: ClassInstanceRef<Array<i32>>,
+    ) -> JvmResult<()> {
+        tracing::debug!(
+            "com.mascotcapsule.micro3d.v3.Graphics3D::drawCommandList({this:?}, {texture:?}, {x}, {y}, {layout:?}, {effect:?}, {command_list:?})"
+        );
+
+        if layout.is_null() || effect.is_null() || command_list.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "argument").await);
+        }
+        let graphics = Self::bound_graphics(jvm, &this).await?;
+        let words: Vec<i32> = jvm.load_array(&command_list, 0, jvm.array_length(&command_list).await?).await?;
+        let Some((&version, mut rest)) = words.split_first() else {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "version").await);
+        };
+        if version as u32 != Self::COMMAND_LIST_VERSION_1_0 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "version").await);
+        }
+
+        // The commands replace the setters of the layout and the light (Graphics3D.drawCommandList); they act on
+        // copies, so the objects passed in keep their state.
+        let layout: ClassInstanceRef<FigureLayout> = jvm.shallow_clone(&layout)?.into();
+        let mut scene_effect = Self::effect(jvm, &this, &effect).await?;
+        let mut polygons = Self::queued(jvm, &this).await?;
+        // The end of the array also ends the list: a title's lists have no COMMAND_END.
+        while let Some((&word, tail)) = rest.split_first() {
+            let word = word as u32;
+            let (primitive, operand_count) = match word & Self::COMMAND_MASK {
+                Self::COMMAND_END | Self::COMMAND_FLUSH | Self::COMMAND_ATTRIBUTE | Self::COMMAND_TEXTURE_INDEX | Self::COMMAND_AFFINE_INDEX => {
+                    (None, 0)
+                }
+                Self::COMMAND_NOP => (None, (word & !Self::COMMAND_MASK) as usize),
+                Self::COMMAND_AMBIENT_LIGHT => (None, 1),
+                Self::COMMAND_CENTER | Self::COMMAND_PARALLEL_SCALE | Self::COMMAND_PARALLEL_SIZE => (None, 2),
+                Self::COMMAND_PERSPECTIVE_FOV | Self::COMMAND_THRESHOLD => (None, 3),
+                Self::COMMAND_CLIP | Self::COMMAND_PERSPECTIVE_WH | Self::COMMAND_DIRECTION_LIGHT => (None, 4),
+                _ if (word as i32) > 0 => match Command::decode(word) {
+                    Some(command) => {
+                        let length = command.array_lengths().iter().sum();
+                        (Some(command), length)
+                    }
+                    None => return Err(jvm.exception("java/lang/IllegalArgumentException", "primitive command").await),
+                },
+                _ => return Err(jvm.exception("java/lang/IllegalArgumentException", "command").await),
+            };
+            let Some((operands, tail)) = tail.split_at_checked(operand_count) else {
+                return Err(jvm.exception("java/lang/IllegalArgumentException", "command list too short").await);
+            };
+            rest = tail;
+
+            if let Some(command) = primitive {
+                let mut arrays: [Vec<i32>; 4] = Default::default();
+                let mut data = operands;
+                for (array, length) in arrays.iter_mut().zip(command.array_lengths()) {
+                    let (head, tail) = data.split_at(length);
+                    *array = head.to_vec();
+                    data = tail;
+                }
+                let scene_layout = Self::target_layout(jvm, graphics.clone(), &layout, x, y).await?;
+                let primitives = Primitives::new(command, &arrays, Self::texture_handle(jvm, &this, texture.clone()).await?);
+                scene::submit_primitives(&scene_layout, &scene_effect, &primitives, &mut polygons);
+                continue;
+            }
+            match word & Self::COMMAND_MASK {
+                Self::COMMAND_END => break,
+                Self::COMMAND_FLUSH => {
+                    Self::set_queue(jvm, &this, &polygons).await?;
+                    let _: () = jvm
+                        .invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Graphics3D", "flush", "()V", ())
+                        .await?;
+                    polygons.clear();
+                    // The flush released the queue's texture handles.
+                    scene_effect.sphere_texture = Self::effect(jvm, &this, &effect).await?.sphere_texture;
+                }
+                Self::COMMAND_ATTRIBUTE => {
+                    scene_effect.attribute = EnvironmentAttribute::from_bits_truncate((word & !Self::COMMAND_MASK) as i32);
+                }
+                // The only texture and transform are index 0.
+                Self::COMMAND_TEXTURE_INDEX | Self::COMMAND_AFFINE_INDEX if word & !Self::COMMAND_MASK != 0 => {
+                    return Err(jvm.exception("java/lang/IllegalArgumentException", "index").await);
+                }
+                Self::COMMAND_CENTER => {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &layout,
+                            "com/mascotcapsule/micro3d/v3/FigureLayout",
+                            "setCenter",
+                            "(II)V",
+                            (operands[0], operands[1]),
+                        )
+                        .await?;
+                }
+                Self::COMMAND_PARALLEL_SCALE => {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &layout,
+                            "com/mascotcapsule/micro3d/v3/FigureLayout",
+                            "setScale",
+                            "(II)V",
+                            (operands[0], operands[1]),
+                        )
+                        .await?;
+                }
+                Self::COMMAND_PARALLEL_SIZE => {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &layout,
+                            "com/mascotcapsule/micro3d/v3/FigureLayout",
+                            "setParallelSize",
+                            "(II)V",
+                            (operands[0], operands[1]),
+                        )
+                        .await?;
+                }
+                Self::COMMAND_PERSPECTIVE_FOV => {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &layout,
+                            "com/mascotcapsule/micro3d/v3/FigureLayout",
+                            "setPerspective",
+                            "(III)V",
+                            (operands[0], operands[1], operands[2]),
+                        )
+                        .await?;
+                }
+                Self::COMMAND_PERSPECTIVE_WH => {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &layout,
+                            "com/mascotcapsule/micro3d/v3/FigureLayout",
+                            "setPerspective",
+                            "(IIII)V",
+                            (operands[0], operands[1], operands[2], operands[3]),
+                        )
+                        .await?;
+                }
+                Self::COMMAND_AMBIENT_LIGHT => scene_effect.ambient = Fixed(operands[0]),
+                Self::COMMAND_DIRECTION_LIGHT => {
+                    scene_effect.light = Effect::light_vector(IVec3::new(operands[0], operands[1], operands[2]), Fixed(operands[3]));
+                }
+                // NOP skips its operands. Toon shading and the clip of COMMAND_CLIP are not drawn.
+                _ => {}
+            }
+        }
+        Self::set_queue(jvm, &this, &polygons).await
     }
 
     #[method(public, final)]
@@ -280,6 +457,23 @@ impl Graphics3D {
             .await?;
         // The javadoc calls x and y the rendering position; they are taken as an offset of the layout's centre.
         FigureLayout::layout(jvm, layout, IVec2::new(width, height), IVec2::new(x + translate_x, y + translate_y)).await
+    }
+
+    /// The effect of `effect`, with the queue's handle of its sphere texture.
+    async fn effect(jvm: &Jvm, this: &ClassInstanceRef<Self>, effect: &ClassInstanceRef<Effect3D>) -> JvmResult<Effect> {
+        let sphere_texture = jvm
+            .invoke_virtual(
+                effect,
+                "com/mascotcapsule/micro3d/v3/Effect3D",
+                "getSphereTexture",
+                "()Lcom/mascotcapsule/micro3d/v3/Texture;",
+                (),
+            )
+            .await?;
+        Ok(Effect {
+            sphere_texture: Self::texture_handle(jvm, this, sphere_texture).await?,
+            ..Effect3D::effect(jvm, effect).await?
+        })
     }
 
     /// The queue's handle of `texture`, adding it to the `textures` field if it is not there yet.
@@ -475,6 +669,79 @@ mod tests {
                 .await?;
             let red = 0xffff0000u32 as i32;
             assert_eq!(row(&jvm, &image).await?, [white, white, white, white, red, red, red, red]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn draw_command_list_runs_state_commands_primitives_and_flush() {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), crate::get_protos().into()]), |jvm| async move {
+            let image: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Image",
+                    "createImage",
+                    "(II)Ljavax/microedition/lcdui/Image;",
+                    (8, 8),
+                )
+                .await?;
+            let graphics: ClassInstanceRef<Graphics> = jvm
+                .invoke_virtual(
+                    &image,
+                    "javax/microedition/lcdui/Image",
+                    "getGraphics",
+                    "()Ljavax/microedition/lcdui/Graphics;",
+                    (),
+                )
+                .await?;
+            let layout = camera_layout(&jvm).await?;
+            let effect = jvm.new_class("com/mascotcapsule/micro3d/v3/Effect3D", "()V", ()).await?;
+            let graphics_3d = jvm.new_class("com/mascotcapsule/micro3d/v3/Graphics3D", "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &graphics_3d,
+                    "com/mascotcapsule/micro3d/v3/Graphics3D",
+                    "bind",
+                    "(Ljavax/microedition/lcdui/Graphics;)V",
+                    (graphics.clone(),),
+                )
+                .await?;
+
+            // COMMAND_LIST_VERSION_1_0; COMMAND_CENTER moving the centre to the left edge; a red quad right of the
+            // centre (PRIMITVE_QUADS | PDATA_COLOR_PER_FACE | 1 << 16) with its coordinates and colour;
+            // COMMAND_FLUSH; COMMAND_END.
+            let commands = [0xfe00_0001u32 as i32, 0x8500_0000u32 as i32, 0, 4, 0x0401_0800]
+                .into_iter()
+                .chain([0, -50, 0, 100, -50, 0, 100, 50, 0, 0, 50, 0, 0xff0000])
+                .chain([0x8200_0000u32 as i32, 0x8000_0000u32 as i32])
+                .collect::<Vec<_>>();
+            let descriptor =
+                "(Lcom/mascotcapsule/micro3d/v3/Texture;IILcom/mascotcapsule/micro3d/v3/FigureLayout;Lcom/mascotcapsule/micro3d/v3/Effect3D;[I)V";
+            let draw = async |commands: &[i32]| -> JvmResult<()> {
+                let list = jvm.instantiate_array("I", commands.len()).await?;
+                jvm.store_array(&list, 0, commands.iter().copied()).await?;
+                jvm.invoke_virtual(
+                    &graphics_3d,
+                    "com/mascotcapsule/micro3d/v3/Graphics3D",
+                    "drawCommandList",
+                    descriptor,
+                    [
+                        JavaValue::Object(None),
+                        0.into(),
+                        0.into(),
+                        layout.clone().into(),
+                        effect.clone().into(),
+                        list.into(),
+                    ],
+                )
+                .await
+            };
+            draw(&commands).await?;
+            let (white, red) = (0xffffffffu32 as i32, 0xffff0000u32 as i32);
+            assert_eq!(row(&jvm, &image).await?, [red, red, red, red, white, white, white, white]);
+
+            // A list without the version word.
+            assert!(draw(&commands[1..]).await.is_err());
             Ok(())
         })
         .unwrap();

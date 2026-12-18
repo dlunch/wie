@@ -27,7 +27,6 @@ const TEXTURE_COORD: u32 = 0x3000;
 const SPRITE_PARAMS_PER_COMMAND: u32 = 0x1000;
 const SPRITE_PARAMS_PER_FACE: u32 = 0x2000;
 const SPRITE_PARAMS_PER_VERTEX: u32 = 0x3000;
-const SPHERE_MAP: u32 = 0x2;
 // Flag bits that no PDATA_* or PATTR_* constant defines.
 const UNDOCUMENTED: u32 = 0xc08c;
 
@@ -37,6 +36,8 @@ bitflags! {
     #[repr(transparent)]
     pub struct PrimitiveAttribute: u32 {
         const LIGHTING = 0x1;
+        /// Adds the effect's sphere texture, addressed by the view-space normal.
+        const SPHERE_MAP = 0x2;
         const COLOR_KEY = 0x10;
         /// The two-bit blend mode field.
         const BLEND = 0x60;
@@ -205,9 +206,6 @@ impl Command {
             (_, TEXTURE_COORD) => Frequency::PerVertex,
             _ => return None,
         };
-        if word & SPHERE_MAP != 0 {
-            return None;
-        }
 
         Some(Self {
             primitive,
@@ -265,11 +263,7 @@ mod tests {
         assert_eq!(sprites.array_lengths(), [9, 0, 8, 0]);
         assert_eq!(Command::decode(0x0502_2000).unwrap().array_lengths(), [6, 0, 16, 0]);
 
-        // Sphere maps, sprites without parameters and per-vertex colours are not drawn.
-        assert!(
-            [0x0301_0002, 0x0501_0000, 0x0301_0c00]
-                .iter()
-                .all(|&word| Command::decode(word).is_none())
-        );
+        // Sprites without parameters and per-vertex colours are not drawn.
+        assert!([0x0501_0000, 0x0301_0c00].iter().all(|&word| Command::decode(word).is_none()));
     }
 }
