@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 59] {
+pub fn get_protos() -> [WieJavaClassProto; 63] {
     [
         classes::javax::microedition::io::Connection::as_proto(),
         classes::javax::microedition::io::ConnectionNotFoundException::as_proto(),
@@ -57,6 +57,10 @@ pub fn get_protos() -> [WieJavaClassProto; 59] {
         classes::javax::microedition::rms::RecordStore::as_proto(),
         classes::javax::microedition::rms::RecordStoreException::as_proto(),
         classes::javax::microedition::rms::RecordStoreNotFoundException::as_proto(),
+        classes::javax::wireless::messaging::Message::as_proto(),
+        classes::javax::wireless::messaging::MessageConnection::as_proto(),
+        classes::javax::wireless::messaging::MessageListener::as_proto(),
+        classes::javax::wireless::messaging::TextMessage::as_proto(),
         classes::net::wie::ChoiceElement::as_proto(),
         classes::net::wie::CommandEvent::as_proto(),
         classes::net::wie::EventQueue::as_proto(),
