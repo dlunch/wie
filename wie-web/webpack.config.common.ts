@@ -48,7 +48,7 @@ class WasmPackPlugin {
       if (!dev) {
         const debugDir = path.resolve(this.crateDir, "../target/sentry");
         await mkdir(debugDir, { recursive: true });
-        await createSentrySDK()["wasm-split"]({
+        await createSentrySDK().debugFiles.wasm.split({
           input: path.join(this.crateDir, "pkg/wie_web_bg.wasm"),
           debugOut: path.join(debugDir, "wie_web.debug.wasm"),
           strip: true,
@@ -97,9 +97,6 @@ const commonConfig: webpack.Configuration = {
         test: /\.ts$/,
         loader: "ts-loader",
         exclude: /node_modules/,
-        options: {
-          onlyCompileBundledFiles: true,
-        },
       },
       {
         test: /\.(ico|png|jp?g|webp|svg)$/,

@@ -27,8 +27,8 @@ kotlin {
 
 dependencies {
     implementation(project(":tauri-android"))
-    implementation("com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.6.0")
-    implementation("androidx.annotation:annotation:1.8.1")
-    implementation("androidx.datastore:datastore-preferences:1.1.7")
+    implementation("com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0")
+    implementation("androidx.annotation:annotation:1.11.0")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("com.google.android.play:app-update:2.1.0")
 }
