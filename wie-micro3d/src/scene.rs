@@ -38,11 +38,17 @@ bitflags! {
 // A quad clipped by both the near and the far plane.
 const MAX_VERTICES: usize = 6;
 
+/// Each projection draws only what lies between the planes z = `near` and z = `far` in view space. Widths and heights
+/// are positive.
 pub enum Projection {
     /// `angle` is the full horizontal field of view; y uses the same scale.
     Perspective { near: i32, far: i32, angle: Angle },
+    /// `width` x `height` view units at the near plane cover the target.
+    PerspectiveSize { near: i32, far: i32, width: Fixed, height: Fixed },
     /// `width` x `height` view units cover the target.
-    Orthographic { width: i32, height: i32 },
+    Orthographic { near: i32, far: i32, width: i32, height: i32 },
+    /// A view unit spans `x` pixels horizontally and `y` pixels vertically.
+    OrthographicScale { near: i32, far: i32, x: Fixed, y: Fixed },
 }
 
 pub struct Layout {
@@ -276,34 +282,32 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
 
     let size = layout.target_size.as_vec2();
     let center = layout.center.as_vec2();
-    let projected: Vec<PolygonVertex> = match layout.projection {
-        Projection::Perspective { near, far, angle } => {
-            vertices = clip(vertices, closed, near as f32, |z| z >= near as f32);
-            vertices = clip(vertices, closed, far as f32, |z| z <= far as f32);
-            let scale = size.x / 2.0 / libm::tan(angle.radians() / 2.0) as f32;
-            vertices
-                .iter()
-                .map(|vertex| PolygonVertex {
-                    position: center + scale * vertex.position.truncate() / vertex.position.z,
-                    inv_w: 1.0 / vertex.position.z,
-                    texture_coord: vertex.texture_coord,
-                    shade: vertex.shade,
-                })
-                .collect()
-        }
-        Projection::Orthographic {
-            width: view_width,
-            height: view_height,
-        } => vertices
-            .iter()
-            .map(|vertex| PolygonVertex {
-                position: center + vertex.position.truncate() * size / Vec2::new(view_width as f32, view_height as f32),
-                inv_w: 1.0,
+    // `scale` is pixels per view unit, at z = 1 for a perspective projection.
+    let (near, far, scale, perspective) = match layout.projection {
+        Projection::Perspective { near, far, angle } => (near, far, Vec2::splat(size.x / 2.0 / libm::tan(angle.radians() / 2.0) as f32), true),
+        Projection::PerspectiveSize { near, far, width, height } => (
+            near,
+            far,
+            size * near as f32 / Vec2::new(width.to_f64() as f32, height.to_f64() as f32),
+            true,
+        ),
+        Projection::Orthographic { near, far, width, height } => (near, far, size / Vec2::new(width as f32, height as f32), false),
+        Projection::OrthographicScale { near, far, x, y } => (near, far, Vec2::new(x.to_f64() as f32, y.to_f64() as f32), false),
+    };
+    vertices = clip(vertices, closed, near as f32, |z| z >= near as f32);
+    vertices = clip(vertices, closed, far as f32, |z| z <= far as f32);
+    let projected: Vec<PolygonVertex> = vertices
+        .iter()
+        .map(|vertex| {
+            let w = if perspective { vertex.position.z } else { 1.0 };
+            PolygonVertex {
+                position: center + scale * vertex.position.truncate() / w,
+                inv_w: 1.0 / w,
                 texture_coord: vertex.texture_coord,
                 shade: vertex.shade,
-            })
-            .collect(),
-    };
+            }
+        })
+        .collect();
     if projected.len() < if closed { 3 } else { 2 } {
         return;
     }
@@ -439,7 +443,12 @@ mod tests {
     fn flush_draws_nearer_polygons_over_farther_ones() {
         let layout = Layout {
             view: DAffine3::IDENTITY,
-            projection: Projection::Orthographic { width: 4, height: 4 },
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
             center: IVec2::ZERO,
             target_size: IVec2::new(4, 4),
         };

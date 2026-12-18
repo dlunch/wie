@@ -105,7 +105,10 @@ impl Render {
                 far: state.projection.far,
                 angle: state.projection.angle,
             },
+            // The native orthographic projection never clips against z.
             ProjectionKind::ORTHOGRAPHIC => Projection::Orthographic {
+                near: i32::MIN,
+                far: i32::MAX,
                 width: state.projection.width,
                 height: state.projection.height,
             },
