@@ -1,13 +1,6 @@
-use alloc::vec::Vec;
-
 use bytemuck::{Pod, Zeroable};
-use glam::DAffine3;
 
-use wie_micro3d::{
-    mbac::{Model, PatternMask},
-    mtra::Frame,
-    pose::pose,
-};
+use wie_micro3d::{mbac::Model, mtra::Frame, pose::PosedModel};
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
@@ -42,9 +35,8 @@ struct FigureObject {
     _reserved: [u8; 0xf0 - size_of::<State>()],
 }
 
-/// Parses the MBAC held by the Figure object at `address` and poses it, with the patterns its action shows, if a
-/// model is loaded.
-pub fn posed_model(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<(Model, Vec<DAffine3>, PatternMask)>> {
+/// Parses the MBAC held by the Figure object at `address` and poses it, if a model is loaded.
+pub fn posed_model(context: &dyn WIPICContext, address: WIPICWord) -> Result<Option<PosedModel>> {
     let state: State = read_generic(context, address)?;
     let Some(model) = state.mbac.read(context)?.and_then(|mbac| Model::parse(&mbac)) else {
         return Ok(None);
@@ -56,9 +48,7 @@ pub fn posed_model(context: &dyn WIPICContext, address: WIPICWord) -> Result<Opt
         None
     };
     let action = animation.as_ref().and_then(|animation| animation.action(action));
-    let posture = pose(&model.bones, action, frame);
-    let patterns = action.map_or(PatternMask::BASE, |action| action.patterns(frame));
-    Ok(Some((model, posture, patterns)))
+    Ok(Some(PosedModel::new(model, action, frame)))
 }
 
 pub async fn initialize(context: &mut dyn WIPICContext, this: WIPICWord, allocator: WIPICWord) -> Result<()> {

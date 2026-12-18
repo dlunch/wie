@@ -135,9 +135,15 @@ impl Light {
             .await
     }
 
-    /// The ambient intensity and the effect's light vector. Intensities are not clamped to a sum of 4096
-    /// (programming manual §4.6.1 states the limit as a usage rule); lit colours saturate at flush.
-    pub async fn terms(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(Fixed, FixedVector)> {
+    /// The ambient intensity. Intensities are not clamped to a sum of 4096 (programming manual §4.6.1 states the
+    /// limit as a usage rule); lit colours saturate at flush.
+    pub async fn ambient(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Fixed> {
+        let ambient: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Light", "ambIntensity", "I").await?;
+        Ok(Fixed(ambient))
+    }
+
+    /// The effect's light vector.
+    pub async fn vector(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<FixedVector> {
         let direction: ClassInstanceRef<Vector3D> = jvm
             .get_field(
                 this,
@@ -148,7 +154,6 @@ impl Light {
             .await?;
         let direction = Vector3D::vector(jvm, &direction).await?;
         let intensity: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Light", "dirIntensity", "I").await?;
-        let ambient: i32 = jvm.get_field(this, "com/mascotcapsule/micro3d/v3/Light", "ambIntensity", "I").await?;
-        Ok((Fixed(ambient), Effect::light_vector(direction, Fixed(intensity))))
+        Ok(Effect::light_vector(direction, Fixed(intensity)))
     }
 }

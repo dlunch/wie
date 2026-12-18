@@ -188,7 +188,7 @@ impl Effect3D {
         let lit = !light.is_null();
         // Without a light nothing is lit, so the light terms are unused.
         let (ambient, light) = if lit {
-            Light::terms(jvm, &light).await?
+            (Light::ambient(jvm, &light).await?, Light::vector(jvm, &light).await?)
         } else {
             (Fixed(0), FixedVector::zeroed())
         };

@@ -21,7 +21,8 @@ use wie_util::Result;
 
 use crate::{
     fixed::{Angle, Fixed, FixedVector},
-    mbac::{Material, Model, Paint, PatternMask},
+    mbac::{Material, Paint},
+    pose::PosedModel,
     primitive::{Blend, Command, Frequency, Primitive, PrimitiveAttribute, Sprite, SpriteFlags},
 };
 
@@ -52,11 +53,20 @@ pub enum Projection {
     OrthographicScale { near: i32, far: i32, x: Fixed, y: Fixed },
 }
 
+/// How a projection maps view space onto a target.
+struct Mapping {
+    near: f32,
+    far: f32,
+    /// Pixels per view unit, at z = 1 for a perspective projection.
+    scale: Vec2,
+    /// Whether x and y are divided by z.
+    perspective: bool,
+}
+
 impl Projection {
-    /// The near and far planes, the pixels per view unit on a target of `size` pixels (at z = 1 for a perspective
-    /// projection), and whether x and y are divided by z.
-    fn parameters(&self, size: Vec2) -> (i32, i32, Vec2, bool) {
-        match *self {
+    /// The mapping onto a target of `size` pixels.
+    fn mapping(&self, size: Vec2) -> Mapping {
+        let (near, far, scale, perspective) = match *self {
             Self::Perspective { near, far, angle } => (near, far, Vec2::splat(size.x / 2.0 / libm::tan(angle.radians() / 2.0) as f32), true),
             Self::PerspectiveSize { near, far, width, height } => (
                 near,
@@ -66,6 +76,12 @@ impl Projection {
             ),
             Self::Orthographic { near, far, width, height } => (near, far, size / Vec2::new(width as f32, height as f32), false),
             Self::OrthographicScale { near, far, x, y } => (near, far, Vec2::new(x.to_f64() as f32, y.to_f64() as f32), false),
+        };
+        Mapping {
+            near: near as f32,
+            far: far as f32,
+            scale,
+            perspective,
         }
     }
 }
@@ -145,15 +161,6 @@ impl<'a> Primitives<'a> {
             texture,
         }
     }
-}
-
-pub struct Figure<'a> {
-    pub model: &'a Model,
-    /// Each bone's transform into model space.
-    pub posture: &'a [DAffine3],
-    /// The texture of each texture index of the model's faces; faces of an index without one are drawn untextured.
-    pub textures: &'a [Option<TextureHandle>],
-    pub patterns: PatternMask,
 }
 
 #[derive(Clone, Copy)]
@@ -267,7 +274,7 @@ pub fn submit_primitives(layout: &Layout, effect: &Effect, primitives: &Primitiv
 /// A point sprite at `coord` as a rectangle facing the viewer in view space.
 fn sprite_corners(layout: &Layout, coord: IVec3, sprite: &Sprite) -> Vec<ViewVertex> {
     let center = layout.view.transform_point3(coord.as_dvec3()).as_vec3();
-    let (_, _, scale, perspective) = layout.projection.parameters(layout.target_size.as_vec2());
+    let Mapping { scale, perspective, .. } = layout.projection.mapping(layout.target_size.as_vec2());
     let mut half_size = sprite.size.as_vec2() / 2.0;
     if !sprite.flags.contains(SpriteFlags::PIXEL_SIZE) {
         half_size *= Vec2::new(layout.view.matrix3.x_axis.length() as f32, layout.view.matrix3.y_axis.length() as f32);
@@ -305,12 +312,13 @@ fn sprite_corners(layout: &Layout, coord: IVec3, sprite: &Sprite) -> Vec<ViewVer
     .collect()
 }
 
-/// Transforms each vertex by its bone's posture, lights it, and queues the faces like `submit_primitives`.
-pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mut Vec<Polygon>) {
-    let model = figure.model;
+/// Transforms each vertex by its bone's posture, lights it, and queues the faces like `submit_primitives`. Each face
+/// takes the element of `textures` at its texture index; faces of an index without one are drawn untextured.
+pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &PosedModel, textures: &[Option<TextureHandle>], out: &mut Vec<Polygon>) {
+    let model = &figure.model;
     // Bones own consecutive runs of vertices; vertices after the last run stay in model space.
     let mut transforms = Vec::with_capacity(model.vertices.len());
-    for (bone, posture) in model.bones.iter().zip(figure.posture) {
+    for (bone, posture) in model.bones.iter().zip(&figure.posture) {
         transforms.extend(iter::repeat_n(layout.view * *posture, bone.vertex_count));
     }
     transforms.resize(model.vertices.len(), layout.view);
@@ -340,7 +348,7 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
     for face in model.faces.iter().filter(|face| figure.patterns.contains(face.pattern)) {
         let (color, texture, texture_coords) = match face.paint {
             Paint::Color(color) => (Vec4::from(color).truncate(), None, [IVec2::ZERO; 4]),
-            Paint::Texture { index, coords } => (Vec3::ONE, figure.textures.get(index).copied().flatten(), coords),
+            Paint::Texture { index, coords } => (Vec3::ONE, textures.get(index).copied().flatten(), coords),
         };
         let vertices = face.vertices[..face.vertex_count]
             .iter()
@@ -400,9 +408,14 @@ fn queue(layout: &Layout, effect: &Effect, shape: Shape, out: &mut Vec<Polygon>)
     let minimum = vertices.len().min(3);
 
     let center = layout.center.as_vec2();
-    let (near, far, scale, perspective) = layout.projection.parameters(layout.target_size.as_vec2());
-    vertices = clip(vertices, closed, near as f32, |z| z >= near as f32);
-    vertices = clip(vertices, closed, far as f32, |z| z <= far as f32);
+    let Mapping {
+        near,
+        far,
+        scale,
+        perspective,
+    } = layout.projection.mapping(layout.target_size.as_vec2());
+    vertices = clip(vertices, closed, near, |z| z >= near);
+    vertices = clip(vertices, closed, far, |z| z <= far);
     let projected: Vec<PolygonVertex> = vertices
         .iter()
         .map(|vertex| {
@@ -597,7 +610,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::mbac::Face;
+    use crate::mbac::{Face, Model, PatternMask};
 
     #[test]
     fn flush_draws_nearer_polygons_over_farther_ones_and_special_primitives_on_top() {
@@ -753,15 +766,14 @@ mod tests {
             }],
             bones: Vec::new(),
         };
-        let figure = Figure {
-            model: &model,
-            posture: &[],
-            textures: &[],
+        let figure = PosedModel {
+            model,
+            posture: Vec::new(),
             patterns: PatternMask::BASE,
         };
 
         let mut polygons = Vec::new();
-        submit_figure(&layout, &effect, &figure, &mut polygons);
+        submit_figure(&layout, &effect, &figure, &[], &mut polygons);
 
         let [polygon] = &polygons[..] else { panic!("one polygon expected") };
         assert!(polygon.vertices[..3].iter().all(|vertex| vertex.shade == 1.0));
@@ -803,14 +815,13 @@ mod tests {
             faces: vec![face(0, 1), face(1, 0)],
             bones: Vec::new(),
         };
-        let figure = Figure {
-            model: &model,
-            posture: &[],
-            textures: &[TextureHandle::new(1), TextureHandle::new(2)],
+        let figure = PosedModel {
+            model,
+            posture: Vec::new(),
             patterns: PatternMask::BASE,
         };
         let mut polygons = Vec::new();
-        submit_figure(&layout, &effect, &figure, &mut polygons);
+        submit_figure(&layout, &effect, &figure, &[TextureHandle::new(1), TextureHandle::new(2)], &mut polygons);
 
         let (red, green) = (0xffff0000, 0xff00ff00);
         let texture = |color: u32| Texture {
@@ -885,16 +896,15 @@ mod tests {
                 .collect(),
             bones: Vec::new(),
         };
-        let figure = Figure {
-            model: &model,
-            posture: &[],
-            textures: &[],
+        let figure = PosedModel {
+            model,
+            posture: Vec::new(),
             // Bit 0 selects pattern 32.
             patterns: PatternMask(1 << 2 | 1),
         };
 
         let mut polygons = Vec::new();
-        submit_figure(&layout, &effect, &figure, &mut polygons);
+        submit_figure(&layout, &effect, &figure, &[], &mut polygons);
 
         assert_eq!(polygons.iter().map(|polygon| polygon.depth).collect::<Vec<_>>(), [1.0, 3.0, 33.0]);
     }
