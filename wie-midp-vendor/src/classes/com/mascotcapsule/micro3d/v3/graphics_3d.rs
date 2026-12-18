@@ -9,7 +9,7 @@ use wie_backend::render::target::Target;
 use wie_jvm_support::{WieJvmContext, WieResultExt};
 use wie_micro3d::{
     primitive::Command,
-    scene::{self, Layout, Polygon, Primitives, TextureHandle},
+    scene::{self, Layout, Polygon, Primitives, SpecialPrimitiveOrder, TextureHandle},
 };
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -131,12 +131,6 @@ impl Graphics3D {
         };
         // The count is a separate argument here; drawCommandList's command words carry it.
         command.count = num_primitives as usize;
-        // Points, lines and point sprites go on top of everything else (programming manual §4.4.2), which the
-        // queue does not order.
-        if command.vertex_count == 2 {
-            tracing::warn!("Unsupported primitive lines");
-            return Ok(());
-        }
 
         let mut contents: [Vec<i32>; 4] = Default::default();
         for ((content, array), length) in contents.iter_mut().zip(&arrays).zip(command.array_lengths()) {
@@ -254,9 +248,12 @@ impl Graphics3D {
         let clip = Graphics::clip(jvm, &graphics).await?;
         let mut canvas = Image::canvas(jvm, &image).await?;
         let mut target = Target::new(&mut *canvas, None, false, clip, clip);
-        scene::flush(&mut polygons, &mut target, |handle| Ok(images[handle.get() as usize - 1].take()))
-            .or_java_exception(jvm, "java/lang/RuntimeException")
-            .await
+        // Points, lines and point sprites go on top of everything else (programming manual §4.4.2).
+        scene::flush(&mut polygons, &mut target, SpecialPrimitiveOrder::OnTop, |handle| {
+            Ok(images[handle.get() as usize - 1].take())
+        })
+        .or_java_exception(jvm, "java/lang/RuntimeException")
+        .await
     }
 
     /// The layout for the bound image, with the layout's centre moved by the rendering position and the Graphics

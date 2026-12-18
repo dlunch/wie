@@ -10,7 +10,7 @@ use wie_backend::{
 use wie_micro3d::{
     fixed::{Affine, Angle, Fixed, FixedVector},
     primitive::Command,
-    scene::{self, Effect, EnvironmentAttribute, Figure, Layout, Polygon, Primitives, Projection, TextureHandle},
+    scene::{self, Effect, EnvironmentAttribute, Figure, Layout, Polygon, Primitives, Projection, SpecialPrimitiveOrder, TextureHandle},
 };
 use wie_util::{Result, read_generic, write_generic};
 
@@ -319,7 +319,10 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
     };
     let mut target = Target::new(&mut canvas, None, false, clip, clip);
     let reader: &dyn WIPICContext = context;
-    scene::flush(&mut polygons, &mut target, |handle| texture::texture(reader, handle.get()))?;
+    // The native engine sorts points, lines and point sprites by depth with the polygons.
+    scene::flush(&mut polygons, &mut target, SpecialPrimitiveOrder::Depth, |handle| {
+        texture::texture(reader, handle.get())
+    })?;
     context.write_bytes(vram.buffer, &canvas.image().raw())?;
     Ok(1)
 }

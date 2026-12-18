@@ -27,6 +27,14 @@ impl BlendFactor {
     }
 }
 
+/// How the weighted source and destination colours combine (glBlendEquation).
+#[derive(Clone, Copy, PartialEq)]
+pub enum BlendEquation {
+    Add,
+    /// The destination minus the source.
+    ReverseSubtract,
+}
+
 pub enum Cull {
     Front,
     Back,
@@ -73,6 +81,7 @@ pub struct FragmentState {
     pub depth_offset_units: f32,
     pub textures: [Option<Texture>; TEXTURE_UNITS],
     pub blend: (BlendFactor, BlendFactor),
+    pub blend_equation: BlendEquation,
     pub alpha_threshold: f32,
     pub depth_test: bool,
     pub depth_write: bool,
@@ -90,6 +99,7 @@ impl Default for FragmentState {
             depth_offset_units: 0.0,
             textures: [None, None],
             blend: (BlendFactor::One, BlendFactor::Zero),
+            blend_equation: BlendEquation::Add,
             alpha_threshold: 0.0,
             depth_test: true,
             depth_write: true,
