@@ -44,7 +44,7 @@ impl Angle {
     }
 }
 
-/// A vector of fractions: a unit direction, a rotation axis or a light vector.
+/// A vector of fractions: a unit direction, a rotation axis, a light vector or a scale per axis.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub struct FixedVector {

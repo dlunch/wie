@@ -8,10 +8,11 @@ use wie_backend::canvas::Color;
 
 use crate::{bits::Bits, primitive::Blend};
 
-// The layout this parser reads: version 5 with bit-packed vertices and normals, polygon format 3 and bone
-// format 1.
+// The layouts this parser reads: version 5 with bit-packed vertices, bit-packed or no normals, polygon format 3
+// and bone format 1.
 const VERSION: u8 = 5;
 const FORMATS: [u8; 4] = [2, 2, 3, 1];
+const FORMATS_WITHOUT_NORMALS: [u8; 4] = [2, 0, 3, 1];
 
 // Vertex chunks hold up to 64 vertices whose components all have one of these sizes.
 const VERTEX_COMPONENT_BITS: [u32; 4] = [8, 10, 13, 16];
@@ -96,7 +97,8 @@ pub struct Bone {
 
 pub struct Model {
     pub vertices: Vec<IVec3>,
-    pub normals: Vec<DVec3>,
+    /// None when the model has no normals; it is then not lit (programming manual §4.6.1).
+    pub normals: Option<Vec<DVec3>>,
     pub faces: Vec<Face>,
     pub bones: Vec<Bone>,
 }
@@ -104,7 +106,7 @@ pub struct Model {
 impl Model {
     pub fn parse(data: &[u8]) -> Option<Self> {
         let header: Header = pod_read_unaligned(data.get(..size_of::<Header>())?);
-        if header.version != VERSION || header.formats != FORMATS {
+        if header.version != VERSION || ![FORMATS, FORMATS_WITHOUT_NORMALS].contains(&header.formats) {
             tracing::warn!("Unsupported MBAC version {} formats {:?}", header.version, header.formats);
             return None;
         }
@@ -137,19 +139,21 @@ impl Model {
         vertices.truncate(vertex_count);
         bits.align();
 
-        let normals = (0..vertex_count)
-            .map(|_| {
-                let x = bits.signed(7);
-                if x == -NORMAL_ONE {
-                    return NORMAL_AXES[bits.unsigned(3) as usize];
-                }
-                let y = bits.signed(7);
-                let z = libm::sqrt(f64::from((NORMAL_ONE * NORMAL_ONE - x * x - y * y).max(0)));
-                // The sign bit set means negative z, as observed on a sphere model.
-                let z = if bits.unsigned(1) == 1 { -z } else { z };
-                DVec3::new(f64::from(x), f64::from(y), z) / f64::from(NORMAL_ONE)
-            })
-            .collect();
+        let normals = (header.formats == FORMATS).then(|| {
+            (0..vertex_count)
+                .map(|_| {
+                    let x = bits.signed(7);
+                    if x == -NORMAL_ONE {
+                        return NORMAL_AXES[bits.unsigned(3) as usize];
+                    }
+                    let y = bits.signed(7);
+                    let z = libm::sqrt(f64::from((NORMAL_ONE * NORMAL_ONE - x * x - y * y).max(0)));
+                    // The sign bit set means negative z, as observed on a sphere model.
+                    let z = if bits.unsigned(1) == 1 { -z } else { z };
+                    DVec3::new(f64::from(x), f64::from(y), z) / f64::from(NORMAL_ONE)
+                })
+                .collect()
+        });
         bits.align();
 
         let mut faces = Vec::with_capacity(color_triangles + color_quads + textured_triangles + textured_quads);
@@ -283,7 +287,7 @@ mod tests {
 
         assert_eq!(cast_slice::<_, [i32; 3]>(&model.vertices), [[1, -2, 3], [300, -400, 500], [-511, 0, 7]]);
         assert_eq!(
-            model.normals,
+            model.normals.unwrap(),
             [DVec3::Z, DVec3::NEG_Z, DVec3::new(24.0, -32.0, libm::sqrt(2496.0)) / 64.0]
         );
         let [face] = &model.faces[..] else { panic!("one face expected") };
@@ -300,5 +304,25 @@ mod tests {
             cast::<_, [i32; 12]>(Affine::from(bone.bind)),
             [4096, 0, 0, 10, 0, 4096, 0, 20, 0, 0, 4096, 30]
         );
+    }
+
+    #[test]
+    fn parse_reads_models_without_normals() {
+        let byte = |value: i32| (value, 8);
+        let word = |value: i32| (value, 16);
+        let header = [b'M', b'B', 5, 0, 2, 0, 3, 1].map(|value| byte(value.into()));
+        let counts = [3, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0].map(word);
+        // One chunk of three vertices with 8-bit components.
+        let vertices = [2, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(byte);
+        let faces = [8, 8, 8, 0, 0x20, 0, 1, 2, 1, 2, 3, 4, 5, 6].map(byte);
+        let bones = [3, -1, 4096, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 4096, 0].map(word);
+        let data = pack(&[&header, &counts, &vertices, &faces, &bones]);
+
+        let model = Model::parse(&data).unwrap();
+
+        assert!(model.normals.is_none());
+        assert_eq!(model.vertices[2], IVec3::new(7, 8, 9));
+        assert_eq!(model.faces[0].vertices[..3], [0, 1, 2]);
+        assert_eq!(model.bones[0].vertex_count, 3);
     }
 }

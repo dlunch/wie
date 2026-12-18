@@ -216,16 +216,22 @@ pub fn submit_figure(layout: &Layout, effect: &Effect, figure: &Figure, out: &mu
     }
     transforms.resize(model.vertices.len(), layout.view);
 
-    let lit = effect.attribute.contains(EnvironmentAttribute::LIGHTING);
+    let normals = model
+        .normals
+        .as_ref()
+        .filter(|_| effect.attribute.contains(EnvironmentAttribute::LIGHTING));
     let light = DVec3::from(effect.light).as_vec3();
     let view_vertices: Vec<(Vec3, f32)> = model
         .vertices
         .iter()
-        .zip(&model.normals)
         .zip(&transforms)
-        .map(|((&vertex, &normal), transform)| {
+        .enumerate()
+        .map(|(index, (&vertex, transform))| {
             let position = transform.transform_point3(vertex.as_dvec3()).as_vec3();
-            (position, if lit { shade(effect.ambient, light, transform, normal) } else { 1.0 })
+            (
+                position,
+                normals.map_or(1.0, |normals| shade(effect.ambient, light, transform, normals[index])),
+            )
         })
         .collect();
 
@@ -438,6 +444,7 @@ mod tests {
     use wie_backend::canvas::{ArgbPixel, Canvas, Clip, ImageBufferCanvas, VecImageBuffer};
 
     use super::*;
+    use crate::mbac::Face;
 
     #[test]
     fn flush_draws_nearer_polygons_over_farther_ones() {
@@ -528,5 +535,47 @@ mod tests {
         let mut polygons = Vec::new();
         submit_primitives(&layout, &effect, &primitives, &mut polygons);
         assert_eq!(polygons.iter().map(|polygon| polygon.vertex_count).collect::<Vec<_>>(), [4]);
+    }
+
+    #[test]
+    fn submit_figure_draws_models_without_normals_unlit() {
+        let layout = Layout {
+            view: DAffine3::IDENTITY,
+            projection: Projection::Orthographic {
+                near: 0,
+                far: 100,
+                width: 4,
+                height: 4,
+            },
+            center: IVec2::ZERO,
+            target_size: IVec2::new(4, 4),
+        };
+        let effect = Effect {
+            attribute: EnvironmentAttribute::LIGHTING,
+            ambient: Fixed(0),
+            light: Zeroable::zeroed(),
+        };
+        let model = Model {
+            vertices: vec![IVec3::new(0, 0, 1), IVec3::new(2, 0, 1), IVec3::new(0, 2, 1)],
+            normals: None,
+            faces: vec![Face {
+                material: Material::LIGHTING,
+                vertices: [0, 1, 2, 0],
+                vertex_count: 3,
+                paint: Paint::Texture([IVec2::ZERO; 4]),
+            }],
+            bones: Vec::new(),
+        };
+        let figure = Figure {
+            model: &model,
+            posture: &[],
+            texture: None,
+        };
+
+        let mut polygons = Vec::new();
+        submit_figure(&layout, &effect, &figure, &mut polygons);
+
+        let [polygon] = &polygons[..] else { panic!("one polygon expected") };
+        assert!(polygon.vertices[..3].iter().all(|vertex| vertex.shade == 1.0));
     }
 }

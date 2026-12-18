@@ -3,7 +3,10 @@ use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable, pod_read_unaligned};
 use glam::{DAffine3, IVec3};
 
-use crate::{bits::Bits, fixed::Angle};
+use crate::{
+    bits::Bits,
+    fixed::{Angle, Fixed, FixedVector},
+};
 
 const VERSION: u8 = 5;
 
@@ -44,9 +47,12 @@ pub struct Key<T> {
     pub value: T,
 }
 
-/// Key lists of a segment, relative to its bone (TRA 4.2.3). A missing translation or roll is zero.
+/// Key lists of a segment, relative to its bone (TRA 4.2.3). A missing translation or roll is zero and a missing
+/// scale is one.
 pub struct Channels {
     pub translation: Vec<Key<IVec3>>,
+    /// Scale along the segment's axes.
+    pub scale: Vec<Key<FixedVector>>,
     /// The direction of the segment's +z axis, of any length.
     pub rotation: Vec<Key<IVec3>>,
     /// Rotation about the segment's +z axis.
@@ -90,15 +96,25 @@ impl Animation {
                 let segment = match bits.unsigned(8) {
                     0 => Segment::Matrix(bits.matrix()),
                     1 => Segment::Identity,
+                    2 => Segment::Keyed(Channels {
+                        translation: keys(&mut bits, vector),
+                        scale: keys(&mut bits, |bits| {
+                            let [x, y, z] = [(); 3].map(|_| Fixed(bits.signed(16)));
+                            FixedVector { x, y, z }
+                        }),
+                        rotation: keys(&mut bits, vector),
+                        roll: keys(&mut bits, |bits| Angle(bits.signed(16))),
+                    }),
                     3 => {
                         let translation = vector(&mut bits);
-                        let rotation = vector_keys(&mut bits);
+                        let rotation = keys(&mut bits, vector);
                         let roll = Angle(bits.signed(16));
                         Segment::Keyed(Channels {
                             translation: Vec::from([Key {
                                 frame: Frame(0),
                                 value: translation,
                             }]),
+                            scale: Vec::new(),
                             rotation,
                             roll: Vec::from([Key {
                                 frame: Frame(0),
@@ -108,18 +124,21 @@ impl Animation {
                     }
                     4 => Segment::Keyed(Channels {
                         translation: Vec::new(),
-                        rotation: vector_keys(&mut bits),
-                        roll: roll_keys(&mut bits),
+                        scale: Vec::new(),
+                        rotation: keys(&mut bits, vector),
+                        roll: keys(&mut bits, |bits| Angle(bits.signed(16))),
                     }),
                     5 => Segment::Keyed(Channels {
                         translation: Vec::new(),
-                        rotation: vector_keys(&mut bits),
+                        scale: Vec::new(),
+                        rotation: keys(&mut bits, vector),
                         roll: Vec::new(),
                     }),
                     6 => Segment::Keyed(Channels {
-                        translation: vector_keys(&mut bits),
-                        rotation: vector_keys(&mut bits),
-                        roll: roll_keys(&mut bits),
+                        translation: keys(&mut bits, vector),
+                        scale: Vec::new(),
+                        rotation: keys(&mut bits, vector),
+                        roll: keys(&mut bits, |bits| Angle(bits.signed(16))),
                     }),
                     kind => {
                         tracing::warn!("Unsupported MTRA segment type {kind}");
@@ -146,22 +165,13 @@ fn vector(bits: &mut Bits) -> IVec3 {
     IVec3::from_array([(); 3].map(|_| bits.signed(16)))
 }
 
-fn vector_keys(bits: &mut Bits) -> Vec<Key<IVec3>> {
+/// A key count followed by that many keys, each a frame and a `value`.
+fn keys<T>(bits: &mut Bits, value: impl Fn(&mut Bits) -> T) -> Vec<Key<T>> {
     let count = bits.unsigned(16);
     (0..count)
         .map(|_| Key {
             frame: Frame::new(bits.unsigned(16) as u16),
-            value: vector(bits),
-        })
-        .collect()
-}
-
-fn roll_keys(bits: &mut Bits) -> Vec<Key<Angle>> {
-    let count = bits.unsigned(16);
-    (0..count)
-        .map(|_| Key {
-            frame: Frame::new(bits.unsigned(16) as u16),
-            value: Angle(bits.signed(16)),
+            value: value(bits),
         })
         .collect()
 }
@@ -179,8 +189,8 @@ mod tests {
     fn parse_reads_each_segment_type_and_skips_pattern_switches() {
         let mut data = Vec::from(*b"MT\x05\x00");
         let words = |data: &mut Vec<u8>, values: &[i32]| data.extend(values.iter().flat_map(|&value| (value as i16).to_le_bytes()));
-        // 2 actions of 3 segments; the per-type counts and the data size are not used.
-        words(&mut data, &[2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // 2 actions of 4 segments; the per-type counts and the data size are not used.
+        words(&mut data, &[2, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
         words(&mut data, &[10]);
         data.push(0);
@@ -189,6 +199,14 @@ mod tests {
         data.push(6);
         // Translation keys at frames 0 and 10, one rotation key, one roll key at frame 5.
         words(&mut data, &[2, 0, 1, 2, 3, 10, 4, 5, 6, 1, 0, 0, 0, 4096, 1, 5, 256]);
+        data.push(2);
+        // One translation key, scale keys at frames 0 and 8, one rotation key, one roll key at frame 2.
+        words(
+            &mut data,
+            &[
+                1, 0, 10, 20, 30, 2, 0, 4096, 4096, 4096, 8, 8192, 2048, 4096, 1, 0, 0, 4096, 0, 1, 2, -100,
+            ],
+        );
         // One pattern switch: frame 3, mask 0xff.
         words(&mut data, &[1, 3, 0xff, 0]);
 
@@ -199,7 +217,10 @@ mod tests {
         data.push(4);
         words(&mut data, &[0, 0]);
         data.push(5);
-        words(&mut data, &[0, 0]);
+        words(&mut data, &[0]);
+        data.push(1);
+        // No pattern switches.
+        words(&mut data, &[0]);
 
         let animation = Animation::parse(&data).unwrap();
 
@@ -207,7 +228,7 @@ mod tests {
             panic!("two actions expected")
         };
         assert_eq!((first.last_frame.0, second.last_frame.0), (10 << 16, 7 << 16));
-        let [Segment::Matrix(matrix), Segment::Identity, Segment::Keyed(keyed)] = &first.segments[..] else {
+        let [Segment::Matrix(matrix), Segment::Identity, Segment::Keyed(keyed), Segment::Keyed(scaled)] = &first.segments[..] else {
             panic!("matrix, identity and keyed segments expected")
         };
         assert_eq!(cast::<_, [i32; 12]>(Affine::from(*matrix)), [4096, 0, 0, 1, 0, 4096, 0, 2, 0, 0, 4096, 3]);
@@ -219,9 +240,14 @@ mod tests {
         assert_eq!(translations, [(0, [1, 2, 3]), (10 << 16, [4, 5, 6])]);
         assert_eq!(cast::<_, [i32; 3]>(keyed.rotation[0].value), [0, 0, 4096]);
         assert_eq!((keyed.roll[0].frame.0, keyed.roll[0].value.0), (5 << 16, 256));
+        let scales: Vec<_> = scaled.scale.iter().map(|key| (key.frame.0, cast::<_, [i32; 3]>(key.value))).collect();
+        assert_eq!(scales, [(0, [4096, 4096, 4096]), (8 << 16, [8192, 2048, 4096])]);
+        assert_eq!(cast::<_, [i32; 3]>(scaled.translation[0].value), [10, 20, 30]);
+        assert_eq!(cast::<_, [i32; 3]>(scaled.rotation[0].value), [0, 4096, 0]);
+        assert_eq!((scaled.roll[0].frame.0, scaled.roll[0].value.0), (2 << 16, -100));
 
-        let [Segment::Keyed(constant), Segment::Keyed(_), Segment::Keyed(_)] = &second.segments[..] else {
-            panic!("three keyed segments expected")
+        let [Segment::Keyed(constant), Segment::Keyed(_), Segment::Keyed(_), Segment::Identity] = &second.segments[..] else {
+            panic!("three keyed segments and an identity expected")
         };
         assert_eq!(cast::<_, [i32; 3]>(constant.translation[0].value), [7, 8, 9]);
         assert_eq!(constant.roll[0].value.0, -5);
