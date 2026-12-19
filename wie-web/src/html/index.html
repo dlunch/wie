@@ -19,6 +19,41 @@
     <meta name="twitter:card" content="summary" />
     <link rel="icon" type="image/png" href="../assets/favicon.png" />
     <link rel="stylesheet" href="@css/style.css" />
+    <!-- webpackIgnore: true -->
+    <script>
+      // ES5 outside the bundle, so that it runs in browsers that cannot parse the bundle.
+      function showUnsupportedBrowser() {
+        if (document.getElementById("unsupported-browser")) return;
+        var language;
+        try {
+          language = JSON.parse(localStorage.getItem("wie_config_language"));
+        } catch (error) {}
+        var korean = language === "ko" || (language !== "en" && /^ko(?:-|$)/i.test(navigator.language));
+        var message = window.isTauri
+          ? korean
+            ? "이 기기의 WebView는 지원되지 않습니다. 시스템 WebView(Android에서는 Android System WebView)나 운영체제를 최신 버전으로 업데이트해 주세요."
+            : "This device’s WebView is not supported. Update the system WebView (Android System WebView on Android) or the operating system."
+          : korean
+            ? "이 브라우저는 지원되지 않습니다. 브라우저를 최신 버전으로 업데이트해 주세요."
+            : "This browser is not supported. Update your browser to the latest version.";
+        var element = document.createElement("p");
+        element.id = "unsupported-browser";
+        element.setAttribute("role", "alert");
+        element.style.cssText =
+          "position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;margin:0;padding:2em;background:#fff;color:#000;font:16px/1.5 sans-serif;text-align:center";
+        element.textContent = message;
+        document.documentElement.lang = korean ? "ko" : "en";
+        document.body.appendChild(element);
+      }
+      // A page script that fails to parse uses syntax the browser lacks. This listener registers before Sentry's error
+      // handler, so stopping the event here keeps it from being reported.
+      window.addEventListener("error", function (event) {
+        if (/SyntaxError/.test(event.message) && event.filename.indexOf(location.protocol + "//" + location.host + "/") === 0) {
+          event.stopImmediatePropagation();
+          showUnsupportedBrowser();
+        }
+      });
+    </script>
     <script src="@ts/index.ts" defer="defer"></script>
     <template id="advertising-scripts">
       <!-- webpackIgnore: true -->
