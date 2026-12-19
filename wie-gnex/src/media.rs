@@ -97,6 +97,35 @@ fn dimensions(body: &[u8]) -> Option<(i32, i32, i32, i32, usize)> {
     }
 }
 
+pub fn palette_color(body: &mut [u8], index: i32, value: Option<i32>) -> i32 {
+    let Some((_, _, _, _, offset)) = dimensions(body) else { return -1 };
+    let kind = body[0] & 0x7f;
+    let count = match kind {
+        2 | 5 => 2,
+        3 | 6 => 4,
+        7 => 16,
+        _ => return -1,
+    };
+    if !(0..count).contains(&index) {
+        return -1;
+    }
+    let packed = kind <= 3;
+    let index = index as usize;
+    let Some(entry) = body.get_mut(offset + if packed { index / 2 } else { index }) else {
+        return -1;
+    };
+    let (mask, shift) = if packed { (15, 4 - 4 * (index % 2)) } else { (255, 0) };
+    let Some(value) = value else {
+        return i32::from((*entry >> shift) & mask);
+    };
+    let colors = if packed { GRAY.len() } else { MASTER.len() };
+    if value as usize >= colors {
+        return -1;
+    }
+    *entry = (*entry & !(mask << shift)) | ((value as u8) << shift);
+    0
+}
+
 pub fn rgb_entry(body: &[u8], index: i32) -> Option<usize> {
     if !(9..=12).contains(&(body.first()? & 0x7f)) {
         return None;
@@ -216,5 +245,19 @@ impl<'a> Vdi<'a> {
             .get(index)
             .copied()
             .ok_or_else(|| WieError::FatalError(format!("Invalid VDI palette index {index}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Vdi, palette_color};
+
+    #[test]
+    fn changing_a_packed_palette_color_preserves_the_adjacent_pixel_color() {
+        let mut image = [2, 2, 1, 0, 0, 0x30, 0x40];
+        assert_eq!(palette_color(&mut image, 1, Some(1)), 0);
+        let vdi = Vdi::parse(&image, None, 3).unwrap().unwrap();
+        assert_eq!(vdi.pixel(0, 0).unwrap().r, 0);
+        assert_eq!(vdi.pixel(1, 0).unwrap().r, 0xc0);
     }
 }

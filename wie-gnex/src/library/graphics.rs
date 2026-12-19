@@ -11,7 +11,7 @@ use wie_util::{Result, WieError};
 use super::abi::GraphicsFn;
 use super::memory::{cells, string};
 use crate::{
-    media::{Vdi, master_color, nearest_index, rgb_entry},
+    media::{Vdi, master_color, nearest_index, palette_color, rgb_entry},
     vm::Vm,
 };
 
@@ -28,6 +28,7 @@ pub struct Graphics {
     alpha: i32,
     zoom: i32,
     mirror: i32,
+    rotation: i32,
     font: TextStyle,
 }
 
@@ -55,6 +56,7 @@ impl Graphics {
             alpha: 0,
             zoom: 0,
             mirror: 0,
+            rotation: 0,
             font: TextStyle {
                 size: 2,
                 fore: 3,
@@ -74,8 +76,24 @@ impl Graphics {
 
         let canvas = &mut self.buffers[self.active];
         match op {
+            GetLcdInfo => {
+                let info = cells(vm, args[0], 4)?;
+                let (width, height) = (self.bounds.width as i32, self.bounds.height as i32);
+                // MGL_LCD_16BIT_COLOR, the device format used by GetPixel and PutPixelDev.
+                vm.cells[info].copy_from_slice(&[width * height * 2, width, height, 6]);
+            }
+            GetWhite => return Ok(0),
+            GetBlack => return Ok(3),
+            GetTransparent => return Ok(4),
+            GetColor => return Ok(if self.color.a == 0 { 4 } else { nearest_index(self.color) }),
+            GetActiveBuffer => return Ok(self.active as i32),
+            GetGamma => return Ok(self.gamma),
+            GetImageZoom => return Ok(self.zoom),
+            GetImageMirror => return Ok(self.mirror),
+            GetImageRotate => return Ok(self.rotation),
+            SetImageRotate => self.rotation = args[0],
             SetColor => self.color = master_color(args[0])?,
-            SetColorRGB => self.color = rgb(args),
+            SetColorRGB => self.color = rgb(vm, args)?,
             SetGamma => self.gamma = args[0].clamp(0, 6),
             SetImageAlpha => self.alpha = args[0],
             SetImageZoom => self.zoom = args[0],
@@ -92,14 +110,23 @@ impl Graphics {
                 let color = match op {
                     ClearWhite => Rgb8Pixel::to_color(0xffffff),
                     ClearBlack => Rgb8Pixel::to_color(0),
-                    ClearRGB => rgb(args),
+                    ClearRGB => rgb(vm, args)?,
                     _ => master_color(args[0])?,
                 };
                 canvas.fill_rect(0, 0, self.bounds.width, self.bounds.height, color, self.bounds);
             }
+            ClearPartial | ClearPartialRGB => {
+                let color = if op == ClearPartial {
+                    master_color(args[4])?
+                } else {
+                    rgb(vm, &args[4..])?
+                };
+                let Clip { x, y, width, height } = rectangle(args[0], args[1], args[2], args[3]);
+                canvas.fill_rect(x, y, width, height, color, self.bounds);
+            }
             PutPixel | PutPixelRGB | PutPixelDev => {
                 let color = match op {
-                    PutPixelRGB => rgb(&args[2..]),
+                    PutPixelRGB => rgb(vm, &args[2..])?,
                     PutPixelDev => Rgb565Pixel::to_color(args[2] as u16),
                     _ => master_color(args[2])?,
                 };
@@ -108,7 +135,14 @@ impl Graphics {
             GetPixel => {
                 return Ok(canvas.get_pixel(args[0], args[1]).map_or(0, |c| i32::from(Rgb565Pixel::from_color(c))));
             }
-            RGBToIndex => return Ok(nearest_index(rgb(args))),
+            GetPixelRGB => {
+                let out = cells(vm, args[2], 3)?;
+                if let Some(c) = canvas.get_pixel(args[0], args[1]) {
+                    vm.cells[out].copy_from_slice(&[c.r.into(), c.g.into(), c.b.into()]);
+                }
+            }
+            RGBToDev => return Ok(i32::from(Rgb565Pixel::from_color(rgb(vm, args)?))),
+            CvtColorRGB | RGBToIndex => return Ok(nearest_index(rgb(vm, args)?)),
             DrawLine => canvas.draw_line(args[0], args[1], args[2], args[3], self.color, self.clip),
             DrawHLine => canvas.draw_line(args[0], args[2], args[1], args[2], self.color, self.clip),
             DrawVLine => canvas.draw_line(args[0], args[1], args[0], args[2], self.color, self.clip),
@@ -121,7 +155,7 @@ impl Graphics {
                         let area = rectangle(args[0], args[1], args[2], args[3]).intersect(&self.clip);
                         for py in area.y..area.y + area.height as i32 {
                             for px in area.x..area.x + area.width as i32 {
-                                composite(canvas, px, py, self.color, args[4]);
+                                composite(canvas, px, py, self.color, Alpha::Factor(args[4]));
                             }
                         }
                     }
@@ -136,7 +170,7 @@ impl Graphics {
                     _ => canvas.invert_rect(x, y, width, height, self.clip),
                 }
             }
-            FillPoly => {
+            DrawPoly | FillPoly => {
                 let count = args[2].max(0) as usize;
                 if count < 3 {
                     return Ok(0);
@@ -144,6 +178,10 @@ impl Graphics {
                 let xs = &vm.cells[cells(vm, args[0], count)?];
                 let ys = &vm.cells[cells(vm, args[1], count)?];
                 let points = xs.iter().copied().zip(ys.iter().copied()).collect::<Vec<_>>();
+                if op == DrawPoly {
+                    canvas.draw_polygon(&points, self.color, self.clip);
+                    return Ok(0);
+                }
                 let mut intersections = Vec::with_capacity(count);
                 for y in self.clip.y..self.clip.y + self.clip.height as i32 {
                     intersections.clear();
@@ -171,6 +209,22 @@ impl Graphics {
                     canvas.draw_arc(x, y, w, h, 0, 360, self.color, self.clip)
                 }
             }
+            GetFont => return Ok(self.font.size),
+            GetFontStyle => return Ok(self.font.style),
+            GetFontAlign => return Ok(self.font.align),
+            GetFontColor => {
+                let colors = cells(vm, args[0], 2)?;
+                vm.cells[colors].copy_from_slice(&[self.font.fore, self.font.back]);
+            }
+            SetStrTypeRGB | SetStrColorRGB => {
+                let offset = usize::from(op == SetStrTypeRGB);
+                self.font.fore = nearest_index(rgb(vm, &args[offset..])?);
+                self.font.back = nearest_index(rgb(vm, &args[offset + 1..])?);
+                if op == SetStrTypeRGB {
+                    self.font.size = args[0];
+                    self.font.align = args[3];
+                }
+            }
             SetFontType | SetStrType => {
                 self.font.size = args[0];
                 self.font.fore = args[1];
@@ -188,11 +242,11 @@ impl Graphics {
                 let (width, height) = font_metrics(self.font.size);
                 return Ok(if op == GetFontWidth { width } else { height });
             }
-            DrawText | DrawTextSolid | DrawStr | DrawStrSolid | DrawStr2 | DrawStrEx | GetStrWidth => {
+            DrawText | DrawTextSolid | DrawStr | DrawStrSolid | DrawStr2 | DrawStrSolid2 | DrawStrEx | GetStrWidth => {
                 let mut style = self.font;
                 let media = if op == GetStrWidth { args[0] } else { args[2] };
                 let text = EUC_KR.decode_without_bom_handling(string(vm, media)?).0;
-                let mut solid = matches!(op, DrawTextSolid | DrawStrSolid);
+                let mut solid = matches!(op, DrawTextSolid | DrawStrSolid | DrawStrSolid2);
                 match op {
                     DrawStrEx => {
                         solid = args[3] != 0;
@@ -205,7 +259,7 @@ impl Graphics {
                         };
                     }
                     DrawText | DrawTextSolid => style.size = 2,
-                    DrawStr2 => style.style = args[3],
+                    DrawStr2 | DrawStrSolid2 => style.style = args[3],
                     _ => {}
                 }
                 let (_, height) = font_metrics(style.size);
@@ -253,6 +307,14 @@ impl Graphics {
                 let dst = cells(vm, args[0], src.len())?;
                 vm.cells.copy_within(src, dst.start);
             }
+            GetPaletteColor | SetPaletteColor => {
+                let Some(image) = vm.media.entries.get(args[0] as usize) else {
+                    return Ok(-1);
+                };
+                let bytes = &mut vm.media.bytes[image.extent.clone()];
+                let value = if op == SetPaletteColor { Some(args[2]) } else { None };
+                return Ok(palette_color(bytes, args[1], value));
+            }
             GetPaletteColorRGB | SetPaletteColorRGB => {
                 let output = if op == GetPaletteColorRGB { Some(cells(vm, args[2], 3)?) } else { None };
                 let Some(image) = vm.media.entries.get(args[0] as usize) else {
@@ -279,43 +341,83 @@ impl Graphics {
                 }
                 return Ok(0);
             }
-            CopyImage | CopyImageDir | CopyImagePal | CopyImageDirPal | CopyImageEx | CopyImagePalEx | CopyImageTile | StretchCopyImage
-            | StretchCopyImageDir | StretchCopyImageEx | StretchCopyImageHSEx => {
+            CopyImage
+            | CopyImageDir
+            | CopyImagePal
+            | CopyImageDirPal
+            | CopyImageEx
+            | CopyImagePalEx
+            | CopyImageEx2
+            | CopyImagePalEx2
+            | CopyImageTile
+            | StretchCopyImage
+            | StretchCopyImageDir
+            | StretchCopyImagePal
+            | StretchCopyImageDirPal
+            | StretchCopyImagePalEx
+            | StretchCopyImageEx
+            | StretchCopyImageHS
+            | StretchCopyImageHSDir
+            | StretchCopyImageHSPal
+            | StretchCopyImageHSDirPal
+            | StretchCopyImageHSPalEx
+            | StretchCopyImageHSEx => {
                 let tile = op == CopyImageTile;
-                let stretch = matches!(op, StretchCopyImage | StretchCopyImageDir | StretchCopyImageEx | StretchCopyImageHSEx);
-                let index = if tile {
-                    args[0]
-                } else if stretch {
-                    args[4]
-                } else {
-                    args[2]
+                let (index, dest, size) = match op {
+                    CopyImageTile => (args[0], None, None),
+                    CopyImage | CopyImageDir | CopyImagePal | CopyImageDirPal | CopyImageEx | CopyImagePalEx | CopyImageEx2 | CopyImagePalEx2 => {
+                        (args[2], None, None)
+                    }
+                    StretchCopyImageHS
+                    | StretchCopyImageHSDir
+                    | StretchCopyImageHSPal
+                    | StretchCopyImageHSDirPal
+                    | StretchCopyImageHSPalEx
+                    | StretchCopyImageHSEx => (args[4], None, Some((args[2], args[3]))),
+                    _ => (args[4], Some(rectangle(args[0], args[1], args[2], args[3])), None),
                 };
                 let bytes = vm.media.body(index)?;
-                let mut alpha = self.alpha;
+                let mut alpha = Alpha::Factor(self.alpha);
                 let mut zoom = self.zoom;
                 let mut mirror = self.mirror;
-                let mut rotate = 0;
-                let mut palette = None;
+                let mut rotation = Rotation::Factor(self.rotation);
                 match op {
                     CopyImageDir | CopyImageDirPal => mirror = args[3],
-                    CopyImageEx | CopyImagePalEx | CopyImageTile => {
-                        let offset = match op {
-                            CopyImageEx => 3,
-                            CopyImagePalEx => 4,
-                            _ => 5,
-                        };
-                        (alpha, zoom, mirror, rotate) = (args[offset], args[offset + 1], args[offset + 2], args[offset + 3]);
+                    CopyImageEx | CopyImagePalEx | CopyImageEx2 | CopyImagePalEx2 | CopyImageTile => {
+                        let offset = args.len() - 4;
+                        let value = args[offset];
+                        if matches!(op, CopyImageEx2 | CopyImagePalEx2) {
+                            alpha = Alpha::Opacity((value.clamp(0, 100) * 255 / 100) as u8);
+                            rotation = Rotation::Degrees(args[offset + 3]);
+                        } else {
+                            alpha = Alpha::Factor(value);
+                            rotation = Rotation::Factor(args[offset + 3]);
+                        }
+                        zoom = args[offset + 1];
+                        mirror = args[offset + 2];
                     }
-                    StretchCopyImageDir => mirror = args[5],
-                    StretchCopyImageEx | StretchCopyImageHSEx => {
-                        (alpha, mirror, rotate) = (args[5], args[6], args[7]);
+                    StretchCopyImageDir | StretchCopyImageDirPal | StretchCopyImageHSDir | StretchCopyImageHSDirPal => mirror = args[5],
+                    StretchCopyImageEx | StretchCopyImageHSEx | StretchCopyImagePalEx | StretchCopyImageHSPalEx => {
+                        (alpha, mirror, rotation) = (Alpha::Factor(args[5]), args[6], Rotation::Factor(args[7]));
                     }
                     _ => {}
                 }
-                if matches!(op, CopyImagePal | CopyImageDirPal | CopyImagePalEx) {
-                    let addr = if op == CopyImageDirPal { args[4] } else { args[3] };
-                    palette = Some(&vm.cells[cells(vm, addr, 1)?.start..]);
-                }
+                let palette = match op {
+                    CopyImagePal | CopyImagePalEx | CopyImagePalEx2 => Some(args[3]),
+                    CopyImageDirPal
+                    | StretchCopyImagePal
+                    | StretchCopyImageDirPal
+                    | StretchCopyImagePalEx
+                    | StretchCopyImageHSPal
+                    | StretchCopyImageHSDirPal
+                    | StretchCopyImageHSPalEx => args.last().copied(),
+                    _ => None,
+                };
+                let palette = if let Some(addr) = palette {
+                    Some(&vm.cells[cells(vm, addr, 1)?.start..])
+                } else {
+                    None
+                };
                 let Some(vdi) = Vdi::parse(bytes, palette, self.gamma)? else {
                     return Ok(0);
                 };
@@ -324,18 +426,12 @@ impl Graphics {
                 } else {
                     self.clip
                 };
-                let dest = if stretch && op != StretchCopyImageHSEx {
-                    Some(rectangle(args[0], args[1], args[2], args[3]))
-                } else {
-                    None
-                };
-                let size = if op == StretchCopyImageHSEx { Some((args[2], args[3])) } else { None };
                 let anchor = if tile { (args[1], args[2]) } else { (args[0], args[1]) };
                 let transform = Blit {
                     alpha,
                     zoom,
                     mirror: mirror != 0,
-                    rotate,
+                    rotation,
                     anchor,
                     dest,
                     size,
@@ -405,13 +501,15 @@ fn rectangle(x1: i32, y1: i32, x2: i32, y2: i32) -> Clip {
     }
 }
 
-fn rgb(args: &[i32]) -> Color {
-    Color {
+fn rgb(vm: &Vm, args: &[i32]) -> Result<Color> {
+    // GVM passes an RGB array where GNEX passes three separate components.
+    let args = if vm.gnex { args } else { &vm.cells[cells(vm, args[0], 3)?] };
+    Ok(Color {
         a: 255,
         r: args[0] as u8,
         g: args[1] as u8,
         b: args[2] as u8,
-    }
+    })
 }
 
 fn font_metrics(size: i32) -> (i32, i32) {
@@ -455,16 +553,22 @@ impl Rasterizer for TextCanvas<'_> {
     }
 }
 
-fn composite(canvas: &mut Surface, x: i32, y: i32, mut color: Color, alpha: i32) {
+#[derive(Clone, Copy)]
+enum Alpha {
+    Factor(i32),
+    Opacity(u8),
+}
+
+fn composite(canvas: &mut Surface, x: i32, y: i32, mut color: Color, alpha: Alpha) {
     if color.a == 0 {
         return;
     }
     match alpha {
-        4 | 5 => {
+        Alpha::Factor(mode @ (4 | 5)) => {
             let Some(background) = canvas.get_pixel(x, y) else {
                 return;
             };
-            if alpha == 4 {
+            if mode == 4 {
                 color = Color {
                     a: 255,
                     r: !background.r,
@@ -480,19 +584,25 @@ fn composite(canvas: &mut Surface, x: i32, y: i32, mut color: Color, alpha: i32)
                 };
             }
         }
-        1 => color.a = 191,
-        2 => color.a = 128,
-        3 => color.a = 64,
+        Alpha::Opacity(value) => color.a = value,
+        Alpha::Factor(1) => color.a = 191,
+        Alpha::Factor(2) => color.a = 128,
+        Alpha::Factor(3) => color.a = 64,
         _ => {}
     }
     canvas.write_sample(x, y, color, color.a < 255);
 }
 
+enum Rotation {
+    Factor(i32),
+    Degrees(i32),
+}
+
 struct Blit {
-    alpha: i32,
+    alpha: Alpha,
     zoom: i32,
     mirror: bool,
-    rotate: i32,
+    rotation: Rotation,
     anchor: (i32, i32),
     dest: Option<Clip>,
     size: Option<(i32, i32)>,
@@ -503,9 +613,9 @@ impl Blit {
     fn draw(&self, canvas: &mut Surface, image: &Vdi<'_>, clip: Clip) -> Result<()> {
         let (w, h) = (image.width, image.height);
         let hot_x = if self.mirror { w - 1 - image.hot_x } else { image.hot_x };
-        let angle = match self.rotate {
-            0..=3 => self.rotate * 90,
-            other => other.rem_euclid(360),
+        let angle = match self.rotation {
+            Rotation::Factor(turns @ 0..=3) => turns * 90,
+            Rotation::Factor(degrees) | Rotation::Degrees(degrees) => degrees.rem_euclid(360),
         };
         let (sin, cos) = match angle {
             0 => (0.0, 1.0),
