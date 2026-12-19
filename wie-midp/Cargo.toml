@@ -13,6 +13,8 @@ bytemuck = { workspace = true }
 futures = { workspace = true }
 tracing = { workspace = true }
 
+jiff = { version = "^1.0", default-features = false }
+
 jvm = { workspace = true }
 jvm-class-proto = { workspace = true }
 rustjava-runtime = { workspace = true }
