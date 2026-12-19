@@ -69,15 +69,21 @@ pub fn extract_zip(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     extern crate std; // XXX
 
     use std::io::{Cursor, Read};
-    use zip::ZipArchive;
+    use zip::{ZipArchive, result::ZipError};
 
-    let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|x| WieError::FatalError(format!("Invalid zip archive: {x}")))?;
+    // Invalid structure or entry data means the bytes are damaged; other errors are features the reader does not support.
+    let archive_error = |message: String, error: ZipError| match error {
+        ZipError::Io(_) | ZipError::InvalidArchive(_) => WieError::DamagedArchive(message),
+        _ => WieError::FatalError(message),
+    };
+
+    let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|x| archive_error(format!("Invalid zip archive: {x}"), x))?;
 
     (0..archive.len())
         .filter_map(|x| {
             let mut file = match archive.by_index(x) {
                 Ok(file) => file,
-                Err(err) => return Some(Err(WieError::FatalError(format!("Failed to read zip entry {x}: {err}")))),
+                Err(err) => return Some(Err(archive_error(format!("Failed to read zip entry {x}: {err}"), err))),
             };
             if !file.is_file() {
                 return None;
@@ -89,10 +95,39 @@ pub fn extract_zip(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
 
             let mut data = Vec::new();
             if let Err(err) = file.read_to_end(&mut data) {
-                return Some(Err(WieError::FatalError(format!("Failed to read zip entry {name}: {err}"))));
+                return Some(Err(WieError::DamagedArchive(format!("Failed to read zip entry {name}: {err}"))));
             }
 
             Some(Ok((name, data)))
         })
         .collect::<Result<_>>()
+}
+
+#[cfg(test)]
+mod test {
+    extern crate std;
+
+    use alloc::vec::Vec;
+    use std::io::{Cursor, Write};
+
+    use zip::{CompressionMethod, ZipWriter, result::ZipResult, write::SimpleFileOptions};
+
+    use wie_util::WieError;
+
+    use super::extract_zip;
+
+    #[test]
+    fn damaged_archive_bytes_are_reported_as_damage() -> ZipResult<()> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("data.bin", SimpleFileOptions::default().compression_method(CompressionMethod::Stored))?;
+        writer.write_all(b"entry data")?;
+        let mut archive = writer.finish()?.into_inner();
+        let data = archive.windows(b"entry data".len()).position(|window| window == b"entry data").unwrap();
+        archive[data] ^= 1;
+
+        assert!(matches!(extract_zip(&archive), Err(WieError::DamagedArchive(_))));
+        assert!(matches!(extract_zip(b"not an archive"), Err(WieError::DamagedArchive(_))));
+
+        Ok(())
+    }
 }

@@ -7,6 +7,11 @@ import type { WasmSession } from "./wasm";
 
 type NativeApp = Omit<LibraryApp, "icon"> & { icon: number[] | null };
 
+// `import_app` and `start_app` reject with a serialized error whose name tells a damaged app archive apart;
+// Tauri rejects its own IPC failures with a string.
+const commandError = (error: string | { name: string; message: string }) =>
+  typeof error === "string" ? error : Object.assign(new Error(error.message), { name: error.name });
+
 export const initializeWie = async (): Promise<Wie> => {
   const runtime = await invoke<"wasm" | "native">("runtime_kind");
   const wasm = runtime === "wasm" ? await import("./wasm") : undefined;
@@ -20,7 +25,7 @@ export const initializeWie = async (): Promise<Wie> => {
     },
     async importApp(file) {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-      await invoke("import_app", { filename: file.name, bytes });
+      await invoke("import_app", { filename: file.name, bytes }).catch(error => { throw commandError(error); });
     },
     async packJ2meSuite(jad, jar) {
       const [jadBytes, jarBytes] = await Promise.all([jad.arrayBuffer(), jar.arrayBuffer()]);
@@ -76,7 +81,7 @@ export const initializeWie = async (): Promise<Wie> => {
             report(event);
           }
         });
-        const started = await invoke<{ sessionId: number; filename: string; bytes: number[]; additionalArchives: number[][] } | null>("start_app", { id, events });
+        const started = await invoke<{ sessionId: number; filename: string; bytes: number[]; additionalArchives: number[][] } | null>("start_app", { id, events }).catch(error => { throw commandError(error); });
         if (started === null) {
           report({ type: "stopped", failed: true });
           return;
@@ -131,7 +136,7 @@ export const initializeWie = async (): Promise<Wie> => {
         if (event.type === "stopped") ended = true;
         onEvent(event);
       });
-      const sessionId = await invoke<number | null>("start_app", { id, events });
+      const sessionId = await invoke<number | null>("start_app", { id, events }).catch(error => { throw commandError(error); });
       if (sessionId === null) {
         onEvent({ type: "stopped", failed: true });
         return;

@@ -31,6 +31,7 @@ use web_sys::HtmlCanvasElement;
 use wie_backend::{
     DatabaseRepository as BackendDatabaseRepository, Emulator, Event, Filesystem, Font, Instant, KeyCode, NextTick, Options, Platform, Screen,
 };
+use wie_util::WieError;
 
 use self::{
     audio_sink::{AudioPlayer, AudioSink},
@@ -212,10 +213,19 @@ impl ImportedAppMetadata {
     }
 }
 
+// The frontend tells a damaged app archive, which the user must replace, apart from loader failures by the error name.
+fn app_load_error(error: anyhow::Error) -> JsValue {
+    let js_error = js_sys::Error::new(&error.to_string());
+    if let Some(WieError::DamagedArchive(_)) = error.downcast_ref() {
+        js_error.set_name("DamagedArchiveError");
+    }
+    js_error.into()
+}
+
 #[wasm_bindgen(js_name = extractAppMetadata)]
-pub fn extract_app_metadata(filename: &str, buf: &[u8]) -> Result<ImportedAppMetadata, JsError> {
-    let file_type = wie::determine_file_type(filename, buf).map_err(|error| JsError::new(&error.to_string()))?;
-    let metadata = wie::extract_app_metadata(filename, buf, file_type).map_err(|error| JsError::new(&error.to_string()))?;
+pub fn extract_app_metadata(filename: &str, buf: &[u8]) -> Result<ImportedAppMetadata, JsValue> {
+    let file_type = wie::determine_file_type(filename, buf).map_err(app_load_error)?;
+    let metadata = wie::extract_app_metadata(filename, buf, file_type).map_err(app_load_error)?;
     Ok(ImportedAppMetadata {
         id: metadata.id,
         title: metadata.title,
@@ -224,8 +234,8 @@ pub fn extract_app_metadata(filename: &str, buf: &[u8]) -> Result<ImportedAppMet
 }
 
 #[wasm_bindgen(js_name = appPlatform)]
-pub fn app_platform(filename: &str, buf: &[u8]) -> Result<String, JsError> {
-    let file_type = wie::determine_file_type(filename, buf).map_err(|error| JsError::new(&error.to_string()))?;
+pub fn app_platform(filename: &str, buf: &[u8]) -> Result<String, JsValue> {
+    let file_type = wie::determine_file_type(filename, buf).map_err(app_load_error)?;
     Ok(file_type.name().into())
 }
 
@@ -247,7 +257,7 @@ impl WieWeb {
         audio_player: AudioPlayer,
         external_waker: js_sys::Function,
         host: Option<WasmHost>,
-    ) -> Result<WieWeb, JsError> {
+    ) -> Result<WieWeb, JsValue> {
         (|| {
             let should_redraw = Arc::new(AtomicBool::new(true));
             let exited = Arc::new(AtomicBool::new(false));
@@ -278,7 +288,7 @@ impl WieWeb {
                 key_events: HashMap::new(),
             })
         })()
-        .map_err(|e| JsError::new(&e.to_string()))
+        .map_err(app_load_error)
     }
 
     pub fn is_preparing(&self) -> bool {

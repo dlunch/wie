@@ -69,6 +69,7 @@ const ko = {
   goToPage: "{page} 페이지로 이동",
   checkingFiles: "{count}개 앱 파일을 확인하는 중입니다.",
   invalidArchive: "ZIP, JAR 또는 JAD 파일이 아닙니다.",
+  archiveDamaged: "앱 파일이 손상되었습니다.",
   jadWithoutJar: "이름이 같은 JAR 파일을 함께 선택해야 합니다.",
   appsAdded: "{count}개 앱을 추가했습니다.",
   importFailures: "추가하지 못한 파일: {files}",
@@ -77,6 +78,7 @@ const ko = {
   deleteStorageFailed: "저장 공간을 삭제할 수 없습니다. {error}",
   appAlreadyAdded: "이미 라이브러리에 추가된 앱입니다: {title}",
   appFileMissing: "저장된 앱 파일을 찾을 수 없습니다.",
+  appFileDamaged: "저장된 앱 파일이 손상되었습니다. 앱을 삭제한 뒤 다시 추가해 주세요.",
 };
 
 export type MessageKey = keyof typeof ko;
@@ -148,6 +150,7 @@ const en: Record<MessageKey, string> = {
   goToPage: "Go to page {page}",
   checkingFiles: "Checking app files: {count}.",
   invalidArchive: "Not a ZIP, JAR, or JAD file.",
+  archiveDamaged: "The app file is damaged.",
   jadWithoutJar: "Choose the JAR file of the same name together.",
   appsAdded: "Apps added: {count}.",
   importFailures: "Files not added: {files}",
@@ -156,6 +159,7 @@ const en: Record<MessageKey, string> = {
   deleteStorageFailed: "Could not delete the app’s storage. {error}",
   appAlreadyAdded: "This app is already in the library: {title}",
   appFileMissing: "The saved app file could not be found.",
+  appFileDamaged: "The saved app file is damaged. Delete the app and add it again.",
 };
 
 let preference: LanguagePreference = "system";
