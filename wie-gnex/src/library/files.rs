@@ -42,10 +42,19 @@ impl Files {
                 }
                 Ok(0)
             }
-            FileOpen | FileTest | FileDel => {
+            FileOpen | FileTest | FileDel | DirTest | FileMakeDir | FileRemoveDir => {
                 let filename = EUC_KR.decode_without_bom_handling(string(vm, a[0])?).0.replace('\\', "/").to_lowercase();
                 if !fs.is_valid_path(&filename) {
                     return Ok(-1);
+                }
+                if op == DirTest {
+                    return Ok(if fs.is_directory(&filename).await? { 1 } else { -1 });
+                }
+                if op == FileMakeDir {
+                    return Ok(if fs.create_directory(&filename).await? { 1 } else { -1 });
+                }
+                if op == FileRemoveDir {
+                    return Ok(if fs.remove_directory(&filename).await? { 1 } else { -1 });
                 }
                 let size = fs.size(&filename).await?;
                 if op == FileTest {

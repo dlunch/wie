@@ -80,6 +80,7 @@ impl Library {
         use MemoryFn::*;
 
         let id = a[0];
+        let word_offset = |index: i32| index.checked_mul(2).ok_or(WieError::InvalidMemoryAccess(index as u32));
         match op {
             StrLen => return Ok(string(vm, id)?.len() as i32),
             StrCmp => {
@@ -130,36 +131,73 @@ impl Library {
                 let index = vm.media.byte_range(id, a[1], 1)?.start;
                 vm.media.bytes[index] = a[2] as u8;
             }
+            GetWord => {
+                let bytes = int_bytes(vm, id, word_offset(a[1])? as usize, 2)?;
+                return Ok(i32::from(u16::from_le_bytes([bytes[0], bytes[1]])));
+            }
+            PutWord => put_int_bytes(vm, id, word_offset(a[1])? as usize, &(a[2] as u16).to_le_bytes())?,
+            GetWordMedia | PutWordMedia => {
+                let area = vm.media.byte_range(id, word_offset(a[1])?, 2)?;
+                let bytes = &mut vm.media.bytes[area];
+                if op == GetWordMedia {
+                    return Ok(i32::from(u16::from_le_bytes([bytes[0], bytes[1]])));
+                }
+                bytes.copy_from_slice(&(a[2] as u16).to_le_bytes());
+            }
             GetByte => return Ok(int_bytes(vm, id, a[1] as usize, 1)?[0] as i32),
             PutByte => put_int_bytes(vm, id, a[1] as usize, &[a[2] as u8])?,
             GetBytes => {
                 let bytes = int_bytes(vm, id, a[1] as usize, a[3] as usize)?;
                 self.set_string(vm, a[2], &bytes)?;
             }
-            PutBytes | MemCpyMediaToInt => {
-                let (src, ind, offset) = if op == PutBytes { (a[2], 0, a[1]) } else { (a[1], a[2], 0) };
-                let src = vm.media.byte_range(src, ind, a[3] as usize)?;
+            PutBytes | PutWords | MemCpyMediaToInt | CopyWordMediaToInt => {
+                let (src, src_offset, dst_offset, size) = match op {
+                    PutBytes => (a[2], 0, a[1], a[3]),
+                    PutWords => (a[2], 0, word_offset(a[1])?, word_offset(a[3])?),
+                    MemCpyMediaToInt => (a[1], a[2], 0, a[3]),
+                    _ => (a[2], word_offset(a[3])?, word_offset(a[1])?, word_offset(a[4])?),
+                };
+                let src = vm.media.byte_range(src, src_offset, size as usize)?;
                 let bytes = vm.media.bytes[src].to_vec();
-                put_int_bytes(vm, id, offset as usize, &bytes)?;
+                put_int_bytes(vm, id, dst_offset as usize, &bytes)?;
             }
             MemCpyInt => {
                 let src = cells(vm, a[1], a[2] as usize)?;
                 let dst = cells(vm, id, src.len())?;
                 vm.cells.copy_within(src, dst.start);
             }
-            MemSetInt => {
-                let bounds = cells(vm, id, a[2] as usize)?;
-                vm.cells[bounds].fill(a[1]);
+            MemSetMedia => {
+                let bytes = vm.media.byte_range(id, a[1], a[3] as usize)?;
+                vm.media.bytes[bytes].fill(a[2] as u8);
             }
-            MemCpyIntToMedia => {
-                let size = (a[3] as usize).checked_mul(4).ok_or(WieError::AllocationFailure)?;
-                let dst = vm.media.byte_range(id, a[1], size)?;
-                let bytes = int_bytes(vm, a[2], 0, size)?;
+            MemSetInt => {
+                // The length is in bytes even for an integer buffer (MCC API p. 383).
+                let size = a[2] as usize;
+                let bounds = cells(vm, id, size.div_ceil(4))?;
+                for (i, cell) in vm.cells[bounds].iter_mut().enumerate() {
+                    let mut bytes = cell.to_le_bytes();
+                    bytes[..(size - i * 4).min(4)].fill(a[1] as u8);
+                    *cell = i32::from_le_bytes(bytes);
+                }
+            }
+            GetWords | MemCpyIntToMedia | CopyWordIntToMedia => {
+                let (dst, dst_offset, src, src_offset, size) = match op {
+                    GetWords => (a[2], 0, id, word_offset(a[1])?, word_offset(a[3])? as usize),
+                    MemCpyIntToMedia => (id, a[1], a[2], 0, (a[3] as usize).checked_mul(4).ok_or(WieError::AllocationFailure)?),
+                    _ => (id, word_offset(a[1])?, a[2], word_offset(a[3])?, word_offset(a[4])? as usize),
+                };
+                let dst = vm.media.byte_range(dst, dst_offset, size)?;
+                let bytes = int_bytes(vm, src, src_offset as usize, size)?;
                 vm.media.bytes[dst].copy_from_slice(&bytes);
             }
-            MemCpyMedia => {
-                let src = vm.media.byte_range(a[2], a[3], a[4] as usize)?;
-                let dst = vm.media.byte_range(id, a[1], src.len())?;
+            MemCpyMedia | CopyWordMediaToMedia => {
+                let (dst_offset, src_offset, size) = if op == CopyWordMediaToMedia {
+                    (word_offset(a[1])?, word_offset(a[3])?, word_offset(a[4])?)
+                } else {
+                    (a[1], a[3], a[4])
+                };
+                let src = vm.media.byte_range(a[2], src_offset, size as usize)?;
+                let dst = vm.media.byte_range(id, dst_offset, src.len())?;
                 vm.media.bytes.copy_within(src, dst.start);
             }
             MakeStr1 | MakeStr2 | MakeStr3 | MakeStr4 | MakeStr5 | MakeStrStr => {
