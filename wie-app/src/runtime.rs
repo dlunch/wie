@@ -21,6 +21,7 @@ use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 use wie::determine_file_type;
 use wie_backend::Instant as GuestInstant;
+use wie_util::WieError;
 
 use crate::{
     library::{Library, LibraryApp},
@@ -59,6 +60,31 @@ pub enum SessionEvent {
     Stopped {
         failed: bool,
     },
+}
+
+// Serialized like a JS `Error`, so the frontend can tell a damaged app archive, which the user must replace, apart by its name.
+#[derive(Serialize)]
+#[serde(tag = "name", content = "message")]
+pub enum CommandError {
+    #[serde(rename = "DamagedArchiveError")]
+    DamagedArchive(String),
+    #[serde(rename = "Error")]
+    Other(String),
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<anyhow::Error> for CommandError {
+    fn from(error: anyhow::Error) -> Self {
+        match error.downcast_ref() {
+            Some(WieError::DamagedArchive(_)) => Self::DamagedArchive(error.to_string()),
+            _ => Self::Other(error.to_string()),
+        }
+    }
 }
 
 type Completion = Shared<BoxFuture<'static, ()>>;
@@ -150,12 +176,12 @@ pub async fn list_apps(state: State<'_, AppState>) -> Result<Vec<LibraryApp>, St
 }
 
 #[tauri::command]
-pub async fn import_app(state: State<'_, AppState>, filename: String, bytes: Vec<u8>) -> Result<(), String> {
+pub async fn import_app(state: State<'_, AppState>, filename: String, bytes: Vec<u8>) -> Result<(), CommandError> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || library.lock().unwrap().import(&filename, &bytes))
         .await
         .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+        .map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -220,7 +246,7 @@ pub async fn write_settings(state: State<'_, AppState>, settings: Settings) -> R
 }
 
 #[tauri::command]
-pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, events: Channel<SessionEvent>) -> Result<Option<StartedApp>, String> {
+pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, events: Channel<SessionEvent>) -> Result<Option<StartedApp>, CommandError> {
     let (stop_generation, stopping) = {
         let runtime = state.runtime.lock().unwrap();
         let stopping = runtime
@@ -242,11 +268,11 @@ pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, e
             // Library operations serialize deletion with session registration without blocking input.
             let library = state.library.lock().unwrap();
             if state.runtime.lock().unwrap().session.is_some() {
-                return Err("An app is already running".to_owned());
+                return Err(CommandError::Other("An app is already running".to_owned()));
             }
             let (metadata, bytes) = library.read_archive(&id).map_err(|error| error.to_string())?;
             let additional_archives = library.read_additional_archives(&id).map_err(|error| error.to_string())?;
-            let platform = determine_file_type(&metadata.filename, &bytes).map_err(|error| error.to_string())?.name();
+            let platform = determine_file_type(&metadata.filename, &bytes)?.name();
             let app_id = metadata.id.clone();
             let app_context = Context::Other(
                 [

@@ -80,6 +80,11 @@ const main = async () => {
       failed = await runApp(backend, app, settings);
       if (failed) window.alert(t("restartRequired"));
     } catch (error) {
+      // A damaged app file is user data to replace, not an emulator failure to report.
+      if (error instanceof Error && error.name === "DamagedArchiveError") {
+        window.alert(t("appFileDamaged"));
+        return;
+      }
       failed = true;
       const failure = rustPanic ?? error;
       const panicked = rustPanic !== undefined;

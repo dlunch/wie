@@ -40,6 +40,7 @@ pub enum WieError {
     Unimplemented(String),
     FatalError(String),
     Storage(StorageError),
+    DamagedArchive(String),
 }
 
 impl Display for WieError {
@@ -59,6 +60,7 @@ impl Display for WieError {
             WieError::Unimplemented(message) => write!(f, "Unimplemented: {message}"),
             WieError::FatalError(message) => write!(f, "Fatal error: {message}"),
             WieError::Storage(error) => write!(f, "{}: {}: {}", error.operation, error.name, error.message),
+            WieError::DamagedArchive(message) => write!(f, "Damaged archive: {message}"),
         }
     }
 }
