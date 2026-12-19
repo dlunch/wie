@@ -83,6 +83,7 @@ impl Session {
 struct Runtime {
     session: Option<Session>,
     next_id: u64,
+    stop_generation: u64,
     #[cfg(mobile)]
     suspended: bool,
 }
@@ -103,6 +104,7 @@ impl AppState {
             runtime: Mutex::new(Runtime {
                 session: None,
                 next_id: 1,
+                stop_generation: 0,
                 #[cfg(mobile)]
                 suspended: false,
             }),
@@ -115,7 +117,10 @@ impl AppState {
     }
 
     pub fn stop_app(&self) -> Option<Completion> {
-        self.runtime.lock().unwrap().session.as_mut().map(Session::stop)
+        let mut runtime = self.runtime.lock().unwrap();
+        // A reload can interrupt a launch before it registers its session.
+        runtime.stop_generation += 1;
+        runtime.session.as_mut().map(Session::stop)
     }
 
     #[cfg(mobile)]
@@ -216,6 +221,19 @@ pub async fn write_settings(state: State<'_, AppState>, settings: Settings) -> R
 
 #[tauri::command]
 pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, events: Channel<SessionEvent>) -> Result<Option<StartedApp>, String> {
+    let (stop_generation, stopping) = {
+        let runtime = state.runtime.lock().unwrap();
+        let stopping = runtime
+            .session
+            .as_ref()
+            .filter(|session| session.commands.is_none())
+            .map(|session| session.completion.clone());
+        (runtime.stop_generation, stopping)
+    };
+    // Native view cleanup needs the UI thread, so wait here instead of in the page load hook.
+    if let Some(completion) = stopping {
+        completion.await;
+    }
     let (started_app, startup, completion) = {
         let settings_store = state.settings.lock().await;
         let settings = settings_store.read().await.map_err(|error| error.to_string())?;
@@ -240,6 +258,9 @@ pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, e
                 .collect(),
             );
             let mut runtime = state.runtime.lock().unwrap();
+            if runtime.stop_generation != stop_generation {
+                return Err("App session has stopped".to_owned());
+            }
             let session_id = runtime.next_id;
             runtime.next_id += 1;
             let (sender, receiver) = mpsc::channel();
