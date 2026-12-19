@@ -31,7 +31,8 @@ impl From<StorageError> for WieError {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
+#[serde(tag = "name", content = "message")]
 pub enum WieError {
     InvalidMemoryAccess(u32),
     AllocationFailure,

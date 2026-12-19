@@ -7,7 +7,7 @@ import type { WasmSession } from "./wasm";
 
 type NativeApp = Omit<LibraryApp, "icon"> & { icon: number[] | null };
 
-// `import_app` and `start_app` reject with a serialized error whose name tells a damaged app archive apart;
+// `import_app` and `start_app` reject with a serialized `WieError`, named by its variant like the web build's errors;
 // Tauri rejects its own IPC failures with a string.
 const commandError = (error: string | { name: string; message: string }) =>
   typeof error === "string" ? error : Object.assign(new Error(error.message), { name: error.name });
