@@ -92,7 +92,7 @@ impl Library {
                     events.exit();
                     0
                 }
-                StubFn::NetConnect => {
+                StubFn::NetConnect | StubFn::NetReconnect => {
                     events.result(0, 0);
                     0
                 }
@@ -105,21 +105,171 @@ impl Library {
                     0
                 }
                 StubFn::NetState => 1,
-                StubFn::SockOpen
+                StubFn::CHCheckUsing
+                | StubFn::CHGetCount
+                | StubFn::CHGetRecord
+                | StubFn::ComClose
+                | StubFn::ComConfig
+                | StubFn::ComOpen
+                | StubFn::ComReadInt
+                | StubFn::ComReadMedia
+                | StubFn::ComWriteInt
+                | StubFn::ComWriteMedia
+                | StubFn::ExtApiType1
+                | StubFn::ExtApiType2
+                | StubFn::ExtApiType3
+                | StubFn::ExtApiType4
+                | StubFn::ExtApiType5
+                | StubFn::ExtApiType6
+                | StubFn::ExtApiType7
+                | StubFn::ExtQueryFeature
+                | StubFn::FileGetInfo
+                | StubFn::GNEX_HttpConnect
+                | StubFn::GNEX_HttpDisconnect
+                | StubFn::GNEX_HttpGetBodyDataLen
+                | StubFn::GNEX_HttpGetReadBodyData
+                | StubFn::GNEX_HttpOpen
+                | StubFn::GNEX_HttpRequest
+                | StubFn::GNEX_HttpResponse
+                | StubFn::GetImage
+                | StubFn::GetNextImage
+                | StubFn::GetSISFrame
+                | StubFn::ImageDeleteData
+                | StubFn::ImageGetCount
+                | StubFn::ImageGetData
+                | StubFn::ImageGetFormat
+                | StubFn::ImageGetName
+                | StubFn::ImageGetPictureMate
+                | StubFn::ImageGetSize
+                | StubFn::ImageRegPictureMate
+                | StubFn::ImageWriteData
+                | StubFn::InitSIS
+                | StubFn::MelodyDeleteData
+                | StubFn::MelodyGetCount
+                | StubFn::MelodyGetData
+                | StubFn::MelodyGetFormat
+                | StubFn::MelodyGetName
+                | StubFn::MelodyGetSize
+                | StubFn::MelodyWriteData
+                | StubFn::PBCheckUsing
+                | StubFn::PBDeleteData
+                | StubFn::PBGetCount
+                | StubFn::PBGetData
+                | StubFn::PBSetData
+                | StubFn::RegScreen
+                | StubFn::ReleaseImage
+                | StubFn::SMSCheckUsing
+                | StubFn::SMSDeleteData
+                | StubFn::SMSGetCount
+                | StubFn::SMSReadReceivedData
+                | StubFn::SMSReadSentData
+                | StubFn::SetSystemOperation
                 | StubFn::SockClose
+                | StubFn::SockClosePPP
                 | StubFn::SockConnect
+                | StubFn::SockOpen
+                | StubFn::SockRecvFromInt
+                | StubFn::SockRecvFromMedia
                 | StubFn::SockRecvInt
                 | StubFn::SockRecvMedia
+                | StubFn::SockSendInt
                 | StubFn::SockSendMedia
-                | StubFn::FileGetInfo
-                | StubFn::SetSystemOperation => -1,
-                StubFn::Download
-                | StubFn::LockChatMode
-                | StubFn::SetBackLight
-                | StubFn::SetKeyTone
-                | StubFn::SetStrEdit
-                | StubFn::SetStrEditStyle
-                | StubFn::ShowStrEdit => 0,
+                | StubFn::SockSendToInt
+                | StubFn::SockSendToMedia
+                | StubFn::TLSAddCipherSuite
+                | StubFn::TLSClearCipherSuite
+                | StubFn::TLSConnect
+                | StubFn::TLSContinue
+                | StubFn::TLSInstallCert
+                | StubFn::TLSNew
+                | StubFn::TLSRead
+                | StubFn::TLSRemoveCertAll
+                | StubFn::TLSShutdown
+                | StubFn::TLSWrite => -1,
+                StubFn::CAMGetFormat
+                | StubFn::CAMGetFormatCount
+                | StubFn::CAMGetPosition
+                | StubFn::CAMGetResolution
+                | StubFn::CAMGetResolutionCount
+                | StubFn::CAMGetSupportFormat
+                | StubFn::CAMGetSupportResolution
+                | StubFn::CAMPowerOFF
+                | StubFn::CAMPowerON
+                | StubFn::CAMSetFormat
+                | StubFn::CAMSetPosition
+                | StubFn::CAMSetResolution
+                | StubFn::CAMSnapShot
+                | StubFn::CAMStatus
+                | StubFn::CAMWriteImage
+                | StubFn::PhotoDeleteData
+                | StubFn::PhotoGetCount
+                | StubFn::PhotoGetData
+                | StubFn::PhotoGetFormat
+                | StubFn::PhotoGetName
+                | StubFn::PhotoGetSize
+                | StubFn::PhotoRegPictureMate
+                | StubFn::PlayVOD
+                | StubFn::VODDeleteData
+                | StubFn::VODGetCount
+                | StubFn::VODGetData
+                | StubFn::VODGetFormat
+                | StubFn::VODGetFreeSpace
+                | StubFn::VODGetInfo
+                | StubFn::VODGetName
+                | StubFn::VODGetPictureMate
+                | StubFn::VODGetPosition
+                | StubFn::VODGetSize
+                | StubFn::VODPause
+                | StubFn::VODPlayBuffer
+                | StubFn::VODPlayFile
+                | StubFn::VODPlayResource
+                | StubFn::VODPlayURL
+                | StubFn::VODRecord
+                | StubFn::VODRegPictureMate
+                | StubFn::VODResume
+                | StubFn::VODSeek
+                | StubFn::VODSetPosition
+                | StubFn::VODStop
+                | StubFn::VODWriteData
+                | StubFn::VibeCloseDevice
+                | StubFn::VibeCreateStreamingEffect
+                | StubFn::VibeDeleteIVTFile
+                | StubFn::VibeDestroyStreamingEffect
+                | StubFn::VibeGetDeviceCapabilityBool
+                | StubFn::VibeGetDeviceCapabilityInt32
+                | StubFn::VibeGetDeviceCapabilityString
+                | StubFn::VibeGetDeviceCount
+                | StubFn::VibeGetDevicePropertyBool
+                | StubFn::VibeGetDevicePropertyInt32
+                | StubFn::VibeGetDevicePropertyString
+                | StubFn::VibeGetDeviceState
+                | StubFn::VibeGetEffectState
+                | StubFn::VibeGetIVTEffectCount
+                | StubFn::VibeGetIVTEffectDuration
+                | StubFn::VibeGetIVTEffectIndexFromName
+                | StubFn::VibeGetIVTEffectName
+                | StubFn::VibeGetIVTEffectType
+                | StubFn::VibeGetIVTMagSweepEffectDefinition
+                | StubFn::VibeGetIVTPeriodicEffectDefinition
+                | StubFn::VibeModifyPlayingMagSweepEffect
+                | StubFn::VibeModifyPlayingPeriodicEffect
+                | StubFn::VibeOpenDevice
+                | StubFn::VibePausePlayingEffect
+                | StubFn::VibePlayIVTEffect
+                | StubFn::VibePlayIVTEffectRepeat
+                | StubFn::VibePlayMagSweepEffect
+                | StubFn::VibePlayPeriodicEffect
+                | StubFn::VibePlayStreamingSample
+                | StubFn::VibeResumePausedEffect
+                | StubFn::VibeSaveIVTFile
+                | StubFn::VibeSetDevicePropertyBool
+                | StubFn::VibeSetDevicePropertyInt32
+                | StubFn::VibeSetDevicePropertyString
+                | StubFn::VibeStopAllPlayingEffects
+                | StubFn::VibeStopPlayingEffect
+                | StubFn::VibeTerminate => -2,
+                StubFn::VibeInitialize => -10,
+                _ => 0,
             },
         };
         if returns {
@@ -257,6 +407,13 @@ impl Library {
                 if let Some(end) = end {
                     vm.cells.truncate(end);
                 }
+                return Ok(1);
+            }
+            GetVMInfo => return Ok(1), // Multi-channel sound.
+            GetVolume => return Ok(i32::from(system.audio().volume()) / 10),
+            GNEX_Vibrator => {
+                let level = a[0].clamp(0, 100) as u8;
+                system.platform().vibrate(if level == 0 { 0 } else { a[1].max(0) as u64 }, level);
                 return Ok(1);
             }
             SetVolume => system.audio().set_volume((a[0].clamp(0, 10) * 10) as u8),
