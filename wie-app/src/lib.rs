@@ -13,7 +13,7 @@ mod settings;
 mod store;
 
 use sentry::integrations::tracing::{BreadcrumbLayer, ErrorLayer};
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent, webview::PageLoadEvent};
 #[cfg(desktop)]
 use tauri_plugin_updater::{Result as UpdaterResult, UpdaterExt};
 use tracing::Level;
@@ -122,6 +122,14 @@ pub fn run() {
             runtime::platform::guest_vibrate,
             runtime::stop_app,
         ])
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == PageLoadEvent::Started
+                && let Some(state) = webview.try_state::<AppState>()
+            {
+                let _ = state.stop_app();
+            }
+        })
         .on_window_event(|window, event| {
             let Some(state) = window.try_state::<AppState>() else {
                 return;
