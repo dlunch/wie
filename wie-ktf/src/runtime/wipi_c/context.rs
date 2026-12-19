@@ -1,9 +1,6 @@
 use alloc::{boxed::Box, string::String, sync::Arc, vec, vec::Vec};
 
-use jvm::{
-    ClassInstance, Jvm,
-    runtime::{JavaIoInputStream, JavaLangString},
-};
+use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
 use wie_backend::{AsyncCallable, Event, Instant, System, canvas::Rgb565Pixel};
@@ -145,54 +142,13 @@ impl WIPICContext for KtfWIPICContext {
     }
 
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
-        let stream = match JvmSupport::open_resource(&self.jvm, name).await {
-            Ok(stream) => stream,
-            Err(err) => {
-                tracing::error!("Java exception while opening resource for size query: name={name:?}, error={err:?}");
-                return Err(JvmSupport::to_wie_err(&self.jvm, err).await);
-            }
-        };
-
-        let result = match stream {
-            Some(stream) => {
-                let available: i32 = match self.jvm.invoke_virtual(&stream, "java/io/InputStream", "available", "()I", ()).await {
-                    Ok(available) => available,
-                    Err(err) => return Err(JvmSupport::to_wie_err(&self.jvm, err).await),
-                };
-                drop(stream);
-                Some(available as usize)
-            }
-            None => None,
-        };
-        self.jvm
-            .collect_garbage()
-            .map_err(|error| WieError::FatalError(alloc::format!("Garbage collection failed: {error}")))?;
-
-        Ok(result)
+        JvmSupport::resource_size(&self.jvm, name).await
     }
 
     async fn read_resource(&self, name: &str) -> Result<Vec<u8>> {
-        let stream = match JvmSupport::open_resource(&self.jvm, name).await {
-            Ok(Some(stream)) => stream,
-            Ok(None) => return Err(WieError::FatalError(alloc::format!("Resource disappeared before read: {name:?}"))),
-            Err(err) => {
-                tracing::error!("Java exception while opening resource for read: name={name:?}, error={err:?}");
-                return Err(JvmSupport::to_wie_err(&self.jvm, err).await);
-            }
-        };
-
-        let data = match JavaIoInputStream::read_until_end(&self.jvm, &stream).await {
-            Ok(data) => data,
-            Err(err) => {
-                tracing::error!("Java exception while reading resource: name={name:?}, error={err:?}");
-                return Err(JvmSupport::to_wie_err(&self.jvm, err).await);
-            }
-        };
-        drop(stream);
-        self.jvm
-            .collect_garbage()
-            .map_err(|error| WieError::FatalError(alloc::format!("Garbage collection failed: {error}")))?;
-        Ok(data)
+        JvmSupport::read_resource(&self.jvm, name)
+            .await?
+            .ok_or_else(|| WieError::FatalError(alloc::format!("Resource disappeared before read: {name:?}")))
     }
 
     fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody) {

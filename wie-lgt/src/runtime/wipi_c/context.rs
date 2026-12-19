@@ -1,16 +1,6 @@
-use alloc::{
-    boxed::Box,
-    format,
-    string::{String, ToString},
-    sync::Arc,
-    vec,
-    vec::Vec,
-};
+use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 
-use jvm::{
-    ClassInstance, Jvm,
-    runtime::{JavaIoInputStream, JavaLangString},
-};
+use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
 use wie_backend::{AsyncCallable, Event, Instant, System, canvas::Rgb565Pixel};
@@ -131,26 +121,16 @@ impl WIPICContext for LgtWIPICContext {
     }
 
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
-        let stream = JvmSupport::open_resource(&self.jvm, name).await.unwrap();
-
-        if let Some(stream) = stream {
-            let available: i32 = self
-                .jvm
-                .invoke_virtual(&stream, "java/io/InputStream", "available", "()I", ())
-                .await
-                .unwrap();
-            return Ok(Some(available as _));
+        if let Some(size) = JvmSupport::resource_size(&self.jvm, name).await? {
+            return Ok(Some(size));
         }
-        self.jvm.collect_garbage().map_err(|error| WieError::FatalError(error.to_string()))?;
 
         self.system.filesystem().size(name).await
     }
 
     async fn read_resource(&self, name: &str) -> Result<Vec<u8>> {
-        let stream = JvmSupport::open_resource(&self.jvm, name).await.unwrap();
-
-        if let Some(stream) = stream {
-            return Ok(JavaIoInputStream::read_until_end(&self.jvm, &stream).await.unwrap());
+        if let Some(data) = JvmSupport::read_resource(&self.jvm, name).await? {
+            return Ok(data);
         }
 
         let Some(size) = self.system.filesystem().size(name).await? else {
@@ -159,8 +139,6 @@ impl WIPICContext for LgtWIPICContext {
         let mut data = vec![0; size];
         let read = self.system.filesystem().read(name, 0, size, &mut data).await?.unwrap_or(0);
         data.truncate(read);
-
-        self.jvm.collect_garbage().map_err(|error| WieError::FatalError(error.to_string()))?;
 
         Ok(data)
     }
