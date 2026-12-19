@@ -280,11 +280,12 @@ mod tests {
     use core::sync::atomic::{AtomicBool, Ordering};
 
     use jvm::{ClassInstance, runtime::JavaLangString};
+    use wipi_types::wipic::WIPICError;
 
     use test_utils::TestPlatform;
-    use wie_backend::{DefaultTaskRunner, Options, System};
+    use wie_backend::{DefaultTaskRunner, Options, System, extract_zip};
     use wie_core_arm::{Allocator, ArmCore};
-    use wie_util::{Result, write_null_terminated_string_bytes};
+    use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
 
     use crate::runtime::{LgtJvmSupport, SVC_CATEGORY_WIPIC, svc_ids::WIPICSvcId};
 
@@ -302,19 +303,31 @@ mod tests {
             let mut registers = core.save_context();
             registers.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
             core.restore_context(&registers);
-            let jvm = LgtJvmSupport::init(&mut core, &task_system, None, &[]).await?;
+            let mut archive = extract_zip(include_bytes!("../../tests/data/helloworld_lgt.zip"))?;
+            task_system
+                .filesystem()
+                .add_virtual("00000000.jar", archive.remove("00000000.jar").unwrap());
+            let jvm = LgtJvmSupport::init(&mut core, &task_system, Some("00000000.jar"), &[]).await?;
             register_wipic_svc_handler(&mut core, &task_system, &jvm)?;
-            let name = Allocator::alloc(&mut core, 8)?;
-            write_null_terminated_string_bytes(&mut core, name, b"missing")?;
             let lookup = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICSvcId::GetResourceId)?;
-            for _ in 0..8 {
-                let result: u32 = core.run_function(lookup, &[name, 0, 0, 0, 0, 0, 0, 0, 0]).await?;
-                assert_eq!(result as i32, -12);
-                assert!(
-                    jvm.collect_garbage().unwrap() >= 2,
-                    "Resource lookup strings must not accumulate in the guest frame"
-                );
-            }
+            let read = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICSvcId::GetResource)?;
+            let resource = b"binary.mod";
+            let name = Allocator::alloc(&mut core, resource.len() as u32 + 1)?;
+            let size = Allocator::alloc(&mut core, size_of::<u32>() as u32)?;
+            write_null_terminated_string_bytes(&mut core, name, resource)?;
+            let id: u32 = core.run_function(lookup, &[name, size, 0, 0, 0, 0, 0, 0, 0]).await?;
+            assert_eq!(jvm.collect_garbage().unwrap(), 0);
+            let length = read_generic(&core, size)?;
+            let buffer = Allocator::alloc(&mut core, length)?;
+            let result: u32 = core.run_function(read, &[id, buffer, length, 0, 0, 0, 0, 0, 0]).await?;
+            assert_eq!(result, 0);
+            assert_eq!(jvm.collect_garbage().unwrap(), 0);
+
+            write_null_terminated_string_bytes(&mut core, name, b"missing")?;
+            let result: u32 = core.run_function(lookup, &[name, 0, 0, 0, 0, 0, 0, 0, 0]).await?;
+            assert_eq!(result as i32, WIPICError::NoSuchEntry as i32);
+            assert_eq!(jvm.collect_garbage().unwrap(), 0);
+
             let copied = {
                 let _frame = jvm.push_native_frame(&[]);
                 let original = {
