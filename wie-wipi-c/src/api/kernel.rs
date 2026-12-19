@@ -85,6 +85,7 @@ pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWo
         "RSSILEVEL" => "30",
         "BATTERYLEVEL" => "100",
         "VOLUMELEVEL" => "100",
+        "VIBRATORLEVEL" => "0",
         "MEDIADEVICES" => "Yamaha_SMAF,Yamaha_SMAF-Audio",
         "PHONEMODEL" => "Emulator",
         "PHONENUMBER" | "MIN" => &context.java_property("wie.phoneNumber").await?.unwrap_or_default(),
