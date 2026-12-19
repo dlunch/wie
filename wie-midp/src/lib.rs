@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 68] {
+pub fn get_protos() -> [WieJavaClassProto; 69] {
     [
         classes::javax::bluetooth::BluetoothStateException::as_proto(),
         classes::javax::bluetooth::DataElement::as_proto(),
@@ -23,6 +23,7 @@ pub fn get_protos() -> [WieJavaClassProto; 68] {
         classes::javax::microedition::lcdui::ChoiceGroup::as_proto(),
         classes::javax::microedition::lcdui::Command::as_proto(),
         classes::javax::microedition::lcdui::CommandListener::as_proto(),
+        classes::javax::microedition::lcdui::DateField::as_proto(),
         classes::javax::microedition::lcdui::Display::as_proto(),
         classes::javax::microedition::lcdui::Displayable::as_proto(),
         classes::javax::microedition::lcdui::Font::as_proto(),
