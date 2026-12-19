@@ -5015,6 +5015,7 @@ dependencies = [
  "rtrb",
  "symphonia",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
