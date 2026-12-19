@@ -72,9 +72,15 @@ fn relocate(section: &[u8], mut stream: &[u8]) -> Vec<u8> {
         }
         offset += delta;
         if tag & 0x80 == 0 {
-            let word = offset..offset + size_of::<u32>();
-            let linked = u32::from_le(pod_read_unaligned(&section[word.clone()]));
-            section[word].copy_from_slice(&(linked + CODE_BASE).to_le_bytes());
+            let Some(word) = section.get_mut(offset..).and_then(|tail| tail.first_chunk_mut()) else {
+                // Deltas only advance, and BSS has no linked words to rebase.
+                tracing::warn!(
+                    "SKT DAF relocation at {offset:#x} outside initialized section of size {:#x}",
+                    section.len()
+                );
+                break;
+            };
+            *word = (u32::from_le_bytes(*word) + CODE_BASE).to_le_bytes();
         }
     }
     section
@@ -185,7 +191,8 @@ mod tests {
         code.extend(0x01001000u32.to_le_bytes());
         code.extend(41u32.to_le_bytes());
         let data = [0xcafe_cafeu32.to_le_bytes(), 20u32.to_le_bytes()].concat();
-        let relocations = [1u32.to_le_bytes().as_slice(), &1u32.to_le_bytes(), &[0x50, 0x04]].concat();
+        // The last data relocation falls on the first word of BSS.
+        let relocations = [1u32.to_le_bytes().as_slice(), &2u32.to_le_bytes(), &[0x50, 0x04, 0x04]].concat();
         let header = DafHeader {
             header_size: size_of::<DafHeader>() as u32,
             code_size: code.len() as u32,
