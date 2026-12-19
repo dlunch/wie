@@ -319,8 +319,13 @@ async fn net_reserved4(_: &mut dyn WIPICContext, fd: i32) -> Result<()> {
     Ok(())
 }
 
+async fn net_reserved5(_: &mut dyn WIPICContext, address: u32) -> WIPICMethodResult<i32> {
+    tracing::warn!("stub MC_netReserved5({address:#x})");
+    Err(WIPICError::Error.into())
+}
+
 pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
-    vec![
+    let mut table = vec![
         net::connect.into_body(),
         net::close.into_body(),
         net::socket.into_body(),
@@ -355,7 +360,14 @@ pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
         net_reserved2.into_body(),
         net_reserved3.into_body(),
         net_reserved4.into_body(),
-    ]
+        net_reserved5.into_body(),
+    ];
+
+    // Guest binaries use reserved slots beyond the documented network methods.
+    for index in table.len()..64 {
+        table.push(gen_stub(index as WIPICWord, "MC_netReserved"));
+    }
+    table
 }
 
 fn gen_unk_stub(id: u32, index: u32) -> WIPICMethodBody {
