@@ -6,11 +6,11 @@ mod jvm_implementation;
 pub mod native;
 mod runtime;
 
-use alloc::{boxed::Box, format, string::ToString, sync::Arc};
+use alloc::{boxed::Box, format, string::ToString, sync::Arc, vec::Vec};
 
 use jvm::{
     ClassInstance, JavaError, JavaValue, Jvm, Result as JvmResult,
-    runtime::{JavaLangClassLoader, JavaLangString},
+    runtime::{JavaIoInputStream, JavaLangClassLoader, JavaLangString},
 };
 use rustjava_runtime::Runtime;
 
@@ -75,6 +75,43 @@ impl JvmSupport {
     pub async fn open_resource(jvm: &Jvm, name: &str) -> JvmResult<Option<Arc<dyn ClassInstance>>> {
         let class_loader = JavaLangClassLoader::get_system_class_loader(jvm).await?;
         JavaLangClassLoader::get_resource_as_stream(jvm, &class_loader, name.trim_start_matches('/')).await
+    }
+
+    pub async fn resource_size(jvm: &Jvm, name: &str) -> Result<Option<usize>> {
+        Self::with_resource(jvm, name, |stream| async move {
+            let available: i32 = jvm.invoke_virtual(&stream, "java/io/InputStream", "available", "()I", ()).await?;
+            Ok(available as usize)
+        })
+        .await
+    }
+
+    pub async fn read_resource(jvm: &Jvm, name: &str) -> Result<Option<Vec<u8>>> {
+        Self::with_resource(jvm, name, |stream| async move { JavaIoInputStream::read_until_end(jvm, &stream).await }).await
+    }
+
+    async fn with_resource<T, F>(jvm: &Jvm, name: &str, read: impl FnOnce(Arc<dyn ClassInstance>) -> F) -> Result<Option<T>>
+    where
+        F: Future<Output = JvmResult<T>>,
+    {
+        // The JVM roots the stream and read buffer until their native frame ends.
+        let result = {
+            let _frame = jvm.push_native_frame(&[]);
+            let result = match Self::open_resource(jvm, name).await {
+                Ok(Some(stream)) => read(stream).await.map(Some),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(value) => Ok(value),
+                Err(error) => {
+                    tracing::error!("Java exception while accessing resource: name={name:?}, error={error:?}");
+                    Err(Self::to_wie_err(jvm, error).await)
+                }
+            }
+        };
+        jvm.collect_garbage()
+            .map_err(|error| WieError::FatalError(format!("Garbage collection failed: {error}")))?;
+        result
     }
 
     pub async fn to_wie_err(jvm: &Jvm, err: JavaError) -> WieError {
