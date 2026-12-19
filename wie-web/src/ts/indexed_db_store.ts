@@ -1,17 +1,17 @@
 export type Upgrade = (db: IDBDatabase, transaction: IDBTransaction) => void;
 
-export class IndexedDBStore {
+export class IndexedDBConnection {
   private db: IDBDatabase;
   private reopening?: Promise<IDBDatabase>;
 
-  private constructor(db: IDBDatabase, private store_name: string, private openDatabase: () => Promise<IDBDatabase>) {
+  private constructor(db: IDBDatabase, private openDatabase: () => Promise<IDBDatabase>) {
     this.db = db;
   }
 
   // Index `n` upgrades a database from version n to n + 1.
-  public static async open(db_name: string, store_name: string, upgrades: Upgrade[] = [db => db.createObjectStore(store_name)]): Promise<IndexedDBStore> {
-    const openDatabase = () => new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(db_name, upgrades.length);
+  public static async open(name: string, upgrades: Upgrade[]): Promise<IndexedDBConnection> {
+    const openOnce = () => new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name, upgrades.length);
 
       request.onupgradeneeded = (event) => {
         for (const upgrade of upgrades.slice(event.oldVersion)) upgrade(request.result, request.transaction!);
@@ -25,30 +25,48 @@ export class IndexedDBStore {
         reject((event.target as IDBOpenDBRequest).error);
       };
     });
-    return new IndexedDBStore(await openDatabase(), store_name, openDatabase);
+    const openDatabase = async () => {
+      try {
+        return await openOnce();
+      } catch (error) {
+        if (!(error instanceof DOMException) || error.name !== "UnknownError") throw error;
+        // A fresh open can recover a transient backing-store error, which WebKit reports on iOS.
+        return openOnce();
+      }
+    };
+    return new IndexedDBConnection(await openDatabase(), openDatabase);
   }
 
-  private async withTransaction<T>(
+  public async withTransaction<T>(
+    storeNames: string | string[],
     mode: IDBTransactionMode,
     run: (transaction: IDBTransaction, resolve: (value: T) => void, reject: (reason: unknown) => void) => void,
   ): Promise<T> {
     let transaction: IDBTransaction;
     try {
-      transaction = this.db.transaction(this.store_name, mode);
+      transaction = this.db.transaction(storeNames, mode);
     } catch (error) {
       if (!(error instanceof DOMException) || error.name !== "InvalidStateError") throw error;
-      // A browser can close a live app's database connection.
+      // A browser can close a live page's database connection.
       this.reopening ??= this.openDatabase()
         .then(db => this.db = db)
         .finally(() => { this.reopening = undefined; });
       const db = await this.reopening;
-      transaction = db.transaction(this.store_name, mode);
+      transaction = db.transaction(storeNames, mode);
     }
     return new Promise((resolve, reject) => run(transaction, resolve, reject));
   }
+}
+
+export class IndexedDBStore {
+  private constructor(private connection: IndexedDBConnection, private store_name: string) {}
+
+  public static async open(db_name: string, store_name: string, upgrades: Upgrade[] = [db => db.createObjectStore(store_name)]): Promise<IndexedDBStore> {
+    return new IndexedDBStore(await IndexedDBConnection.open(db_name, upgrades), store_name);
+  }
 
   public get_all_keys(): Promise<IDBValidKey[]> {
-    return this.withTransaction("readonly", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readonly", (transaction, resolve, reject) => {
       const store = transaction.objectStore(this.store_name);
       const request = store.getAllKeys();
 
@@ -63,7 +81,7 @@ export class IndexedDBStore {
   }
 
   public get(key: IDBValidKey): Promise<Uint8Array | null | undefined> {
-    return this.withTransaction("readonly", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readonly", (transaction, resolve, reject) => {
       const store = transaction.objectStore(this.store_name);
       const request = store.get(key);
 
@@ -78,7 +96,7 @@ export class IndexedDBStore {
   }
 
   public set(key: IDBValidKey, data: Uint8Array): Promise<void> {
-    return this.withTransaction("readwrite", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readwrite", (transaction, resolve, reject) => {
       transaction.objectStore(this.store_name).put(data, key);
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
@@ -87,7 +105,7 @@ export class IndexedDBStore {
 
   // Files and directories share a key. A null value denotes a directory, including an empty one.
   public create_directory(key: IDBValidKey): Promise<void> {
-    return this.withTransaction("readwrite", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readwrite", (transaction, resolve, reject) => {
       transaction.objectStore(this.store_name).add(null, key);
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
@@ -96,7 +114,7 @@ export class IndexedDBStore {
 
   // Stored entries below a path also make it a directory, like the parents of host files.
   public is_directory([pid, path]: [string, string]): Promise<boolean> {
-    return this.withTransaction("readonly", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readonly", (transaction, resolve, reject) => {
       const store = transaction.objectStore(this.store_name);
       const entry = store.get([pid, path]);
       // "0" sorts right after "/", so this range holds exactly the keys under `path/`.
@@ -108,7 +126,7 @@ export class IndexedDBStore {
 
   // Names directly under `path`, taken from the first segment of every key below it; an empty path is the root.
   public list([pid, path]: [string, string]): Promise<string[]> {
-    return this.withTransaction("readonly", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readonly", (transaction, resolve, reject) => {
       const prefix = path === "" ? "" : `${path}/`;
       // An array sorts after every string, so the root range holds all of this pid's keys.
       const range = IDBKeyRange.bound([pid, prefix], [pid, path === "" ? [] : `${path}0`], false, true);
@@ -122,7 +140,7 @@ export class IndexedDBStore {
   }
 
   public remove_directory(key: IDBValidKey): Promise<boolean> {
-    return this.withTransaction("readwrite", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readwrite", (transaction, resolve, reject) => {
       const store = transaction.objectStore(this.store_name);
       const request = store.get(key);
       request.onsuccess = () => {
@@ -134,7 +152,7 @@ export class IndexedDBStore {
   }
 
   public update_file(key: IDBValidKey, offset: number, data?: Uint8Array): Promise<boolean> {
-    return this.withTransaction("readwrite", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readwrite", (transaction, resolve, reject) => {
       const store = transaction.objectStore(this.store_name);
       const request = store.get(key);
       request.onsuccess = () => {
@@ -153,7 +171,7 @@ export class IndexedDBStore {
   }
 
   public rename(from: IDBValidKey, to: IDBValidKey): Promise<boolean> {
-    return this.withTransaction("readwrite", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readwrite", (transaction, resolve, reject) => {
       const store = transaction.objectStore(this.store_name);
       const request = store.get(from);
       request.onsuccess = () => {
@@ -168,7 +186,7 @@ export class IndexedDBStore {
   }
 
   public delete_matching(matches: (key: IDBValidKey) => boolean): Promise<boolean> {
-    return this.withTransaction("readwrite", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readwrite", (transaction, resolve, reject) => {
       const store = transaction.objectStore(this.store_name);
       const request = store.getAllKeys();
       let deleted = false;
@@ -186,7 +204,7 @@ export class IndexedDBStore {
   }
 
   public delete(key: IDBValidKey | IDBKeyRange): Promise<void> {
-    return this.withTransaction("readwrite", (transaction, resolve, reject) => {
+    return this.connection.withTransaction(this.store_name, "readwrite", (transaction, resolve, reject) => {
       transaction.objectStore(this.store_name).delete(key);
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);

@@ -1,35 +1,26 @@
 import type { LibraryApp } from "./backend";
+import { IndexedDBConnection, type Upgrade } from "./indexed_db_store";
+
+const UPGRADES: Upgrade[] = [
+  // v1: create the app metadata and archive stores.
+  db => {
+    db.createObjectStore("apps", { keyPath: "id" });
+    db.createObjectStore("archives");
+  },
+  // v2: add the additional archive store.
+  db => db.createObjectStore("additionalArchives"),
+];
 
 export class AppLibraryStore {
-  private constructor(private readonly db: IDBDatabase) {}
+  private constructor(private readonly connection: IndexedDBConnection) {}
 
   public static async open(): Promise<AppLibraryStore> {
-    const openDatabase = () => new Promise<AppLibraryStore>((resolve, reject) => {
-      const request = indexedDB.open("wie_app_library", 2);
-
-      request.onupgradeneeded = event => {
-        if (event.oldVersion < 1) {
-          request.result.createObjectStore("apps", { keyPath: "id" });
-          request.result.createObjectStore("archives");
-        }
-        request.result.createObjectStore("additionalArchives");
-      };
-
-      request.onsuccess = () => resolve(new AppLibraryStore(request.result));
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      return await openDatabase();
-    } catch (error) {
-      if (!(error instanceof DOMException) || error.name !== "UnknownError") throw error;
-      // A fresh open can recover a transient backing-store error, which WebKit reports on iOS.
-      return openDatabase();
-    }
+    return new AppLibraryStore(await IndexedDBConnection.open("wie_app_library", UPGRADES));
   }
 
   public list(): Promise<LibraryApp[]> {
-    return new Promise((resolve, reject) => {
-      const request = this.db.transaction("apps", "readonly").objectStore("apps").getAll();
+    return this.connection.withTransaction("apps", "readonly", (transaction, resolve, reject) => {
+      const request = transaction.objectStore("apps").getAll();
 
       request.onsuccess = () => {
         const apps = request.result as LibraryApp[];
@@ -41,8 +32,8 @@ export class AppLibraryStore {
   }
 
   public getApp(id: string): Promise<LibraryApp | undefined> {
-    return new Promise((resolve, reject) => {
-      const request = this.db.transaction("apps", "readonly").objectStore("apps").get(id);
+    return this.connection.withTransaction("apps", "readonly", (transaction, resolve, reject) => {
+      const request = transaction.objectStore("apps").get(id);
 
       request.onsuccess = () => resolve(request.result as LibraryApp | undefined);
       request.onerror = () => reject(request.error);
@@ -50,8 +41,8 @@ export class AppLibraryStore {
   }
 
   public getArchive(id: string): Promise<Uint8Array | undefined> {
-    return new Promise((resolve, reject) => {
-      const request = this.db.transaction("archives", "readonly").objectStore("archives").get(id);
+    return this.connection.withTransaction("archives", "readonly", (transaction, resolve, reject) => {
+      const request = transaction.objectStore("archives").get(id);
 
       request.onsuccess = () => resolve(request.result as Uint8Array | undefined);
       request.onerror = () => reject(request.error);
@@ -59,8 +50,7 @@ export class AppLibraryStore {
   }
 
   public add(metadata: LibraryApp, archive: Uint8Array): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction(["apps", "archives"], "readwrite");
+    return this.connection.withTransaction(["apps", "archives"], "readwrite", (transaction, resolve, reject) => {
       transaction.objectStore("apps").add(metadata);
       transaction.objectStore("archives").add(archive, metadata.id);
 
@@ -70,8 +60,8 @@ export class AppLibraryStore {
   }
 
   public getAdditionalArchives(id: string): Promise<Uint8Array[]> {
-    return new Promise((resolve, reject) => {
-      const store = this.db.transaction("additionalArchives", "readonly").objectStore("additionalArchives");
+    return this.connection.withTransaction("additionalArchives", "readonly", (transaction, resolve, reject) => {
+      const store = transaction.objectStore("additionalArchives");
       // IndexedDB sorts arrays after strings, so this includes every [id, filename] key.
       const request = store.getAll(IDBKeyRange.bound([id], [id, []]));
 
@@ -81,8 +71,7 @@ export class AppLibraryStore {
   }
 
   public putAdditionalArchive(id: string, filename: string, bytes: Uint8Array): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction("additionalArchives", "readwrite");
+    return this.connection.withTransaction("additionalArchives", "readwrite", (transaction, resolve, reject) => {
       transaction.objectStore("additionalArchives").put(bytes, [id, filename]);
 
       transaction.oncomplete = () => resolve();
@@ -91,8 +80,7 @@ export class AppLibraryStore {
   }
 
   public delete(id: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction(["apps", "archives", "additionalArchives"], "readwrite");
+    return this.connection.withTransaction(["apps", "archives", "additionalArchives"], "readwrite", (transaction, resolve, reject) => {
       transaction.objectStore("apps").delete(id);
       transaction.objectStore("archives").delete(id);
       transaction.objectStore("additionalArchives").delete(IDBKeyRange.bound([id], [id, []]));
