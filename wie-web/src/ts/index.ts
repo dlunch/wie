@@ -10,6 +10,11 @@ import { initializeLibrary } from "./library";
 import { isWasmTrap, rustPanic } from "./panic";
 import { initializeSettings } from "./settings";
 
+declare global {
+  // Defined by an inline script in index.html.
+  function showUnsupportedBrowser(): void;
+}
+
 const main = async () => {
   Sentry.init({
     dsn: process.env.SENTRY_DSN,
@@ -154,6 +159,8 @@ const start = () => {
       // Disabled session storage must not prevent startup.
     }
   }).catch(error => {
+    // A script that failed to parse has already shown the message; its chunk load error follows.
+    if (document.getElementById("unsupported-browser")) return;
     if (error instanceof Error && (error.name === "ChunkLoadError" || error instanceof WebAssembly.CompileError)) {
       try {
         if (!sessionStorage.getItem(reloadKey)) {
@@ -164,6 +171,11 @@ const start = () => {
       } catch {
         // Preserve the original error if a reload cannot be guarded.
       }
+    }
+    // The module still fails to compile after the reload, so the WebAssembly engine lacks a feature it uses.
+    if (error instanceof WebAssembly.CompileError) {
+      showUnsupportedBrowser();
+      return;
     }
     Sentry.captureException(error);
     window.alert(isTauri() ? t("restartRequired") : t("libraryOpenFailed", { error: String(error) }));
