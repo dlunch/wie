@@ -437,6 +437,10 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
           await backend.importApp(archive);
           addedCount += 1;
         } catch (error) {
+          if (error instanceof Error && error.name === "DamagedArchive") {
+            failures.push(`${file.name}: ${t("archiveDamaged")}`);
+            continue;
+          }
           failures.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
