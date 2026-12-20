@@ -187,7 +187,9 @@ fn load_executable(core: &mut ArmCore, data: &[u8]) -> Result<u32> {
 
         if shdr.sh_addr != 0 {
             tracing::debug!("Section {section_name} at {:x}", shdr.sh_addr);
-            core.load(data, shdr.sh_addr as u32, shdr.sh_size as usize)?;
+            // Apps that ran on handsets index tables past the end of .bss, so the memory after it must be readable.
+            let trailing_size = if shdr.sh_type == elf::abi::SHT_NOBITS { 0x10000 } else { 0 };
+            core.load(data, shdr.sh_addr as u32, shdr.sh_size as usize + trailing_size)?;
         }
     }
 
