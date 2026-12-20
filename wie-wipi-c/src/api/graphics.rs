@@ -39,16 +39,24 @@ const CONTEXT_TRANS_PIXEL_MASK: u32 = 1 << 4;
 const FRAMEBUFFER_DEPTH: u32 = 16; // XXX hardcode to 16bpp as some apps require a 16bpp framebuffer
 
 pub async fn fill_polygon(
-    _context: &mut dyn WIPICContext,
+    context: &mut dyn WIPICContext,
     dst: WIPICIndirectPtr,
     x_points: WIPICWord,
     y_points: WIPICWord,
     n_points: i32,
     pgc: WIPICWord,
 ) -> Result<()> {
-    tracing::warn!("stub MC_grpFillPolygon({:#x}, {x_points:#x}, {y_points:#x}, {n_points}, {pgc:#x})", dst.0);
+    tracing::debug!("MC_grpFillPolygon({:#x}, {x_points:#x}, {y_points:#x}, {n_points}, {pgc:#x})", dst.0);
 
-    Ok(())
+    let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(dst)?)?);
+    let gctx: WIPICGraphicsContext = read_generic(context, pgc)?;
+    let points = read_polygon_points(context, x_points, y_points, n_points, |x, y| context_position(&gctx, x, y).into())?;
+    let clip = context_clip(&gctx, &framebuffer);
+
+    let color = framebuffer.pixel_to_color(gctx.fgpxl);
+    framebuffer
+        .draw(context, &gctx, move |canvas| canvas.fill_polygon(&points, color, clip))
+        .await
 }
 
 pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWord) -> Result<WIPICIndirectPtr> {
@@ -1472,6 +1480,26 @@ mod tests {
             read_generic::<[u16; 4], _>(&context, context.data_ptr(framebuffer.0.buf)?)?,
             [0, 0, 0x5678, 0]
         );
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn filled_polygons_cover_only_their_interior() -> Result<()> {
+        let mut context = TestContext::new();
+        let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        init_context(&mut context, graphics).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::FgPixelIdx, 0x5678).await?;
+        let x_points = context.alloc_raw(12)?;
+        write_generic(&mut context, x_points, [0i32, 4, 0])?;
+        let y_points = context.alloc_raw(12)?;
+        write_generic(&mut context, y_points, [0i32, 0, 4])?;
+
+        let destination = create_offscreen_framebuffer(&mut context, 4, 4).await?;
+        fill_polygon(&mut context, destination, x_points, y_points, 3, graphics).await?;
+        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
+        let pixels: [[u16; 4]; 4] = read_generic(&context, context.data_ptr(framebuffer.0.buf)?)?;
+        assert_eq!(pixels[0][0], 0x5678);
+        assert_eq!(pixels[3][3], 0);
         Ok(())
     }
 }
