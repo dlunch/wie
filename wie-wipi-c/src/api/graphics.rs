@@ -971,6 +971,12 @@ pub fn read_polygon_points(
         .collect()
 }
 
+pub async fn show_annunciator(_context: &mut dyn WIPICContext, screen: i32, set: u32) -> Result<i32> {
+    tracing::warn!("stub OEMC_grpShowAnnunciator({screen}, {set})");
+
+    Ok(0)
+}
+
 pub async fn post_event(context: &mut dyn WIPICContext, id: i32, r#type: i32, param1: i32, param2: i32) -> Result<i32> {
     tracing::debug!("MC_grpPostEvent({id}, {type}, {param1}, {param2})");
 
