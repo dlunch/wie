@@ -319,6 +319,11 @@ async fn net_reserved4(_: &mut dyn WIPICContext, fd: i32) -> Result<()> {
     Ok(())
 }
 
+async fn net_reserved5(_: &mut dyn WIPICContext, address: u32) -> WIPICMethodResult<i32> {
+    tracing::warn!("stub MC_netReserved5({address:#x})");
+    Err(WIPICError::Error.into())
+}
+
 pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
     vec![
         net::connect.into_body(),
@@ -355,6 +360,15 @@ pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
         net_reserved2.into_body(),
         net_reserved3.into_body(),
         net_reserved4.into_body(),
+        net_reserved5.into_body(),
+        gen_stub(35, "MC_netReserved6"),
+        gen_stub(36, "MC_netReserved7"),
+        gen_stub(37, "MC_netReserved8"),
+        gen_stub(38, "MC_netReserved9"),
+        gen_stub(39, "MC_netReserved10"),
+        gen_stub(40, "MC_netReserved11"),
+        gen_stub(41, "MC_netReserved12"),
+        gen_stub(42, "MC_netReserved13"),
     ]
 }
 
