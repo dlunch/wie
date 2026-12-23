@@ -14,7 +14,7 @@ use wipi_types::wipic::{WIPICError, WIPICFramebuffer, WIPICIndirectPtr, WIPICWor
 use wie_backend::{Instant, System};
 use wie_util::{ByteRead, ByteWrite, Result, WieError};
 
-use crate::{WIPICContext, WIPICMethodBody, WIPICMethodError, WIPICMethodResult, api::graphics::PixelOrder};
+use crate::{WIPICAllocation, WIPICContext, WIPICMethodBody, WIPICMethodError, WIPICMethodResult, api::graphics::PixelOrder};
 
 const TEST_MEMORY_SIZE: usize = 0x20000;
 const TEST_ALLOC_START: usize = 0x10000;
@@ -94,8 +94,8 @@ impl WIPICContext for TestContext {
         Ok(WIPICIndirectPtr(Self::alloc_raw(self, size)?))
     }
 
-    fn free(&mut self, _memory: WIPICIndirectPtr) -> Result<()> {
-        Ok(())
+    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        Ok(Some(WIPICAllocation { address: memory.0, size: 0 }))
     }
 
     fn free_raw(&mut self, _address: WIPICWord, _size: WIPICWord) -> Result<()> {
