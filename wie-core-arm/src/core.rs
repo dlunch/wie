@@ -515,6 +515,12 @@ impl ArmCore {
         Ok(())
     }
 
+    pub fn unregister_svc_handlers(&self) {
+        // The handlers' contexts can hold this core, so their destructors run outside the lock.
+        let handlers = core::mem::take(&mut self.inner.lock().svc_handlers);
+        drop(handlers);
+    }
+
     pub fn make_svc_stub(&mut self, category: u32, id: impl Into<u32>) -> Result<u32> {
         let mut inner = self.inner.lock();
         let id = id.into();
@@ -1470,10 +1476,15 @@ mod tests {
     #[test]
     fn ready_arm_threads_yield_and_allow_host_tasks_to_run() {
         use test_utils::{TestClock, TestPlatform};
-        use wie_backend::{DefaultTaskRunner, System};
+        use wie_backend::{DefaultTaskRunner, RunningApp, System};
 
         let clock = TestClock::new();
-        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "test", "test", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(
+            Box::new(TestPlatform::with_clock(clock.clone())),
+            "test",
+            "test",
+            DefaultTaskRunner,
+        ));
         let mut core = ArmCore::new(Options::default()).unwrap();
         crate::Allocator::init(&mut core).unwrap();
         core.load(&[0x01, 0x30, 0xfd, 0xe7], 0x1000, 4).unwrap(); // add r0, #1; b 0x1000

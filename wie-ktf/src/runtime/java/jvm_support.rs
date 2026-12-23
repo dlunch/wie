@@ -274,7 +274,7 @@ mod test {
         },
     };
 
-    use wie_backend::{DefaultTaskRunner, System};
+    use wie_backend::{DefaultTaskRunner, RunningApp, System};
     use wie_core_arm::{Allocator, ArmCore, ArmCoreContext, EmulatedFunction, ResultWriter};
     use wie_jvm_support::native::encode_method_arguments;
     use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic, write_null_terminated_string_bytes, write_null_terminated_table};
@@ -330,7 +330,7 @@ mod test {
 
     #[test]
     fn test_gc_keeps_references_across_native_stack_switches() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();
         let task_system = system.clone();
@@ -411,7 +411,7 @@ mod test {
             Ok(0)
         }
 
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();
         let task_system = system.clone();
@@ -590,7 +590,7 @@ mod test {
 
     #[test]
     fn test_class_loader_before_native_initialization() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();
         let task_system = system.clone();
@@ -644,7 +644,7 @@ mod test {
 
     #[test]
     fn test_jvm_support() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
 
         let done = Arc::new(AtomicBool::new(false));
 
@@ -748,7 +748,7 @@ mod test {
 
     #[test]
     fn test_native_virtual_overrides() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
@@ -863,7 +863,7 @@ mod test {
 
     #[test]
     fn test_non_native_method_through_native_entry() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
@@ -947,7 +947,7 @@ mod test {
 
         let clock = TestClock::new();
         clock.set(0x12345678_9abcdef0);
-        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner));
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
@@ -1066,7 +1066,7 @@ mod test {
             JavaMethod::handle_exception(core, jvm, exception).await
         }
 
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
 
         let done = Arc::new(AtomicBool::new(false));
 

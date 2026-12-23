@@ -1,4 +1,10 @@
-use alloc::{boxed::Box, collections::BTreeMap, string::ToString, sync::Arc, vec::Vec};
+use alloc::{
+    boxed::Box,
+    collections::BTreeMap,
+    string::ToString,
+    sync::{Arc, Weak},
+    vec::Vec,
+};
 use core::pin::Pin;
 
 use jvm::{ClassDefinition, ClassInstance, ExternalRoots, Jvm, Result as JvmResult};
@@ -9,14 +15,15 @@ use wie_core_arm::ArmCore;
 use wie_jvm_support::{JvmImplementation, native::stack_referenced_objects};
 use wie_util::Result;
 
-use crate::runtime::java::{JavaSvcFunctions, register_java_svc_handler};
+use crate::runtime::java::{JavaSvcFunctionTable, register_java_svc_handler};
 
 use super::{JavaArrayClassDefinition, JavaArrayClassInstance, JavaClassDefinition, JavaClassInstance};
 
 #[derive(Clone)]
 pub struct LgtJvmImplementation {
     core: ArmCore,
-    functions: JavaSvcFunctions,
+    // The table is owned by the SVC handler of `core`. Its functions hold the JVM, which owns this implementation.
+    functions: Weak<JavaSvcFunctionTable>,
 }
 
 impl LgtJvmImplementation {
@@ -26,7 +33,7 @@ impl LgtJvmImplementation {
 
         Ok(Self {
             core: core.clone(),
-            functions,
+            functions: Arc::downgrade(&functions),
         })
     }
 }
@@ -46,7 +53,7 @@ impl JvmImplementation for LgtJvmImplementation {
         C: Clone + Sync + Send + 'static,
     {
         Box::pin(async move {
-            match JavaClassDefinition::new(&mut self.core.clone(), jvm, proto, context, self.functions.clone()).await {
+            match JavaClassDefinition::new(&mut self.core.clone(), jvm, proto, context, self.functions.upgrade().unwrap()).await {
                 Ok(class) => Ok(Arc::new(class) as Arc<_>),
                 Err(error) => Err(jvm.exception("net/wie/WieError", &error.to_string()).await),
             }
@@ -54,7 +61,7 @@ impl JvmImplementation for LgtJvmImplementation {
     }
 
     async fn define_array_class(&self, jvm: &Jvm, element_type_name: &str) -> JvmResult<Arc<dyn ClassDefinition>> {
-        match JavaArrayClassDefinition::new(&mut self.core.clone(), jvm, element_type_name, self.functions.clone()).await {
+        match JavaArrayClassDefinition::new(&mut self.core.clone(), jvm, element_type_name, self.functions.upgrade().unwrap()).await {
             Ok(class) => Ok(Arc::new(class)),
             Err(error) => Err(jvm.exception("net/wie/WieError", &error.to_string()).await),
         }

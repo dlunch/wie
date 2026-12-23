@@ -52,14 +52,14 @@ mod tests {
     use wipi_types::wipic::WIPICError;
 
     use test_utils::TestPlatform;
-    use wie_backend::{NextTick, Options};
+    use wie_backend::{NextTick, Options, RunningApp};
 
     use super::*;
 
     #[test]
     fn platform_version_checks_the_callers_buffer() -> Result<()> {
         let mut core = ArmCore::new(Options::default())?;
-        let system = System::new(Box::new(TestPlatform::new()), "", "", SktTaskRunner { core: core.clone() });
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", SktTaskRunner { core: core.clone() }));
         Allocator::init(&mut core)?;
         let root = Allocator::alloc(&mut core, size_of::<ApiLinkTable>() as u32)?;
         let output = Allocator::alloc(&mut core, 7)?;

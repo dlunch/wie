@@ -283,7 +283,7 @@ mod tests {
     use wipi_types::wipic::WIPICError;
 
     use test_utils::TestPlatform;
-    use wie_backend::{DefaultTaskRunner, Options, System, extract_zip};
+    use wie_backend::{DefaultTaskRunner, Options, RunningApp, System, extract_zip};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, read_generic, write_null_terminated_string_bytes};
 
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn resource_calls_release_java_temporaries() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
         let task_system = system.clone();
         let done = Arc::new(AtomicBool::new(false));
         let task_done = done.clone();

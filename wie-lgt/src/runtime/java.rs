@@ -19,7 +19,8 @@ mod jvm_support;
 pub use interface::{get_java_interface_method, register_java_system_svc_handler};
 pub use jvm_support::LgtJvmSupport;
 
-pub type JavaSvcFunctions = Arc<Mutex<BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>>>;
+pub type JavaSvcFunctionTable = Mutex<BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>>;
+pub type JavaSvcFunctions = Arc<JavaSvcFunctionTable>;
 
 async fn handle_java_svc(core: &mut ArmCore, functions: &mut JavaSvcFunctions, id: SvcId) -> Result<JumpTo> {
     let (_, lr) = core.read_pc_lr()?;

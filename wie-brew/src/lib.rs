@@ -52,7 +52,7 @@ use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
 use futures::future::{BoxFuture, select};
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, KeyCode, NextTick, Options, Platform, System};
+use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, KeyCode, NextTick, Options, Platform, RunningApp, System};
 use wie_core_arm::{Allocator, ArmCore, DoNothing, HEAP_BASE, SvcId};
 use wie_util::{Result, WieError, read_generic, write_generic, write_null_terminated_string_bytes};
 
@@ -97,7 +97,7 @@ struct AppStart {
 
 pub struct BrewEmulator {
     core: ArmCore,
-    system: System,
+    system: RunningApp,
 }
 
 #[derive(Clone)]
@@ -162,7 +162,7 @@ impl BrewEmulator {
         }
         let (width, height) = options.screen_size.unwrap_or((176, 220));
         platform.screen().resize(width, height)?;
-        let system = System::new(platform, &archive.pid, &archive.aid, DefaultTaskRunner);
+        let system = RunningApp::new(System::new(platform, &archive.pid, &archive.aid, DefaultTaskRunner));
         let mut state = Shell::zeroed();
         let phone = options.phone_number.as_deref().unwrap_or(DEFAULT_PHONE_NUMBER).as_bytes();
         let count = phone.len().min(state.phone.len() - 1);

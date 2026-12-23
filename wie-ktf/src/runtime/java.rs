@@ -12,7 +12,8 @@ pub mod jvm_support;
 pub mod mn;
 pub mod self_relocating;
 
-pub type JavaSvcFunctions = Arc<Mutex<BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>>>;
+pub type JavaSvcFunctionTable = Mutex<BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>>;
+pub type JavaSvcFunctions = Arc<JavaSvcFunctionTable>;
 
 async fn handle_java_svc(core: &mut ArmCore, svc_functions: &mut JavaSvcFunctions, id: SvcId) -> Result<DoNothing> {
     let function = {

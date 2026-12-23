@@ -3,7 +3,7 @@ mod event_queue;
 mod file_system;
 
 use alloc::{borrow::ToOwned, boxed::Box, string::String, sync::Arc};
-use core::future::Future;
+use core::{future::Future, mem::replace, ops::Deref};
 
 use spin::{RwLock, RwLockWriteGuard};
 
@@ -71,11 +71,6 @@ impl System {
         }
     }
 
-    // Polled tasks take the locks behind the accessors below, so the single caller driving ticks must hold none of their guards.
-    pub fn tick(&self) -> Result<NextTick> {
-        self.inner.executor.tick(|| self.inner.platform.now())
-    }
-
     pub fn spawn<F, Fut>(&self, task: F)
     where
         F: FnOnce() -> Fut + Send + 'static,
@@ -140,5 +135,40 @@ impl System {
 
     pub fn event_queue(&self) -> RwLockWriteGuard<'_, EventQueue> {
         self.inner.event_queue.write()
+    }
+}
+
+/// Owns a running app, whose code uses it through clones of the `System`. Dropping the owner ends the app.
+pub struct RunningApp {
+    system: System,
+}
+
+impl RunningApp {
+    pub fn new(system: System) -> Self {
+        Self { system }
+    }
+
+    // Polled tasks take the locks behind the accessors of `System`, so the single caller driving ticks must hold none of their guards.
+    pub fn tick(&self) -> Result<NextTick> {
+        let inner = &self.system.inner;
+        inner.executor.tick(|| inner.platform.now())
+    }
+}
+
+impl Deref for RunningApp {
+    type Target = System;
+
+    fn deref(&self) -> &System {
+        &self.system
+    }
+}
+
+// Tasks, queued timers and the task runner refer to the `System` that owns them, so they are released here.
+impl Drop for RunningApp {
+    fn drop(&mut self) {
+        self.system.inner.executor.cancel_all();
+        let events = replace(&mut *self.system.event_queue(), EventQueue::new());
+        drop(events);
+        self.system.inner.task_runner.shutdown();
     }
 }

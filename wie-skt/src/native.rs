@@ -14,7 +14,7 @@ use alloc::{
 use core::pin::Pin;
 
 use jvm::{Jvm, Result as JvmResult, runtime::JavaLangString};
-use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, TaskRunner};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, RunningApp, System, TaskRunner};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::{JvmImplementation, JvmSupport, RustJavaJvmImplementation};
 use wie_util::Result;
@@ -37,6 +37,10 @@ struct SktTaskRunner {
 impl TaskRunner for SktTaskRunner {
     async fn run(&self, future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
         self.core.run_in_thread(move || future)?.await
+    }
+
+    fn shutdown(&self) {
+        self.core.unregister_svc_handlers();
     }
 }
 
@@ -81,7 +85,7 @@ impl CletContext for SktCletContext {
 
 pub struct SktNativeEmulator {
     core: ArmCore,
-    system: System,
+    system: RunningApp,
 }
 
 impl SktNativeEmulator {
@@ -97,7 +101,7 @@ impl SktNativeEmulator {
         }
         let phone_number = options.phone_number.take().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let mut core = ArmCore::new(options)?;
-        let system = System::new(platform, archive.pid, archive.pid, SktTaskRunner { core: core.clone() });
+        let system = RunningApp::new(System::new(platform, archive.pid, archive.pid, SktTaskRunner { core: core.clone() }));
         Allocator::init(&mut core)?;
         let root = Allocator::alloc(&mut core, size_of::<ApiLinkTable>() as u32)?;
         let clet = daf::load(&mut core, &system, archive.daf, root)?;

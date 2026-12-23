@@ -12,7 +12,7 @@ use encoding_rs::EUC_KR;
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
 use wie_backend::{
-    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System,
+    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, RunningApp, System,
     canvas::{decode_res, encode_png},
     extract_zip,
 };
@@ -22,7 +22,7 @@ use wie_util::{Result, WieError};
 use crate::archive::wmr_icon;
 
 pub struct SktEmulator {
-    system: System,
+    system: RunningApp,
 }
 
 impl SktEmulator {
@@ -117,7 +117,7 @@ impl SktEmulator {
         if let Some((width, height)) = options.screen_size {
             platform.screen().resize(width, height)?;
         }
-        let system = System::new(platform, id, id, DefaultTaskRunner);
+        let system = RunningApp::new(System::new(platform, id, id, DefaultTaskRunner));
 
         for (filename, data) in files {
             system.filesystem().add_virtual(filename, data.clone())

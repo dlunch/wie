@@ -1061,7 +1061,7 @@ mod tests {
 
     use futures::FutureExt;
     use test_utils::{TestPlatform, run_jvm_test_with_system};
-    use wie_backend::{DefaultTaskRunner, System, canvas::Rgb565Pixel};
+    use wie_backend::{DefaultTaskRunner, RunningApp, System, canvas::Rgb565Pixel};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_midp::classes::javax::microedition::lcdui::Display;
     use wie_util::{ByteWrite, Result, read_generic, write_generic};
@@ -1308,7 +1308,7 @@ mod tests {
                     assert_eq!((band.r, band.g, band.b), (0, 0, 0));
                 }
             });
-            let system = System::new(Box::new(platform), "", "", DefaultTaskRunner);
+            let system = RunningApp::new(System::new(Box::new(platform), "", "", DefaultTaskRunner));
             system.platform().screen().resize(240, 320)?;
             let done = Arc::new(AtomicBool::new(false));
             let completed = done.clone();

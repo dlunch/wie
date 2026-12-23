@@ -799,7 +799,7 @@ mod tests {
     use core::sync::atomic::{AtomicBool, Ordering};
 
     use test_utils::TestPlatform;
-    use wie_backend::{DefaultTaskRunner, System};
+    use wie_backend::{DefaultTaskRunner, RunningApp, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, WieError};
 
@@ -808,7 +808,7 @@ mod tests {
 
     #[test]
     fn array_type_passes_array_creation_and_cast_check() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();

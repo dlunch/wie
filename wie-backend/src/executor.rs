@@ -1,7 +1,11 @@
-use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
-use core::{future::Future, task::Waker};
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+    vec::Vec,
+};
+use core::{future::Future, mem::take, task::Waker};
 
-use async_task::{Builder, Runnable};
+use async_task::{Builder, Runnable, Task};
 use spin::Mutex;
 
 use wie_util::Result;
@@ -20,6 +24,8 @@ struct ExecutorInner {
     end: Option<Result<()>>,
     ticking: bool,
     external_waker: Arc<dyn Fn() + Send + Sync>,
+    // Every unfinished task. One that waits for an event is in neither queue below.
+    tasks: BTreeMap<usize, Task<(), usize>>,
     ready: VecDeque<Runnable<usize>>,
     // Sorted by (deadline, task id), with the next deadline last.
     sleeping: Vec<(Instant, usize, Waker)>,
@@ -55,6 +61,7 @@ impl Executor {
                 end: None,
                 ticking: false,
                 external_waker: Arc::new(external_waker),
+                tasks: BTreeMap::new(),
                 ready: VecDeque::new(),
                 sleeping: Vec::new(),
                 last_task_id: 0,
@@ -82,6 +89,7 @@ impl Executor {
                 let executor = executor.upgrade().unwrap();
                 let mut inner = executor.lock();
                 inner.current_task = None;
+                inner.tasks.remove(&task_id).unwrap().detach();
                 if let Err(error) = result {
                     inner.end.get_or_insert(Err(error));
                 }
@@ -98,8 +106,18 @@ impl Executor {
                 }
             },
         );
-        task.detach();
+        self.inner.lock().tasks.insert(task_id, task);
         runnable.schedule();
+    }
+
+    /// Drops every task without running it again.
+    pub fn cancel_all(&self) {
+        // Dropping a `Task` schedules it once more; dropping the scheduled runnable then drops the future.
+        // Futures run arbitrary destructors, so both drops happen outside the lock.
+        let tasks = take(&mut self.inner.lock().tasks);
+        drop(tasks);
+        let runnables = take(&mut self.inner.lock().ready);
+        drop(runnables);
     }
 
     pub fn exit(&self) {

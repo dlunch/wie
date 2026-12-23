@@ -17,7 +17,7 @@ use jvm::{
     runtime::{JavaIoInputStream, JavaLangClassLoader},
 };
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, TaskRunner, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, RunningApp, System, TaskRunner, extract_zip};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, write_generic};
@@ -48,11 +48,15 @@ impl TaskRunner for LgtTaskRunner {
         exception::destroy(&mut core, ptr_context)?;
         result
     }
+
+    fn shutdown(&self) {
+        self.core.unregister_svc_handlers();
+    }
 }
 
 pub struct LgtEmulator {
     core: ArmCore,
-    system: System,
+    system: RunningApp,
 }
 
 impl LgtEmulator {
@@ -141,7 +145,7 @@ impl LgtEmulator {
     ) -> Result<Self> {
         let phone_number = options.phone_number.clone().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let mut core = ArmCore::new(options)?;
-        let system = System::new(platform, &app_info.pid, &app_info.aid, LgtTaskRunner { core: core.clone() });
+        let system = RunningApp::new(System::new(platform, &app_info.pid, &app_info.aid, LgtTaskRunner { core: core.clone() }));
 
         for (filename, data) in files {
             let filename = filename.trim_start_matches("P/");
