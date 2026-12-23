@@ -16,7 +16,7 @@ struct RunningTask {
 struct ExecutorInner {
     current_task: Option<RunningTask>,
     now: Instant,
-    first_error: Option<WieError>,
+    failure: Option<WieError>,
     ticking: bool,
     external_waker: Arc<dyn Fn() + Send + Sync>,
     ready: VecDeque<Runnable<usize>>,
@@ -35,43 +35,6 @@ pub enum NextTick {
     Idle,
 }
 
-pub trait AsyncCallable<R>: Send
-where
-    R: Send,
-{
-    fn call(self) -> impl Future<Output = R> + Send;
-}
-
-impl<F, R, Fut> AsyncCallable<R> for F
-where
-    F: FnOnce() -> Fut + 'static + Send,
-    R: AsyncCallableResult,
-    Fut: Future<Output = R> + 'static + Send,
-{
-    async fn call(self) -> R {
-        self().await
-    }
-}
-
-pub trait AsyncCallableResult: Send {
-    fn err(self) -> Option<WieError>;
-}
-
-impl<R> AsyncCallableResult for core::result::Result<R, WieError>
-where
-    R: Send,
-{
-    fn err(self) -> Option<WieError> {
-        self.err()
-    }
-}
-
-impl AsyncCallableResult for () {
-    fn err(self) -> Option<WieError> {
-        None
-    }
-}
-
 #[derive(Clone)]
 pub struct Executor {
     inner: Arc<Mutex<ExecutorInner>>,
@@ -86,7 +49,7 @@ impl Executor {
             inner: Arc::new(Mutex::new(ExecutorInner {
                 current_task: None,
                 now: Instant::from_epoch_millis(0),
-                first_error: None,
+                failure: None,
                 ticking: false,
                 external_waker: Arc::new(external_waker),
                 ready: VecDeque::new(),
@@ -96,10 +59,11 @@ impl Executor {
         }
     }
 
-    pub fn spawn<C, R>(&self, callable: C) -> usize
+    /// An error the task returns ends the app: the running tick returns it.
+    pub fn spawn<F, Fut>(&self, task: F)
     where
-        C: AsyncCallable<R> + 'static,
-        R: AsyncCallableResult,
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
     {
         let task_id = {
             let mut inner = self.inner.lock();
@@ -111,13 +75,11 @@ impl Executor {
         let scheduler = executor.clone();
         let (runnable, task) = Builder::new().metadata(task_id).spawn(
             move |_| async move {
-                let error = callable.call().await.err();
+                let result = task().await;
                 let executor = executor.upgrade().unwrap();
                 let mut inner = executor.lock();
                 inner.current_task = None;
-                if inner.first_error.is_none() {
-                    inner.first_error = error;
-                }
+                inner.failure = result.err();
             },
             move |runnable| {
                 let Some(executor) = scheduler.upgrade() else { return };
@@ -133,10 +95,9 @@ impl Executor {
         );
         task.detach();
         runnable.schedule();
-        task_id
     }
 
-    // TODO we need to remove error handling from here. we need to JoinHandle like on spawn..
+    /// Runs ready tasks within the tick budget. An error means the app failed; no other task runs after the failed one.
     pub fn tick<T>(&self, now: T) -> Result<NextTick>
     where
         T: Fn() -> Instant,
@@ -154,22 +115,19 @@ impl Executor {
         }
         drop(inner);
 
-        let result = loop {
+        loop {
             let now = now();
-            if now > end {
-                break Ok(());
+            if now > end || !self.step(now) {
+                break;
             }
-            match self.step(now) {
-                Ok(true) => {}
-                Ok(false) => break Ok(()),
-                Err(err) => break Err(err),
-            }
-        };
+        }
 
         // Publish the next tick and resume host notifications under the same lock.
         let mut inner = self.inner.lock();
         inner.ticking = false;
-        result?;
+        if let Some(error) = inner.failure.take() {
+            return Err(error);
+        }
         if !inner.ready.is_empty() {
             return Ok(NextTick::Ready);
         }
@@ -188,8 +146,8 @@ impl Executor {
         self.inner.lock().now
     }
 
-    /// Polls every task that is ready at `now` once; returns whether any task was ready.
-    fn step(&self, now: Instant) -> Result<bool> {
+    /// Polls every task that is ready at `now` once, stopping at one that fails; returns whether the tick can go on.
+    fn step(&self, now: Instant) -> bool {
         let mut inner = self.inner.lock();
         inner.now = now;
 
@@ -215,12 +173,13 @@ impl Executor {
                 drop(waker);
                 inner = self.inner.lock();
             }
+
+            if inner.failure.is_some() {
+                return false;
+            }
         }
 
-        match inner.first_error.take() {
-            Some(error) => Err(error),
-            None => Ok(count != 0),
-        }
+        count != 0
     }
 
     /// Parks the current task until `until` unless its waker runs first.
@@ -270,9 +229,9 @@ mod tests {
                     if observed.fetch_add(1, Ordering::Relaxed) < wakes {
                         cx.waker().wake_by_ref();
                     }
-                    Poll::<()>::Pending
+                    Poll::Pending
                 })
-                .await;
+                .await
             });
             executor.tick(advancing_clock(0)).unwrap();
             assert_eq!(polls.load(Ordering::Relaxed), wakes + 1);
@@ -291,7 +250,9 @@ mod tests {
             SleepFuture::new(Instant::from_epoch_millis(0), &task_executor).await;
             task_executor.spawn(move || async move {
                 observed.store(true, Ordering::Relaxed);
+                Ok(())
             });
+            Ok(())
         });
         executor.tick(advancing_clock(0)).unwrap();
         assert!(!completed.load(Ordering::Relaxed));
@@ -319,6 +280,7 @@ mod tests {
             })
             .await;
             observed_completed.store(true, Ordering::Relaxed);
+            Ok(())
         });
         executor.tick(advancing_clock(0)).unwrap();
 
@@ -342,7 +304,7 @@ mod tests {
         let task_executor = executor.clone();
         executor.spawn(move || async move {
             SleepFuture::new(Instant::from_epoch_millis(100), &task_executor).await;
-            poll_fn(|_| Poll::<()>::Pending).await;
+            poll_fn(|_| Poll::Pending).await
         });
         assert!(matches!(executor.tick(advancing_clock(0)).unwrap(), NextTick::At(until) if until == Instant::from_epoch_millis(100)));
         assert!(matches!(executor.tick(advancing_clock(100)).unwrap(), NextTick::Idle));
@@ -351,6 +313,7 @@ mod tests {
             for _ in 0..100 {
                 YieldFuture::new().await;
             }
+            Ok(())
         });
         assert!(matches!(executor.tick(advancing_clock(200)).unwrap(), NextTick::Ready));
     }
@@ -368,11 +331,11 @@ mod tests {
             YieldFuture::new().await;
             poll_fn(|cx| {
                 *stored.lock() = Some(cx.waker().clone());
-                Poll::<()>::Pending
+                Poll::Pending
             })
-            .await;
+            .await
         });
-        executor.spawn(|| async {});
+        executor.spawn(|| async { Ok(()) });
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
 
         executor.tick(advancing_clock(0)).unwrap();
@@ -383,30 +346,25 @@ mod tests {
     }
 
     #[test]
-    fn test_failed_task_preserves_others() {
+    fn no_task_runs_after_a_failed_one() {
         let executor = Executor::new(|| {});
-
-        executor.spawn(|| async { Err::<(), _>(WieError::FatalError("test error".into())) });
-
-        let completed = Arc::new(AtomicBool::new(false));
-        let completed_clone = completed.clone();
+        executor.spawn(|| async { Err(WieError::FatalError("test error".into())) });
+        let polled = Arc::new(AtomicBool::new(false));
+        let observed = polled.clone();
         executor.spawn(move || async move {
-            YieldFuture::new().await;
-            completed_clone.store(true, Ordering::Relaxed);
+            observed.store(true, Ordering::Relaxed);
+            Ok(())
         });
 
-        assert!(executor.tick(advancing_clock(0)).is_err());
-        assert!(!completed.load(Ordering::Relaxed));
-
-        executor.tick(advancing_clock(100)).unwrap();
-        assert!(completed.load(Ordering::Relaxed));
+        assert!(matches!(executor.tick(advancing_clock(0)), Err(WieError::FatalError(message)) if message == "test error"));
+        assert!(!polled.load(Ordering::Relaxed));
     }
 
     #[test]
     fn yields_give_other_tasks_a_turn_within_the_tick_budget() {
         let executor = Executor::new(|| {});
         let polls = Arc::new(Mutex::new(Vec::new()));
-        let ids = [(); 2].map(|_| {
+        for _ in 0..2 {
             let polls = polls.clone();
             let task_executor = executor.clone();
             executor.spawn(move || async move {
@@ -414,17 +372,18 @@ mod tests {
                     polls.lock().push(task_executor.current_task_id());
                     YieldFuture::new().await;
                 }
-            }) as u64
-        });
+                Ok(())
+            });
+        }
 
         executor.tick(advancing_clock(0)).unwrap();
-        assert_eq!(*polls.lock(), ids.repeat(8));
+        assert_eq!(*polls.lock(), [1, 2].repeat(8));
         executor.tick(advancing_clock(100)).unwrap();
-        assert_eq!(*polls.lock(), ids.repeat(10));
+        assert_eq!(*polls.lock(), [1, 2].repeat(10));
     }
 
     #[test]
-    fn failed_task_preserves_sleeping_tasks_in_deadline_order() {
+    fn sleeping_tasks_resume_in_deadline_order() {
         let executor = Executor::new(|| {});
         let completed = Arc::new(Mutex::new(Vec::new()));
         for deadline in [150, 100] {
@@ -433,14 +392,11 @@ mod tests {
             executor.spawn(move || async move {
                 SleepFuture::new(Instant::from_epoch_millis(deadline), &task_executor).await;
                 observed.lock().push(deadline);
+                Ok(())
             });
         }
-        executor.spawn(|| async { Err::<(), _>(WieError::FatalError("test error".into())) });
 
-        assert!(executor.tick(advancing_clock(0)).is_err());
-        assert!(completed.lock().is_empty());
-
-        executor.tick(advancing_clock(50)).unwrap();
+        executor.tick(advancing_clock(0)).unwrap();
         assert!(completed.lock().is_empty());
 
         executor.tick(advancing_clock(200)).unwrap();
