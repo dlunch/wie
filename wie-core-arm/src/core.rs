@@ -516,10 +516,11 @@ impl ArmCore {
 
     pub fn dump_reg_stack(&self, image_base: u32) -> String {
         format!(
-            "\n{}\nPossible call stack:\n{}\nStack:\n{}",
+            "\n{}\nPossible call stack:\n{}\nStack:\n{}\nPointed memory:\n{}",
             self.dump_regs(),
             self.dump_call_stack(image_base).unwrap(),
-            self.dump_stack().unwrap()
+            self.dump_stack().unwrap(),
+            self.dump_pointed_memory(image_base).unwrap()
         )
     }
 
@@ -754,6 +755,64 @@ impl ArmCore {
             let value_u32 = u32::from_le_bytes(value);
 
             result += &format!("SP+{:#x}: {value_u32:#x}\n", i * 4);
+        }
+
+        Ok(result)
+    }
+
+    // Dumps from one word before each data pointer: allocators keep the block size there, which tells
+    // what currently owns the block a stale pointer refers to.
+    fn dump_pointed_memory(&self, image_base: u32) -> Result<String> {
+        const WORDS: usize = 4;
+
+        let mut inner = self.inner.lock();
+
+        let registers = [
+            ArmRegister::R0,
+            ArmRegister::R1,
+            ArmRegister::R2,
+            ArmRegister::R3,
+            ArmRegister::R4,
+            ArmRegister::R5,
+            ArmRegister::R6,
+            ArmRegister::R7,
+            ArmRegister::R8,
+        ];
+        let mut pointers = Vec::new();
+        for (i, register) in registers.into_iter().enumerate() {
+            pointers.push((format!("R{i}"), inner.engine.reg_read(register)));
+        }
+
+        let sp = inner.engine.reg_read(ArmRegister::SP);
+        for i in 0..16 {
+            let address = sp + (i * 4);
+            if !inner.engine.is_mapped(address, size_of::<u32>()) {
+                break;
+            }
+
+            let mut value = [0; size_of::<u32>()];
+            inner.engine.mem_read(address, size_of::<u32>(), &mut value)?;
+            pointers.push((format!("SP+{:#x}", i * 4), u32::from_le_bytes(value)));
+        }
+
+        let mut result = String::new();
+        for (name, pointer) in pointers {
+            let Some(start) = (pointer & !3).checked_sub(size_of::<u32>() as u32) else {
+                continue;
+            };
+            if Self::is_code_address(pointer, image_base) || !inner.engine.is_mapped(start, WORDS * size_of::<u32>()) {
+                continue;
+            }
+
+            let mut bytes = [0; WORDS * size_of::<u32>()];
+            inner.engine.mem_read(start, bytes.len(), &mut bytes)?;
+            let words = cast_slice::<u8, [u8; 4]>(&bytes)
+                .iter()
+                .map(|word| format!("{:#x}", u32::from_le_bytes(*word)))
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            result += &format!("{name} {start:#x}: {words}\n");
         }
 
         Ok(result)
