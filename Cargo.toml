@@ -142,7 +142,8 @@ required-features = ["cli"]
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:data-encoding", "dep:directories", "dep:fast_image_resize", "dep:midir", "dep:rodio", "dep:sentry", "dep:softbuffer", "dep:tempfile", "dep:tracing-subscriber", "dep:winit", "dep:wie-core-arm-native"]
+cli = ["dep:clap", "dep:data-encoding", "dep:directories", "dep:fast_image_resize", "dep:midir", "dep:sentry", "dep:softbuffer", "dep:tempfile", "dep:tracing-subscriber", "dep:winit", "dep:wie-core-arm-native", "pcm-output"]
+pcm-output = ["dep:rodio"]
 
 [dependencies]
 anyhow = { workspace = true, features = ["backtrace"] }
