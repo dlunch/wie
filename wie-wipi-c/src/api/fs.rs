@@ -234,7 +234,6 @@ pub async fn remove(context: &mut dyn WIPICContext, name: u32, access_mode: i32)
     if !filesystem.is_valid_path(&name) {
         return Err(WIPICError::BadFileName.into());
     }
-    // Packaged resources are read-only; only persistent files can be removed.
     if !filesystem.remove(&name).await? {
         return Err(WIPICError::NoSuchEntry.into());
     }
