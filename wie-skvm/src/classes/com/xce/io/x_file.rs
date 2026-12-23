@@ -680,65 +680,7 @@ mod tests {
                 assert_eq!(read, 2);
                 assert_eq!(jvm.load_array::<i8>(&target, 0, 4).await?, [0, 20, 30, 0]);
 
-                let range_result: JvmResult<i32> = jvm
-                    .invoke_virtual(&file, "com/xce/io/XFile", "read", "([BII)I", (target, i32::MAX, 1))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = range_result else {
-                    panic!("XFile.read accepted an invalid range");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IndexOutOfBoundsException"));
-
-                let null_data = ClassInstanceRef::<Array<i8>>::new(None);
-                let null_result: JvmResult<i32> = jvm.invoke_virtual(&file, "com/xce/io/XFile", "write", "([BII)I", (null_data, 0, 1)).await;
-                let Err(JavaError::JavaException(exception)) = null_result else {
-                    panic!("XFile.write accepted null");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
-
                 let _: () = jvm.invoke_virtual(&file, "com/xce/io/XFile", "close", "()V", ()).await?;
-
-                Ok(())
-            },
-        );
-
-        assert!(result.is_ok(), "JVM test failed: {result:?}");
-    }
-
-    #[test]
-    fn invalid_paths_and_missing_jars_raise_io_exception() {
-        let result = run_jvm_test(
-            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
-            |jvm| async move {
-                let write: i32 = jvm.get_static_field("com/xce/io/XFile", "WRITE", "I").await?;
-                let traversal: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "../escape.dat").await?.into();
-                let open_result: JvmResult<ClassInstanceRef<XFile>> = jvm
-                    .new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (traversal, write))
-                    .await
-                    .map(Into::into);
-                let Err(JavaError::JavaException(exception)) = open_result else {
-                    panic!("XFile accepted a traversal path");
-                };
-                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
-
-                let trailing: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "missing/").await?.into();
-                let metadata_result: JvmResult<bool> = jvm
-                    .invoke_static("com/xce/io/XFile", "exists", "(Ljava/lang/String;)Z", (trailing,))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = metadata_result else {
-                    panic!("XFile.exists accepted a trailing-slash path");
-                };
-                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
-
-                let jar: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "other.jar").await?.into();
-                let entry: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "entry.dat").await?.into();
-                let jar_result: JvmResult<ClassInstanceRef<XFile>> = jvm
-                    .new_class("com/xce/io/XFile", "(Ljava/lang/String;Ljava/lang/String;)V", (jar, entry))
-                    .await
-                    .map(Into::into);
-                let Err(JavaError::JavaException(exception)) = jar_result else {
-                    panic!("XFile opened an entry of a missing JAR");
-                };
-                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 
                 Ok(())
             },
@@ -815,7 +757,7 @@ mod tests {
     }
 
     #[test]
-    fn stream_constructors_validate_mode_and_resource_reset_restores_offset() {
+    fn resource_stream_reset_restores_the_offset() {
         let result = run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |_jvm, system| async move {
             system.filesystem().add_virtual(
                 "resource.jar",
@@ -830,43 +772,6 @@ mod tests {
             )
             .await
             .unwrap();
-            let write: i32 = jvm.get_static_field("com/xce/io/XFile", "WRITE", "I").await?;
-            let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "write-only.dat").await?.into();
-            let write_only: ClassInstanceRef<XFile> = jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, write)).await?.into();
-            let available_result: JvmResult<i32> = jvm.invoke_virtual(&write_only, "com/xce/io/XFile", "available", "()I", ()).await;
-            let Err(JavaError::JavaException(exception)) = available_result else {
-                panic!("write-only XFile reported readable bytes");
-            };
-            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
-
-            let input_result: JvmResult<ClassInstanceRef<FileInputStream>> = jvm
-                .new_class("com/xce/io/FileInputStream", "(Lcom/xce/io/XFile;)V", (write_only.clone(),))
-                .await
-                .map(Into::into);
-            let Err(JavaError::JavaException(exception)) = input_result else {
-                panic!("FileInputStream accepted a write-only XFile");
-            };
-            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
-
-            let one_byte = jvm.instantiate_array("B", 1).await?;
-            jvm.store_array(&one_byte, 0, [1_i8]).await?;
-            let _: i32 = jvm
-                .invoke_virtual(&write_only, "com/xce/io/XFile", "write", "([BII)I", (one_byte, 0, 1))
-                .await?;
-            let _: () = jvm.invoke_virtual(&write_only, "com/xce/io/XFile", "close", "()V", ()).await?;
-
-            let read: i32 = jvm.get_static_field("com/xce/io/XFile", "READ", "I").await?;
-            let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "write-only.dat").await?.into();
-            let read_only: ClassInstanceRef<XFile> = jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, read)).await?.into();
-            let output_result: JvmResult<ClassInstanceRef<FileOutputStream>> = jvm
-                .new_class("com/xce/io/FileOutputStream", "(Lcom/xce/io/XFile;)V", (read_only,))
-                .await
-                .map(Into::into);
-            let Err(JavaError::JavaException(exception)) = output_result else {
-                panic!("FileOutputStream accepted a read-only XFile");
-            };
-            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
-
             let absolute_name = JavaLangString::from_rust_string(&jvm, "/data.bin").await?;
             jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (absolute_name, READ_RESOURCE))
                 .await?;

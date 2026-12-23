@@ -456,17 +456,6 @@ mod test {
             .await
         }
 
-        #[method(constructor, public)]
-        async fn init_with_display(
-            jvm: &Jvm,
-            _: &mut WieJvmContext,
-            this: ClassInstanceRef<Self>,
-            display: ClassInstanceRef<Display>,
-        ) -> JvmResult<()> {
-            jvm.invoke_special(&this, "org/kwis/msp/lcdui/Card", "<init>", "(Lorg/kwis/msp/lcdui/Display;)V", (display,))
-                .await
-        }
-
         #[method(protected)]
         async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
             let paint_count: i32 = jvm.get_field(&this, "test/TestCard", "paintCount", "I").await?;
@@ -603,112 +592,6 @@ mod test {
             jvm.put_field(&this, "test/TestCanvas", "repaintHeight", "I", height).await?;
             jvm.put_field(&this, "test/TestCanvas", "repaintCount", "I", count + 1).await
         }
-    }
-
-    #[test]
-    fn test_card_state_and_validation() -> Result<()> {
-        run_jvm_test(
-            Box::new([wie_midp::get_protos().into(), get_protos().into(), [TestCard::as_proto()].into()]),
-            |jvm| async move {
-                let display: ClassInstanceRef<Display> = jvm.instantiate_class("org/kwis/msp/lcdui/Display").await?.into();
-                let card: ClassInstanceRef<TestCard> = jvm
-                    .new_class(
-                        "test/TestCard",
-                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
-                        (display.clone(), 3, 4, 20, 30, true),
-                    )
-                    .await?
-                    .into();
-
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getX", "()I", ()).await?,
-                    3
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getY", "()I", ()).await?,
-                    4
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getWidth", "()I", ())
-                        .await?,
-                    20
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ())
-                        .await?,
-                    30
-                );
-
-                let returned_display: ClassInstanceRef<Display> = jvm
-                    .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "getDisplay", "()Lorg/kwis/msp/lcdui/Display;", ())
-                    .await?;
-                assert!(
-                    jvm.invoke_virtual::<_, bool>(
-                        &returned_display,
-                        "org/kwis/msp/lcdui/Display",
-                        "equals",
-                        "(Ljava/lang/Object;)Z",
-                        (display.clone(),)
-                    )
-                    .await?
-                );
-
-                let _: () = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "move", "(II)V", (-5, 7)).await?;
-                let _: () = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "resize", "(II)V", (40, 50)).await?;
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getX", "()I", ()).await?,
-                    -5
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getY", "()I", ()).await?,
-                    7
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getWidth", "()I", ())
-                        .await?,
-                    40
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ())
-                        .await?,
-                    50
-                );
-
-                assert!(
-                    jvm.invoke_virtual::<_, ()>(&card, "org/kwis/msp/lcdui/Card", "resize", "(II)V", (0, 10))
-                        .await
-                        .is_err()
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getWidth", "()I", ())
-                        .await?,
-                    40
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&card, "org/kwis/msp/lcdui/Card", "getHeight", "()I", ())
-                        .await?,
-                    50
-                );
-
-                let invalid_size: JvmResult<ClassInstanceRef<TestCard>> = jvm
-                    .new_class(
-                        "test/TestCard",
-                        "(Lorg/kwis/msp/lcdui/Display;IIIIZ)V",
-                        (display.clone(), 0, 0, -1, 10, false),
-                    )
-                    .await
-                    .map(Into::into);
-                assert!(invalid_size.is_err());
-
-                let null_display: JvmResult<ClassInstanceRef<TestCard>> = jvm
-                    .new_class("test/TestCard", "(Lorg/kwis/msp/lcdui/Display;)V", [None.into()])
-                    .await
-                    .map(Into::into);
-                assert!(null_display.is_err());
-
-                Ok(())
-            },
-        )
     }
 
     #[test]

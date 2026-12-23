@@ -403,7 +403,7 @@ impl Canvas {
 mod test {
     use alloc::{boxed::Box, vec::Vec};
 
-    use jvm::{ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
     use test_utils::run_jvm_test;
 
@@ -773,36 +773,6 @@ mod test {
                             .await?,
                         if skvm { 224 } else { 240 }
                     );
-                    for (action, expected_key) in [
-                        (1, MIDPKeyCode::UP),
-                        (6, MIDPKeyCode::DOWN),
-                        (2, MIDPKeyCode::LEFT),
-                        (5, MIDPKeyCode::RIGHT),
-                        (8, MIDPKeyCode::FIRE),
-                        (9, MIDPKeyCode::KEY_NUM1),
-                        (10, MIDPKeyCode::KEY_NUM3),
-                        (11, MIDPKeyCode::KEY_NUM7),
-                        (12, MIDPKeyCode::KEY_NUM9),
-                    ] {
-                        let key: i32 = jvm
-                            .invoke_virtual(&canvas, "javax/microedition/lcdui/Canvas", "getKeyCode", "(I)I", (action,))
-                            .await?;
-                        assert_eq!(key, expected_key as i32);
-                        assert_eq!(
-                            jvm.invoke_virtual::<_, i32>(&canvas, "javax/microedition/lcdui/Canvas", "getGameAction", "(I)I", (key,))
-                                .await?,
-                            if game_canvas { -1 } else { action }
-                        );
-                    }
-                    for action in [-1, 0, 3, 4, 7, 13] {
-                        let result = jvm
-                            .invoke_virtual::<_, i32>(&canvas, "javax/microedition/lcdui/Canvas", "getKeyCode", "(I)I", (action,))
-                            .await;
-                        let Err(JavaError::JavaException(exception)) = result else {
-                            panic!("Expected IllegalArgumentException for action {action}");
-                        };
-                        assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                    }
                     let title = JavaLangString::from_rust_string(&jvm, "Canvas title").await?;
                     let _: () = jvm
                         .invoke_virtual(

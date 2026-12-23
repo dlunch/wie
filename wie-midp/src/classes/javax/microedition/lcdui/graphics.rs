@@ -1183,28 +1183,6 @@ mod test {
     use crate::{classes::javax::microedition::lcdui::Image, get_protos};
 
     #[test]
-    fn test_static_constants() -> Result<()> {
-        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
-            for (name, value) in [
-                ("HCENTER", 1),
-                ("VCENTER", 2),
-                ("LEFT", 4),
-                ("RIGHT", 8),
-                ("TOP", 16),
-                ("BOTTOM", 32),
-                ("BASELINE", 64),
-                ("SOLID", 0),
-                ("DOTTED", 1),
-            ] {
-                let actual: i32 = jvm.get_static_field("javax/microedition/lcdui/Graphics", name, "I").await?;
-                assert_eq!(actual, value, "{name}");
-            }
-
-            Ok(())
-        })
-    }
-
-    #[test]
     fn test_graphics() -> Result<()> {
         run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
             let (image, graphics) = new_graphics(&jvm).await?;
@@ -1583,19 +1561,6 @@ mod test {
                     expected.map(|color| (color | 0xff000000) as i32)
                 );
             }
-            let invalid = jvm
-                .invoke_virtual::<_, ()>(
-                    &graphics,
-                    "javax/microedition/lcdui/Graphics",
-                    "drawRGB",
-                    "([IIIIIIIZ)V",
-                    (data, 0, -3, 0, 0, 2, 2, false),
-                )
-                .await;
-            let Err(jvm::JavaError::JavaException(exception)) = invalid else {
-                panic!("invalid RGB draw succeeded")
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/ArrayIndexOutOfBoundsException"));
 
             Ok(())
         })

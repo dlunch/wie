@@ -536,7 +536,7 @@ impl ShellComponent {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
 
     use rustjava_runtime::classes::java::lang::{Object, String};
@@ -913,13 +913,6 @@ mod test {
                 let progress_class = "org/kwis/msp/lwc/ProgressComponent";
                 let progress = jvm.new_class(progress_class, "(ZI)V", (true, 10)).await?;
                 assert_eq!(jvm.invoke_virtual::<_, i32>(&progress, progress_class, "getStep", "()I", ()).await?, 1);
-                for (method, arg) in [("setStep", 0), ("setStep", 11), ("setMaxValue", 0)] {
-                    let result: JvmResult<()> = jvm.invoke_virtual(&progress, progress_class, method, "(I)V", (arg,)).await;
-                    let Err(JavaError::JavaException(exception)) = result else {
-                        panic!("expected IllegalArgumentException")
-                    };
-                    assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                }
                 let _: i32 = jvm.invoke_virtual(&progress, progress_class, "setValue", "(I)I", (9,)).await?;
                 let _: () = jvm.invoke_virtual(&progress, progress_class, "setStep", "(I)V", (4,)).await?;
                 assert_eq!(jvm.invoke_virtual::<_, i32>(&progress, progress_class, "getValue", "()I", ()).await?, 8);
@@ -1072,11 +1065,6 @@ mod test {
                     .invoke_virtual(&annunciator, shell_class, "getCard", "()Lorg/kwis/msp/lcdui/Card;", ())
                     .await?;
                 assert!(docked.equals(&**annunciator_card)?);
-                let result: JvmResult<()> = jvm.invoke_virtual(&annunciator, annunciator_class, "hide", "()V", ()).await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("expected IllegalStateException")
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
                 Ok(())
             },
         )

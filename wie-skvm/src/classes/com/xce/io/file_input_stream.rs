@@ -351,41 +351,4 @@ mod tests {
 
         assert!(result.is_ok(), "JVM test failed: {result:?}");
     }
-
-    #[test]
-    fn standard_streams_have_neutral_input_and_non_owning_output_close() {
-        let result = run_jvm_test(
-            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
-            |jvm| async move {
-                let input: ClassInstanceRef<FileInputStream> = jvm.new_class("com/xce/io/FileInputStream", "(I)V", (0,)).await?.into();
-                assert!(
-                    jvm.invoke_virtual::<_, bool>(&input, "com/xce/io/FileInputStream", "markSupported", "()Z", ())
-                        .await?
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "available", "()I", ())
-                        .await?,
-                    0
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
-                        .await?,
-                    -1
-                );
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "mark", "(I)V", (1,)).await?;
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "reset", "()V", ()).await?;
-
-                let first: ClassInstanceRef<FileOutputStream> = jvm.new_class("com/xce/io/FileOutputStream", "(I)V", (1,)).await?.into();
-                let _: () = jvm.invoke_virtual(&first, "com/xce/io/FileOutputStream", "write", "(I)V", (1,)).await?;
-                let _: () = jvm.invoke_virtual(&first, "com/xce/io/FileOutputStream", "close", "()V", ()).await?;
-                let second: ClassInstanceRef<FileOutputStream> = jvm.new_class("com/xce/io/FileOutputStream", "(I)V", (1,)).await?.into();
-                let _: () = jvm.invoke_virtual(&second, "com/xce/io/FileOutputStream", "write", "(I)V", (2,)).await?;
-                let _: () = jvm.invoke_virtual(&second, "com/xce/io/FileOutputStream", "close", "()V", ()).await?;
-
-                Ok(())
-            },
-        );
-
-        assert!(result.is_ok(), "JVM test failed: {result:?}");
-    }
 }

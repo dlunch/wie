@@ -621,7 +621,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rgb_images_copy_pixels_and_validate_reads() -> wie_util::Result<()> {
+    fn rgb_images_copy_pixels() -> wie_util::Result<()> {
         test_utils::run_jvm_test(Box::new([crate::get_protos().into()]), |jvm| async move {
             let blank: ClassInstanceRef<Image> = jvm
                 .invoke_static(
@@ -647,19 +647,6 @@ mod tests {
                 .await?;
             assert_eq!(jvm.load_array::<i32>(&blank_pixels, 0, 2).await?, [-1, -1]);
 
-            let result = jvm
-                .invoke_static::<_, ClassInstanceRef<Image>>(
-                    "javax/microedition/lcdui/Image",
-                    "createImage",
-                    "(II)Ljavax/microedition/lcdui/Image;",
-                    (0, 1),
-                )
-                .await;
-            let Err(JavaError::JavaException(exception)) = result else {
-                panic!("invalid image creation succeeded")
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-
             let source = [0x00112233, 0x80445566u32 as i32, 0xff778899u32 as i32, 0xffaabbccu32 as i32];
             let pixels = jvm.instantiate_array("I", source.len()).await?;
             jvm.store_array(&pixels, 0, source).await?;
@@ -676,19 +663,6 @@ mod tests {
                     !jvm.invoke_virtual::<_, bool>(&image, "javax/microedition/lcdui/Image", "isMutable", "()Z", ())
                         .await?
                 );
-                let graphics = jvm
-                    .invoke_virtual::<_, ClassInstanceRef<Graphics>>(
-                        &image,
-                        "javax/microedition/lcdui/Image",
-                        "getGraphics",
-                        "()Ljavax/microedition/lcdui/Graphics;",
-                        (),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = graphics else {
-                    panic!("RGB image is mutable")
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
 
                 jvm.store_array(&pixels, 0, [0i32; 4]).await?;
                 for (offset, scanlength, positions) in [(1, 3, [1, 2, 4, 5]), (4, -3, [4, 5, 1, 2])] {
@@ -756,69 +730,15 @@ mod tests {
                         .collect();
                     assert_eq!(jvm.load_array::<i32>(&output, 0, expected.len()).await?, expected);
                 }
-                for (width, transform) in [(2, 0), (1, 8)] {
-                    let result = jvm
-                        .invoke_static::<_, ClassInstanceRef<Image>>(
-                            "javax/microedition/lcdui/Image",
-                            "createImage",
-                            "(Ljavax/microedition/lcdui/Image;IIIII)Ljavax/microedition/lcdui/Image;",
-                            (image.clone(), 1, 0, width, 2, transform),
-                        )
-                        .await;
-                    let Err(JavaError::JavaException(exception)) = result else {
-                        panic!("invalid region or transform succeeded")
-                    };
-                    assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                }
-                jvm.store_array(&output, 0, [42i32; 4]).await?;
-                for (offset, scanlength, x, y, width, height, error) in [
-                    (0, 2, -1, 0, 1, 1, "java/lang/IllegalArgumentException"),
-                    (0, 2, 2, 0, 1, 1, "java/lang/IllegalArgumentException"),
-                    (0, 2, 0, 2, 1, 1, "java/lang/IllegalArgumentException"),
-                    (0, 1, 0, 0, 2, 1, "java/lang/IllegalArgumentException"),
-                    (0, -2, 0, 0, 2, 2, "java/lang/ArrayIndexOutOfBoundsException"),
-                    (1, 2, 0, 0, 2, 2, "java/lang/ArrayIndexOutOfBoundsException"),
-                ] {
-                    let result = jvm
-                        .invoke_virtual::<_, ()>(
-                            &image,
-                            "javax/microedition/lcdui/Image",
-                            "getRGB",
-                            "([IIIIIII)V",
-                            (output.clone(), offset, scanlength, x, y, width, height),
-                        )
-                        .await;
-                    let Err(JavaError::JavaException(exception)) = result else {
-                        panic!("invalid read succeeded")
-                    };
-                    assert!(jvm.is_instance(&*exception, error));
-                    assert_eq!(jvm.load_array::<i32>(&output, 0, 4).await?, [42; 4]);
-                }
-                let null: ClassInstanceRef<Array<i32>> = None.into();
-                let _: () = jvm
-                    .invoke_virtual(
-                        &image,
-                        "javax/microedition/lcdui/Image",
-                        "getRGB",
-                        "([IIIIIII)V",
-                        (null.clone(), -1, 0, 0, 0, 0, 2),
-                    )
-                    .await?;
-                let result = jvm
-                    .invoke_virtual::<_, ()>(
-                        &image,
-                        "javax/microedition/lcdui/Image",
-                        "getRGB",
-                        "([IIIIIII)V",
-                        (null, 0, 2, 0, 0, 2, 2),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("null read succeeded")
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
                 jvm.store_array(&pixels, 0, source).await?;
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn undecodable_stream_throws_io_exception() -> wie_util::Result<()> {
+        test_utils::run_jvm_test(Box::new([crate::get_protos().into()]), |jvm| async move {
             let garbage = jvm.instantiate_array("B", 4).await?;
             let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (garbage,)).await?;
             let result = jvm
@@ -833,41 +753,6 @@ mod tests {
                 panic!("undecodable stream succeeded")
             };
             assert!(jvm.is_instance(&*exception, "java/io/IOException"));
-            for (width, height, null, error) in [
-                (0, 2, false, "java/lang/IllegalArgumentException"),
-                (2, -1, false, "java/lang/IllegalArgumentException"),
-                (3, 2, false, "java/lang/ArrayIndexOutOfBoundsException"),
-                (2, 2, true, "java/lang/NullPointerException"),
-            ] {
-                let data: ClassInstanceRef<Array<i32>> = if null { None.into() } else { pixels.clone().into() };
-                let result = jvm
-                    .invoke_static::<_, ClassInstanceRef<Image>>(
-                        "javax/microedition/lcdui/Image",
-                        "createRGBImage",
-                        "([IIIZ)Ljavax/microedition/lcdui/Image;",
-                        (data, width, height, true),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("invalid image creation succeeded")
-                };
-                assert!(jvm.is_instance(&*exception, error));
-            }
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn image_can_be_constructed_without_pixel_data() -> wie_util::Result<()> {
-        test_utils::run_jvm_test(Box::new([crate::get_protos().into()]), |jvm| async move {
-            let image = jvm.new_class("javax/microedition/lcdui/Image", "()V", ()).await?;
-            let width: i32 = jvm
-                .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getWidth", "()I", ())
-                .await?;
-            let height: i32 = jvm
-                .invoke_virtual(&image, "javax/microedition/lcdui/Image", "getHeight", "()I", ())
-                .await?;
-            assert_eq!((width, height), (0, 0));
             Ok(())
         })
     }

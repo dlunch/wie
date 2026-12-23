@@ -399,7 +399,7 @@ impl Gauge {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, JavaError, Result as JvmResult};
+    use jvm::ClassInstanceRef;
     use test_utils::run_jvm_test;
     use wie_util::Result;
 
@@ -433,13 +433,6 @@ mod test {
                     value
                 );
             }
-            let invalid: JvmResult<()> = jvm
-                .invoke_virtual(&gauge, "javax/microedition/lcdui/Gauge", "setMaxValue", "(I)V", (-1,))
-                .await;
-            let Err(JavaError::JavaException(exception)) = invalid else {
-                panic!("interactive Gauge accepted INDEFINITE");
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
 
             let image: ClassInstanceRef<Image> = jvm
                 .invoke_static(

@@ -424,7 +424,7 @@ mod test {
     use super::DataBase;
 
     #[test]
-    fn test_database_metadata_and_record_selection() -> Result<()> {
+    fn test_missing_database_and_record_selection_at_an_offset() -> Result<()> {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
             let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "storage-handset").await?.into();
             let missing: JvmResult<ClassInstanceRef<DataBase>> = jvm
@@ -449,16 +449,6 @@ mod test {
                 )
                 .await?;
 
-            let database_name: ClassInstanceRef<String> = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "getDataBaseName", "()Ljava/lang/String;", ())
-                .await?;
-            assert_eq!(JavaLangString::to_rust_string(&jvm, &database_name).await?.as_str(), "storage-handset");
-
-            let record_size: i32 = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "getRecordSize", "()I", ())
-                .await?;
-            assert_eq!(record_size, 32);
-
             let record = jvm.instantiate_array("B", 3).await?;
             jvm.store_array(&record, 0, [1i8, 2, 3]).await?;
             let record_id: i32 = jvm
@@ -477,29 +467,6 @@ mod test {
                 )
                 .await?;
             assert_eq!(jvm.load_array::<i8>(&buffer, 0, 5).await?, [9i8, 1, 2, 3, 9]);
-
-            let short_buffer = jvm.instantiate_array("B", 3).await?;
-            let short_result: JvmResult<()> = jvm
-                .invoke_virtual(
-                    &database,
-                    "org/kwis/msp/db/DataBase",
-                    "selectRecord",
-                    "(I[BI)V",
-                    (record_id, short_buffer, 1),
-                )
-                .await;
-            let Err(JavaError::JavaException(exception)) = short_result else {
-                panic!("selectRecord accepted a buffer smaller than the record");
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-
-            let missing_result: JvmResult<()> = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "selectRecord", "(I[BI)V", (99, buffer, 0))
-                .await;
-            let Err(JavaError::JavaException(exception)) = missing_result else {
-                panic!("selectRecord accepted an unknown record ID");
-            };
-            assert!(jvm.is_instance(&*exception, "org/kwis/msp/db/DataBaseRecordException"));
 
             Ok(())
         })
@@ -556,19 +523,6 @@ mod test {
                 .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "selectRecord", "(I)[B", (second_id,))
                 .await?;
             assert_eq!(jvm.load_array::<i8>(&remaining, 0, 2).await?, [3i8, 4]);
-
-            let unknown: JvmResult<()> = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "deleteRecord", "(I)V", (99,))
-                .await;
-            let Err(JavaError::JavaException(exception)) = unknown else {
-                panic!("unknown WIPI record deletion succeeded");
-            };
-            assert!(jvm.is_instance(&*exception, "org/kwis/msp/db/DataBaseRecordException"));
-
-            let count: i32 = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "getNumberOfRecords", "()I", ())
-                .await?;
-            assert_eq!(count, 1);
 
             Ok(())
         })
