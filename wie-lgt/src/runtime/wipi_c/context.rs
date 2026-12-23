@@ -54,7 +54,7 @@ impl WIPICContext for LgtWIPICContext {
         Ok(WIPICIndirectPtr(address + size_of::<WIPICWord>() as WIPICWord))
     }
 
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+    fn read_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
         let Some(address) = memory.0.checked_sub(size_of::<WIPICWord>() as WIPICWord) else {
             return Ok(None);
         };

@@ -94,7 +94,7 @@ impl WIPICContext for TestContext {
         Ok(WIPICIndirectPtr(Self::alloc_raw(self, size)?))
     }
 
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+    fn read_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
         Ok(Some(WIPICAllocation { address: memory.0, size: 0 }))
     }
 

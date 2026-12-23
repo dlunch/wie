@@ -14,6 +14,7 @@ use wie_wipi_c::{
     WIPICContext,
     api::graphics::{
         FrameBuffer, PixelOperation, copy_rgb_pixels, decode_image_planes, image_buffer, read_polygon_points, read_rgb_pixels, read_text,
+        release_image_data,
     },
 };
 
@@ -1026,6 +1027,7 @@ pub async fn create_image(
         },
     )?;
     write_generic(context, output, public)?;
+    release_image_data(context, encoded_data, offset, length)?;
     Ok(1)
 }
 
@@ -1101,6 +1103,7 @@ mod tests {
             context.write_bytes(encoded.0, &bmp).unwrap();
             let output = context.alloc_raw(4).unwrap();
             create_image(&mut context, output, encoded, 0, bmp.len() as u32).await.unwrap();
+            assert!(!Allocator::is_allocated(&core, encoded.0 - 4, bmp.len() as u32 + 4).unwrap());
             let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
             let public: LgtImageHandle = read_generic(&context, image.0).unwrap();
             let framebuffer: lgt_wipic::WIPICFramebuffer = read_generic(&context, public.ptr_framebuffer).unwrap();
@@ -1139,7 +1142,6 @@ mod tests {
             for (address, size) in allocations {
                 assert!(!Allocator::is_allocated(&core, address, size).unwrap());
             }
-            assert!(Allocator::is_allocated(&core, encoded.0 - 4, bmp.len() as u32 + 4).unwrap());
             Ok(())
         })
     }

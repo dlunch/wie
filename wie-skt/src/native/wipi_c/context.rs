@@ -51,7 +51,7 @@ impl WIPICContext for SktWIPICContext {
         Ok(WIPICIndirectPtr(ptr + offset_of!(AllocationHeader, ptr_data) as u32))
     }
 
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+    fn read_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
         let Some(address) = memory.0.checked_sub(offset_of!(AllocationHeader, ptr_data) as u32) else {
             return Ok(None);
         };

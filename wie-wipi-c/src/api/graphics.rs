@@ -5,7 +5,7 @@ mod grp_context;
 mod image;
 
 pub use framebuffer::{FrameBuffer, PixelOperation, PixelOrder};
-pub use image::{decode_image_planes, image_buffer};
+pub use image::{decode_image_planes, image_buffer, release_image_data};
 
 use core::mem::size_of;
 
@@ -335,6 +335,7 @@ pub async fn create_image(
     let memory = context.alloc(size_of::<WIPICImage>() as WIPICWord)?;
     write_generic(context, context.data_ptr(memory)?, image)?;
     write_generic(context, ptr_image, memory)?;
+    release_image_data(context, image_data, offset, len)?;
 
     Ok(1) // MC_GRP_IMAGE_DONE
 }

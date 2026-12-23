@@ -61,7 +61,7 @@ impl WIPICContext for KtfWIPICContext {
         Ok(WIPICIndirectPtr(ptr))
     }
 
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+    fn read_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
         let [base, size]: [WIPICWord; 2] = read_generic(&self.core, memory.0)?;
         if base != memory.0 + 4 || !Allocator::is_allocated(&self.core, memory.0, size + 12)? {
             return Ok(None);
@@ -227,6 +227,44 @@ mod tests {
             let replacement_framebuffer: WIPICFramebuffer = read_generic(&context, context.data_ptr(replacement).unwrap()).unwrap();
             assert_eq!(replacement.0, handle.0);
             assert_eq!(replacement_framebuffer.buf.0, framebuffer.buf.0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn creating_an_image_releases_a_buffer_that_holds_only_that_image() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = KtfWIPICContext::new(core, system, jvm);
+
+            let framebuffer = graphics::create_offscreen_framebuffer(&mut context, 8, 8).await.unwrap();
+            let output = context.alloc_raw(4).unwrap();
+            let encoded = WIPICIndirectPtr(graphics::encode_image(&mut context, framebuffer, 0, 0, 8, 8, output).await.unwrap());
+            let len: u32 = read_generic(&context, output).unwrap();
+            let mut image = alloc::vec![0; len as usize];
+            context.read_bytes(context.data_ptr(encoded).unwrap(), &mut image).unwrap();
+
+            graphics::create_image(&mut context, output, encoded, 0, len).await.unwrap();
+            assert_eq!(kernel::alloc(&mut context, len).await.unwrap().0, encoded.0);
+
+            // Two images in one buffer.
+            let pack = kernel::alloc(&mut context, len * 2).await.unwrap();
+            for offset in [0, len] {
+                context.write_bytes(context.data_ptr(pack).unwrap() + offset, &image).unwrap();
+            }
+            for offset in [0, len] {
+                graphics::create_image(&mut context, output, pack, offset, len).await.unwrap();
+                assert!(context.live_allocation(pack).unwrap().is_some());
+            }
+
+            // A handle the app laid out inside its own allocation.
+            let pool = kernel::alloc(&mut context, len * 2).await.unwrap();
+            let inner = WIPICIndirectPtr(context.data_ptr(pool).unwrap());
+            write_generic(&mut context, inner.0, [inner.0 + 4, len]).unwrap();
+            context.write_bytes(context.data_ptr(inner).unwrap(), &image).unwrap();
+            graphics::create_image(&mut context, output, inner, 0, len).await.unwrap();
+            assert!(context.live_allocation(pool).unwrap().is_some());
             Ok(())
         })
     }

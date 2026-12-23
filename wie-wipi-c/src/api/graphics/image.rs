@@ -36,6 +36,20 @@ pub fn decode_image_planes(
     Ok((img_framebuffer.0, mask_framebuffer.0))
 }
 
+/// Frees the encoded data of a created image, which the platform takes over. Apps also pack several
+/// images into one buffer, create each by offset and free the buffer themselves, so a buffer that
+/// holds more than this image is left to the app.
+pub fn release_image_data(context: &mut dyn WIPICContext, buf: WIPICIndirectPtr, offset: WIPICWord, len: WIPICWord) -> Result<()> {
+    let Some(allocation) = context.live_allocation(buf)? else {
+        return Ok(());
+    };
+    if offset != 0 || context.data_ptr(buf)? + len < allocation.address + allocation.size {
+        return Ok(());
+    }
+
+    context.free_raw(allocation.address, allocation.size)
+}
+
 pub fn image_buffer(context: &mut dyn WIPICContext, img: WIPICFramebuffer, mask: WIPICFramebuffer) -> Result<Box<dyn Image>> {
     let pixels = FrameBuffer(img).image(context)?;
     if mask.buf.0 == 0 {

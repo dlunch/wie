@@ -22,17 +22,20 @@ pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
     async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>>;
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord>;
     fn alloc(&mut self, size: WIPICWord) -> Result<WIPICIndirectPtr>;
-    /// Finds the heap block of a handle `alloc` gave out, or `None` if the handle has no live block.
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>>;
+    /// Platform half of `live_allocation`, which fails if the header of the handle is unmapped.
+    fn read_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>>;
+    /// Finds the heap block of a handle `alloc` gave out, or `None` for any other pointer.
+    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        match self.read_allocation(memory) {
+            // The header of an arbitrary pointer may be unmapped.
+            Err(WieError::InvalidMemoryAccess(_)) => Ok(None),
+            allocation => allocation,
+        }
+    }
     /// Frees a handle `alloc` gave out and ignores anything else. Apps free handles twice, and by then
     /// the block may be free or belong to another allocation.
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
-        let allocation = match self.live_allocation(memory) {
-            // The header of an arbitrary pointer may be unmapped.
-            Err(WieError::InvalidMemoryAccess(_)) => None,
-            allocation => allocation?,
-        };
-        let Some(allocation) = allocation else {
+        let Some(allocation) = self.live_allocation(memory)? else {
             tracing::warn!("Ignoring free of {:#x}, which is not a live allocation", memory.0);
             return Ok(());
         };
