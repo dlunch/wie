@@ -1,3 +1,4 @@
+import AppTrackingTransparency
 import GoogleMobileAds
 import Tauri
 import UIKit
@@ -45,8 +46,15 @@ class PlatformPlugin: Plugin {
     }
 
     @objc func initializeAdvertising(_ invoke: Invoke) {
-        // Tauri loads the plugin on the main thread before dispatching commands.
-        invoke.resolve()
+        // The frontend loads its advertising scripts once this resolves, so the user answers before anything is collected for tracking.
+        Task { @MainActor in
+            // The system shows the tracking prompt only while the app is active.
+            if UIApplication.shared.applicationState != .active {
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) { break }
+            }
+            _ = await ATTrackingManager.requestTrackingAuthorization()
+            invoke.resolve()
+        }
     }
 }
 
