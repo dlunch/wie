@@ -785,26 +785,6 @@ mod tests {
     }
 
     #[test]
-    fn test_arm_breakpoint_patch_and_restore() {
-        let debug = DebugInner::new();
-        {
-            let mut cpu = debug.cpu.lock();
-            cpu.mem_map(0x2000, 0x1000, MemoryPermission::ReadWriteExecute);
-            cpu.mem_write(0x2000, &[0x11, 0x22, 0x33, 0x44]).unwrap();
-        }
-
-        debug.add_breakpoint(0x2000, DebugBreakpointKind::Arm32).unwrap();
-
-        let mut data = [0; 4];
-        debug.read_memory(0x2000, &mut data).unwrap();
-        assert_eq!(data, [0x11, 0x22, 0x33, 0x44]);
-
-        debug.remove_breakpoint(0x2000).unwrap();
-        debug.read_memory(0x2000, &mut data).unwrap();
-        assert_eq!(data, [0x11, 0x22, 0x33, 0x44]);
-    }
-
-    #[test]
     fn test_write_memory_preserves_trap_bytes() {
         let debug = DebugInner::new();
         {

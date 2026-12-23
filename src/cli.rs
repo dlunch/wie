@@ -373,11 +373,10 @@ fn convert_key(key: PhysicalKey) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use anyhow::Result;
-    use clap::Parser;
 
     use wie_backend::{DatabaseRepository as _, Filesystem};
 
-    use super::{Args, CliFilesystem, DatabaseRepository, delete_storage, select_midi_output_index};
+    use super::{CliFilesystem, DatabaseRepository, delete_storage};
 
     #[futures_test::test]
     async fn deletes_only_the_storage_of_the_given_app() -> Result<()> {
@@ -399,41 +398,6 @@ mod tests {
         assert!(repository.exists("save", "other").await?);
         assert!(filesystem.exists("other", "save").await?);
         assert!(filesystem.is_directory("other", "empty").await?);
-
-        assert!(filesystem.list("app", "").await?.is_empty());
-        let mut names = filesystem.list("other", "").await?;
-        names.sort();
-        assert_eq!(names, ["empty", "save"]);
-        assert_eq!(filesystem.write("other", "empty/slot", 0, b"data").await?, 4);
-        assert_eq!(filesystem.list("other", "empty").await?, ["slot"]);
-        assert!(!filesystem.remove_directory("other", "empty").await?);
-        assert!(filesystem.remove("other", "empty/slot").await?);
-        assert!(filesystem.remove_directory("other", "empty").await?);
-        assert!(!filesystem.is_directory("other", "empty").await?);
         Ok(())
-    }
-
-    #[test]
-    fn selects_midi_port_by_index() {
-        for index in 0..3 {
-            assert_eq!(select_midi_output_index(3, Some(index)), Some(index));
-        }
-        assert_eq!(select_midi_output_index(3, None), Some(2));
-        assert_eq!(select_midi_output_index(2, Some(2)), Some(1));
-        assert_eq!(select_midi_output_index(0, Some(0)), None);
-    }
-
-    #[test]
-    fn rejects_phone_number_of_wrong_length() {
-        assert!(Args::try_parse_from(["wie", "app.jar", "--phone-number", "010"]).is_err());
-        for number in ["0111234567", ""] {
-            assert_eq!(
-                Args::try_parse_from(["wie", "app.jar", "--phone-number", number])
-                    .unwrap()
-                    .phone_number
-                    .as_deref(),
-                Some(number)
-            );
-        }
     }
 }

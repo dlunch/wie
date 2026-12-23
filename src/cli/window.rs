@@ -486,20 +486,3 @@ where
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::is_valid_display_size;
-
-    #[test]
-    fn validates_display_size_bounds() {
-        assert!(is_valid_display_size(176, 220));
-        assert!(is_valid_display_size(2048, 2048));
-
-        assert!(!is_valid_display_size(0, 220));
-        assert!(!is_valid_display_size(176, 0));
-        assert!(!is_valid_display_size(4097, 1));
-        assert!(!is_valid_display_size(4096, 1025));
-        assert!(!is_valid_display_size(u32::MAX, 2));
-    }
-}

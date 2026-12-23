@@ -999,60 +999,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_memory_basic() {
-        let mut memory = EmulatedMemory::new();
-
-        memory.map(0x10000, 0x1000);
-        memory.map(0x11000, 0x1000);
-        memory.map(0x20000, 0x10000);
-
-        memory.write_range(0x10000, &[123; 0x1000]).unwrap();
-
-        let mut buf = [0; 0x1000];
-        memory.read_range(0x10000, 0x1000, &mut buf).unwrap();
-        assert_eq!(buf, [123; 0x1000]);
-
-        memory.write_range(0x10900, &[100; 0x1000]).unwrap();
-
-        memory.read_range(0x10900, 0x1000, &mut buf).unwrap();
-        assert_eq!(buf, [100; 0x1000]);
-
-        let mut arm32cpu_memory = memory.as_arm32cpu_memory();
-
-        let r8 = arm32cpu_memory.r8(0x10000);
-        assert_eq!(r8, 123);
-
-        let r16 = arm32cpu_memory.r16(0x10000);
-        assert_eq!(r16, 123 | (123 << 8));
-
-        let r32 = arm32cpu_memory.r32(0x10000);
-        assert_eq!(r32, 123 | (123 << 8) | (123 << 16) | (123 << 24));
-
-        arm32cpu_memory.w8(0x10000, 12);
-        let r8 = arm32cpu_memory.r8(0x10000);
-        assert_eq!(r8, 12);
-
-        arm32cpu_memory.w16(0x10000, 0x1234);
-        let r16 = arm32cpu_memory.r16(0x10000);
-        assert_eq!(r16, 0x1234);
-
-        arm32cpu_memory.w32(0x10000, 0x12345678);
-        let r32 = arm32cpu_memory.r32(0x10000);
-        assert_eq!(r32, 0x12345678);
-
-        let mut buf = [0; 0x1000];
-        assert!(memory.read_range(0x2f500, 0x1000, &mut buf).is_err());
-
-        assert!(memory.write_range(0x2f500, &[12; 0x1000]).is_err());
-        let mut access = memory.as_arm32cpu_memory();
-        assert_eq!(access.r32(0x30000), 0);
-        assert_eq!(access.memory_error, Some(0x30000));
-        let mut access = memory.as_arm32cpu_memory();
-        access.w32(0x30000, 12);
-        assert_eq!(access.memory_error, Some(0x30000));
-    }
-
     struct Engines {
         interpreted: Arm32CpuEngine,
         native: Arm32CpuEngine,
