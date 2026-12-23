@@ -16,7 +16,6 @@ use tauri::{AppHandle, Manager, State, ipc::Channel};
 use wie::load_emulator;
 use wie_backend::{
     AudioSink, DatabaseRepository as BackendDatabaseRepository, Event, Filesystem, Font, Instant as GuestInstant, KeyCode, Options, Platform, Screen,
-    create_zip,
 };
 use wie_core_arm_native::{NativeCache, NativeExecutor};
 
@@ -344,10 +343,10 @@ impl NativeSessionWorker {
                     }
                 }
                 if let Err(error) = emulator.tick() {
-                    if let Some(files) = emulator.take_fault_dump() {
+                    if let Some(dump) = emulator.take_fault_dump() {
                         let attachment = Attachment {
-                            buffer: create_zip(&files)?,
-                            filename: "guest.zip".into(),
+                            buffer: dump,
+                            filename: "guest-state.zz".into(),
                             ..Default::default()
                         };
                         // The scope of this session reports the error.

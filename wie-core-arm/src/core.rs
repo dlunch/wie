@@ -2,6 +2,7 @@ use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::
 use core::{future::pending, mem::size_of, ops::Range, slice::from_ref};
 
 use bytemuck::cast_slice;
+use miniz_oxide::deflate::{CompressionLevel, compress_to_vec_zlib};
 use spin::Mutex;
 
 use wie_backend::{Options, ProfileCallback, ProfileSample, YieldFuture};
@@ -12,7 +13,7 @@ use crate::{
     context::ArmCoreContext,
     engine::{Arm32CpuEngine, ArmEngine, ArmRegister, DebugInner, DebuggedArm32CpuEngine, EngineStopReason, MemoryPermission},
     function::{RegisteredFunction, RegisteredFunctionHolder},
-    state::{ArmCoreState, CapturedMemory, CapturedThread},
+    state::{ArmCoreState, CapturedThread, MemoryRange},
     thread::ThreadState,
     thread_wrapper::ArmCoreThreadWrapper,
 };
@@ -184,10 +185,10 @@ impl ArmCore {
         ArmCoreThreadWrapper::new(self.clone(), thread_id, entry)
     }
 
-    /// Takes the state at the fault that ended a guest thread, as the files of `ArmCoreState::into_files`.
-    pub fn take_fault_dump(&mut self) -> Option<BTreeMap<String, Vec<u8>>> {
+    /// Takes the state at the fault that ended a guest thread, as the zlib-compressed bytes of `ArmCoreState::to_bytes`.
+    pub fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
         let state = self.inner.lock().fault_state.take()?;
-        Some(state.into_files())
+        Some(compress_to_vec_zlib(&state.to_bytes(), CompressionLevel::DefaultLevel as u8))
     }
 
     pub fn delete_thread_context(&self, thread_id: ThreadId) {
@@ -516,24 +517,27 @@ impl ArmCore {
             .lock()
             .iter()
             .map(|(&id, thread)| CapturedThread {
-                id,
+                id: id as u32,
                 context: if Some(id) == running_thread { running_context } else { thread.context },
-                stacks: thread.stacks().cloned().collect(),
             })
             .collect();
 
         let mut inner = self.inner.lock();
+        let mut memory_ranges = Vec::new();
         let mut memory = Vec::new();
         for range in inner.engine.mapped_ranges() {
             let address = range.start as u32;
-            let mut bytes = vec![0; (range.end - range.start) as usize];
-            inner.engine.mem_read(address, bytes.len(), &mut bytes)?;
-            memory.push(CapturedMemory { address, bytes });
+            let size = (range.end - range.start) as usize;
+            let offset = memory.len();
+            memory.resize(offset + size, 0);
+            inner.engine.mem_read(address, size, &mut memory[offset..])?;
+            memory_ranges.push(MemoryRange { address, size: size as u32 });
         }
 
         Ok(ArmCoreState {
             running_thread,
             threads,
+            memory_ranges,
             memory,
         })
     }

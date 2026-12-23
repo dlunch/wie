@@ -214,7 +214,7 @@ impl Emulator for LgtEmulator {
         self.system.tick()
     }
 
-    fn take_fault_dump(&mut self) -> Option<BTreeMap<String, Vec<u8>>> {
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
         self.core.take_fault_dump()
     }
 }

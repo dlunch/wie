@@ -1,5 +1,6 @@
-use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
-use core::ops::Range;
+use alloc::vec::Vec;
+
+use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 
 use crate::{ThreadId, context::ArmCoreContext};
 
@@ -7,39 +8,49 @@ use crate::{ThreadId, context::ArmCoreContext};
 pub struct ArmCoreState {
     pub running_thread: Option<ThreadId>,
     pub threads: Vec<CapturedThread>,
-    pub memory: Vec<CapturedMemory>,
+    /// The contiguous ranges of mapped guest memory.
+    pub memory_ranges: Vec<MemoryRange>,
+    /// The contents of `memory_ranges`, one after another.
+    pub memory: Vec<u8>,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 pub struct CapturedThread {
-    pub id: ThreadId,
+    pub id: u32,
     pub context: ArmCoreContext,
-    /// The thread's own stack, then its alternate stacks in allocation order.
-    pub stacks: Vec<Range<u32>>,
 }
 
-/// A contiguous range of mapped guest memory.
-pub struct CapturedMemory {
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct MemoryRange {
     pub address: u32,
-    pub bytes: Vec<u8>,
+    pub size: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct StateHeader {
+    /// Zero if no thread was running. Thread ids start at one.
+    running_thread: u32,
+    thread_count: u32,
+    memory_range_count: u32,
 }
 
 impl ArmCoreState {
-    /// `threads.txt` describes the threads. Each memory range is a raw file named after its address.
-    pub fn into_files(self) -> BTreeMap<String, Vec<u8>> {
-        let mut threads = String::new();
-        for thread in &self.threads {
-            let marker = if Some(thread.id) == self.running_thread { " (running)" } else { "" };
-            threads += &format!("Thread {}{marker}\n{}", thread.id, thread.context);
-            for stack in &thread.stacks {
-                threads += &format!("Stack: {:#x}..{:#x}\n", stack.start, stack.end);
-            }
-            threads.push('\n');
-        }
-
-        let mut files = BTreeMap::from([("threads.txt".into(), threads.into_bytes())]);
-        for memory in self.memory {
-            files.insert(format!("{:08x}.bin", memory.address), memory.bytes);
-        }
-        files
+    /// A `StateHeader`, the `CapturedThread`s, the `MemoryRange`s and the memory.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let header = StateHeader {
+            running_thread: self.running_thread.unwrap_or(0) as u32,
+            thread_count: self.threads.len() as u32,
+            memory_range_count: self.memory_ranges.len() as u32,
+        };
+        [
+            bytes_of(&header),
+            cast_slice(&self.threads),
+            cast_slice(&self.memory_ranges),
+            &self.memory,
+        ]
+        .concat()
     }
 }
