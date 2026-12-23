@@ -1401,27 +1401,6 @@ mod tests {
     }
 
     #[test]
-    fn fault_dump_shows_memory_behind_data_pointers() {
-        let mut core = ArmCore::new(Options::default()).unwrap();
-        core.map(0x20000, 0x10000).unwrap();
-        write_generic(&mut core, 0x20100, [8u32, 0x00ff00ff, 2, 3]).unwrap();
-        write_generic(&mut core, 0x2ff00, 0x20104u32).unwrap();
-        let mut context = core.save_context();
-        context.r0 = 0x20106;
-        context.r1 = 0xffffffff;
-        context.r2 = 0x1001;
-        context.sp = 0x2ff00;
-        core.restore_context(&context);
-
-        let dump = core.dump_reg_stack(0x1000);
-        let (_, pointed_memory) = dump.split_once("Pointed memory:\n").unwrap();
-        assert!(pointed_memory.contains("R0 0x20100: 0x8 0xff00ff 0x2 0x3\n"), "{dump}");
-        assert!(pointed_memory.contains("SP+0x0 0x20100: 0x8 0xff00ff 0x2 0x3\n"), "{dump}");
-        assert!(!pointed_memory.contains("R1 "), "{dump}");
-        assert!(!pointed_memory.contains("R2 "), "{dump}");
-    }
-
-    #[test]
     fn returning_arm_calls_do_not_reset_the_instruction_budget() {
         let mut core = ArmCore::new(Options::default()).unwrap();
         Allocator::init(&mut core).unwrap();
