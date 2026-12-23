@@ -342,6 +342,16 @@ pub async fn execute(_context: &mut dyn WIPICContext, name: WIPICWord, parameter
     Err(WIPICError::Invalid.into())
 }
 
+pub async fn execute_ex(context: &mut dyn WIPICContext, service_name: WIPICWord, parameter_count: i32) -> WIPICMethodResult<i32> {
+    let service_name = read_null_terminated_string_bytes(context, service_name)?;
+    tracing::warn!(
+        "stub OEMC_knlExecuteEx({}, {parameter_count})",
+        encoding_rs::EUC_KR.decode(&service_name).0
+    );
+    // The service name does not identify an installed program.
+    Err(WIPICError::Invalid.into())
+}
+
 pub async fn load(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_count: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_knlLoad({name:#x}, {parameter_count})");
     // The library name does not identify an installed DLL.

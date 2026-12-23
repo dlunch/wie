@@ -16,7 +16,7 @@ use wie_backend::{
         string_width,
     },
 };
-use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
+use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
 use wipi_types::wipic::{WIPICDisplayInfo, WIPICError, WIPICFramebuffer, WIPICGraphicsContext, WIPICImage, WIPICIndirectPtr, WIPICWord};
 
@@ -981,6 +981,19 @@ pub fn read_polygon_points(
 
 pub async fn show_annunciator(_context: &mut dyn WIPICContext, screen: i32, set: u32) -> Result<i32> {
     tracing::warn!("stub OEMC_grpShowAnnunciator({screen}, {set})");
+
+    Ok(0)
+}
+
+pub async fn get_annunciator_info(context: &mut dyn WIPICContext, screen: i32, command: WIPICWord, rtn_buf: WIPICWord, buf_size: i32) -> Result<i32> {
+    let command = read_null_terminated_string_bytes(context, command)?;
+    tracing::warn!(
+        "stub OEMC_grpGetAnnunciatorInfo({screen}, {}, {rtn_buf:#x}, {buf_size})",
+        String::from_utf8_lossy(&command)
+    );
+
+    // No annunciator is drawn, so its origin, size and icon count are all zero.
+    write_null_terminated_string_bytes(context, rtn_buf, b"0")?;
 
     Ok(0)
 }
