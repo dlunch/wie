@@ -257,6 +257,10 @@ impl Emulator for J2MEEmulator {
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
     }
+
+    fn take_fault_dump(&mut self) -> Option<BTreeMap<String, Vec<u8>>> {
+        None
+    }
 }
 
 struct J2MEDescriptor {

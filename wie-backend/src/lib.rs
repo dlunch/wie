@@ -39,6 +39,8 @@ pub trait Emulator {
     fn handle_event(&mut self, event: Event);
     fn tick(&mut self) -> Result<NextTick>;
     fn is_preparing(&self) -> bool;
+    /// Takes the guest state at the fault behind an error of `tick`, as named files.
+    fn take_fault_dump(&mut self) -> Option<BTreeMap<String, Vec<u8>>>;
 }
 
 pub struct ProfileSample {
@@ -101,6 +103,23 @@ pub fn extract_zip(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
             Some(Ok((name, data)))
         })
         .collect::<Result<_>>()
+}
+
+pub fn create_zip(files: impl IntoIterator<Item = (impl AsRef<str>, impl AsRef<[u8]>)>) -> Result<Vec<u8>> {
+    extern crate std; // XXX
+
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, result::ZipResult, write::SimpleFileOptions};
+
+    let write = || -> ZipResult<Vec<u8>> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in files {
+            writer.start_file(name.as_ref(), SimpleFileOptions::default())?;
+            writer.write_all(data.as_ref())?;
+        }
+        Ok(writer.finish()?.into_inner())
+    };
+    write().map_err(|error| WieError::FatalError(format!("Failed to write zip archive: {error}")))
 }
 
 #[cfg(test)]

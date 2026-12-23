@@ -10,11 +10,13 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
+use sentry::protocol::Attachment;
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 use wie::load_emulator;
 use wie_backend::{
     AudioSink, DatabaseRepository as BackendDatabaseRepository, Event, Filesystem, Font, Instant as GuestInstant, KeyCode, Options, Platform, Screen,
+    create_zip,
 };
 use wie_core_arm_native::{NativeCache, NativeExecutor};
 
@@ -341,7 +343,18 @@ impl NativeSessionWorker {
                         *last = Instant::now();
                     }
                 }
-                emulator.tick()?;
+                if let Err(error) = emulator.tick() {
+                    if let Some(files) = emulator.take_fault_dump() {
+                        let attachment = Attachment {
+                            buffer: create_zip(&files)?,
+                            filename: "guest.zip".into(),
+                            ..Default::default()
+                        };
+                        // The scope of this session reports the error.
+                        sentry::configure_scope(|scope| scope.add_attachment(attachment));
+                    }
+                    return Err(error.into());
+                }
                 if !ready && !emulator.is_preparing() {
                     view.set_playing(true)?;
                     ready = true;

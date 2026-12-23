@@ -30,6 +30,7 @@ use web_sys::HtmlCanvasElement;
 
 use wie_backend::{
     DatabaseRepository as BackendDatabaseRepository, Emulator, Event, Filesystem, Font, Instant, KeyCode, NextTick, Options, Platform, Screen,
+    create_zip,
 };
 use wie_util::WieError;
 
@@ -331,6 +332,15 @@ impl WieWeb {
             NextTick::At(until) => Some((until.raw() as f64 - millis).max(0.0)),
             NextTick::Idle => None,
         })
+    }
+
+    /// Takes the guest state at the fault behind an error of `tick`, as a ZIP archive.
+    pub fn take_fault_dump(&mut self) -> Result<Option<Vec<u8>>, JsError> {
+        self.emulator
+            .take_fault_dump()
+            .map(create_zip)
+            .transpose()
+            .map_err(|error| JsError::new(&error.to_string()))
     }
 
     pub fn key_down(&mut self, key: String) -> Result<(), JsError> {

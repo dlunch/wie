@@ -171,4 +171,8 @@ impl Emulator for SktNativeEmulator {
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
     }
+
+    fn take_fault_dump(&mut self) -> Option<BTreeMap<String, Vec<u8>>> {
+        self.core.take_fault_dump()
+    }
 }

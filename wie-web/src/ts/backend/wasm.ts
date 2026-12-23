@@ -65,6 +65,9 @@ export const startWasmSession = (
       trapped = isWasmTrap(error);
       failed = true;
       cancel();
+      // A trap or panic leaves the emulator borrowed, so it cannot be called again.
+      const faultDump = trapped || rustPanic ? undefined : emulator.take_fault_dump();
+      if (faultDump) Sentry.getCurrentScope().addAttachment({ data: faultDump, filename: "guest.zip" });
       const cause = rustPanic ?? error;
       onEvent({ type: "error", message: String(cause), cause });
     }

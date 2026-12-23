@@ -1,12 +1,8 @@
-use std::{
-    collections::BTreeMap,
-    io::{Cursor, Write},
-};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use zip::{ZipWriter, write::SimpleFileOptions};
 
-use wie_backend::{Emulator, Options, Platform, extract_zip};
+use wie_backend::{Emulator, Options, Platform, create_zip, extract_zip};
 use wie_brew::BrewEmulator;
 use wie_gnex::GnexEmulator;
 use wie_j2me::{J2MEEmulator, J2MESuite};
@@ -253,12 +249,7 @@ pub fn validate_additional_archive(app_filename: &str, bytes: &[u8]) -> anyhow::
 
 /// Packs a JAD and its JAR into one MIDlet suite archive, so both are kept as a single app.
 pub fn pack_j2me_suite(jad_filename: &str, jad: &[u8], jar_filename: &str, jar: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-    for (filename, bytes) in [(jad_filename, jad), (jar_filename, jar)] {
-        writer.start_file(filename, SimpleFileOptions::default())?;
-        writer.write_all(bytes)?;
-    }
-    Ok(writer.finish()?.into_inner())
+    Ok(create_zip([(jad_filename, jad), (jar_filename, jar)])?)
 }
 
 pub fn load_emulator(

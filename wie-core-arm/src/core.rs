@@ -12,6 +12,7 @@ use crate::{
     context::ArmCoreContext,
     engine::{Arm32CpuEngine, ArmEngine, ArmRegister, DebugInner, DebuggedArm32CpuEngine, EngineStopReason, MemoryPermission},
     function::{RegisteredFunction, RegisteredFunctionHolder},
+    state::{ArmCoreState, CapturedMemory, CapturedThread},
     thread::ThreadState,
     thread_wrapper::ArmCoreThreadWrapper,
 };
@@ -44,6 +45,8 @@ pub(crate) struct ArmCoreInner {
     running_thread: Option<ThreadId>,
     /// The error that ends the running thread.
     fault_error: Option<WieError>,
+    /// The state at the first fault of a guest thread.
+    fault_state: Option<ArmCoreState>,
     /// The lowest address of the loaded images.
     image_base: u32,
     svc_handlers: BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>,
@@ -104,6 +107,7 @@ impl ArmCore {
             last_thread_id: 0,
             running_thread: None,
             fault_error: None,
+            fault_state: None,
             image_base: u32::MAX,
             svc_handlers: BTreeMap::new(),
             next_stub_address: FUNCTIONS_BASE,
@@ -178,6 +182,12 @@ impl ArmCore {
         tracing::info!("Create thread: {thread_id}");
 
         ArmCoreThreadWrapper::new(self.clone(), thread_id, entry)
+    }
+
+    /// Takes the state at the fault that ended a guest thread, as the files of `ArmCoreState::into_files`.
+    pub fn take_fault_dump(&mut self) -> Option<BTreeMap<String, Vec<u8>>> {
+        let state = self.inner.lock().fault_state.take()?;
+        Some(state.into_files())
     }
 
     pub fn delete_thread_context(&self, thread_id: ThreadId) {
@@ -487,12 +497,45 @@ impl ArmCore {
             error => WieError::FatalError(format!("{error}{context}")),
         };
         self.inner.lock().fault_error.get_or_insert(error);
+        let state = self.capture_state()?;
+        self.inner.lock().fault_state.get_or_insert(state);
         Ok(())
     }
 
     /// Takes the error of a fault that the running thread has had since the last call.
     pub fn take_fault_error(&self) -> Option<WieError> {
         self.inner.lock().fault_error.take()
+    }
+
+    fn capture_state(&self) -> Result<ArmCoreState> {
+        // The engine holds the registers of the running thread. `ThreadState` has them from the last switch.
+        let running_context = self.save_context();
+        let running_thread = self.inner.lock().running_thread;
+        let threads = self
+            .threads
+            .lock()
+            .iter()
+            .map(|(&id, thread)| CapturedThread {
+                id,
+                context: if Some(id) == running_thread { running_context } else { thread.context },
+                stacks: thread.stacks().cloned().collect(),
+            })
+            .collect();
+
+        let mut inner = self.inner.lock();
+        let mut memory = Vec::new();
+        for range in inner.engine.mapped_ranges() {
+            let address = range.start as u32;
+            let mut bytes = vec![0; (range.end - range.start) as usize];
+            inner.engine.mem_read(address, bytes.len(), &mut bytes)?;
+            memory.push(CapturedMemory { address, bytes });
+        }
+
+        Ok(ArmCoreState {
+            running_thread,
+            threads,
+            memory,
+        })
     }
 
     pub fn register_svc_handler<F, C, R, P>(&mut self, category: u32, handler: F, context: &C) -> Result<()>
@@ -1428,8 +1471,9 @@ mod tests {
         Allocator::init(&mut core).unwrap();
         core.register_svc_handler(1, ignore_guest_fault, &()).unwrap();
         core.load(&[0x01, 0xdf, 0x70, 0x47], 0x1000, 4).unwrap(); // svc #1; bx lr
-        core.load(&[0x08, 0x68], 0x2000, 2).unwrap(); // ldr r0, [r1]
+        core.load(&[0x2a, 0x20, 0x08, 0x68], 0x2000, 4).unwrap(); // movs r0, #42; ldr r0, [r1]
         core.load(&1u32.to_le_bytes(), 0x3000, 4).unwrap();
+        let _waiting_thread = core.run_in_thread(|| async { Ok(()) }).unwrap();
         let mut thread_core = core.clone();
         let thread = core
             .run_in_thread(move || async move { thread_core.run_function::<()>(0x1001, &[0, 0x20000]).await })
@@ -1442,6 +1486,10 @@ mod tests {
         };
         assert!(message.starts_with("Invalid memory access; address: 131072"), "{message}");
         assert_eq!(read_generic::<u32, _>(&core, 0x3000).unwrap(), 1);
+        let state = core.inner.lock().fault_state.take().unwrap();
+        assert_eq!(state.running_thread, Some(2));
+        assert_eq!(state.threads.iter().map(|thread| thread.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!((state.threads[1].context.pc, state.threads[1].context.r1), (0x2002, 0x20000));
     }
 
     #[test]
