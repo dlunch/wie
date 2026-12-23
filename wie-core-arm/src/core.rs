@@ -13,7 +13,7 @@ use crate::{
     context::ArmCoreContext,
     engine::{Arm32CpuEngine, ArmEngine, ArmRegister, DebugInner, DebuggedArm32CpuEngine, EngineStopReason, MemoryPermission},
     function::{RegisteredFunction, RegisteredFunctionHolder},
-    state::{ArmCoreState, CapturedThread, MemoryRange},
+    state::{ArmCoreState, CapturedThread, MemoryRange, ThreadStack},
     thread::ThreadState,
     thread_wrapper::ArmCoreThreadWrapper,
 };
@@ -521,6 +521,18 @@ impl ArmCore {
                 context: if Some(id) == running_thread { running_context } else { thread.context },
             })
             .collect();
+        let stacks = self
+            .threads
+            .lock()
+            .iter()
+            .flat_map(|(&id, thread)| {
+                thread.stacks().map(move |stack| ThreadStack {
+                    thread_id: id as u32,
+                    start: stack.start,
+                    end: stack.end,
+                })
+            })
+            .collect();
 
         let mut inner = self.inner.lock();
         let mut memory_ranges = Vec::new();
@@ -537,6 +549,7 @@ impl ArmCore {
         Ok(ArmCoreState {
             running_thread,
             threads,
+            stacks,
             memory_ranges,
             memory,
         })
