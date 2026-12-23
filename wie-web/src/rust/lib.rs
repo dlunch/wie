@@ -59,7 +59,6 @@ struct WieWebPlatform {
     database_repository: Box<dyn BackendDatabaseRepository>,
     filesystem: Box<dyn Filesystem>,
     host: Option<WasmHost>,
-    exited: Arc<AtomicBool>,
     font: Font,
     window: WindowImpl,
     external_waker: js_sys::Function,
@@ -70,14 +69,7 @@ unsafe impl Sync for WieWebPlatform {}
 unsafe impl Send for WieWebPlatform {}
 
 impl WieWebPlatform {
-    fn new(
-        window: WindowImpl,
-        font: Font,
-        audio_player: AudioPlayer,
-        host: Option<WasmHost>,
-        exited: Arc<AtomicBool>,
-        external_waker: js_sys::Function,
-    ) -> Self {
+    fn new(window: WindowImpl, font: Font, audio_player: AudioPlayer, host: Option<WasmHost>, external_waker: js_sys::Function) -> Self {
         let (database_repository, filesystem): (Box<dyn BackendDatabaseRepository>, Box<dyn Filesystem>) = match &host {
             Some(host) => (Box::new(host.clone()), Box::new(host.clone())),
             None => (Box::new(DatabaseRepository::new()), Box::new(WebFilesystem::new())),
@@ -87,7 +79,6 @@ impl WieWebPlatform {
             database_repository,
             filesystem,
             host,
-            exited,
             font,
             window,
             external_waker,
@@ -133,10 +124,6 @@ impl Platform for WieWebPlatform {
         tracing::info!("{}", string);
     }
 
-    fn exit(&self) {
-        self.exited.store(true, Ordering::SeqCst);
-    }
-
     fn wake(&self) {
         let _ = self.external_waker.call0(&JsValue::NULL);
     }
@@ -176,7 +163,6 @@ pub struct WieWeb {
     emulator: Box<dyn Emulator>,
     audio_player: AudioPlayer,
     host: Option<WasmHost>,
-    exited: Arc<AtomicBool>,
     should_redraw: Arc<AtomicBool>,
     key_events: HashMap<KeyCode, f64>,
 }
@@ -260,17 +246,9 @@ impl WieWeb {
     ) -> Result<WieWeb, JsValue> {
         (|| {
             let should_redraw = Arc::new(AtomicBool::new(true));
-            let exited = Arc::new(AtomicBool::new(false));
             let window = WindowImpl::new(canvas, should_redraw.clone());
             let font = Font::try_from_vec(font_data)?;
-            let platform = Box::new(WieWebPlatform::new(
-                window,
-                font,
-                audio_player.clone(),
-                host.clone(),
-                exited.clone(),
-                external_waker,
-            ));
+            let platform = Box::new(WieWebPlatform::new(window, font, audio_player.clone(), host.clone(), external_waker));
             let options = Options {
                 aot: Some(Box::new(aot::WasmExecutor::default())),
                 ..Default::default()
@@ -283,7 +261,6 @@ impl WieWeb {
                 emulator,
                 audio_player,
                 host,
-                exited,
                 should_redraw,
                 key_events: HashMap::new(),
             })
@@ -293,10 +270,6 @@ impl WieWeb {
 
     pub fn is_preparing(&self) -> bool {
         self.emulator.is_preparing()
-    }
-
-    pub fn is_exited(&self) -> bool {
-        self.exited.load(Ordering::SeqCst)
     }
 
     /// Queues the per-frame redraw request and key repeats; returns whether any event was queued.
@@ -321,15 +294,17 @@ impl WieWeb {
     }
 
     /// Runs one tick and returns the milliseconds until the emulator next needs one: 0 while a task is ready,
-    /// or `None` until a task is woken.
-    pub fn tick(&mut self) -> Result<Option<f64>, JsError> {
+    /// or `undefined` until a task is woken. Returns `"exited"` once the app exited.
+    #[wasm_bindgen(unchecked_return_type = "number | \"exited\" | undefined")]
+    pub fn tick(&mut self) -> Result<JsValue, JsError> {
         let next = self.emulator.tick().map_err(|e| JsError::new(&e.to_string()))?;
         let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
 
         Ok(match next {
-            NextTick::Ready => Some(0.0),
-            NextTick::At(until) => Some((until.raw() as f64 - millis).max(0.0)),
-            NextTick::Idle => None,
+            NextTick::Ready => 0.0.into(),
+            NextTick::At(until) => (until.raw() as f64 - millis).max(0.0).into(),
+            NextTick::Idle => JsValue::UNDEFINED,
+            NextTick::Exited => "exited".into(),
         })
     }
 

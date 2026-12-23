@@ -60,7 +60,7 @@ impl MIDlet {
         tracing::debug!("javax.microedition.midlet.MIDlet::notifyDestroyed({this:?})");
 
         // The MIDlet has already cleaned up as in destroyApp, which the application manager does not call here.
-        context.system().platform().exit();
+        context.system().exit();
 
         Ok(())
     }
@@ -94,13 +94,12 @@ impl MIDlet {
 
 #[cfg(test)]
 mod test {
-    use alloc::{boxed::Box, sync::Arc};
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use alloc::boxed::Box;
 
     use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
     use jvm_class_proto::{java_class, java_methods};
 
-    use test_utils::{TestPlatform, TestPlatformEvent, run_jvm_test_with_system};
+    use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wie_jvm_support::WieJvmContext;
     use wie_util::Result;
 
@@ -121,28 +120,21 @@ mod test {
 
     #[test]
     fn notify_destroyed_ends_the_application_without_destroy_app() -> Result<()> {
-        let exited = Arc::new(AtomicBool::new(false));
-        let observed = exited.clone();
-        let platform = TestPlatform::with_event_handler(move |event| {
-            if let TestPlatformEvent::Exit = event {
-                observed.store(true, Ordering::SeqCst);
-            }
-        });
         run_jvm_test_with_system(
             Box::new([get_protos().into(), Box::new([DestroyedMidlet::as_proto()])]),
-            Box::new(platform),
-            |jvm, _system| async move {
+            Box::new(TestPlatform::new()),
+            |jvm, system| async move {
                 let midlet = jvm.instantiate_class("test/DestroyedMidlet").await?;
                 let _: () = jvm
                     .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
                     .await?;
 
-                jvm.invoke_virtual(&midlet, "javax/microedition/midlet/MIDlet", "notifyDestroyed", "()V", ())
-                    .await
+                let _: () = jvm
+                    .invoke_virtual(&midlet, "javax/microedition/midlet/MIDlet", "notifyDestroyed", "()V", ())
+                    .await?;
+                system.yield_now().await;
+                panic!("the application must not run after notifyDestroyed")
             },
-        )?;
-
-        assert!(exited.load(Ordering::SeqCst));
-        Ok(())
+        )
     }
 }

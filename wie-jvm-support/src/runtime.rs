@@ -163,7 +163,7 @@ where
     }
 
     fn exit(&self, _status: i32) {
-        self.system.platform().exit();
+        self.system.exit();
     }
 
     fn now(&self) -> u64 {

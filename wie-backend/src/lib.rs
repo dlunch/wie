@@ -37,7 +37,7 @@ use wie_util::{Result, WieError};
 
 pub trait Emulator {
     fn handle_event(&mut self, event: Event);
-    /// An error means the app has failed and must not be ticked again.
+    /// After an error or `NextTick::Exited` the app has ended and must not be ticked again.
     fn tick(&mut self) -> Result<NextTick>;
     fn is_preparing(&self) -> bool;
 }

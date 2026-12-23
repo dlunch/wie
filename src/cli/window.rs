@@ -1,5 +1,5 @@
 use alloc::sync::Arc;
-use core::{fmt::Debug, fmt::Formatter, num::NonZeroU32};
+use core::{fmt::Debug, fmt::Formatter, num::NonZeroU32, ops::ControlFlow};
 use std::{fmt, sync::RwLock, time::Duration, vec};
 
 use fast_image_resize::ResizeAlg;
@@ -9,7 +9,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    event_loop::{ActiveEventLoop, ControlFlow as WinitControlFlow, EventLoop, EventLoopProxy},
     keyboard::PhysicalKey,
     window::{Window as WinitWindow, WindowId},
 };
@@ -45,7 +45,6 @@ pub enum WindowInternalEvent {
     Resize(u32, u32),
     RequestRedraw,
     Paint(Vec<u32>),
-    Quit,
 }
 
 pub enum WindowCallbackEvent {
@@ -61,12 +60,6 @@ pub struct WindowHandle {
 }
 
 impl WindowHandle {
-    pub fn send_quit_event(&self) {
-        if let Err(error) = self.send_event(WindowInternalEvent::Quit) {
-            tracing::warn!("Failed to send quit event: {error}");
-        }
-    }
-
     fn send_event(&self, event: WindowInternalEvent) -> wie_util::Result<()> {
         self.event_loop_proxy
             .send_event(event)
@@ -137,7 +130,7 @@ impl WindowImpl {
 
     pub fn run<C>(self, callback: C) -> anyhow::Result<()>
     where
-        C: FnMut(WindowCallbackEvent) -> wie_util::Result<()> + 'static,
+        C: FnMut(WindowCallbackEvent) -> wie_util::Result<ControlFlow<()>> + 'static,
     {
         const DEFAULT_USER_SCALE_FACTOR: f64 = 1.0;
         let (width, height) = read_display_size(&self.display_size);
@@ -235,7 +228,7 @@ impl Scaler {
 
 pub struct ApplicationHandlerImpl<C>
 where
-    C: FnMut(WindowCallbackEvent) -> wie_util::Result<()> + 'static,
+    C: FnMut(WindowCallbackEvent) -> wie_util::Result<ControlFlow<()>> + 'static,
 {
     /// Native scale factor of the emulator window.
     native_scale_factor: f64,
@@ -265,14 +258,17 @@ where
 
 impl<C> ApplicationHandlerImpl<C>
 where
-    C: FnMut(WindowCallbackEvent) -> wie_util::Result<()> + 'static,
+    C: FnMut(WindowCallbackEvent) -> wie_util::Result<ControlFlow<()>> + 'static,
 {
     fn callback(&mut self, event: WindowCallbackEvent, event_loop: &ActiveEventLoop) {
-        let result = (self.callback)(event);
-        if let Err(x) = result {
-            tracing::error!(target: "wie", "{x}");
+        match (self.callback)(event) {
+            Ok(ControlFlow::Continue(())) => {}
+            Ok(ControlFlow::Break(())) => event_loop.exit(),
+            Err(x) => {
+                tracing::error!(target: "wie", "{x}");
 
-            event_loop.exit();
+                event_loop.exit();
+            }
         }
     }
 
@@ -383,11 +379,11 @@ where
 
 impl<C> ApplicationHandler<WindowInternalEvent> for ApplicationHandlerImpl<C>
 where
-    C: FnMut(WindowCallbackEvent) -> wie_util::Result<()> + 'static,
+    C: FnMut(WindowCallbackEvent) -> wie_util::Result<ControlFlow<()>> + 'static,
 {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, _cause: StartCause) {
         self.callback(WindowCallbackEvent::Update, event_loop);
-        event_loop.set_control_flow(ControlFlow::wait_duration(Duration::from_millis(1)));
+        event_loop.set_control_flow(WinitControlFlow::wait_duration(Duration::from_millis(1)));
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -430,9 +426,6 @@ where
                 }
                 self.last_frame = data;
                 self.paint_last_frame();
-            }
-            WindowInternalEvent::Quit => {
-                event_loop.exit();
             }
         }
     }

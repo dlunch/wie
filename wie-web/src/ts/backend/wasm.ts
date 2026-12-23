@@ -119,7 +119,7 @@ export const startWasmSession = (
       clearTimeout(timeout);
       frameTick = false;
       const delay = emulator.tick();
-      if (emulator.is_exited()) {
+      if (delay === "exited") {
         void session.stop();
         return;
       }
