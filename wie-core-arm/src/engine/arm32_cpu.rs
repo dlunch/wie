@@ -397,8 +397,9 @@ impl EmulatedMemory {
     }
 
     fn is_mapped(&self, address: u32, size: usize) -> bool {
-        let page_start = address & !PAGE_MASK;
-        let page_end = (address + size as u32 + PAGE_MASK) & !PAGE_MASK;
+        // u64: a range may end at the top of the address space.
+        let page_start = (address & !PAGE_MASK) as u64;
+        let page_end = (address as u64 + size as u64 + PAGE_MASK as u64) & !(PAGE_MASK as u64);
 
         if self.pages[page_start as usize / PAGE_SIZE].bytes.is_none() {
             return false;
