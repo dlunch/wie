@@ -8,7 +8,7 @@ use wipi_types::ktf::mn::{MN_IMAGE_MARKER, MnImageDescriptor, MnImageHeader};
 use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError, read_generic};
 
-use crate::runtime::{image::IMAGE_BASE, with_arm_context};
+use crate::runtime::image::IMAGE_BASE;
 
 use super::{install_mn_platform, linker::link_classes, literals::link_string_literals, thread_context::set_mn_thread_context_slot};
 
@@ -95,10 +95,7 @@ pub async fn load_mn(core: &mut ArmCore, jvm: &Jvm, header: &[u8]) -> Result<()>
     set_mn_thread_context_slot(core, IMAGE_BASE + offset_of!(MnImageDescriptor, marker1) as u32)?;
     tracing::debug!("Loaded MN image at {IMAGE_BASE:#x}, entry {:#x}", image.fn_entry);
     let ptr_platform = install_mn_platform(core, jvm, image.ptr_dispatch)?;
-    let result = core
-        .run_function::<u32>(image.fn_entry, &[ptr_platform])
-        .await
-        .map_err(|error| with_arm_context(core, error))?;
+    let result = core.run_function::<u32>(image.fn_entry, &[ptr_platform]).await?;
     if result != 0 {
         return Err(WieError::FatalError(format!("MN entry failed with code {result:#x}")));
     }

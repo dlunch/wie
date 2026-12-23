@@ -3,7 +3,14 @@ mod stdlib;
 mod svc_ids;
 mod wipi_c;
 
-use alloc::{boxed::Box, collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
+use alloc::{
+    boxed::Box,
+    collections::BTreeMap,
+    string::{String, ToString},
+    sync::Arc,
+    vec,
+    vec::Vec,
+};
 use core::pin::Pin;
 
 use jvm::{Jvm, Result as JvmResult, runtime::JavaLangString};
@@ -43,10 +50,7 @@ impl SktCletContext {
     async fn run_function(&self, jvm: &Jvm, address: u32, args: &[u32]) -> JvmResult<()> {
         match self.core.clone().run_function(address, args).await {
             Ok(()) => Ok(()),
-            Err(error) => {
-                let message = format!("{error}{}", self.core.dump_reg_stack(daf::CODE_BASE));
-                Err(jvm.exception("net/wie/WieError", &message).await)
-            }
+            Err(error) => Err(jvm.exception("net/wie/WieError", &error.to_string()).await),
         }
     }
 }

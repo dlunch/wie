@@ -223,10 +223,7 @@ impl BrewEmulator {
         let host = system.clone();
         let task = core.run_in_thread(move || async move {
             cpu.prepare_execution().await?;
-            run(&mut cpu, &host, shell, archive.class_id).await.inspect_err(|err| {
-                let ctx = cpu.save_context();
-                tracing::error!("{err}, PC={:#x} LR={:#x} SP={:#x}", ctx.pc, ctx.lr, ctx.sp)
-            })
+            run(&mut cpu, &host, shell, archive.class_id).await
         })?;
         system.spawn(async move || task.await);
         Ok(Self { core, system })

@@ -7,10 +7,7 @@ use wipi_types::ktf::java::JavaExceptionHandler as RawJavaExceptionHandler;
 use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError, read_generic, write_generic};
 
-use crate::runtime::{
-    java::jvm_support::{JavaMethod, JavaMethodResult, JavaMethodRunResult, KtfJvmSupport},
-    with_arm_context,
-};
+use crate::runtime::java::jvm_support::{JavaMethod, JavaMethodResult, JavaMethodRunResult, KtfJvmSupport};
 
 use super::thread_context::{current_java_exception_handler, set_current_java_exception_handler};
 
@@ -36,14 +33,8 @@ pub async fn run_self_relocating_with_unwind(core: &mut ArmCore, mut pc: u32, mu
                 pc = next_pc;
                 args = vec![context_base, target];
             }
-            Err(e) => {
-                let error = match e {
-                    error @ WieError::JavaException(_) => {
-                        core.restore_context(&caller_context);
-                        error
-                    }
-                    error => with_arm_context(core, error),
-                };
+            Err(error) => {
+                core.restore_context(&caller_context);
                 break Err(error);
             }
         }

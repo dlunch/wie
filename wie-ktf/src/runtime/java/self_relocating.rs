@@ -25,7 +25,6 @@ use crate::runtime::{
         interface::{get_user_memory_interface, get_wipic_knl_interface},
         register_wipic_svc_handler,
     },
-    with_arm_context,
 };
 
 pub const SELF_RELOCATING_SIGNATURE: [u8; 12] = [0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00];
@@ -60,10 +59,7 @@ pub async fn load_self_relocating(
 
     tracing::debug!("Loaded at {IMAGE_BASE:#x}, size {:#x}, bss {bss_size:#x}", binary.data.len());
 
-    let ptr_wipi_exe = core
-        .run_function(IMAGE_BASE + 1, &[bss_size])
-        .await
-        .map_err(|error| with_arm_context(core, error))?;
+    let ptr_wipi_exe = core.run_function(IMAGE_BASE + 1, &[bss_size]).await?;
     tracing::debug!("Got wipi_exe {ptr_wipi_exe:#x}");
 
     let ptr_param_0 = Allocator::alloc(core, size_of::<InitParam0>() as u32)?;
@@ -125,18 +121,14 @@ pub async fn load_self_relocating(
             exe_interface_functions.fn_init,
             &[ptr_param_0, ptr_current_jvm_thread_context, ptr_class_base, ptr_param_3, ptr_param_4],
         )
-        .await
-        .map_err(|error| with_arm_context(core, error))?;
+        .await?;
 
     if result != 0 {
         return Err(WieError::FatalError(format!("Init failed with code {result:#x}")));
     }
 
     // call init
-    let result = core
-        .run_function::<u32>(wipi_exe.fn_init, &[])
-        .await
-        .map_err(|error| with_arm_context(core, error))?;
+    let result = core.run_function::<u32>(wipi_exe.fn_init, &[]).await?;
     if result != 0 {
         return Err(WieError::FatalError(format!("wipi init failed with code {result:#x}")));
     }

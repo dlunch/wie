@@ -1017,21 +1017,6 @@ mod test {
                     let words: [u32; 2] = read_generic(&core, ptr_data)?;
                     assert_eq!(words.to_vec(), expected);
                 }
-
-                if name == "arraycopy" {
-                    core.load(&[0x55, 0x24, 0x00, 0xe8], 0x10000, 0x1000)?; // movs r4, #0x55; undefined
-                    let mut faulting_method = raw;
-                    faulting_method.fn_body_native_or_exception_table = 0x10001;
-                    write_generic(&mut core, method.ptr_raw, faulting_method)?;
-                    let result = method.run(args.into_boxed_slice()).await;
-                    let Err(WieError::FatalError(message)) = result else {
-                        panic!("Expected an ARM instruction fault");
-                    };
-                    assert!(message.contains("Undefined instruction at 0x10002"), "{message}");
-                    assert!(message.contains("R4: 0x55"), "{message}");
-                    assert_eq!(core.save_context().r4, 0x55);
-                    write_generic(&mut core, method.ptr_raw, raw)?;
-                }
             }
 
             // A native body may store its result in the thread context and leave r0 unrelated.
