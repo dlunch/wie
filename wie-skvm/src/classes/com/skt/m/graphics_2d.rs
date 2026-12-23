@@ -138,16 +138,6 @@ impl Graphics2D {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "invalid draw mode").await);
         }
 
-        if sw < 0 || sh < 0 {
-            return Err(jvm
-                .exception("java/lang/IllegalArgumentException", "width and height must not be negative")
-                .await);
-        }
-
-        if sw == 0 || sh == 0 {
-            return Ok(());
-        }
-
         let graphics: ClassInstanceRef<Graphics> = jvm
             .get_field(&this, "com/skt/m/Graphics2D", "graphics", "Ljavax/microedition/lcdui/Graphics;")
             .await?;
@@ -233,13 +223,7 @@ impl Graphics2D {
     ) -> JvmResult<()> {
         tracing::debug!("com.skt.m.Graphics2D::invertRect({this:?}, {x}, {y}, {width}, {height})");
 
-        if width < 0 || height < 0 {
-            return Err(jvm
-                .exception("java/lang/IllegalArgumentException", "width and height must not be negative")
-                .await);
-        }
-
-        if width == 0 || height == 0 {
+        if width <= 0 || height <= 0 {
             return Ok(());
         }
 
@@ -303,7 +287,7 @@ impl Graphics2D {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, JavaError, Result as JvmResult};
+    use jvm::ClassInstanceRef;
     use test_utils::run_jvm_test;
 
     use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
@@ -463,6 +447,15 @@ mod test {
                         (0, 0, source.clone(), 0, 0, 1, 1, xor_mode),
                     )
                     .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &graphics_2d,
+                        "com/skt/m/Graphics2D",
+                        "drawImage",
+                        "(IILjavax/microedition/lcdui/Image;IIIII)V",
+                        (0, 0, source.clone(), 0, 0, -1, 1, copy_mode),
+                    )
+                    .await?;
 
                 let target_image = Image::image(&jvm, &target).await?;
                 let untouched = target_image.get_pixel(0, 0);
@@ -486,13 +479,9 @@ mod test {
                 let _: () = jvm
                     .invoke_virtual(&graphics_2d, "com/skt/m/Graphics2D", "invertRect", "(IIII)V", (0, 0, 0, 1))
                     .await?;
-                let negative_size: JvmResult<()> = jvm
+                let _: () = jvm
                     .invoke_virtual(&graphics_2d, "com/skt/m/Graphics2D", "invertRect", "(IIII)V", (0, 0, -1, 1))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = negative_size else {
-                    panic!("Graphics2D.invertRect accepted a negative width");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+                    .await?;
 
                 Ok(())
             },
