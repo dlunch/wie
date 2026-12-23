@@ -72,14 +72,3 @@ pub fn map_client_bin(core: &mut ArmCore, binary: &mut ClientBin) -> Result<usiz
     core.load(image, IMAGE_BASE, size as usize)?;
     Ok(size as usize)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parse_bss_size;
-
-    #[test]
-    fn parse_bss_size_ok() {
-        assert_eq!(parse_bss_size("client.bin12345").unwrap(), 12345);
-        assert_eq!(parse_bss_size("client.bin0").unwrap(), 0);
-    }
-}

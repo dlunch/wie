@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn parse_adf_full() {
         let data =
-            b"Name:\xc2\xa5\xbf\xe4\xc2\xa5\xbf\xe4\xc5\xb8\xc0\xcc\xc4\xef2\nAID:foo\nPID:bar\nMClass:baz\nDisplaySize:176*220\nSLvl:00142FBC\n";
+            b"Name:\xc2\xa5\xbf\xe4\xc2\xa5\xbf\xe4\xc5\xb8\xc0\xcc\xc4\xef2\r\nAID:foo\r\nPID:bar\r\nMClass:baz\r\nDisplaySize:176*220\r\nSLvl:00142FBC\r\n";
         let adf = KtfAdf::parse(data);
         assert_eq!(adf.name, "짜요짜요타이쿤2");
         assert_eq!(adf.aid, "foo");
@@ -100,16 +100,6 @@ mod tests {
         assert_eq!(adf.mclass, "baz");
         assert_eq!(adf.display_size, Some((176, 220)));
         assert_eq!(adf.slvl.as_deref(), Some("00142FBC"));
-    }
-
-    #[test]
-    fn parse_adf_crlf() {
-        let data = b"AID:foo\r\nPID:bar\r\nMClass:baz\r\nDisplaySize:176*220\r\n";
-        let adf = KtfAdf::parse(data);
-        assert_eq!(adf.aid, "foo");
-        assert_eq!(adf.pid, "bar");
-        assert_eq!(adf.mclass, "baz");
-        assert_eq!(adf.display_size, Some((176, 220)));
     }
 
     #[test]

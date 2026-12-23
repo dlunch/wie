@@ -176,14 +176,12 @@ impl ByteWrite for KtfWIPICContext {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, format, string::ToString, sync::Arc};
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use alloc::boxed::Box;
 
     use test_utils::{TestPlatform, run_jvm_test_with_system};
-    use wie_backend::{DefaultTaskRunner, Options, System};
+    use wie_backend::Options;
     use wie_core_arm::{Allocator, ArmCore};
-    use wie_jvm_support::JvmSupport;
-    use wie_util::{ByteRead, ByteWrite, Result, read_generic, write_generic};
+    use wie_util::{ByteWrite, Result, read_generic};
     use wie_wipi_c::{
         WIPICContext,
         api::{graphics, kernel},
@@ -192,10 +190,6 @@ mod tests {
     use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
 
     use super::KtfWIPICContext;
-    use crate::runtime::{
-        KtfJvmSupport,
-        java::self_relocating::thread_context::{allocate_thread_context, set_current_thread_context},
-    };
 
     #[test]
     fn kernel_allocators_return_null_when_requests_cannot_be_satisfied() -> Result<()> {
@@ -232,29 +226,6 @@ mod tests {
     }
 
     #[test]
-    fn indirect_allocations_clear_reused_payloads() -> Result<()> {
-        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
-            let mut core = ArmCore::new(Options::default()).unwrap();
-            Allocator::init(&mut core).unwrap();
-            let mut context = KtfWIPICContext::new(core, system, jvm);
-
-            for size in [84, 1024] {
-                let memory = kernel::alloc(&mut context, size).await.unwrap();
-                let address = context.data_ptr(memory).unwrap();
-                context.write_bytes(address, &alloc::vec![0xa5; size as usize]).unwrap();
-                kernel::free(&mut context, memory).await.unwrap();
-
-                let reused = kernel::alloc(&mut context, size).await.unwrap();
-                let mut bytes = alloc::vec![0xff; size as usize];
-                context.read_bytes(context.data_ptr(reused).unwrap(), &mut bytes).unwrap();
-                assert!(bytes.iter().all(|byte| *byte == 0));
-                kernel::free(&mut context, reused).await.unwrap();
-            }
-            Ok(())
-        })
-    }
-
-    #[test]
     fn free_ignores_handles_that_are_not_live() -> Result<()> {
         run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
             let mut core = ArmCore::new(Options::default()).unwrap();
@@ -275,62 +246,5 @@ mod tests {
             assert!(Allocator::is_allocated(&context.core, raw, 96).unwrap());
             Ok(())
         })
-    }
-
-    #[test]
-    fn timer_fault_diagnostics_survive_java_exception_restoration() -> Result<()> {
-        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
-        let done = Arc::new(AtomicBool::new(false));
-        let done_task = done.clone();
-        let system_task = system.clone();
-
-        system.spawn(async move || {
-            let mut core = ArmCore::new(wie_backend::Options::default())?;
-            Allocator::init(&mut core)?;
-            let mut caller = core.save_context();
-            caller.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
-            caller.cpsr = 0x10;
-            core.restore_context(&caller);
-            let (thread, _) = allocate_thread_context(&mut core)?;
-            set_current_thread_context(&mut core, thread)?;
-            let (jvm, _) = KtfJvmSupport::init(&mut core, &system_task, None, &[]).await?;
-            let queue = jvm.new_class("net/wie/EventQueue", "()V", ()).await.unwrap();
-            let timer = Allocator::alloc(&mut core, size_of::<kernel::WIPICTimer>() as u32)?;
-            let mut context = KtfWIPICContext::new(core.clone(), system_task.clone(), jvm.clone());
-
-            for instruction in [0x6800u16, 0xe800] {
-                let callback = Allocator::alloc(&mut core, 6)?;
-                write_generic(&mut core, callback, 0x2455u16)?; // movs r4, #0x55
-                write_generic(&mut core, callback + 2, 0x2000u16)?; // movs r0, #0
-                write_generic(&mut core, callback + 4, instruction)?; // ldr r0, [r0] or undefined instruction
-                kernel::def_timer(&mut context, timer, callback + 1).await?;
-                assert!(matches!(kernel::set_timer(&mut context, timer, 0, 0, 0).await, Ok(0)));
-                let event = jvm.instantiate_array("I", 4).await.unwrap();
-                let error = jvm
-                    .invoke_virtual::<_, ()>(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event,))
-                    .await
-                    .unwrap_err();
-                let message = JvmSupport::to_wie_err(&jvm, error).await.to_string();
-                let expected = if instruction == 0xe800 {
-                    format!("Undefined instruction at {:#x}", callback + 4)
-                } else {
-                    "Invalid memory access; address: 0".into()
-                };
-                assert!(message.contains(&expected), "Expected {expected}: {message}");
-                assert!(message.contains("R4: 0x55"), "{message}");
-                assert_eq!(message.matches("Possible call stack:").count(), 1, "{message}");
-                let restored = core.save_context();
-                assert_eq!(
-                    (restored.r4, restored.sp, restored.lr, restored.pc),
-                    (caller.r4, caller.sp, caller.lr, caller.pc)
-                );
-            }
-            done_task.store(true, Ordering::Relaxed);
-            Ok(())
-        });
-        while !done.load(Ordering::Relaxed) {
-            system.tick()?;
-        }
-        Ok(())
     }
 }

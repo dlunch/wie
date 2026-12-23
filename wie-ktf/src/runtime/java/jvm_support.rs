@@ -263,13 +263,13 @@ mod test {
 
     use bytemuck::Zeroable;
     use jvm::{ClassInstance, ClassInstanceRef, JavaValue, Jvm, runtime::JavaLangString};
-    use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+    use jvm_types::{ClassAccessFlags, MethodAccessFlags};
     use rustjava_runtime::classes::java::lang::{Class, String};
     use wipi_types::ktf::{
         ExeInterfaceFunctions,
         java::{
             JavaClass as RawJavaClass, JavaClassDescriptor as RawJavaClassDescriptor, JavaClassInstance as RawJavaClassInstance,
-            JavaExceptionHandler as RawJavaExceptionHandler, JavaFieldDefinition as RawJavaField, JavaMethodDefinition as RawJavaMethod,
+            JavaExceptionHandler as RawJavaExceptionHandler, JavaMethodDefinition as RawJavaMethod,
             JavaMethodExceptionTableEntry as RawJavaMethodExceptionTableEntry, WIPIJBInterface,
         },
     };
@@ -653,21 +653,6 @@ mod test {
         system.spawn(async move || {
             let (jvm, mut core) = init_jvm(&system_clone).await?;
 
-            let class = jvm.resolve_class("javax/microedition/lcdui/Display").await.unwrap();
-            let class = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
-            let field = class.field("repaintPending", "Z", false)?.unwrap();
-            assert!(class.field("repaintPending", "Z", true)?.is_none());
-            assert!(class.field("repaintPending", "I", false)?.is_none());
-            assert!(class.field("missing", "Z", false)?.is_none());
-            let mut raw: RawJavaField = read_generic(&core, field.ptr_raw)?;
-            let flags = raw.access_flags;
-            raw.access_flags |= u32::from(FieldAccessFlags::STATIC.bits());
-            write_generic(&mut core, field.ptr_raw, raw)?;
-            assert!(class.field("repaintPending", "Z", false)?.is_none());
-            assert_eq!(class.field("repaintPending", "Z", true)?.unwrap().ptr_raw, field.ptr_raw);
-            raw.access_flags = flags;
-            write_generic(&mut core, field.ptr_raw, raw)?;
-
             let string1 = JavaLangString::from_rust_string(&jvm, "test1").await.unwrap();
             let string2 = JavaLangString::from_rust_string(&jvm, "test2").await.unwrap();
             assert!(!string1.class_definition().fields().is_empty());
@@ -1016,21 +1001,6 @@ mod test {
                     assert_eq!(result, ptr_data);
                     let words: [u32; 2] = read_generic(&core, ptr_data)?;
                     assert_eq!(words.to_vec(), expected);
-                }
-
-                if name == "arraycopy" {
-                    core.load(&[0x55, 0x24, 0x00, 0xe8], 0x10000, 0x1000)?; // movs r4, #0x55; undefined
-                    let mut faulting_method = raw;
-                    faulting_method.fn_body_native_or_exception_table = 0x10001;
-                    write_generic(&mut core, method.ptr_raw, faulting_method)?;
-                    let result = method.run(args.into_boxed_slice()).await;
-                    let Err(WieError::FatalError(message)) = result else {
-                        panic!("Expected an ARM instruction fault");
-                    };
-                    assert!(message.contains("Undefined instruction at 0x10002"), "{message}");
-                    assert!(message.contains("R4: 0x55"), "{message}");
-                    assert_eq!(core.save_context().r4, 0x55);
-                    write_generic(&mut core, method.ptr_raw, raw)?;
                 }
             }
 

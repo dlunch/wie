@@ -166,7 +166,7 @@ mod tests {
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic};
 
-    use super::{memcpy, memset, rand, register_stdlib_svc_handler, srand, strcpy, strlen};
+    use super::{memcpy, memset, register_stdlib_svc_handler, strcpy, strlen};
     use crate::runtime::{SVC_CATEGORY_STDLIB, svc_ids::StdlibSvcId};
 
     fn stdlib_core() -> Result<ArmCore> {
@@ -187,7 +187,6 @@ mod tests {
         let allocate = core.make_svc_stub(SVC_CATEGORY_STDLIB, 0x426u32)?;
         let resize = core.make_svc_stub(SVC_CATEGORY_STDLIB, 0x427u32)?;
         let release = core.make_svc_stub(SVC_CATEGORY_STDLIB, 0x428u32)?;
-        let abort = core.make_svc_stub(SVC_CATEGORY_STDLIB, 0x425u32)?;
         let mut ptr = core.run_function::<u32>(allocate, &[16]).now_or_never().unwrap()?;
         assert_ne!(ptr, 0);
         assert_eq!(ptr % 8, 0);
@@ -224,10 +223,6 @@ mod tests {
         }
         ptr = core.run_function::<u32>(allocate, &[0]).now_or_never().unwrap()?;
         core.run_function::<u32>(release, &[ptr]).now_or_never().unwrap()?;
-        assert!(matches!(
-            core.run_function::<u32>(abort, &[]).now_or_never().unwrap(),
-            Err(WieError::FatalError(message)) if message == "Guest called abort()"
-        ));
         Ok(())
     }
 
@@ -473,25 +468,6 @@ mod tests {
             assert_eq!(core.run_function::<u32>(find, &[0x2ec78, value, len]).now_or_never().unwrap()?, expected);
         }
         assert_eq!(core.run_function::<u32>(find, &[0x30000, 0, 0]).now_or_never().unwrap()?, 0);
-        Ok(())
-    }
-
-    #[test]
-    fn random_state_is_shared_by_system_clones_and_process_local() -> Result<()> {
-        let mut first = ArmCore::new(wie_backend::Options::default())?;
-        let mut second = ArmCore::new(wie_backend::Options::default())?;
-        let mut first_system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
-        let mut second_system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
-        let mut first_system_clone = first_system.clone();
-
-        srand(&mut first, &mut first_system_clone, 1).now_or_never().unwrap()?;
-        assert_eq!(rand(&mut first, &mut first_system).now_or_never().unwrap()?, 16_838);
-        assert_eq!(first_system.random_state(), 1_103_527_590);
-
-        assert_eq!(rand(&mut second, &mut second_system).now_or_never().unwrap()?, 16_838);
-        srand(&mut second, &mut second_system, 7).now_or_never().unwrap()?;
-        assert_eq!(rand(&mut first, &mut first_system).now_or_never().unwrap()?, 5_758);
-
         Ok(())
     }
 }

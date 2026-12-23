@@ -162,7 +162,7 @@ mod tests {
     use wie_backend::Options;
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::Result;
-    use wie_wipi_c::{WIPICContext, api::kernel};
+    use wie_wipi_c::api::kernel;
 
     use super::SktWIPICContext;
 

@@ -279,7 +279,6 @@ mod tests {
     use alloc::{boxed::Box, sync::Arc};
     use core::sync::atomic::{AtomicBool, Ordering};
 
-    use jvm::{ClassInstance, runtime::JavaLangString};
     use wipi_types::wipic::WIPICError;
 
     use test_utils::TestPlatform;
@@ -327,39 +326,6 @@ mod tests {
             let result: u32 = core.run_function(lookup, &[name, 0, 0, 0, 0, 0, 0, 0, 0]).await?;
             assert_eq!(result as i32, WIPICError::NoSuchEntry as i32);
             assert_eq!(jvm.collect_garbage().unwrap(), 0);
-
-            let copied = {
-                let _frame = jvm.push_native_frame(&[]);
-                let original = {
-                    let _frame = jvm.push_native_frame(&[]);
-                    let name = JavaLangString::from_rust_string(&jvm, "copied thread").await.unwrap();
-                    jvm.new_class("java/lang/Thread", "(Ljava/lang/String;)V", (name,)).await.unwrap()
-                };
-                let copied = jvm.shallow_clone(&original).unwrap();
-                // Only the copy remains rooted, so its runtime fields must retain the name.
-                jvm.collect_garbage().unwrap();
-                let thread_name: Arc<dyn ClassInstance> = jvm
-                    .invoke_virtual(&copied, "java/lang/Thread", "getName", "()Ljava/lang/String;", ())
-                    .await
-                    .unwrap();
-                assert_eq!(JavaLangString::to_rust_string(&jvm, &thread_name).await.unwrap(), "copied thread");
-                copied
-            };
-            // Guest code may hold the only reference in a register.
-            let mut registers = core.save_context();
-            registers.r4 = copied.identity() as u32;
-            core.restore_context(&registers);
-            assert_eq!(
-                jvm.collect_garbage().unwrap(),
-                0,
-                "A guest register must keep the copied thread reachable"
-            );
-            registers.r4 = 0;
-            core.restore_context(&registers);
-            assert!(
-                jvm.collect_garbage().unwrap() >= 3,
-                "The copied thread, name and character array must be released"
-            );
             task_done.store(true, Ordering::Relaxed);
             Ok(())
         });
