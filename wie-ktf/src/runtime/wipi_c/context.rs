@@ -8,7 +8,7 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
+use wie_wipi_c::{WIPICAllocation, WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
 use crate::runtime::{KtfJvmSupport, with_arm_context};
 
@@ -61,23 +61,16 @@ impl WIPICContext for KtfWIPICContext {
         Ok(WIPICIndirectPtr(ptr))
     }
 
-    /// Frees a handle `alloc` gave out and ignores anything else. An app may free a handle twice, the
-    /// second time after the block has been reused; freeing it again would give away the block's new
-    /// owner or read a size from whatever the new owner wrote there.
-    fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
-        let live = match read_generic::<[u32; 2], _>(&self.core, memory.0) {
-            Ok([base, size]) => base == memory.0 + 4 && Allocator::is_allocated(&self.core, memory.0, size + 12).unwrap_or(false),
-            Err(_) => false,
-        };
-        if !live {
-            tracing::warn!("Ignoring free of {:#x}, which is not a live allocation", memory.0);
-            return Ok(());
+    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        let [base, size]: [WIPICWord; 2] = read_generic(&self.core, memory.0)?;
+        if base != memory.0 + 4 || !Allocator::is_allocated(&self.core, memory.0, size + 12)? {
+            return Ok(None);
         }
 
-        let size: u32 = read_generic(&self.core, memory.0 + 4)?;
-        Allocator::free(&mut self.core, memory.0, size + 12)?;
-
-        Ok(())
+        Ok(Some(WIPICAllocation {
+            address: memory.0,
+            size: size + 12,
+        }))
     }
 
     fn free_raw(&mut self, address: WIPICWord, size: WIPICWord) -> Result<()> {
@@ -269,7 +262,7 @@ mod tests {
             let mut context = KtfWIPICContext::new(core, system, jvm);
 
             // A handle freed twice, after its block went to another allocation, leaves that
-            // allocation alone; so does a pointer that was never a handle.
+            // allocation alone; so do pointers that were never handles, mapped or not.
             let memory = kernel::alloc(&mut context, 84).await.unwrap();
             kernel::free(&mut context, memory).await.unwrap();
             let raw = context.alloc_raw(96).unwrap();
@@ -278,6 +271,7 @@ mod tests {
             kernel::free(&mut context, memory).await.unwrap();
             assert!(Allocator::is_allocated(&context.core, raw, 96).unwrap());
             kernel::free(&mut context, WIPICIndirectPtr(raw + 16)).await.unwrap();
+            kernel::free(&mut context, WIPICIndirectPtr(0x10)).await.unwrap();
             assert!(Allocator::is_allocated(&context.core, raw, 96).unwrap());
             Ok(())
         })

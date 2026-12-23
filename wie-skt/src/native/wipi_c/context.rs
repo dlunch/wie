@@ -8,7 +8,7 @@ use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
 use wie_backend::{Event, Instant, System};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
+use wie_wipi_c::{WIPICAllocation, WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
 // The handset handle is the word immediately before the payload. MC_GETDPTR
 // dereferences it, and native callers can also address the following bytes inline.
@@ -51,13 +51,16 @@ impl WIPICContext for SktWIPICContext {
         Ok(WIPICIndirectPtr(ptr + offset_of!(AllocationHeader, ptr_data) as u32))
     }
 
-    fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
-        let ptr = memory
-            .0
-            .checked_sub(offset_of!(AllocationHeader, ptr_data) as u32)
-            .ok_or(WieError::InvalidMemoryAccess(memory.0))?;
-        let allocation: AllocationHeader = read_generic(&self.core, ptr)?;
-        Allocator::free(&mut self.core, ptr, allocation.size)
+    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        let Some(address) = memory.0.checked_sub(offset_of!(AllocationHeader, ptr_data) as u32) else {
+            return Ok(None);
+        };
+        let AllocationHeader { size, ptr_data } = read_generic(&self.core, address)?;
+        if ptr_data != address + size_of::<AllocationHeader>() as u32 || !Allocator::is_allocated(&self.core, address, size)? {
+            return Ok(None);
+        }
+
+        Ok(Some(WIPICAllocation { address, size }))
     }
 
     fn free_raw(&mut self, address: u32, size: u32) -> Result<()> {
@@ -148,5 +151,33 @@ impl ByteRead for SktWIPICContext {
 impl ByteWrite for SktWIPICContext {
     fn write_bytes(&mut self, address: u32, data: &[u8]) -> Result<()> {
         self.core.write_bytes(address, data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+
+    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use wie_backend::Options;
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::Result;
+    use wie_wipi_c::{WIPICContext, api::kernel};
+
+    use super::SktWIPICContext;
+
+    #[test]
+    fn free_releases_the_block_of_a_handle() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = SktWIPICContext { core, system, jvm };
+
+            let memory = kernel::alloc(&mut context, 84).await.unwrap();
+            kernel::free(&mut context, memory).await.unwrap();
+            let reused = kernel::alloc(&mut context, 84).await.unwrap();
+            assert_eq!(reused.0, memory.0);
+            Ok(())
+        })
     }
 }

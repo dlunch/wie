@@ -8,7 +8,7 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
+use wie_wipi_c::{WIPICAllocation, WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
 use crate::runtime::{LgtJvmSupport, with_arm_context};
 
@@ -54,11 +54,19 @@ impl WIPICContext for LgtWIPICContext {
         Ok(WIPICIndirectPtr(address + size_of::<WIPICWord>() as WIPICWord))
     }
 
-    fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
-        let base_address = memory.0 - size_of::<WIPICWord>() as WIPICWord;
+    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        let Some(address) = memory.0.checked_sub(size_of::<WIPICWord>() as WIPICWord) else {
+            return Ok(None);
+        };
+        let payload_size: WIPICWord = read_generic(&self.core, address)?;
+        let Some(size) = payload_size.checked_add(size_of::<WIPICWord>() as WIPICWord) else {
+            return Ok(None);
+        };
+        if !Allocator::is_allocated(&self.core, address, size)? {
+            return Ok(None);
+        }
 
-        let size: WIPICWord = read_generic(&self.core, base_address)?;
-        Allocator::free(&mut self.core, base_address, size + size_of::<WIPICWord>() as WIPICWord)
+        Ok(Some(WIPICAllocation { address, size }))
     }
 
     fn free_raw(&mut self, address: WIPICWord, size: WIPICWord) -> Result<()> {
