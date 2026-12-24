@@ -1,4 +1,4 @@
-use alloc::{collections::BTreeMap, format};
+use alloc::collections::BTreeMap;
 use core::mem::{offset_of, size_of, swap};
 
 use cranelift_codegen::{
@@ -11,11 +11,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variab
 use wie_core_arm_aot::{
     CompiledExit, RunFrame,
     ir::{
-        self, AluOp, BranchTarget, Condition, Instruction, MemoryOperand, Operand, Operation, Reg, RegionFlow, RegionIr, RegisterUsage, Shift,
-        ShiftAmount, Width,
+        self, AluOp, BranchTarget, Condition, Instruction, Operand, Operation, Reg, RegionFlow, RegionIr, RegisterUsage, Shift, ShiftAmount, Width,
     },
 };
-use wie_util::{Result, WieError};
 
 mod memory;
 
@@ -25,106 +23,7 @@ pub(crate) fn emit_region(
     context: &mut Context,
     builder_context: &mut FunctionBuilderContext,
     isa: &dyn TargetIsa,
-) -> Result<()> {
-    // The IR is public input: reject out-of-frame registers before creating native accesses.
-    let register = |register: &Reg| {
-        if register.index() > 15 {
-            Err(WieError::FatalError(format!("Native ARM register {} is out of range", register.index())))
-        } else {
-            Ok(())
-        }
-    };
-    let value = |value: &ir::Value| -> Result<()> {
-        if let ir::Value::Register(reg) = value {
-            register(reg)?;
-        }
-        Ok(())
-    };
-    let operand = |operand: &Operand| -> Result<()> {
-        value(&operand.value)?;
-        if let ShiftAmount::Register(reg) = &operand.amount {
-            register(reg)?;
-        }
-        Ok(())
-    };
-    let address = |address: &MemoryOperand| -> Result<()> {
-        value(&address.base)?;
-        operand(&address.offset)?;
-        if let Some(reg) = &address.write_back {
-            register(reg)?;
-        }
-        Ok(())
-    };
-    for instruction in ir.blocks.iter().flat_map(|block| &block.instructions) {
-        match &instruction.operation {
-            Operation::Alu {
-                destination, left, right, ..
-            } => {
-                if let Some(destination) = destination {
-                    register(destination)?;
-                }
-                value(left)?;
-                operand(right)?;
-            }
-            Operation::Branch { target, .. } => {
-                if let BranchTarget::Register(reg) = target {
-                    register(reg)?;
-                }
-            }
-            Operation::Load {
-                destination,
-                address: memory,
-                ..
-            } => {
-                register(destination)?;
-                address(memory)?;
-            }
-            Operation::Store {
-                value: source,
-                address: memory,
-                ..
-            } => {
-                value(source)?;
-                address(memory)?;
-            }
-            Operation::MultiplyAccumulate {
-                destination,
-                left,
-                right,
-                accumulate,
-                ..
-            } => {
-                for reg in [destination, left, right, accumulate] {
-                    register(reg)?;
-                }
-            }
-            Operation::MultiplyLong { low, high, left, right, .. } => {
-                for reg in [low, high, left, right] {
-                    register(reg)?;
-                }
-            }
-            Operation::ReadCpsr { destination } => register(destination)?,
-            Operation::WriteCpsr { value: source, .. } => value(source)?,
-            Operation::MultipleTransfer { base, .. } => register(base)?,
-            Operation::DoubleTransfer {
-                register: first,
-                address: memory,
-                ..
-            } => {
-                register(first)?;
-                register(&Reg::new(first.index() + 1))?;
-                address(memory)?;
-            }
-            Operation::Swap {
-                destination, address, value, ..
-            } => {
-                for reg in [destination, address, value] {
-                    register(reg)?;
-                }
-            }
-            Operation::Nop => {}
-        }
-    }
+) {
     for block in &mut ir.blocks {
         block.eliminate_dead_alu_stores();
     }
@@ -298,7 +197,6 @@ pub(crate) fn emit_region(
     emitter.builder.ins().return_(&[reason]);
     emitter.builder.seal_all_blocks();
     emitter.builder.finalize(isa.frontend_config());
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -911,7 +809,7 @@ mod tests {
     };
     use wie_core_arm_aot::{
         RegionKey,
-        ir::{BasicBlock, MemoryAddress},
+        ir::{BasicBlock, MemoryAddress, MemoryOperand},
     };
 
     use super::*;
@@ -1049,7 +947,7 @@ mod tests {
             context.func.signature.returns.push(AbiParam::new(types::I32));
             let flow = ir.control_flow();
             assert_eq!(flow.live_flag_updates[..5], [2, 0, 0, 0, 0]);
-            emit_region(&mut ir, flow, &mut context, &mut FunctionBuilderContext::new(), isa.as_ref()).unwrap();
+            emit_region(&mut ir, flow, &mut context, &mut FunctionBuilderContext::new(), isa.as_ref());
             let blocks: Vec<_> = context.func.layout.blocks().collect();
             let mut backedge = false;
             let mut calls = 0;

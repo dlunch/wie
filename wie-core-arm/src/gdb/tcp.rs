@@ -140,7 +140,7 @@ mod tests {
         Allocator::init(&mut core).unwrap();
         core.load(&[0x01, 0x30, 0xfd, 0xe7], 0x1000, 4).unwrap(); // add r0, #1; b 0x1000
         let _parked = core.run_in_thread(|| async { Ok(()) }).unwrap();
-        let mut context = core.read_thread_context(1).unwrap();
+        let mut context = core.read_thread_context(1);
         context.r0 = 42;
         core.write_thread_context(1, &context);
 

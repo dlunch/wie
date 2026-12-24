@@ -176,10 +176,7 @@ impl Method for JavaMethod {
                 core.restore_context(&caller);
                 Err(JavaError::JavaException(codec.object_from_raw(ptr_raw)))
             }
-            Err(error) => {
-                let message = error.to_string();
-                Err(jvm.exception("net/wie/WieError", &message).await)
-            }
+            Err(error) => Err(jvm.exception("net/wie/WieError", &error.to_string()).await),
         }
     }
 

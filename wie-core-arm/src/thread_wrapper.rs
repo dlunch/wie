@@ -14,16 +14,16 @@ pub struct ArmCoreThreadWrapper {
 }
 
 impl ArmCoreThreadWrapper {
-    pub fn new<F, Fut>(core: ArmCore, thread_id: ThreadId, entry: F) -> Result<Self>
+    pub fn new<F, Fut>(core: ArmCore, thread_id: ThreadId, entry: F) -> Self
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        Ok(Self {
+        Self {
             core,
             thread_id,
             future: Box::pin(entry()),
-        })
+        }
     }
 }
 

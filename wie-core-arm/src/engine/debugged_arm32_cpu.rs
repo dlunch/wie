@@ -13,7 +13,7 @@ use wie_util::{Result as WieResult, WieError};
 
 use crate::{ThreadId, context::ArmCoreContext};
 
-use super::{Arm32CpuEngine, ArmEngine, ArmRegister, EngineRunResult, EngineStopReason, MemoryPermission};
+use super::{Arm32CpuEngine, ArmEngine, ArmRegister, EngineRunResult, EngineStopReason};
 
 #[derive(Copy, Clone)]
 enum ResumeMode {
@@ -62,11 +62,11 @@ struct SoftwareBreakpoint {
     patched: bool,
 }
 
-fn overlay_breakpoint_originals(breakpoints: &BTreeMap<u32, SoftwareBreakpoint>, start_addr: u32, data: &mut [u8], filter_patched: bool) {
+fn overlay_breakpoint_originals(breakpoints: &BTreeMap<u32, SoftwareBreakpoint>, start_addr: u32, data: &mut [u8]) {
     let end = start_addr + data.len() as u32;
 
     for (&addr, bp) in breakpoints.iter() {
-        if filter_patched && !bp.patched {
+        if !bp.patched {
             continue;
         }
 
@@ -156,55 +156,17 @@ impl DebugInner {
     }
 
     pub(crate) fn read_registers(&self) -> ArmCoreContext {
-        let cpu = self.cpu.lock();
-
-        ArmCoreContext {
-            r0: cpu.reg_read(ArmRegister::R0),
-            r1: cpu.reg_read(ArmRegister::R1),
-            r2: cpu.reg_read(ArmRegister::R2),
-            r3: cpu.reg_read(ArmRegister::R3),
-            r4: cpu.reg_read(ArmRegister::R4),
-            r5: cpu.reg_read(ArmRegister::R5),
-            r6: cpu.reg_read(ArmRegister::R6),
-            r7: cpu.reg_read(ArmRegister::R7),
-            r8: cpu.reg_read(ArmRegister::R8),
-            sb: cpu.reg_read(ArmRegister::SB),
-            sl: cpu.reg_read(ArmRegister::SL),
-            fp: cpu.reg_read(ArmRegister::FP),
-            ip: cpu.reg_read(ArmRegister::IP),
-            sp: cpu.reg_read(ArmRegister::SP),
-            lr: cpu.reg_read(ArmRegister::LR),
-            pc: cpu.reg_read(ArmRegister::PC),
-            cpsr: cpu.reg_read(ArmRegister::Cpsr),
-        }
+        ArmCoreContext::save(&*self.cpu.lock())
     }
 
     pub(crate) fn write_registers(&self, regs: &ArmCoreContext) {
-        let mut cpu = self.cpu.lock();
-
-        cpu.reg_write(ArmRegister::R0, regs.r0);
-        cpu.reg_write(ArmRegister::R1, regs.r1);
-        cpu.reg_write(ArmRegister::R2, regs.r2);
-        cpu.reg_write(ArmRegister::R3, regs.r3);
-        cpu.reg_write(ArmRegister::R4, regs.r4);
-        cpu.reg_write(ArmRegister::R5, regs.r5);
-        cpu.reg_write(ArmRegister::R6, regs.r6);
-        cpu.reg_write(ArmRegister::R7, regs.r7);
-        cpu.reg_write(ArmRegister::R8, regs.r8);
-        cpu.reg_write(ArmRegister::SB, regs.sb);
-        cpu.reg_write(ArmRegister::SL, regs.sl);
-        cpu.reg_write(ArmRegister::FP, regs.fp);
-        cpu.reg_write(ArmRegister::IP, regs.ip);
-        cpu.reg_write(ArmRegister::SP, regs.sp);
-        cpu.reg_write(ArmRegister::LR, regs.lr);
-        cpu.reg_write(ArmRegister::PC, regs.pc);
-        cpu.reg_write(ArmRegister::Cpsr, regs.cpsr);
+        regs.restore(&mut *self.cpu.lock());
     }
 
     pub(crate) fn read_memory(&self, start_addr: u32, data: &mut [u8]) -> WieResult<usize> {
-        let result = self.cpu.lock().mem_read(start_addr, data.len(), data)?;
+        let result = self.cpu.lock().mem_read(start_addr, data)?;
         let breakpoints = self.breakpoints.lock();
-        overlay_breakpoint_originals(&breakpoints, start_addr, data, true);
+        overlay_breakpoint_originals(&breakpoints, start_addr, data);
 
         Ok(result)
     }
@@ -323,7 +285,7 @@ impl DebugInner {
         let mut original = [0; 4];
         {
             let mut cpu = self.cpu.lock();
-            cpu.mem_read(addr, original_len, &mut original[..original_len])?;
+            cpu.mem_read(addr, &mut original[..original_len])?;
             cpu.mem_write(addr, &kind.patch_bytes()[..patch_len])?;
         }
 
@@ -548,20 +510,16 @@ impl ArmEngine for DebuggedArm32CpuEngine {
         self.debug.cpu.lock().reg_read(reg)
     }
 
-    fn mem_map(&mut self, address: u32, size: usize, permission: MemoryPermission) {
-        self.debug.cpu.lock().mem_map(address, size, permission)
+    fn mem_map(&mut self, address: u32, size: usize) {
+        self.debug.cpu.lock().mem_map(address, size)
     }
 
     fn mem_write(&mut self, address: u32, data: &[u8]) -> WieResult<()> {
         self.debug.cpu.lock().mem_write(address, data)
     }
 
-    fn mem_read(&mut self, address: u32, size: usize, result: &mut [u8]) -> WieResult<usize> {
-        self.debug.cpu.lock().mem_read(address, size, result)
-    }
-
-    fn is_mapped(&self, address: u32, size: usize) -> bool {
-        self.debug.cpu.lock().is_mapped(address, size)
+    fn mem_read(&mut self, address: u32, result: &mut [u8]) -> WieResult<usize> {
+        self.debug.cpu.lock().mem_read(address, result)
     }
 
     fn mapped_ranges(&self) -> Vec<Range<u64>> {
@@ -617,7 +575,7 @@ mod tests {
         extern crate std;
 
         let mut engine = DebuggedArm32CpuEngine::new();
-        engine.mem_map(0x1000, 0x2000, MemoryPermission::ReadWriteExecute);
+        engine.mem_map(0x1000, 0x2000);
         engine.debug.resume(vec![1, 2], None);
         let mut contexts = Vec::new();
         for thread_id in [1, 2] {
@@ -653,7 +611,7 @@ mod tests {
         extern crate std;
 
         let mut engine = DebuggedArm32CpuEngine::new();
-        engine.mem_map(0x1000, 0x1000, MemoryPermission::ReadWriteExecute);
+        engine.mem_map(0x1000, 0x1000);
         engine.mem_write(0x1000, &[0x01, 0x30, 0x01, 0x30]).unwrap(); // add r0, #1; add r0, #1
         engine.debug.add_breakpoint(0x1000, DebugBreakpointKind::Thumb16).unwrap();
         let debug = engine.debug.clone();
@@ -672,7 +630,7 @@ mod tests {
             let reason = debug.recv_stop_event_timeout(Duration::from_secs(1));
             let context = debug.read_registers();
             let mut instruction = [0; 2];
-            debug.cpu.lock().mem_read(0x1000, 2, &mut instruction).unwrap();
+            debug.cpu.lock().mem_read(0x1000, &mut instruction).unwrap();
             stops.push((reason, context, instruction));
             debug.resume(next_thread.into_iter().collect(), next_thread.map(|id| vec![id]));
         }
@@ -692,7 +650,7 @@ mod tests {
 
         for stepping in [false, true] {
             let mut engine = DebuggedArm32CpuEngine::new();
-            engine.mem_map(0x1000, 4, MemoryPermission::ReadWriteExecute);
+            engine.mem_map(0x1000, 4);
             engine.mem_write(0x1000, &[0x01, 0x30, 0x01, 0x30]).unwrap();
             engine.reg_write(ArmRegister::Cpsr, 0x3f);
             engine.reg_write(ArmRegister::PC, 0x1001);
@@ -730,7 +688,7 @@ mod tests {
             assert_eq!(engine.reg_read(ArmRegister::R0), 0);
             assert_eq!(engine.pending_breakpoint_step.get(&1), Some(&0x1000));
             let mut trap = [0; 2];
-            engine.mem_read(0x1000, 2, &mut trap).unwrap();
+            engine.mem_read(0x1000, &mut trap).unwrap();
             assert_eq!(trap, [0x00, 0xbe]);
             assert!(debug.stop_event_rx.is_empty());
 
@@ -754,7 +712,7 @@ mod tests {
             assert_eq!(engine.reg_read(ArmRegister::PC), 0x1002);
             assert_eq!(engine.reg_read(ArmRegister::R0), 1);
             assert!(!engine.pending_breakpoint_step.contains_key(&1));
-            engine.mem_read(0x1000, 2, &mut trap).unwrap();
+            engine.mem_read(0x1000, &mut trap).unwrap();
             assert_eq!(trap, [0x00, 0xbe]);
             assert!(debug.stop_event_rx.is_empty());
             if let Some(stopped) = stopped {
@@ -768,7 +726,7 @@ mod tests {
         extern crate std;
 
         let mut engine = DebuggedArm32CpuEngine::new();
-        engine.mem_map(0x1000, 0x1000, MemoryPermission::ReadWriteExecute);
+        engine.mem_map(0x1000, 0x1000);
         engine.mem_write(0x1000, &[0x01, 0x30, 0x01, 0x30, 0x01, 0xdf]).unwrap(); // add r0, #1; add r0, #1; svc #1
         engine.reg_write(ArmRegister::Cpsr, 0x3f);
         engine.reg_write(ArmRegister::PC, 0x1001);
@@ -793,7 +751,7 @@ mod tests {
         let debug = DebugInner::new();
         {
             let mut cpu = debug.cpu.lock();
-            cpu.mem_map(0x3000, 0x1000, MemoryPermission::ReadWriteExecute);
+            cpu.mem_map(0x3000, 0x1000);
             cpu.mem_write(0x3000, &[0xAA, 0xBB, 0xCC, 0xDD]).unwrap();
         }
 
@@ -806,12 +764,12 @@ mod tests {
         assert_eq!(data, [0x11, 0x22]);
 
         let mut raw = [0; 2];
-        debug.cpu.lock().mem_read(0x3000, 2, &mut raw).unwrap();
+        debug.cpu.lock().mem_read(0x3000, &mut raw).unwrap();
         assert_eq!(raw, [0x00, 0xbe]);
 
         debug.remove_breakpoint(0x3001).unwrap();
         let mut final_data = [0; 2];
-        debug.cpu.lock().mem_read(0x3000, 2, &mut final_data).unwrap();
+        debug.cpu.lock().mem_read(0x3000, &mut final_data).unwrap();
         assert_eq!(final_data, [0x11, 0x22]);
     }
 }

@@ -1,6 +1,8 @@
 use alloc::vec::Vec;
 use core::{iter::once, ops::Range};
 
+use bytemuck::Zeroable;
+
 use wie_util::Result;
 
 use crate::{Allocator, ArmCore, context::ArmCoreContext};
@@ -18,23 +20,9 @@ impl ThreadState {
     pub fn new(mut core: ArmCore) -> Result<Self> {
         let stack_base = Allocator::alloc(&mut core, STACK_SIZE)?;
         let context = ArmCoreContext {
-            r0: 0,
-            r1: 0,
-            r2: 0,
-            r3: 0,
-            r4: 0,
-            r5: 0,
-            r6: 0,
-            r7: 0,
-            r8: 0,
-            sb: 0,
-            sl: 0,
-            fp: 0,
-            ip: 0,
             sp: stack_base + STACK_SIZE,
-            lr: 0,
-            pc: 0,
             cpsr: 0x10, // USR32
+            ..ArmCoreContext::zeroed()
         };
 
         Ok(Self {

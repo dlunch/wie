@@ -11,7 +11,7 @@ use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generi
 use crate::{
     Allocator, EmulatedFunction, ResultWriter, ThreadId,
     context::ArmCoreContext,
-    engine::{Arm32CpuEngine, ArmEngine, ArmRegister, DebugInner, DebuggedArm32CpuEngine, EngineStopReason, MemoryPermission},
+    engine::{Arm32CpuEngine, ArmEngine, ArmRegister, DebugInner, DebuggedArm32CpuEngine, EngineStopReason},
     function::{RegisteredFunction, RegisteredFunctionHolder},
     state::{ArmCoreState, CapturedThread, MemoryRange, ThreadStack},
     thread::ThreadState,
@@ -93,8 +93,8 @@ impl ArmCore {
             Box::new(Arm32CpuEngine::with_backend(aot))
         };
 
-        engine.mem_map(FUNCTIONS_BASE, FUNCTIONS_SIZE, MemoryPermission::ReadExecute);
-        engine.mem_map(GLOBAL_DATA_BASE, 0x4000, MemoryPermission::ReadWriteExecute);
+        engine.mem_map(FUNCTIONS_BASE, FUNCTIONS_SIZE);
+        engine.mem_map(GLOBAL_DATA_BASE, 0x4000);
 
         let profile = profile.map(|callback| ProfileState {
             samples: BTreeMap::new(),
@@ -140,9 +140,7 @@ impl ArmCore {
     pub fn load(&mut self, data: &[u8], address: u32, map_size: usize) -> Result<()> {
         let mut inner = self.inner.lock();
 
-        inner
-            .engine
-            .mem_map(address, map_size.next_multiple_of(0x1000), MemoryPermission::ReadWriteExecute);
+        inner.engine.mem_map(address, map_size.next_multiple_of(0x1000));
         inner.engine.mem_write(address, data)?;
         inner.engine.record_image(address, data.len());
         inner.image_base = inner.image_base.min(address);
@@ -182,7 +180,7 @@ impl ArmCore {
 
         tracing::info!("Create thread: {thread_id}");
 
-        ArmCoreThreadWrapper::new(self.clone(), thread_id, entry)
+        Ok(ArmCoreThreadWrapper::new(self.clone(), thread_id, entry))
     }
 
     /// Takes the state at the fault that ended a guest thread, as the zlib-compressed bytes of `ArmCoreState::to_bytes`.
@@ -202,10 +200,8 @@ impl ArmCore {
         ThreadContextGuard::new(self.clone(), thread_id)
     }
 
-    pub fn read_thread_context(&self, thread_id: ThreadId) -> Result<ArmCoreContext> {
-        let context = self.threads.lock().get(&thread_id).unwrap().context;
-
-        Ok(context)
+    pub fn read_thread_context(&self, thread_id: ThreadId) -> ArmCoreContext {
+        self.threads.lock().get(&thread_id).unwrap().context
     }
 
     pub fn write_thread_context(&mut self, thread_id: ThreadId, context: &ArmCoreContext) {
@@ -277,7 +273,7 @@ impl ArmCore {
         for _ in 0..PROFILE_MAX_STACK {
             // Thumb frame: [saved R7 | saved LR] at [r7].
             let mut buf = [0u8; 8];
-            if inner.engine.mem_read(r7, 8, &mut buf).is_err() {
+            if inner.engine.mem_read(r7, &mut buf).is_err() {
                 break;
             }
             let prev_r7 = u32::from_le_bytes(buf[0..4].try_into().unwrap());
@@ -490,6 +486,10 @@ impl ArmCore {
         if !in_thread || matches!(error, WieError::JavaException(_) | WieError::JavaExceptionUnwind { .. }) {
             return Err(error);
         }
+        // The error of a nested synchronous call passes through here again after the call has recorded it.
+        if self.inner.lock().fault_error.is_some() {
+            return Ok(());
+        }
 
         let context = self.dump_reg_stack();
         let error = match error {
@@ -497,9 +497,9 @@ impl ArmCore {
             WieError::FatalError(message) => WieError::FatalError(format!("{message}{context}")),
             error => WieError::FatalError(format!("{error}{context}")),
         };
-        self.inner.lock().fault_error.get_or_insert(error);
+        self.inner.lock().fault_error = Some(error);
         let state = self.capture_state()?;
-        self.inner.lock().fault_state.get_or_insert(state);
+        self.inner.lock().fault_state = Some(state);
         Ok(())
     }
 
@@ -512,27 +512,19 @@ impl ArmCore {
         // The engine holds the registers of the running thread. `ThreadState` has them from the last switch.
         let running_context = self.save_context();
         let running_thread = self.inner.lock().running_thread;
-        let threads = self
-            .threads
-            .lock()
-            .iter()
-            .map(|(&id, thread)| CapturedThread {
+        let mut threads = Vec::new();
+        let mut stacks = Vec::new();
+        for (&id, thread) in self.threads.lock().iter() {
+            threads.push(CapturedThread {
                 id: id as u32,
                 context: if Some(id) == running_thread { running_context } else { thread.context },
-            })
-            .collect();
-        let stacks = self
-            .threads
-            .lock()
-            .iter()
-            .flat_map(|(&id, thread)| {
-                thread.stacks().map(move |stack| ThreadStack {
-                    thread_id: id as u32,
-                    start: stack.start,
-                    end: stack.end,
-                })
-            })
-            .collect();
+            });
+            stacks.extend(thread.stacks().map(|stack| ThreadStack {
+                thread_id: id as u32,
+                start: stack.start,
+                end: stack.end,
+            }));
+        }
 
         let mut inner = self.inner.lock();
         let mut memory_ranges = Vec::new();
@@ -542,7 +534,7 @@ impl ArmCore {
             let size = (range.end - range.start) as usize;
             let offset = memory.len();
             memory.resize(offset + size, 0);
-            inner.engine.mem_read(address, size, &mut memory[offset..])?;
+            inner.engine.mem_read(address, &mut memory[offset..])?;
             memory_ranges.push(MemoryRange { address, size: size as u32 });
         }
 
@@ -624,7 +616,7 @@ impl ArmCore {
 
         let mut inner = self.inner.lock();
 
-        inner.engine.mem_map(address, size as usize, MemoryPermission::ReadWrite);
+        inner.engine.mem_map(address, size as usize);
 
         Ok(())
     }
@@ -634,56 +626,18 @@ impl ArmCore {
         format!(
             "\n{}\nPossible call stack:\n{}\nStack:\n{}\nPointed memory:\n{}",
             self.save_context(),
-            self.dump_call_stack(image_base).unwrap(),
-            self.dump_stack().unwrap(),
-            self.dump_pointed_memory(image_base).unwrap()
+            self.dump_call_stack(image_base),
+            self.dump_stack(),
+            self.dump_pointed_memory(image_base)
         )
     }
 
     pub fn restore_context(&mut self, context: &ArmCoreContext) {
-        let mut inner = self.inner.lock();
-
-        inner.engine.reg_write(ArmRegister::R0, context.r0);
-        inner.engine.reg_write(ArmRegister::R1, context.r1);
-        inner.engine.reg_write(ArmRegister::R2, context.r2);
-        inner.engine.reg_write(ArmRegister::R3, context.r3);
-        inner.engine.reg_write(ArmRegister::R4, context.r4);
-        inner.engine.reg_write(ArmRegister::R5, context.r5);
-        inner.engine.reg_write(ArmRegister::R6, context.r6);
-        inner.engine.reg_write(ArmRegister::R7, context.r7);
-        inner.engine.reg_write(ArmRegister::R8, context.r8);
-        inner.engine.reg_write(ArmRegister::SB, context.sb);
-        inner.engine.reg_write(ArmRegister::SL, context.sl);
-        inner.engine.reg_write(ArmRegister::FP, context.fp);
-        inner.engine.reg_write(ArmRegister::IP, context.ip);
-        inner.engine.reg_write(ArmRegister::SP, context.sp);
-        inner.engine.reg_write(ArmRegister::LR, context.lr);
-        inner.engine.reg_write(ArmRegister::PC, context.pc);
-        inner.engine.reg_write(ArmRegister::Cpsr, context.cpsr);
+        context.restore(&mut *self.inner.lock().engine);
     }
 
     pub fn save_context(&self) -> ArmCoreContext {
-        let inner = self.inner.lock();
-
-        ArmCoreContext {
-            r0: inner.engine.reg_read(ArmRegister::R0),
-            r1: inner.engine.reg_read(ArmRegister::R1),
-            r2: inner.engine.reg_read(ArmRegister::R2),
-            r3: inner.engine.reg_read(ArmRegister::R3),
-            r4: inner.engine.reg_read(ArmRegister::R4),
-            r5: inner.engine.reg_read(ArmRegister::R5),
-            r6: inner.engine.reg_read(ArmRegister::R6),
-            r7: inner.engine.reg_read(ArmRegister::R7),
-            r8: inner.engine.reg_read(ArmRegister::R8),
-            sb: inner.engine.reg_read(ArmRegister::SB),
-            sl: inner.engine.reg_read(ArmRegister::SL),
-            fp: inner.engine.reg_read(ArmRegister::FP),
-            ip: inner.engine.reg_read(ArmRegister::IP),
-            sp: inner.engine.reg_read(ArmRegister::SP),
-            lr: inner.engine.reg_read(ArmRegister::LR),
-            pc: inner.engine.reg_read(ArmRegister::PC),
-            cpsr: inner.engine.reg_read(ArmRegister::Cpsr),
-        }
+        ArmCoreContext::save(&*self.inner.lock().engine)
     }
 
     pub fn read_pc_lr(&self) -> Result<(u32, u32)> {
@@ -788,12 +742,8 @@ impl ArmCore {
         format!("{address:#x}: {description}\n")
     }
 
-    fn dump_call_stack(&self, image_base: u32) -> Result<String> {
-        let mut inner = self.inner.lock();
-
-        let sp = inner.engine.reg_read(ArmRegister::SP);
-        let pc = inner.engine.reg_read(ArmRegister::PC);
-        let lr = inner.engine.reg_read(ArmRegister::LR);
+    fn dump_call_stack(&self, image_base: u32) -> String {
+        let ArmCoreContext { sp, lr, pc, .. } = self.save_context();
 
         let mut call_stack = Self::format_callstack_address(pc, image_base);
         if lr != RUN_FUNCTION_LR && lr != 0 {
@@ -801,79 +751,50 @@ impl ArmCore {
         }
 
         for i in 0..128 {
-            let address = sp + (i * 4);
-            if !inner.engine.is_mapped(address, size_of::<u32>()) {
+            let Ok(value) = read_generic::<u32, _>(self, sp + (i * 4)) else {
                 break;
-            }
+            };
 
-            let mut value = [0; size_of::<u32>()];
-            inner.engine.mem_read(address, size_of::<u32>(), &mut value)?;
-            let value_u32 = u32::from_le_bytes(value);
-
-            if value_u32 > 5 && Self::is_code_address(value_u32 - 4, image_base) {
-                call_stack += &Self::format_callstack_address(value_u32 - 5, image_base);
+            if value > 5 && Self::is_code_address(value - 4, image_base) {
+                call_stack += &Self::format_callstack_address(value - 5, image_base);
             }
         }
 
-        Ok(call_stack)
+        call_stack
     }
 
-    fn dump_stack(&self) -> Result<String> {
-        let mut inner = self.inner.lock();
-
-        let sp = inner.engine.reg_read(ArmRegister::SP);
+    fn dump_stack(&self) -> String {
+        let sp = self.save_context().sp;
 
         let mut result = String::new();
         for i in 0..16 {
-            let address = sp + (i * 4);
-
-            if !inner.engine.is_mapped(address, size_of::<u32>()) {
+            let Ok(value) = read_generic::<u32, _>(self, sp + (i * 4)) else {
                 break;
-            }
+            };
 
-            let mut value = [0; size_of::<u32>()];
-            inner.engine.mem_read(address, size_of::<u32>(), &mut value)?;
-            let value_u32 = u32::from_le_bytes(value);
-
-            result += &format!("SP+{:#x}: {value_u32:#x}\n", i * 4);
+            result += &format!("SP+{:#x}: {value:#x}\n", i * 4);
         }
 
-        Ok(result)
+        result
     }
 
     // Dumps from one word before each data pointer: allocators keep the block size there, which tells
     // what currently owns the block a stale pointer refers to.
-    fn dump_pointed_memory(&self, image_base: u32) -> Result<String> {
-        const WORDS: usize = 4;
-
-        let mut inner = self.inner.lock();
-
+    fn dump_pointed_memory(&self, image_base: u32) -> String {
+        let context = self.save_context();
         let registers = [
-            ArmRegister::R0,
-            ArmRegister::R1,
-            ArmRegister::R2,
-            ArmRegister::R3,
-            ArmRegister::R4,
-            ArmRegister::R5,
-            ArmRegister::R6,
-            ArmRegister::R7,
-            ArmRegister::R8,
+            context.r0, context.r1, context.r2, context.r3, context.r4, context.r5, context.r6, context.r7, context.r8,
         ];
         let mut pointers = Vec::new();
-        for (i, register) in registers.into_iter().enumerate() {
-            pointers.push((format!("R{i}"), inner.engine.reg_read(register)));
+        for (i, value) in registers.into_iter().enumerate() {
+            pointers.push((format!("R{i}"), value));
         }
 
-        let sp = inner.engine.reg_read(ArmRegister::SP);
         for i in 0..16 {
-            let address = sp + (i * 4);
-            if !inner.engine.is_mapped(address, size_of::<u32>()) {
+            let Ok(value) = read_generic::<u32, _>(self, context.sp + (i * 4)) else {
                 break;
-            }
-
-            let mut value = [0; size_of::<u32>()];
-            inner.engine.mem_read(address, size_of::<u32>(), &mut value)?;
-            pointers.push((format!("SP+{:#x}", i * 4), u32::from_le_bytes(value)));
+            };
+            pointers.push((format!("SP+{:#x}", i * 4), value));
         }
 
         let mut result = String::new();
@@ -881,22 +802,18 @@ impl ArmCore {
             let Some(start) = (pointer & !3).checked_sub(size_of::<u32>() as u32) else {
                 continue;
             };
-            if Self::is_code_address(pointer, image_base) || !inner.engine.is_mapped(start, WORDS * size_of::<u32>()) {
+            if Self::is_code_address(pointer, image_base) {
                 continue;
             }
-
-            let mut bytes = [0; WORDS * size_of::<u32>()];
-            inner.engine.mem_read(start, bytes.len(), &mut bytes)?;
-            let words = cast_slice::<u8, [u8; 4]>(&bytes)
-                .iter()
-                .map(|word| format!("{:#x}", u32::from_le_bytes(*word)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let Ok(words) = read_generic::<[u32; 4], _>(self, start) else {
+                continue;
+            };
+            let words = words.map(|word| format!("{word:#x}")).join(" ");
 
             result += &format!("{name} {start:#x}: {words}\n");
         }
 
-        Ok(result)
+        result
     }
 }
 
@@ -905,7 +822,7 @@ impl ByteRead for ArmCore {
     fn read_bytes(&self, address: u32, result: &mut [u8]) -> wie_util::Result<usize> {
         let mut inner = self.inner.lock();
 
-        let read = inner.engine.mem_read(address, result.len(), result)?;
+        let read = inner.engine.mem_read(address, result)?;
 
         Ok(read)
     }
@@ -1267,7 +1184,7 @@ mod tests {
             Ok(crate::engine::DebugStopReason::Signal(crate::engine::DebugSignal::Int, 1))
         ));
         assert_eq!(observed.load(Ordering::Relaxed), 1);
-        assert_eq!(core.read_thread_context(1).unwrap().r0, 123);
+        assert_eq!(core.read_thread_context(1).r0, 123);
     }
 
     async fn count_inline_svc(core: &mut ArmCore, calls: &mut Arc<AtomicU32>) -> Result<JumpTo> {
@@ -1391,7 +1308,7 @@ mod tests {
         let _thread = core.run_in_thread(|| async { Ok(()) }).unwrap();
         let _context = core.enter_thread_context(1);
         let suspended = core.run_in_thread(|| async { Ok(()) }).unwrap();
-        let mut suspended_context = core.read_thread_context(2).unwrap();
+        let mut suspended_context = core.read_thread_context(2);
         suspended_context.r4 = 0x12345678;
         suspended_context.sp -= 4;
         write_generic(&mut core, suspended_context.sp, 0xabcdef01u32).unwrap();
@@ -1554,13 +1471,13 @@ mod tests {
         system.tick().unwrap();
         assert_eq!(polls.load(Ordering::Relaxed), 2);
         assert_eq!(observed.load(Ordering::Relaxed), 1);
-        let first = [1, 2].map(|thread| core.read_thread_context(thread).unwrap().r0);
+        let first = [1, 2].map(|thread| core.read_thread_context(thread).r0);
         assert_eq!(first, [5_000, 5_000]);
         assert_eq!(core.inner.lock().instructions_remaining, 10_000);
         system.tick().unwrap();
         assert_eq!(polls.load(Ordering::Relaxed), 4);
         for (thread, previous) in [1, 2].into_iter().zip(first) {
-            assert_eq!(core.read_thread_context(thread).unwrap().r0 - previous, 5_000);
+            assert_eq!(core.read_thread_context(thread).r0 - previous, 5_000);
         }
     }
 
