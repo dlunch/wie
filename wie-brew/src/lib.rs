@@ -365,7 +365,7 @@ async fn run(core: &mut ArmCore, system: &System, shell: u32, class_id: u32) -> 
     .await?;
     invoke(core, "IAPPLET_Release", offset_of!(BaseVtable, release), &[applet]).await?;
     invoke(core, "IMODULE_Release", offset_of!(BaseVtable, release), &[module]).await?;
-    system.platform().exit();
+    system.exit();
     Ok(())
 }
 

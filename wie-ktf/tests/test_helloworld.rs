@@ -3,10 +3,7 @@ use std::{
     io::{Cursor, Write},
     mem::{offset_of, size_of},
     sync::Arc,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, atomic::Ordering},
 };
 
 use bytemuck::{bytes_of, cast_slice};
@@ -14,8 +11,8 @@ use futures::FutureExt;
 use wipi_types::ktf::mn::{MN_IMAGE_MARKER, MnImageDescriptor, MnImageHeader};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use test_utils::{TestNativeExecutor, TestPlatform, TestPlatformEvent};
-use wie_backend::{Emulator, Options, extract_zip};
+use test_utils::{TestNativeExecutor, TestPlatform};
+use wie_backend::{Emulator, NextTick, Options, extract_zip};
 use wie_ktf::{KtfEmulator, dump_image};
 use wie_util::{Result, WieError};
 
@@ -40,20 +37,10 @@ pub fn test_helloworld() -> Result<()> {
         (None, None),
     ] {
         let stdout = Arc::new(Mutex::new(Vec::new()));
-        let exited = Arc::new(AtomicBool::new(false));
-
         let stdout_clone = stdout.clone();
-        let exited_clone = exited.clone();
-        let event_handler = move |event| match event {
-            TestPlatformEvent::Stdout(buf) => {
-                stdout_clone.lock().unwrap().extend(buf);
-            }
-            TestPlatformEvent::Exit => {
-                exited_clone.store(true, Ordering::SeqCst);
-            }
-        };
-
-        let platform = Box::new(TestPlatform::with_event_handler(event_handler));
+        let platform = Box::new(TestPlatform::with_stdout_handler(move |buf| {
+            stdout_clone.lock().unwrap().extend_from_slice(buf)
+        }));
 
         let mut archive = extract_zip(include_bytes!("data/helloworld_ktf.zip"))?;
         assert_eq!(KtfEmulator::archive_id(&archive).as_deref(), Some("PD000000"));
@@ -69,9 +56,7 @@ pub fn test_helloworld() -> Result<()> {
             KtfEmulator::from_jar(platform, "00000000.jar", zip_files(&jar), "", "", options)?
         };
 
-        while !exited.load(Ordering::SeqCst) {
-            emulator.tick()?;
-        }
+        while !matches!(emulator.tick()?, NextTick::Exited) {}
 
         let stdout_str = String::from_utf8(stdout.lock().unwrap().clone()).unwrap();
         assert_eq!(stdout_str, "Hello, world! 2024\n");

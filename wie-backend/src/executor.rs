@@ -4,7 +4,7 @@ use core::{future::Future, task::Waker};
 use async_task::{Builder, Runnable};
 use spin::Mutex;
 
-use wie_util::{Result, WieError};
+use wie_util::Result;
 
 use crate::time::Instant;
 
@@ -16,7 +16,8 @@ struct RunningTask {
 struct ExecutorInner {
     current_task: Option<RunningTask>,
     now: Instant,
-    failure: Option<WieError>,
+    // How the app ended, by an exit or a failure. Only the first end counts.
+    end: Option<Result<()>>,
     ticking: bool,
     external_waker: Arc<dyn Fn() + Send + Sync>,
     ready: VecDeque<Runnable<usize>>,
@@ -33,6 +34,8 @@ pub enum NextTick {
     At(Instant),
     /// No task runs until one is woken.
     Idle,
+    /// Never: the app exited.
+    Exited,
 }
 
 #[derive(Clone)]
@@ -49,7 +52,7 @@ impl Executor {
             inner: Arc::new(Mutex::new(ExecutorInner {
                 current_task: None,
                 now: Instant::from_epoch_millis(0),
-                failure: None,
+                end: None,
                 ticking: false,
                 external_waker: Arc::new(external_waker),
                 ready: VecDeque::new(),
@@ -79,7 +82,9 @@ impl Executor {
                 let executor = executor.upgrade().unwrap();
                 let mut inner = executor.lock();
                 inner.current_task = None;
-                inner.failure = result.err();
+                if let Err(error) = result {
+                    inner.end.get_or_insert(Err(error));
+                }
             },
             move |runnable| {
                 let Some(executor) = scheduler.upgrade() else { return };
@@ -97,7 +102,11 @@ impl Executor {
         runnable.schedule();
     }
 
-    /// Runs ready tasks within the tick budget. An error means the app failed; no other task runs after the failed one.
+    pub fn exit(&self) {
+        self.inner.lock().end.get_or_insert(Ok(()));
+    }
+
+    /// Runs ready tasks within the tick budget. Once a task fails or calls `exit`, no other task runs.
     pub fn tick<T>(&self, now: T) -> Result<NextTick>
     where
         T: Fn() -> Instant,
@@ -125,8 +134,8 @@ impl Executor {
         // Publish the next tick and resume host notifications under the same lock.
         let mut inner = self.inner.lock();
         inner.ticking = false;
-        if let Some(error) = inner.failure.take() {
-            return Err(error);
+        if let Some(end) = inner.end.take() {
+            return end.map(|()| NextTick::Exited);
         }
         if !inner.ready.is_empty() {
             return Ok(NextTick::Ready);
@@ -146,7 +155,7 @@ impl Executor {
         self.inner.lock().now
     }
 
-    /// Polls every task that is ready at `now` once, stopping at one that fails; returns whether the tick can go on.
+    /// Polls every task that is ready at `now` once, stopping at one that ends the app; returns whether the tick can go on.
     fn step(&self, now: Instant) -> bool {
         let mut inner = self.inner.lock();
         inner.now = now;
@@ -174,7 +183,7 @@ impl Executor {
                 inner = self.inner.lock();
             }
 
-            if inner.failure.is_some() {
+            if inner.end.is_some() {
                 return false;
             }
         }
@@ -357,6 +366,25 @@ mod tests {
         });
 
         assert!(matches!(executor.tick(advancing_clock(0)), Err(WieError::FatalError(message)) if message == "test error"));
+        assert!(!polled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn no_task_runs_after_an_exit() {
+        let executor = Executor::new(|| {});
+        let task_executor = executor.clone();
+        executor.spawn(move || async move {
+            task_executor.exit();
+            Err(WieError::FatalError("error after the exit".into()))
+        });
+        let polled = Arc::new(AtomicBool::new(false));
+        let observed = polled.clone();
+        executor.spawn(move || async move {
+            observed.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+
+        assert!(matches!(executor.tick(advancing_clock(0)), Ok(NextTick::Exited)));
         assert!(!polled.load(Ordering::Relaxed));
     }
 

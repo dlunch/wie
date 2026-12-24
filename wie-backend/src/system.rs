@@ -85,6 +85,11 @@ impl System {
         self.inner.executor.spawn(async move || runner_clone.run(Box::pin(task())).await);
     }
 
+    /// Ends the app: the running tick returns `NextTick::Exited`. The calling task runs on until it suspends; no other task runs.
+    pub fn exit(&self) {
+        self.inner.executor.exit();
+    }
+
     pub fn sleep(&self, timeout: u64) -> SleepFuture {
         SleepFuture::new(self.inner.platform.now() + timeout, &self.inner.executor)
     }

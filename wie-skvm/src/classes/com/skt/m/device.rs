@@ -105,7 +105,7 @@ impl Device {
         let _: () = jvm
             .invoke_virtual(&midlet, "javax/microedition/midlet/MIDlet", "destroyApp", "(Z)V", (true,))
             .await?;
-        context.system().platform().exit();
+        context.system().exit();
 
         Ok(())
     }
@@ -165,7 +165,7 @@ mod tests {
 
     use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
-    use test_utils::{TestPlatform, TestPlatformEvent, run_jvm_test_with_system};
+    use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wie_jvm_support::WieJvmContext;
     use wie_midp::classes::javax::microedition::midlet::MIDlet;
 
@@ -184,6 +184,7 @@ mod tests {
         #[method(protected)]
         async fn destroy_app(_: &Jvm, context: &mut WieJvmContext, _: ClassInstanceRef<MIDlet>, unconditional: bool) -> JvmResult<()> {
             assert!(unconditional);
+            context.system().yield_now().await;
             context.system().platform().write_stdout(b"destroyed");
             Ok(())
         }
@@ -191,19 +192,16 @@ mod tests {
 
     #[test]
     fn device_operations_report_failures_and_browser_destroys_midlet_before_exit() {
-        let events = Arc::new(AtomicU32::new(0));
-        let recorded = events.clone();
-        let platform = TestPlatform::with_event_handler(move |event| match event {
-            TestPlatformEvent::Stdout(bytes) => {
-                assert_eq!(bytes, b"destroyed");
-                assert_eq!(recorded.fetch_add(1, Ordering::SeqCst), 0);
-            }
-            TestPlatformEvent::Exit => assert_eq!(recorded.fetch_add(1, Ordering::SeqCst), 1),
+        let destroyed = Arc::new(AtomicU32::new(0));
+        let observed = destroyed.clone();
+        let platform = TestPlatform::with_stdout_handler(move |buf| {
+            assert_eq!(buf, b"destroyed");
+            observed.fetch_add(1, Ordering::SeqCst);
         });
         run_jvm_test_with_system(
             Box::new([wie_midp::get_protos().into(), [Device::as_proto(), BrowserMidlet::as_proto()].into()]),
             Box::new(platform),
-            move |jvm, _system| async move {
+            |jvm, system| async move {
                 let midlet_class = JavaLangString::from_rust_string(&jvm, "test/BrowserMidlet").await?;
                 let _midlet: ClassInstanceRef<MIDlet> = jvm
                     .invoke_static(
@@ -217,11 +215,11 @@ mod tests {
                 let _: () = jvm
                     .invoke_static("com/skt/m/Device", "invokeWapBrowser", "(Ljava/lang/String;)V", (url,))
                     .await?;
-                assert_eq!(events.load(Ordering::SeqCst), 2);
-
-                Ok(())
+                system.yield_now().await;
+                panic!("the application must not run after invokeWapBrowser")
             },
         )
         .unwrap();
+        assert_eq!(destroyed.load(Ordering::SeqCst), 1);
     }
 }

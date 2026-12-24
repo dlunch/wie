@@ -185,7 +185,7 @@ mod test {
     use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
 
-    use test_utils::{TestPlatform, TestPlatformEvent, run_jvm_test_with_system};
+    use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wie_jvm_support::WieJvmContext;
     use wie_midp::classes::javax::microedition::midlet::MIDlet;
     use wie_util::Result;
@@ -195,19 +195,15 @@ mod test {
     use super::Jlet;
 
     #[java_class(name = "test/NotifyingJlet", extends = "org/kwis/msp/lcdui/Jlet", public)]
-    struct NotifyingJlet {
-        #[field(static)]
-        calls: i32,
-    }
+    struct NotifyingJlet;
 
     #[java_methods]
     impl NotifyingJlet {
         #[method(protected)]
         async fn destroy_app(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Jlet>, _unconditional: bool) -> JvmResult<()> {
-            let calls: i32 = jvm.get_static_field("test/NotifyingJlet", "calls", "I").await?;
-            assert_eq!(calls, 0, "destroyApp re-entered");
-            jvm.put_static_field("test/NotifyingJlet", "calls", "I", calls + 1).await?;
-            context.system().platform().write_stdout(b"cleanup");
+            context.system().platform().write_stdout(b"cleanup started");
+            context.system().yield_now().await;
+            context.system().platform().write_stdout(b"cleanup finished");
 
             jvm.invoke_virtual(&this, "org/kwis/msp/lcdui/Jlet", "notifyDestroyed", "()V", ()).await
         }
@@ -215,22 +211,17 @@ mod test {
 
     #[test]
     fn destroy_app_runs_once_before_notify_destroyed_ends_the_application() -> Result<()> {
-        // Counts exits; a cleanup after an exit marks the ordering violation.
-        let exits = Arc::new(AtomicU32::new(0));
-        let recorded = exits.clone();
-        let platform = TestPlatform::with_event_handler(move |event| match event {
-            TestPlatformEvent::Stdout(_) => assert_eq!(recorded.load(Ordering::SeqCst), 0, "the application ended before destroyApp"),
-            TestPlatformEvent::Exit => {
-                recorded.fetch_add(1, Ordering::SeqCst);
-            }
-        });
-        let observed = exits.clone();
-        run_jvm_test_with_system(
-            Box::new([wie_midp::get_protos().into(), get_protos().into(), Box::new([NotifyingJlet::as_proto()])]),
-            Box::new(platform),
-            move |jvm, _system| async move {
-                for platform_requested in [false, true] {
-                    jvm.put_static_field("test/NotifyingJlet", "calls", "I", 0).await?;
+        for platform_requested in [false, true] {
+            // destroyApp writes once before and once after it suspends.
+            let writes = Arc::new(AtomicU32::new(0));
+            let observed = writes.clone();
+            let platform = TestPlatform::with_stdout_handler(move |_| {
+                observed.fetch_add(1, Ordering::SeqCst);
+            });
+            run_jvm_test_with_system(
+                Box::new([wie_midp::get_protos().into(), get_protos().into(), Box::new([NotifyingJlet::as_proto()])]),
+                Box::new(platform),
+                move |jvm, system| async move {
                     let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
                     let midlet: ClassInstanceRef<MIDlet> = jvm
                         .invoke_static(
@@ -251,13 +242,12 @@ mod test {
                         let _: () = jvm.invoke_virtual(&jlet, "org/kwis/msp/lcdui/Jlet", "notifyDestroyed", "()V", ()).await?;
                     }
 
-                    let calls: i32 = jvm.get_static_field("test/NotifyingJlet", "calls", "I").await?;
-                    assert_eq!(calls, 1);
-                    assert!(observed.swap(0, Ordering::SeqCst) > 0);
-                }
-
-                Ok(())
-            },
-        )
+                    system.yield_now().await;
+                    panic!("the application must not run after notifyDestroyed")
+                },
+            )?;
+            assert_eq!(writes.load(Ordering::SeqCst), 2);
+        }
+        Ok(())
     }
 }
