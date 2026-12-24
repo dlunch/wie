@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 cranelift-codegen = "0.138.0"
 cranelift-frontend = "0.138.0"
-cranelift-jit = "0.138.0"
+cranelift-jit = "0.139.0"
 cranelift-module = "0.138.0"
 futures = { workspace = true }
 nom = { version = "^8", default-features = false, features = ["alloc"] }
