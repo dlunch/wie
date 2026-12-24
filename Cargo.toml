@@ -54,7 +54,7 @@ opt-level = 3
 opt-level = 3
 
 [workspace.package]
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 license = "MIT"
 description = "WIPI and J2ME emulator components"
@@ -99,27 +99,27 @@ tracing-subscriber = { version = "^0.3", features = ["env-filter", "time"] }
 wipi-types = { version = "^0.0.17" }
 zip = { version = "^9.0", features = ["deflate"], default-features = false }
 
-wie = { version = "0.3.5", path = ".", default-features = false }
-wie-backend = { version = "0.3.5", path = "wie-backend" }
-wie-brew = { version = "0.3.5", path = "wie-brew" }
-wie-gnex = { version = "0.3.5", path = "wie-gnex" }
-wie-j2me = { version = "0.3.5", path = "wie-j2me" }
-wie-ktf = { version = "0.3.5", path = "wie-ktf" }
-wie-lgt = { version = "0.3.5", path = "wie-lgt" }
-wie-m3g = { version = "0.3.5", path = "wie-m3g" }
-wie-micro3d = { version = "0.3.5", path = "wie-micro3d" }
-wie-midp = { version = "0.3.5", path = "wie-midp" }
-wie-midp-vendor = { version = "0.3.5", path = "wie-midp-vendor" }
-wie-skt = { version = "0.3.5", path = "wie-skt" }
-wie-util = { version = "0.3.5", path = "wie-util" }
-wie-core-arm = { version = "0.3.5", path = "wie-core-arm" }
-wie-core-arm-aot = { version = "0.3.5", path = "wie-core-arm-aot" }
-wie-core-arm-wasm = { version = "0.3.5", path = "wie-core-arm-wasm" }
-wie-core-arm-native = { version = "0.3.5", path = "wie-core-arm-native" }
-wie-jvm-support = { version = "0.3.5", path = "wie-jvm-support" }
-wie-skvm = { version = "0.3.5", path = "wie-skvm" }
-wie-wipi-c = { version = "0.3.5", path = "wie-wipi-c" }
-wie-wipi-java = { version = "0.3.5", path = "wie-wipi-java" }
+wie = { version = "0.3.6", path = ".", default-features = false }
+wie-backend = { version = "0.3.6", path = "wie-backend" }
+wie-brew = { version = "0.3.6", path = "wie-brew" }
+wie-gnex = { version = "0.3.6", path = "wie-gnex" }
+wie-j2me = { version = "0.3.6", path = "wie-j2me" }
+wie-ktf = { version = "0.3.6", path = "wie-ktf" }
+wie-lgt = { version = "0.3.6", path = "wie-lgt" }
+wie-m3g = { version = "0.3.6", path = "wie-m3g" }
+wie-micro3d = { version = "0.3.6", path = "wie-micro3d" }
+wie-midp = { version = "0.3.6", path = "wie-midp" }
+wie-midp-vendor = { version = "0.3.6", path = "wie-midp-vendor" }
+wie-skt = { version = "0.3.6", path = "wie-skt" }
+wie-util = { version = "0.3.6", path = "wie-util" }
+wie-core-arm = { version = "0.3.6", path = "wie-core-arm" }
+wie-core-arm-aot = { version = "0.3.6", path = "wie-core-arm-aot" }
+wie-core-arm-wasm = { version = "0.3.6", path = "wie-core-arm-wasm" }
+wie-core-arm-native = { version = "0.3.6", path = "wie-core-arm-native" }
+wie-jvm-support = { version = "0.3.6", path = "wie-jvm-support" }
+wie-skvm = { version = "0.3.6", path = "wie-skvm" }
+wie-wipi-c = { version = "0.3.6", path = "wie-wipi-c" }
+wie-wipi-java = { version = "0.3.6", path = "wie-wipi-java" }
 
 # dev-dependencies
 futures-test = { version = "^0.3" }
