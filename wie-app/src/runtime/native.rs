@@ -333,8 +333,9 @@ impl NativeSessionWorker {
                         *last = Instant::now();
                     }
                 }
-                let next_tick = match emulator.tick() {
-                    Ok(next_tick) => next_tick,
+                match emulator.tick() {
+                    Ok(NextTick::Exited) => break,
+                    Ok(_) => {}
                     Err(error) => {
                         if let Some(dump) = emulator.take_fault_dump() {
                             let attachment = Attachment {
@@ -347,18 +348,12 @@ impl NativeSessionWorker {
                         }
                         return Err(error.into());
                     }
-                };
-                if matches!(next_tick, NextTick::Exited) {
-                    break;
                 }
                 if !ready && !emulator.is_preparing() {
                     view.set_playing(true)?;
                     ready = true;
                     events.send(SessionEvent::Ready)?;
                 }
-            }
-            for (key, _) in keys {
-                emulator.handle_event(Event::Keyup(key));
             }
             Ok(())
         })();

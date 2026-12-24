@@ -202,6 +202,7 @@ impl KtfEmulator {
 impl Drop for KtfEmulator {
     fn drop(&mut self) {
         self.system.shutdown();
+        self.core.unregister_svc_handlers();
     }
 }
 

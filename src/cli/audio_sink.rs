@@ -11,8 +11,6 @@ use rodio::{Player, buffer::SamplesBuffer, conversions::SampleTypeConverter, mix
 use wie::PcmOutput;
 use wie_backend::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, TimedAudioEvent};
 
-use super::select_midi_output_index;
-
 pub struct AudioSink {
     tx: Sender<AudioCommand>,
 }
@@ -69,7 +67,10 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
     let mut midi_out = match (|| {
         let midi_out = MidiOutput::new("wie")?;
         let midi_ports = midi_out.ports();
-        let port_index = select_midi_output_index(midi_ports.len(), midi_device).ok_or_else(|| anyhow::anyhow!("No MIDI output port"))?;
+        let port_index = midi_device
+            .filter(|&index| index < midi_ports.len())
+            .or_else(|| midi_ports.len().checked_sub(1))
+            .ok_or_else(|| anyhow::anyhow!("No MIDI output port"))?;
         let out_port = &midi_ports[port_index];
         let port_name = midi_out.port_name(out_port).unwrap_or_else(|_| "<unknown>".to_string());
 

@@ -47,10 +47,6 @@ impl TaskRunner for KtfTaskRunner {
             })?
             .await
     }
-
-    fn shutdown(&self) {
-        self.core.unregister_svc_handlers();
-    }
 }
 
 #[cfg(test)]

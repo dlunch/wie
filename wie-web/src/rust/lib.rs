@@ -313,23 +313,19 @@ impl WieWeb {
         self.emulator.take_fault_dump()
     }
 
-    pub fn key_down(&mut self, key: String) -> Result<(), JsError> {
+    pub fn key_down(&mut self, key: String) {
         let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
         let key = KeyCode::parse(&key);
 
         self.emulator.handle_event(Event::Keydown(key));
         self.key_events.insert(key, millis);
-
-        Ok(())
     }
 
-    pub fn key_up(&mut self, key: String) -> Result<(), JsError> {
+    pub fn key_up(&mut self, key: String) {
         let key = KeyCode::parse(&key);
 
         self.emulator.handle_event(Event::Keyup(key));
         self.key_events.remove(&key);
-
-        Ok(())
     }
 }
 

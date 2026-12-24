@@ -39,7 +39,7 @@ pub async fn open(context: &mut dyn WIPICContext, name: u32, mode: i32, access_m
     let Ok(name) = String::from_utf8(read_null_terminated_string_bytes(context, name)?) else {
         return Err(WIPICError::BadFileName.into());
     };
-    let filesystem = context.system().filesystem().clone();
+    let filesystem = context.system().filesystem();
     if name.len() >= MAX_FILENAME_LENGTH || !filesystem.is_valid_path(&name) {
         return Err(WIPICError::BadFileName.into());
     }
@@ -90,7 +90,7 @@ pub async fn read(context: &mut dyn WIPICContext, fd: i32, buffer: u32, length: 
     if length == 0 {
         return Ok(0);
     }
-    let filesystem = context.system().filesystem().clone();
+    let filesystem = context.system().filesystem();
     let size = filesystem.size(&name).await?.ok_or(WIPICError::NoSuchEntry)?;
     let count = (length as usize).min(size.saturating_sub(handle.position as usize));
     if count == 0 {
@@ -189,7 +189,7 @@ pub async fn file_attribute(context: &mut dyn WIPICContext, name: u32, output: u
     let Ok(name) = String::from_utf8(read_null_terminated_string_bytes(context, name)?) else {
         return Err(WIPICError::BadFileName.into());
     };
-    let filesystem = context.system().filesystem().clone();
+    let filesystem = context.system().filesystem();
     if !filesystem.is_valid_path(&name) {
         return Err(WIPICError::BadFileName.into());
     }
@@ -215,7 +215,7 @@ pub async fn exists(context: &mut dyn WIPICContext, name: u32, access_mode: i32)
     let Ok(name) = String::from_utf8(read_null_terminated_string_bytes(context, name)?) else {
         return Err(WIPICError::BadFileName.into());
     };
-    let filesystem = context.system().filesystem().clone();
+    let filesystem = context.system().filesystem();
     if !filesystem.is_valid_path(&name) {
         return Err(WIPICError::BadFileName.into());
     }

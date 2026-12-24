@@ -3,7 +3,7 @@ mod event_queue;
 mod file_system;
 
 use alloc::{borrow::ToOwned, boxed::Box, string::String, sync::Arc};
-use core::{future::Future, mem::replace};
+use core::{future::Future, mem::take};
 
 use spin::{RwLock, RwLockWriteGuard};
 
@@ -27,7 +27,7 @@ struct SystemInner {
     pid: String,
     aid: String,
     executor: Executor,
-    platform: Arc<Box<dyn Platform>>,
+    platform: Arc<dyn Platform>,
     filesystem: FilesystemOverlay,
     event_queue: RwLock<EventQueue>,
     // The app receives only the key and may ask for its text later: empty until the host has been asked.
@@ -50,7 +50,7 @@ impl System {
         T: TaskRunner + 'static,
     {
         let audio_sink = platform.audio_sink();
-        let platform = Arc::new(platform);
+        let platform: Arc<dyn Platform> = Arc::from(platform);
 
         Self {
             inner: Arc::new(SystemInner {
@@ -76,13 +76,12 @@ impl System {
         self.inner.executor.tick(|| self.inner.platform.now())
     }
 
-    /// Ends the app by dropping its tasks and queued timers and shutting its task runner down.
+    /// Ends the app by dropping its tasks and queued timers.
     /// They refer to this `System`, which is therefore not freed while they exist.
     pub fn shutdown(&self) {
         self.inner.executor.cancel_all();
-        let events = replace(&mut *self.event_queue(), EventQueue::new());
+        let events = take(&mut *self.event_queue());
         drop(events);
-        self.inner.task_runner.shutdown();
     }
 
     pub fn spawn<F, Fut>(&self, task: F)
@@ -136,7 +135,7 @@ impl System {
     }
 
     pub fn platform(&self) -> &dyn Platform {
-        self.inner.platform.as_ref().as_ref()
+        self.inner.platform.as_ref()
     }
 
     pub fn audio(&self) -> RwLockWriteGuard<'_, Audio> {
