@@ -3,13 +3,13 @@ mod event_queue;
 mod file_system;
 
 use alloc::{borrow::ToOwned, boxed::Box, string::String, sync::Arc};
+use core::future::Future;
 
 use spin::{RwLock, RwLockWriteGuard};
 
 use wie_util::Result;
 
 use crate::{
-    AsyncCallable,
     executor::{Executor, NextTick},
     platform::Platform,
     task::SleepFuture,
@@ -76,12 +76,13 @@ impl System {
         self.inner.executor.tick(|| self.inner.platform.now())
     }
 
-    pub fn spawn<C>(&self, callable: C)
+    pub fn spawn<F, Fut>(&self, task: F)
     where
-        C: AsyncCallable<Result<()>> + 'static + Send,
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
     {
         let runner_clone = self.inner.task_runner.clone();
-        self.inner.executor.spawn(async move || runner_clone.run(Box::pin(callable.call())).await);
+        self.inner.executor.spawn(async move || runner_clone.run(Box::pin(task())).await);
     }
 
     pub fn sleep(&self, timeout: u64) -> SleepFuture {
