@@ -41,8 +41,8 @@ pub struct TestPlatform {
     screen: TestScreen,
     stdout_handler: Option<Box<StdoutHandler>>,
     audio_handler: Option<Arc<dyn Fn(AudioCommand) + Sync + Send>>,
-    fs: Arc<MemoryFilesystem>,
-    db: Arc<MemoryDatabaseRepository>,
+    fs: MemoryFilesystem,
+    db: MemoryDatabaseRepository,
     font: Font,
     clock: Option<TestClock>,
     text_input: Option<String>,
@@ -60,8 +60,8 @@ impl TestPlatform {
             screen: TestScreen::default(),
             stdout_handler: None,
             audio_handler: None,
-            fs: Arc::new(MemoryFilesystem::default()),
-            db: Arc::new(MemoryDatabaseRepository::default()),
+            fs: MemoryFilesystem::default(),
+            db: MemoryDatabaseRepository::default(),
             font: Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap(),
             clock: None,
             text_input: None,
@@ -73,27 +73,15 @@ impl TestPlatform {
         T: Fn(&[u8]) + Sync + Send + 'static,
     {
         Self {
-            screen: TestScreen::default(),
             stdout_handler: Some(Box::new(stdout_handler)),
-            audio_handler: None,
-            fs: Arc::new(MemoryFilesystem::default()),
-            db: Arc::new(MemoryDatabaseRepository::default()),
-            font: Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap(),
-            clock: None,
-            text_input: None,
+            ..Self::new()
         }
     }
 
     pub fn with_clock(clock: TestClock) -> Self {
         Self {
-            screen: TestScreen::default(),
-            stdout_handler: None,
-            audio_handler: None,
-            fs: Arc::new(MemoryFilesystem::default()),
-            db: Arc::new(MemoryDatabaseRepository::default()),
-            font: Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap(),
             clock: Some(clock),
-            text_input: None,
+            ..Self::new()
         }
     }
 
@@ -144,11 +132,11 @@ impl Platform for TestPlatform {
     }
 
     fn database_repository(&self) -> &dyn DatabaseRepository {
-        self.db.as_ref()
+        &self.db
     }
 
     fn filesystem(&self) -> &dyn Filesystem {
-        self.fs.as_ref()
+        &self.fs
     }
 
     fn audio_sink(&self) -> Box<dyn AudioSink> {

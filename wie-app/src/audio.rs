@@ -48,7 +48,6 @@ pub struct AudioSink(Sender<Command>);
 
 impl wie_backend::AudioSink for AudioSink {
     fn send(&self, command: AudioCommand) {
-        // A guest can retain its sink after the session owner has shut down.
         let _ = self.0.send(Command::Audio(command));
     }
 }

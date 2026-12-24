@@ -1,4 +1,4 @@
-use alloc::{borrow::ToOwned, boxed::Box, format, string::String, sync::Arc, vec::Vec};
+use alloc::{borrow::ToOwned, format, string::String, sync::Arc, vec::Vec};
 use core::cmp::min;
 
 use hashbrown::HashMap;
@@ -48,21 +48,20 @@ pub fn normalize_guest_path(path: &str) -> Option<String> {
 /// virtual layer holding archive resources. Writes always hit the platform
 /// backend; reads prefer the platform backend and fall back to the virtual
 /// layer. Paths are normalized internally so callers pass raw guest paths.
-#[derive(Clone)]
 pub struct FilesystemOverlay {
-    platform: Arc<Box<dyn Platform>>,
-    virtual_files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    pid: Arc<str>,
+    platform: Arc<dyn Platform>,
+    virtual_files: Mutex<HashMap<String, Vec<u8>>>,
+    pid: String,
 }
 
 impl FilesystemOverlay {
     pub const CAPACITY: u64 = 16 * 1024 * 1024;
 
-    pub fn new(platform: Arc<Box<dyn Platform>>, pid: &str) -> Self {
+    pub fn new(platform: Arc<dyn Platform>, pid: &str) -> Self {
         Self {
             platform,
-            virtual_files: Arc::new(Mutex::new(HashMap::new())),
-            pid: Arc::from(pid),
+            virtual_files: Mutex::new(HashMap::new()),
+            pid: pid.to_owned(),
         }
     }
 

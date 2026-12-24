@@ -1,6 +1,6 @@
 use alloc::sync::Arc;
-use core::{fmt::Debug, fmt::Formatter, num::NonZeroU32, ops::ControlFlow};
-use std::{fmt, sync::RwLock, time::Duration, vec};
+use core::{num::NonZeroU32, ops::ControlFlow};
+use std::{sync::RwLock, time::Duration};
 
 use fast_image_resize::ResizeAlg;
 use fast_image_resize::{PixelType, ResizeOptions, SrcCropping};
@@ -146,7 +146,7 @@ impl WindowImpl {
             window: None,
             context: None,
             surface: None,
-            callback: Box::new(callback),
+            callback,
             last_frame: vec![0u32; (width * height) as usize],
         };
 
@@ -159,16 +159,6 @@ enum Scaler {
     Native,
     /// Lanczos3 scaling
     Lanczos3 { scale: f64, resizer: fast_image_resize::Resizer },
-}
-
-impl fmt::Display for Scaler {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Scaler::Native => f.write_str("Native")?,
-            Scaler::Lanczos3 { scale, resizer: _ } => f.write_fmt(format_args!("Lanczos3({scale})"))?,
-        }
-        Ok(())
-    }
 }
 
 impl Scaler {
@@ -226,7 +216,7 @@ impl Scaler {
     }
 }
 
-pub struct ApplicationHandlerImpl<C>
+struct ApplicationHandlerImpl<C>
 where
     C: FnMut(WindowCallbackEvent) -> wie_util::Result<ControlFlow<()>> + 'static,
 {
@@ -253,7 +243,7 @@ where
     window: Option<Arc<WinitWindow>>,
     context: Option<Context<Arc<WinitWindow>>>,
     surface: Option<Surface<Arc<WinitWindow>, Arc<WinitWindow>>>,
-    callback: Box<C>,
+    callback: C,
 }
 
 impl<C> ApplicationHandlerImpl<C>
@@ -348,7 +338,7 @@ where
     }
 
     /// Displays the last content frame to the window.
-    fn paint_last_frame(&mut self) -> Option<()> {
+    fn paint_last_frame(&mut self) {
         let data = &self.last_frame;
         let data_to_blit = if self.scaled_image_buf.len() == data.len() {
             data
@@ -370,10 +360,9 @@ where
                 self.scaled_size,
                 self.window_size
             );
-            return None;
+            return;
         }
         win_buf.present().unwrap();
-        Some(())
     }
 }
 

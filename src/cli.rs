@@ -293,9 +293,8 @@ fn start(filename: &str, additional_archives: Vec<Vec<u8>>, options: Options, mi
             }
             WindowCallbackEvent::Keyup(x) => {
                 if let Some(keycode) = convert_key(x)
-                    && key_events.contains_key(&keycode)
+                    && key_events.remove(&keycode).is_some()
                 {
-                    key_events.remove(&keycode);
                     emulator.handle_event(Event::Keyup(keycode));
                 }
             }
@@ -320,10 +319,6 @@ fn set_app_context(filename: &str, bytes: &[u8]) {
         }
     }
     sentry::configure_scope(|scope| scope.set_context("emulated_app", Context::Other(context)));
-}
-
-fn select_midi_output_index(port_count: usize, requested: Option<usize>) -> Option<usize> {
-    requested.filter(|&index| index < port_count).or_else(|| port_count.checked_sub(1))
 }
 
 fn convert_key(key: PhysicalKey) -> Option<KeyCode> {

@@ -131,8 +131,7 @@ impl ClassInstance for JavaClassInstance {
         let storage_size = self.storage_size().unwrap();
         let mut core = self.core.clone();
         let instance = Self::instantiate(&mut core, &class, storage_size).unwrap();
-        let runtime_storage_size = class.runtime_field_word_count().unwrap() * size_of::<LgtJvmWord>();
-        let mut fields = vec![0; (storage_size + runtime_storage_size).max(size_of::<LgtJvmWord>())];
+        let mut fields = vec![0; self.allocated_storage_size(storage_size).unwrap()];
         core.read_bytes(self.ptr_fields().unwrap(), &mut fields).unwrap();
         core.write_bytes(instance.ptr_fields().unwrap(), &fields).unwrap();
         Ok(Arc::new(instance))
