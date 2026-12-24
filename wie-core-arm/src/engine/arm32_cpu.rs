@@ -54,6 +54,10 @@ impl Arm32CpuEngine {
         self.mem.read_range(svc_address, 2, &mut svc_bytes)?;
         let instruction = u16::from_le_bytes(svc_bytes);
         if instruction & 0xff00 != 0xdf00 {
+            // Leave the exception mode, so the registers describe the faulting instruction.
+            let instruction_size = if spsr & 0x20 != 0 { 2 } else { 4 };
+            self.cpu.reg_set(Mode::User, reg::CPSR, spsr);
+            self.cpu.reg_set(Mode::User, reg::PC, lr.wrapping_sub(instruction_size));
             return Err(WieError::FatalError(format!(
                 "Invalid Thumb SVC instruction {instruction:#06x} at {svc_address:#x}"
             )));
@@ -165,11 +169,16 @@ impl ArmEngine for Arm32CpuEngine {
 
             let cache_invalidation = self.instruction_cache_invalidation(pc, cpsr);
             let mut arm32cpu_memory = self.mem.as_arm32cpu_memory();
-            if !(self.cpu.step(&mut arm32cpu_memory)) {
-                return Err(WieError::FatalError(format!("Undefined instruction at {pc:#x} (CPSR: {cpsr:#x})")));
-            }
-            if let Some(x) = arm32cpu_memory.memory_error {
-                return Err(WieError::InvalidMemoryAccess(x));
+            let fault = if !self.cpu.step(&mut arm32cpu_memory) {
+                Some(WieError::FatalError(format!("Undefined instruction at {pc:#x} (CPSR: {cpsr:#x})")))
+            } else {
+                arm32cpu_memory.memory_error.map(WieError::InvalidMemoryAccess)
+            };
+            if let Some(error) = fault {
+                // A failed step has entered an exception mode, or has moved PC and may have changed the T bit.
+                self.cpu.reg_set(Mode::User, reg::CPSR, cpsr);
+                self.cpu.reg_set(Mode::User, reg::PC, pc);
+                return Err(error);
             }
             budget_consumed += 1;
             let next_pc = self.cpu.reg_get(Mode::User, reg::PC);
@@ -1127,9 +1136,16 @@ mod tests {
                     }
                     true
                 }
-                (Err(WieError::InvalidMemoryAccess(_)), Err(WieError::InvalidMemoryAccess(_))) => false,
                 (Err(actual), Err(expected)) => {
-                    assert_eq!(alloc::format!("{actual:?}"), alloc::format!("{expected:?}"));
+                    assert_eq!(self.native.reg_read(ArmRegister::PC), self.interpreted.reg_read(ArmRegister::PC));
+                    // Compiled code need not reconstruct the condition flags at a fault.
+                    assert_eq!(
+                        self.native.reg_read(ArmRegister::Cpsr) & 0x3f,
+                        self.interpreted.reg_read(ArmRegister::Cpsr) & 0x3f
+                    );
+                    if !matches!((&actual, &expected), (WieError::InvalidMemoryAccess(_), WieError::InvalidMemoryAccess(_))) {
+                        assert_eq!(alloc::format!("{actual:?}"), alloc::format!("{expected:?}"));
+                    }
                     false
                 }
                 _ => panic!("different execution outcomes"),
@@ -1240,6 +1256,24 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn faults_leave_pc_and_cpsr_at_the_instruction() {
+        for (bytes, cpsr) in [
+            (&[0xc0, 0x46, 0x00, 0xb1][..], 0x8000_003f_u32),                 // nop; undefined
+            (&[0xc0, 0x46, 0x08, 0x68], 0x8000_003f),                         // nop; ldr r0, [r1]
+            (&[0xc0, 0x46, 0x00, 0xbd], 0x8000_003f),                         // nop; pop {pc}
+            (&[0x00, 0x00, 0xa0, 0xe1, 0xf0, 0x00, 0xf0, 0xe7], 0x8000_001f), // nop; undefined
+            (&[0x00, 0x00, 0xa0, 0xe1, 0x00, 0x00, 0x91, 0xe5], 0x8000_001f), // nop; ldr r0, [r1]
+            (&[0x00, 0x00, 0xa0, 0xe1, 0x01, 0x00, 0x00, 0xef], 0x8000_001f), // nop; svc #1, supported only in Thumb state
+        ] {
+            let mut engines = Engines::new(bytes);
+            engines.reset(0x1000, cpsr, &[(ArmRegister::R1, 0x40000), (ArmRegister::SP, 0x40000)]);
+            assert!(!engines.compare_run(0x8000));
+            assert_eq!(engines.interpreted.reg_read(ArmRegister::PC), 0x1000 + bytes.len() as u32 / 2);
+            assert_eq!(engines.interpreted.reg_read(ArmRegister::Cpsr), cpsr);
         }
     }
 

@@ -1396,7 +1396,7 @@ mod tests {
         let fault = core.save_context();
         assert_eq!((fault.r0, fault.r1), (1, 2));
         assert_eq!(fault.sp, expected_sp);
-        assert_eq!(fault.pc, 0x20002);
+        assert_eq!(fault.pc, 0x20000);
         assert_eq!(fault.cpsr & 0x3f, 0x3f);
     }
 
