@@ -165,11 +165,14 @@ impl FilesystemOverlay {
         Ok(self.virtual_files.lock().contains_key(&normalized))
     }
 
+    /// Removes a file from both layers. The next launch adds a packaged file again.
     pub async fn remove(&self, path: &str) -> Result<bool> {
         let Some(normalized) = normalize_guest_path(path) else {
             return Ok(false);
         };
-        self.platform.filesystem().remove(&self.pid, &normalized).await
+        let stored = self.platform.filesystem().remove(&self.pid, &normalized).await?;
+        let packaged = self.virtual_files.lock().remove(&normalized).is_some();
+        Ok(stored || packaged)
     }
 
     pub async fn rename(&self, from: &str, to: &str) -> Result<bool> {
@@ -427,6 +430,21 @@ mod tests {
         let mut buf = [0u8; 2];
         assert_eq!(fs.read("truncate.dat", 0, 2, &mut buf).await?, Some(2));
         assert_eq!(buf, [1, 2]);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn removed_packaged_file_is_gone_with_and_without_a_persistent_override() -> Result<()> {
+        let fs = setup();
+        fs.add_virtual("packaged.dat", vec![1, 2]);
+        fs.add_virtual("overridden.dat", vec![1, 2]);
+        fs.write("overridden.dat", 0, &[3]).await?;
+
+        for path in ["packaged.dat", "overridden.dat"] {
+            assert!(fs.remove(path).await?);
+            assert_eq!(fs.size(path).await?, None);
+            assert!(!fs.remove(path).await?);
+        }
         Ok(())
     }
 
