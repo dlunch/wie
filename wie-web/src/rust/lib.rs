@@ -308,6 +308,11 @@ impl WieWeb {
         })
     }
 
+    /// Takes the guest state at the fault behind an error of `tick`, zlib-compressed.
+    pub fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+        self.emulator.take_fault_dump()
+    }
+
     pub fn key_down(&mut self, key: String) -> Result<(), JsError> {
         let millis = self.host.as_ref().map_or_else(js_sys::Date::now, WasmHost::now);
         let key = KeyCode::parse(&key);

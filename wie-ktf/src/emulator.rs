@@ -217,6 +217,10 @@ impl Emulator for KtfEmulator {
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
     }
+
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+        self.core.take_fault_dump()
+    }
 }
 
 #[cfg(test)]

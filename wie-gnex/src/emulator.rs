@@ -356,4 +356,8 @@ impl Emulator for GnexEmulator {
     fn is_preparing(&self) -> bool {
         false
     }
+
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+        None
+    }
 }

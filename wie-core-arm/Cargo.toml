@@ -18,6 +18,7 @@ jiff = { version = "^1.0", default-features = false }
 gdbstub = { version = "^0.7" }
 gdbstub_arch = { version = "^0.3" }
 hashbrown = { version = "^0.17" }
+miniz_oxide = { version = "^0.9", features = ["with-alloc"], default-features = false }
 
 wie-backend = { workspace = true }
 wie-core-arm-aot = { workspace = true }

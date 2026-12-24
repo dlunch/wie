@@ -40,6 +40,8 @@ pub trait Emulator {
     /// After an error or `NextTick::Exited` the app has ended and must not be ticked again.
     fn tick(&mut self) -> Result<NextTick>;
     fn is_preparing(&self) -> bool;
+    /// Takes the guest state at the fault behind an error of `tick`, zlib-compressed.
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>>;
 }
 
 pub struct ProfileSample {

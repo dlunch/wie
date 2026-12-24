@@ -1,4 +1,5 @@
 use alloc::{boxed::Box, format, vec::Vec};
+use core::ops::Range;
 
 use arm32_cpu::{Cpu, Memory, Mode, reg};
 use hashbrown::HashMap;
@@ -241,6 +242,10 @@ impl ArmEngine for Arm32CpuEngine {
         self.mem.is_mapped(address, size)
     }
 
+    fn mapped_ranges(&self) -> Vec<Range<u64>> {
+        self.mem.mapped_ranges()
+    }
+
     fn record_image(&mut self, address: u32, size: usize) {
         if let Some(aot) = &mut self.aot {
             aot.record_image(address, size);
@@ -421,6 +426,21 @@ impl EmulatedMemory {
         }
 
         true
+    }
+
+    fn mapped_ranges(&self) -> Vec<Range<u64>> {
+        let mut ranges: Vec<Range<u64>> = Vec::new();
+        for (page, start) in self.pages.iter().zip((0..TOTAL_MEMORY).step_by(PAGE_SIZE)) {
+            if page.bytes.is_none() {
+                continue;
+            }
+            let end = start + PAGE_SIZE as u64;
+            match ranges.last_mut() {
+                Some(range) if range.end == start => range.end = end,
+                _ => ranges.push(start..end),
+            }
+        }
+        ranges
     }
 }
 

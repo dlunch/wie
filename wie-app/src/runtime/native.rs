@@ -10,6 +10,7 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
+use sentry::protocol::Attachment;
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 use wie::load_emulator;
@@ -332,7 +333,22 @@ impl NativeSessionWorker {
                         *last = Instant::now();
                     }
                 }
-                if matches!(emulator.tick()?, NextTick::Exited) {
+                let next_tick = match emulator.tick() {
+                    Ok(next_tick) => next_tick,
+                    Err(error) => {
+                        if let Some(dump) = emulator.take_fault_dump() {
+                            let attachment = Attachment {
+                                buffer: dump,
+                                filename: "guest-state.zz".into(),
+                                ..Default::default()
+                            };
+                            // The scope of this session reports the error.
+                            sentry::configure_scope(|scope| scope.add_attachment(attachment));
+                        }
+                        return Err(error.into());
+                    }
+                };
+                if matches!(next_tick, NextTick::Exited) {
                     break;
                 }
                 if !ready && !emulator.is_preparing() {
