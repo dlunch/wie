@@ -14,6 +14,8 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::native::NativeJavaValueCodec;
 use wie_util::{ByteRead, ByteWrite, Result, read_generic, write_generic};
 
+use crate::runtime::java::abi::{CLASS_NATIVE_NAME_FIELD, WORD_FIELD_DESCRIPTOR};
+
 use super::{JavaClassDefinition, JavaField, JavaReferenceField, LgtJvmWord, value::JavaValueCodec};
 
 pub struct JavaClassInstance {
@@ -105,6 +107,17 @@ impl JavaClassInstance {
 #[async_trait::async_trait]
 impl ClassInstance for JavaClassInstance {
     fn destroy(&self) {
+        let class = self.class().unwrap();
+        // The LGT ABI reads a class's static fields right behind the fields of its java/lang/Class object. Binding the object
+        // therefore moves its fields into storage that the class owns and keeps using, and sets the native class name.
+        if class.name() == "java/lang/Class" {
+            let native_name = class.field(CLASS_NATIVE_NAME_FIELD, WORD_FIELD_DESCRIPTOR, false).unwrap();
+            if !matches!(self.get_field(&*native_name).unwrap(), JavaValue::Int(0)) {
+                Allocator::free(&mut self.core.clone(), self.ptr_raw, size_of::<RawJavaClassInstance>() as u32).unwrap();
+                return;
+            }
+        }
+
         let storage_size = self.storage_size().unwrap();
         self.destroy_with_storage(storage_size).unwrap();
     }
@@ -187,5 +200,70 @@ impl Debug for JavaClassInstance {
 impl Hash for JavaClassInstance {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.ptr_raw.hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::{boxed::Box, sync::Arc};
+    use core::{
+        mem::size_of,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    use jvm::ClassInstance;
+    use wipi_types::lgt::java::{LgtJavaClassFieldStorage as RawJavaClassFieldStorage, LgtJavaClassInstance as RawJavaClassInstance};
+
+    use test_utils::TestPlatform;
+    use wie_backend::{DefaultTaskRunner, System};
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_jvm_support::JvmSupport;
+    use wie_util::Result;
+
+    use crate::runtime::java::jvm_support::{JavaClassDefinition, LgtJvmImplementation, LgtJvmWord};
+
+    #[test]
+    fn destroying_a_bound_class_object_keeps_the_static_fields_of_its_class() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_clone = done.clone();
+        let system_clone = system.clone();
+
+        system.spawn(async move || {
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
+            Allocator::init(&mut core)?;
+
+            let mut context = core.save_context();
+            let stack = Allocator::alloc(&mut core, 0x1000)?;
+            context.sp = stack + 0x1000;
+            core.restore_context(&context);
+
+            let implementation = LgtJvmImplementation::new(&mut core)?;
+            let jvm = JvmSupport::new_jvm(&system_clone, None, Box::new([]), &[], implementation).await?;
+
+            let class = jvm.resolve_class("java/lang/Character").await.unwrap();
+            let definition = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
+            let class_object = class.java_class();
+            definition.bind_class_object_storage(&jvm, &class_object).await?;
+
+            class_object.destroy();
+
+            let descriptor = definition.descriptor()?;
+            let class_fields_size = size_of::<RawJavaClassFieldStorage>() + descriptor.static_field_word_count as usize * size_of::<LgtJvmWord>();
+            assert!(Allocator::is_allocated(&core, descriptor.ptr_class_fields, class_fields_size as u32)?);
+            assert!(!Allocator::is_allocated(
+                &core,
+                class_object.identity() as u32,
+                size_of::<RawJavaClassInstance>() as u32
+            )?);
+
+            done_clone.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+
+        while !done.load(Ordering::Relaxed) {
+            system.tick()?;
+        }
+        Ok(())
     }
 }
