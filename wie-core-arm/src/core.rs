@@ -1,5 +1,5 @@
 use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
-use core::{mem::size_of, ops::Range, slice::from_ref};
+use core::{future::pending, mem::size_of, ops::Range, slice::from_ref};
 
 use bytemuck::cast_slice;
 use spin::Mutex;
@@ -41,6 +41,11 @@ pub(crate) struct ArmCoreInner {
     pub(crate) engine: Box<dyn ArmEngine>,
     instructions_remaining: u32,
     last_thread_id: ThreadId,
+    running_thread: Option<ThreadId>,
+    /// The error that ends the running thread.
+    fault_error: Option<WieError>,
+    /// The lowest address of the loaded images.
+    image_base: u32,
     svc_handlers: BTreeMap<u32, Arc<Box<dyn RegisteredFunction>>>,
     next_stub_address: u32,
     profile: Option<ProfileState>,
@@ -97,6 +102,9 @@ impl ArmCore {
             engine,
             instructions_remaining: INSTRUCTIONS_PER_YIELD,
             last_thread_id: 0,
+            running_thread: None,
+            fault_error: None,
+            image_base: u32::MAX,
             svc_handlers: BTreeMap::new(),
             next_stub_address: FUNCTIONS_BASE,
             profile,
@@ -132,6 +140,7 @@ impl ArmCore {
             .mem_map(address, map_size.next_multiple_of(0x1000), MemoryPermission::ReadWriteExecute);
         inner.engine.mem_write(address, data)?;
         inner.engine.record_image(address, data.len());
+        inner.image_base = inner.image_base.min(address);
 
         Ok(())
     }
@@ -288,24 +297,20 @@ impl ArmCore {
     where
         R: RunFunctionResult<R>,
     {
-        // Keep suspended registers on the guest stack so native roots remain visible during nested calls.
-        let saved_context = {
-            let context = self.save_context();
-            let address = context.sp.wrapping_sub(size_of::<ArmCoreContext>() as u32) & !7;
-            write_generic(self, address, context)?;
-            self.inner.lock().engine.reg_write(ArmRegister::SP, address);
-            address
-        };
-        let result = self.run_function_inner(address, params).await?;
-        let previous_context = read_generic(self, saved_context)?;
-        self.restore_context(&previous_context);
-        Ok(result)
+        match self.run_function_inner(address, params).await {
+            Err(error) => {
+                self.record_fault(error)?;
+                // `ArmCoreThreadWrapper::poll` ends the thread now, so that no caller can handle the error and go on.
+                pending().await
+            }
+            result => result,
+        }
     }
 
     /// Runs without yielding to application tasks or dispatching registered async handlers.
     /// The SVC callback owns result/return-PC writes using `ResultWriter`.
     /// CPU context is restored on success and error; guest memory writes are retained.
-    pub fn run_function_sync<R>(&mut self, address: u32, params: &[u32], mut svc: impl FnMut(&mut ArmCore, u32) -> Result<()>) -> Result<R>
+    pub fn run_function_sync<R>(&mut self, address: u32, params: &[u32], svc: impl FnMut(&mut ArmCore, u32) -> Result<()>) -> Result<R>
     where
         R: RunFunctionResult<R>,
     {
@@ -313,6 +318,16 @@ impl ArmCore {
             core: self.clone(),
             context: self.save_context(),
         };
+        self.run_function_sync_inner(address, params, svc).or_else(|error| {
+            self.record_fault(error)?;
+            Err(WieError::FatalError("The guest thread has faulted".into()))
+        })
+    }
+
+    fn run_function_sync_inner<R>(&mut self, address: u32, params: &[u32], mut svc: impl FnMut(&mut ArmCore, u32) -> Result<()>) -> Result<R>
+    where
+        R: RunFunctionResult<R>,
+    {
         self.prepare_function_call(address, params)?;
 
         loop {
@@ -384,6 +399,14 @@ impl ArmCore {
     where
         R: RunFunctionResult<R>,
     {
+        // Keep suspended registers on the guest stack so native roots remain visible during nested calls.
+        let saved_context = {
+            let context = self.save_context();
+            let address = context.sp.wrapping_sub(size_of::<ArmCoreContext>() as u32) & !7;
+            write_generic(self, address, context)?;
+            self.inner.lock().engine.reg_write(ArmRegister::SP, address);
+            address
+        };
         self.prepare_function_call(address, params)?;
 
         loop {
@@ -443,7 +466,33 @@ impl ArmCore {
             }
         }
 
-        Ok(R::get(self))
+        let result = R::get(self);
+        let previous_context = read_generic(self, saved_context)?;
+        self.restore_context(&previous_context);
+        Ok(result)
+    }
+
+    /// Records a fault, which ends the running thread. Returns the error if it is no fault but a Java exception, or if the
+    /// guest code runs outside a thread.
+    fn record_fault(&self, error: WieError) -> Result<()> {
+        let in_thread = self.inner.lock().running_thread.is_some();
+        if !in_thread || matches!(error, WieError::JavaException(_) | WieError::JavaExceptionUnwind { .. }) {
+            return Err(error);
+        }
+
+        let context = self.dump_reg_stack();
+        let error = match error {
+            WieError::Unimplemented(message) => WieError::Unimplemented(format!("{message}{context}")),
+            WieError::FatalError(message) => WieError::FatalError(format!("{message}{context}")),
+            error => WieError::FatalError(format!("{error}{context}")),
+        };
+        self.inner.lock().fault_error.get_or_insert(error);
+        Ok(())
+    }
+
+    /// Takes the error of a fault that the running thread has had since the last call.
+    pub fn take_fault_error(&self) -> Option<WieError> {
+        self.inner.lock().fault_error.take()
     }
 
     pub fn register_svc_handler<F, C, R, P>(&mut self, category: u32, handler: F, context: &C) -> Result<()>
@@ -514,10 +563,11 @@ impl ArmCore {
         Ok(())
     }
 
-    pub fn dump_reg_stack(&self, image_base: u32) -> String {
+    fn dump_reg_stack(&self) -> String {
+        let image_base = self.inner.lock().image_base;
         format!(
             "\n{}\nPossible call stack:\n{}\nStack:\n{}\nPointed memory:\n{}",
-            self.dump_regs(),
+            self.save_context(),
             self.dump_call_stack(image_base).unwrap(),
             self.dump_stack().unwrap(),
             self.dump_pointed_memory(image_base).unwrap()
@@ -653,46 +703,11 @@ impl ArmCore {
         Ok(result)
     }
 
-    pub(crate) fn dump_regs_inner(engine: &dyn ArmEngine) -> String {
-        [
-            format!(
-                "R0: {:#x} R1: {:#x} R2: {:#x} R3: {:#x} R4: {:#x} R5: {:#x} R6: {:#x} R7: {:#x} R8: {:#x}",
-                engine.reg_read(ArmRegister::R0),
-                engine.reg_read(ArmRegister::R1),
-                engine.reg_read(ArmRegister::R2),
-                engine.reg_read(ArmRegister::R3),
-                engine.reg_read(ArmRegister::R4),
-                engine.reg_read(ArmRegister::R5),
-                engine.reg_read(ArmRegister::R6),
-                engine.reg_read(ArmRegister::R7),
-                engine.reg_read(ArmRegister::R8),
-            ),
-            format!(
-                "SB: {:#x} SL: {:#x} FP: {:#x} IP: {:#x} SP: {:#x} LR: {:#x} PC: {:#x}",
-                engine.reg_read(ArmRegister::SB),
-                engine.reg_read(ArmRegister::SL),
-                engine.reg_read(ArmRegister::FP),
-                engine.reg_read(ArmRegister::IP),
-                engine.reg_read(ArmRegister::SP),
-                engine.reg_read(ArmRegister::LR),
-                engine.reg_read(ArmRegister::PC),
-            ),
-            format!("CPSR: {:032b}\n", engine.reg_read(ArmRegister::Cpsr)),
-        ]
-        .join("\n")
-    }
-
     fn is_code_address(address: u32, image_base: u32) -> bool {
         // TODO image size temp
 
         (address % 2 == 1 && (image_base..image_base + 0x100000).contains(&address))
             || (FUNCTIONS_BASE..FUNCTIONS_BASE + FUNCTIONS_SIZE as u32).contains(&address)
-    }
-
-    fn dump_regs(&self) -> String {
-        let inner = self.inner.lock();
-
-        Self::dump_regs_inner(&*inner.engine)
     }
 
     fn format_callstack_address(address: u32, image_base: u32) -> String {
@@ -898,6 +913,7 @@ impl ThreadContextGuard {
     pub fn new(mut core: ArmCore, thread_id: ThreadId) -> Self {
         let context = core.threads.lock().get(&thread_id).unwrap().context;
         core.restore_context(&context);
+        core.inner.lock().running_thread = Some(thread_id);
 
         if let Some(debug) = core.debug_inner() {
             debug.on_thread_entered(thread_id);
@@ -911,6 +927,7 @@ impl Drop for ThreadContextGuard {
     fn drop(&mut self) {
         let context = self.core.save_context();
 
+        self.core.inner.lock().running_thread = None;
         self.core.threads.lock().get_mut(&self.thread_id).unwrap().context = context;
 
         if let Some(debug) = self.core.debug_inner() {
@@ -1398,6 +1415,33 @@ mod tests {
         assert_eq!(fault.sp, expected_sp);
         assert_eq!(fault.pc, 0x20000);
         assert_eq!(fault.cpsr & 0x3f, 0x3f);
+    }
+
+    async fn ignore_guest_fault(core: &mut ArmCore, _: &mut ()) -> Result<()> {
+        let _ = core.run_function::<()>(0x2001, &[]).await;
+        write_generic(core, 0x3000, 2u32)
+    }
+
+    #[test]
+    fn fault_ends_the_thread_even_if_its_caller_ignores_it() {
+        let mut core = ArmCore::new(Options::default()).unwrap();
+        Allocator::init(&mut core).unwrap();
+        core.register_svc_handler(1, ignore_guest_fault, &()).unwrap();
+        core.load(&[0x01, 0xdf, 0x70, 0x47], 0x1000, 4).unwrap(); // svc #1; bx lr
+        core.load(&[0x08, 0x68], 0x2000, 2).unwrap(); // ldr r0, [r1]
+        core.load(&1u32.to_le_bytes(), 0x3000, 4).unwrap();
+        let mut thread_core = core.clone();
+        let thread = core
+            .run_in_thread(move || async move { thread_core.run_function::<()>(0x1001, &[0, 0x20000]).await })
+            .unwrap();
+
+        let result = futures::executor::block_on(thread);
+
+        let Err(WieError::FatalError(message)) = result else {
+            panic!("Expected the fault");
+        };
+        assert!(message.starts_with("Invalid memory access; address: 131072"), "{message}");
+        assert_eq!(read_generic::<u32, _>(&core, 0x3000).unwrap(), 1);
     }
 
     #[test]
