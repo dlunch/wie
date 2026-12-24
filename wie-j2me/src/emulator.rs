@@ -245,6 +245,12 @@ impl J2MEEmulator {
     }
 }
 
+impl Drop for J2MEEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for J2MEEmulator {
     fn is_preparing(&self) -> bool {
         false

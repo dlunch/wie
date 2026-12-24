@@ -3,7 +3,7 @@ use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::{AsyncCallable, Event, Instant, System, canvas::Rgb565Pixel};
+use wie_backend::{Event, Instant, System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
@@ -88,24 +88,13 @@ impl WIPICContext for LgtWIPICContext {
     }
 
     fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()> {
-        struct SpawnProxy {
-            context: LgtWIPICContext,
-            callback: WIPICMethodBody,
-        }
+        let mut context = self.clone();
+        self.system.spawn(async move || {
+            context.jvm.attach_thread(None).await.unwrap();
+            callback.call(&mut context, &[]).await?;
+            context.jvm.detach_thread().unwrap();
 
-        impl AsyncCallable<Result<()>> for SpawnProxy {
-            async fn call(mut self) -> Result<()> {
-                self.context.jvm.attach_thread(None).await.unwrap();
-                self.callback.call(&mut self.context, &[]).await?;
-                self.context.jvm.detach_thread().unwrap();
-
-                Ok(())
-            }
-        }
-
-        self.system.spawn(SpawnProxy {
-            context: self.clone(),
-            callback,
+            Ok(())
         });
 
         Ok(())

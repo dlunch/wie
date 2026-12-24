@@ -386,8 +386,6 @@ mod tests {
 
         fn write_stderr(&self, _buf: &[u8]) {}
 
-        fn exit(&self) {}
-
         fn vibrate(&self, _duration_ms: u64, _intensity: u8) {}
 
         fn wake(&self) {}

@@ -15,7 +15,8 @@ use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 use wie::load_emulator;
 use wie_backend::{
-    AudioSink, DatabaseRepository as BackendDatabaseRepository, Event, Filesystem, Font, Instant as GuestInstant, KeyCode, Options, Platform, Screen,
+    AudioSink, DatabaseRepository as BackendDatabaseRepository, Event, Filesystem, Font, Instant as GuestInstant, KeyCode, NextTick, Options,
+    Platform, Screen,
 };
 use wie_core_arm_native::{NativeCache, NativeExecutor};
 
@@ -121,7 +122,6 @@ struct NativePlatform {
     database: DatabaseRepository,
     filesystem: SqliteFilesystem,
     clock: Arc<Mutex<Clock>>,
-    exited: Arc<AtomicBool>,
     font: Font,
 }
 
@@ -157,10 +157,6 @@ impl Platform for NativePlatform {
 
     fn write_stderr(&self, bytes: &[u8]) {
         log::warn!("{}", String::from_utf8_lossy(bytes));
-    }
-
-    fn exit(&self) {
-        self.exited.store(true, Ordering::Release);
     }
 
     fn vibrate(&self, duration_ms: u64, intensity: u8) {
@@ -242,7 +238,6 @@ impl NativeSessionWorker {
             audio.pause(suspended)?;
         }
         let redraw = Arc::new(AtomicBool::new(true));
-        let exited = Arc::new(AtomicBool::new(false));
         let cache = match app.path().app_cache_dir() {
             Ok(directory) => Some(Box::new(AotCache { directory }) as Box<dyn NativeCache>),
             Err(error) => {
@@ -260,7 +255,6 @@ impl NativeSessionWorker {
             database: DatabaseRepository { store: store.clone() },
             filesystem: SqliteFilesystem { store },
             clock: clock.clone(),
-            exited: exited.clone(),
             font: Font::try_from_static(include_bytes!("../../../assets/neodgm.ttf"))?,
         };
         let result = (|| -> Result<()> {
@@ -324,9 +318,6 @@ impl NativeSessionWorker {
                         Command::Stop => break,
                     }
                 }
-                if exited.load(Ordering::Acquire) {
-                    break;
-                }
                 if let Some(error) = view.take_error() {
                     return Err(anyhow!(error));
                 }
@@ -342,17 +333,23 @@ impl NativeSessionWorker {
                         *last = Instant::now();
                     }
                 }
-                if let Err(error) = emulator.tick() {
-                    if let Some(dump) = emulator.take_fault_dump() {
-                        let attachment = Attachment {
-                            buffer: dump,
-                            filename: "guest-state.zz".into(),
-                            ..Default::default()
-                        };
-                        // The scope of this session reports the error.
-                        sentry::configure_scope(|scope| scope.add_attachment(attachment));
+                let next_tick = match emulator.tick() {
+                    Ok(next_tick) => next_tick,
+                    Err(error) => {
+                        if let Some(dump) = emulator.take_fault_dump() {
+                            let attachment = Attachment {
+                                buffer: dump,
+                                filename: "guest-state.zz".into(),
+                                ..Default::default()
+                            };
+                            // The scope of this session reports the error.
+                            sentry::configure_scope(|scope| scope.add_attachment(attachment));
+                        }
+                        return Err(error.into());
                     }
-                    return Err(error.into());
+                };
+                if matches!(next_tick, NextTick::Exited) {
+                    break;
                 }
                 if !ready && !emulator.is_preparing() {
                     view.set_playing(true)?;

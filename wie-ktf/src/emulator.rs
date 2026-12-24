@@ -199,6 +199,12 @@ impl KtfEmulator {
     }
 }
 
+impl Drop for KtfEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for KtfEmulator {
     fn is_preparing(&self) -> bool {
         self.core.is_preparing()
@@ -220,11 +226,10 @@ impl Emulator for KtfEmulator {
 #[cfg(test)]
 mod tests {
     use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
-    use core::sync::atomic::{AtomicBool, Ordering};
 
     use futures::FutureExt;
-    use test_utils::{TestPlatform, TestPlatformEvent};
-    use wie_backend::{Emulator, extract_zip};
+    use test_utils::TestPlatform;
+    use wie_backend::{Emulator, Event, Instant, NextTick, extract_zip};
     use wie_util::Result;
 
     use super::KtfEmulator;
@@ -240,14 +245,7 @@ mod tests {
         archive.insert("P/existing.idx".into(), index);
         archive.insert("P/existing.db".into(), vec![1, 2, 3, 4]);
         archive.insert("P/empty.idx".into(), [b"qtpdb".as_slice(), &2u32.to_be_bytes(), &[0; 36]].concat());
-        let exited = Arc::new(AtomicBool::new(false));
-        let guest_exit = exited.clone();
-        let platform = TestPlatform::with_event_handler(move |event| {
-            if matches!(event, TestPlatformEvent::Exit) {
-                guest_exit.store(true, Ordering::Relaxed);
-            }
-        });
-        let mut emulator = KtfEmulator::from_archive(Box::new(platform), archive, Vec::new(), Default::default())?;
+        let mut emulator = KtfEmulator::from_archive(Box::new(TestPlatform::new()), archive, Vec::new(), Default::default())?;
         let system = emulator.system.clone();
         let repository = system.platform().database_repository();
         async {
@@ -255,9 +253,7 @@ mod tests {
             let mut existing = repository.open("existing", system.pid()).await?;
             existing.set(1, &[9]).await?;
 
-            while !exited.load(Ordering::Relaxed) {
-                emulator.tick()?;
-            }
+            while !matches!(emulator.tick()?, NextTick::Exited) {}
             assert!(repository.exists("empty", system.pid()).await?);
             assert!(!repository.exists("short", system.pid()).await?);
             assert_eq!(existing.get(1).await?, Some(vec![9]));
@@ -269,5 +265,29 @@ mod tests {
         }
         .now_or_never()
         .unwrap()
+    }
+
+    #[test]
+    fn dropping_the_emulator_releases_the_app() -> Result<()> {
+        let archive = extract_zip(include_bytes!("../tests/data/helloworld_ktf.zip"))?;
+        let platform_alive = Arc::new(());
+        let platform_reference = platform_alive.clone();
+        let platform = TestPlatform::with_stdout_handler(move |_| {
+            let _ = &platform_reference;
+        });
+        let mut emulator = KtfEmulator::from_archive(Box::new(platform), archive, Vec::new(), Default::default())?;
+        while !matches!(emulator.tick()?, NextTick::Exited) {}
+        let timer_system = emulator.system.clone();
+        emulator
+            .system
+            .event_queue()
+            .push(Event::timer(Instant::from_epoch_millis(u64::MAX), move || async move {
+                timer_system.exit();
+                Ok(())
+            }));
+
+        drop(emulator);
+        assert_eq!(Arc::strong_count(&platform_alive), 1);
+        Ok(())
     }
 }

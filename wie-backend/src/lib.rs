@@ -20,7 +20,7 @@ pub use self::{
     audio_sink::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, AudioSink, TimedAudioEvent},
     canvas::Font,
     database::{Database, DatabaseRepository, RecordId},
-    executor::{AsyncCallable, AsyncCallableResult, NextTick},
+    executor::NextTick,
     platform::{Filesystem, Platform},
     screen::Screen,
     storage_request::StorageRequest,
@@ -37,6 +37,7 @@ use wie_util::{Result, WieError};
 
 pub trait Emulator {
     fn handle_event(&mut self, event: Event);
+    /// After an error or `NextTick::Exited` the app has ended and must not be ticked again.
     fn tick(&mut self) -> Result<NextTick>;
     fn is_preparing(&self) -> bool;
     /// Takes the guest state at the fault behind an error of `tick`, zlib-compressed.

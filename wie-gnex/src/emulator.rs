@@ -287,9 +287,15 @@ async fn run(mut vm: Vm, mut library: Library, system: System, events: Events) -
             }
         }
         if event == GuestEvent::End {
-            system.platform().exit();
+            system.exit();
             return Ok(());
         }
+    }
+}
+
+impl Drop for GnexEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
     }
 }
 
