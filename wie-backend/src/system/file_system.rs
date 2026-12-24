@@ -165,11 +165,14 @@ impl FilesystemOverlay {
         Ok(self.virtual_files.lock().contains_key(&normalized))
     }
 
+    /// Removes a file from both layers. The next launch adds a packaged file again.
     pub async fn remove(&self, path: &str) -> Result<bool> {
         let Some(normalized) = normalize_guest_path(path) else {
             return Ok(false);
         };
-        self.platform.filesystem().remove(&self.pid, &normalized).await
+        let stored = self.platform.filesystem().remove(&self.pid, &normalized).await?;
+        let packaged = self.virtual_files.lock().remove(&normalized).is_some();
+        Ok(stored || packaged)
     }
 
     pub async fn rename(&self, from: &str, to: &str) -> Result<bool> {

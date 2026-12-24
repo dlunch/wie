@@ -223,13 +223,16 @@ impl BrewEmulator {
         let host = system.clone();
         let task = core.run_in_thread(move || async move {
             cpu.prepare_execution().await?;
-            run(&mut cpu, &host, shell, archive.class_id).await.inspect_err(|err| {
-                let ctx = cpu.save_context();
-                tracing::error!("{err}, PC={:#x} LR={:#x} SP={:#x}", ctx.pc, ctx.lr, ctx.sp)
-            })
+            run(&mut cpu, &host, shell, archive.class_id).await
         })?;
         system.spawn(async move || task.await);
         Ok(Self { core, system })
+    }
+}
+
+impl Drop for BrewEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
     }
 }
 
@@ -242,6 +245,9 @@ impl Emulator for BrewEmulator {
     }
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
+    }
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+        self.core.take_fault_dump()
     }
 }
 
@@ -368,7 +374,7 @@ async fn run(core: &mut ArmCore, system: &System, shell: u32, class_id: u32) -> 
     .await?;
     invoke(core, "IAPPLET_Release", offset_of!(BaseVtable, release), &[applet]).await?;
     invoke(core, "IMODULE_Release", offset_of!(BaseVtable, release), &[module]).await?;
-    system.platform().exit();
+    system.exit();
     Ok(())
 }
 

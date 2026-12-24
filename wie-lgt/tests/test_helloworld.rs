@@ -1,13 +1,10 @@
 use std::{
     sync::Arc,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, atomic::Ordering},
 };
 
-use test_utils::{TestNativeExecutor, TestPlatform, TestPlatformEvent};
-use wie_backend::{Emulator, Options, extract_zip};
+use test_utils::{TestNativeExecutor, TestPlatform};
+use wie_backend::{Emulator, NextTick, Options, extract_zip};
 use wie_lgt::LgtEmulator;
 use wie_util::Result;
 
@@ -25,20 +22,10 @@ pub fn test_helloworld() -> Result<()> {
         (None, "P/00000000.jar"),
     ] {
         let stdout = Arc::new(Mutex::new(Vec::new()));
-        let exited = Arc::new(AtomicBool::new(false));
-
         let stdout_clone = stdout.clone();
-        let exited_clone = exited.clone();
-        let event_handler = move |event| match event {
-            TestPlatformEvent::Stdout(buf) => {
-                stdout_clone.lock().unwrap().extend(buf);
-            }
-            TestPlatformEvent::Exit => {
-                exited_clone.store(true, Ordering::SeqCst);
-            }
-        };
-
-        let platform = Box::new(TestPlatform::with_event_handler(event_handler));
+        let platform = Box::new(TestPlatform::with_stdout_handler(move |buf| {
+            stdout_clone.lock().unwrap().extend_from_slice(buf)
+        }));
 
         let mut archive = extract_zip(include_bytes!("data/helloworld_lgt.zip"))?;
         assert_eq!(LgtEmulator::archive_id(&archive).as_deref(), Some("PD000000"));
@@ -46,9 +33,7 @@ pub fn test_helloworld() -> Result<()> {
         archive.insert(jar_name.into(), jar);
         let mut emulator = LgtEmulator::from_archive(platform, archive, Vec::new(), Options { aot, ..Default::default() })?;
 
-        while !exited.load(Ordering::SeqCst) {
-            emulator.tick()?;
-        }
+        while !matches!(emulator.tick()?, NextTick::Exited) {}
 
         let stdout_str = String::from_utf8(stdout.lock().unwrap().clone()).unwrap();
         assert_eq!(stdout_str, "Hello, world!");

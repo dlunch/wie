@@ -35,14 +35,11 @@ impl TestClock {
     }
 }
 
-pub enum TestPlatformEvent {
-    Stdout(Vec<u8>),
-    Exit,
-}
+type StdoutHandler = dyn Fn(&[u8]) + Sync + Send;
 
 pub struct TestPlatform {
     screen: TestScreen,
-    event_handler: Option<Box<dyn Fn(TestPlatformEvent) + Sync + Send>>,
+    stdout_handler: Option<Box<StdoutHandler>>,
     audio_handler: Option<Arc<dyn Fn(AudioCommand) + Sync + Send>>,
     fs: Arc<MemoryFilesystem>,
     db: Arc<MemoryDatabaseRepository>,
@@ -61,7 +58,7 @@ impl TestPlatform {
     pub fn new() -> Self {
         Self {
             screen: TestScreen::default(),
-            event_handler: None,
+            stdout_handler: None,
             audio_handler: None,
             fs: Arc::new(MemoryFilesystem::default()),
             db: Arc::new(MemoryDatabaseRepository::default()),
@@ -71,13 +68,13 @@ impl TestPlatform {
         }
     }
 
-    pub fn with_event_handler<T>(event_handler: T) -> Self
+    pub fn with_stdout_handler<T>(stdout_handler: T) -> Self
     where
-        T: Fn(TestPlatformEvent) + Sync + Send + 'static,
+        T: Fn(&[u8]) + Sync + Send + 'static,
     {
         Self {
             screen: TestScreen::default(),
-            event_handler: Some(Box::new(event_handler)),
+            stdout_handler: Some(Box::new(stdout_handler)),
             audio_handler: None,
             fs: Arc::new(MemoryFilesystem::default()),
             db: Arc::new(MemoryDatabaseRepository::default()),
@@ -90,7 +87,7 @@ impl TestPlatform {
     pub fn with_clock(clock: TestClock) -> Self {
         Self {
             screen: TestScreen::default(),
-            event_handler: None,
+            stdout_handler: None,
             audio_handler: None,
             fs: Arc::new(MemoryFilesystem::default()),
             db: Arc::new(MemoryDatabaseRepository::default()),
@@ -159,18 +156,12 @@ impl Platform for TestPlatform {
     }
 
     fn write_stdout(&self, buf: &[u8]) {
-        if let Some(event_handler) = &self.event_handler {
-            (event_handler)(TestPlatformEvent::Stdout(buf.to_vec()))
+        if let Some(stdout_handler) = &self.stdout_handler {
+            stdout_handler(buf)
         }
     }
 
     fn write_stderr(&self, _buf: &[u8]) {}
-
-    fn exit(&self) {
-        if let Some(event_handler) = &self.event_handler {
-            (event_handler)(TestPlatformEvent::Exit);
-        }
-    }
 
     fn vibrate(&self, _duration_ms: u64, _intensity: u8) {}
 

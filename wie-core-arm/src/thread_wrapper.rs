@@ -40,7 +40,11 @@ impl Future for ArmCoreThreadWrapper {
             return Poll::Pending;
         }
 
-        self.future.as_mut().poll(cx)
+        let poll = self.future.as_mut().poll(cx);
+        match self.core.take_fault_error() {
+            Some(error) => Poll::Ready(Err(error)),
+            None => poll,
+        }
     }
 }
 

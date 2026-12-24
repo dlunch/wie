@@ -10,5 +10,5 @@ pub use self::{
     filesystem::MemoryFilesystem,
     jvm::{run_jvm_test, run_jvm_test_with_system},
     native_executor::TestNativeExecutor,
-    platform::{TestClock, TestPlatform, TestPlatformEvent},
+    platform::{TestClock, TestPlatform},
 };

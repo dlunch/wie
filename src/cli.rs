@@ -4,7 +4,7 @@ mod database;
 mod filesystem;
 mod window;
 
-use core::str;
+use core::{ops::ControlFlow, str};
 use std::{
     collections::{BTreeMap, HashMap, hash_map::Entry},
     fs::{self, File},
@@ -22,7 +22,7 @@ use sentry::{Hub, protocol::Context};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 use wie::{determine_file_type, extract_app_metadata, load_emulator, load_j2me};
-use wie_backend::{AudioCommand, Emulator, Event, Filesystem, Font, Instant, KeyCode, Options, Platform, ProfileSample, Screen};
+use wie_backend::{AudioCommand, Emulator, Event, Filesystem, Font, Instant, KeyCode, NextTick, Options, Platform, ProfileSample, Screen};
 use wie_core_arm_native::NativeExecutor;
 use wie_j2me::J2MESuite;
 
@@ -96,10 +96,6 @@ impl Platform for WieCliPlatform {
         let str = str::from_utf8(buf).unwrap();
 
         eprint!("{str}")
-    }
-
-    fn exit(&self) {
-        self.window.send_quit_event();
     }
 
     fn vibrate(&self, duration_ms: u64, intensity: u8) {
@@ -274,7 +270,9 @@ fn start(filename: &str, additional_archives: Vec<Vec<u8>>, options: Options, mi
                     }
                 }
 
-                emulator.tick()?;
+                if matches!(emulator.tick()?, NextTick::Exited) {
+                    return Ok(ControlFlow::Break(()));
+                }
                 if !ready && !emulator.is_preparing() {
                     ready = true;
                     tracing::info!("Emulator ready.");
@@ -303,7 +301,7 @@ fn start(filename: &str, additional_archives: Vec<Vec<u8>>, options: Options, mi
             }
         }
 
-        Ok(())
+        Ok(ControlFlow::Continue(()))
     })
 }
 

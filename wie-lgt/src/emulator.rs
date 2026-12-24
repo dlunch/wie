@@ -48,6 +48,10 @@ impl TaskRunner for LgtTaskRunner {
         exception::destroy(&mut core, ptr_context)?;
         result
     }
+
+    fn shutdown(&self) {
+        self.core.unregister_svc_handlers();
+    }
 }
 
 pub struct LgtEmulator {
@@ -201,6 +205,12 @@ impl LgtEmulator {
     }
 }
 
+impl Drop for LgtEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for LgtEmulator {
     fn is_preparing(&self) -> bool {
         self.core.is_preparing()
@@ -212,6 +222,10 @@ impl Emulator for LgtEmulator {
 
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
+    }
+
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+        self.core.take_fault_dump()
     }
 }
 

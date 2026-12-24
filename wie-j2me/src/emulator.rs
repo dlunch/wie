@@ -245,6 +245,12 @@ impl J2MEEmulator {
     }
 }
 
+impl Drop for J2MEEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for J2MEEmulator {
     fn is_preparing(&self) -> bool {
         false
@@ -256,6 +262,10 @@ impl Emulator for J2MEEmulator {
 
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
+    }
+
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+        None
     }
 }
 

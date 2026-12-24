@@ -114,6 +114,7 @@ const main = async () => {
     } finally {
       Sentry.setContext("emulated_app", null);
       Sentry.getCurrentScope().setFingerprint([]);
+      Sentry.getCurrentScope().clearAttachments();
       if (native && failed) {
         const warning = document.getElementById("player-warning") as HTMLElement;
         warning.textContent = t("restartRequired");

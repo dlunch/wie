@@ -6,7 +6,7 @@ use core::{
 
 use jvm::{Jvm, Result as JvmResult};
 
-use wie_backend::{DefaultTaskRunner, Platform, System};
+use wie_backend::{DefaultTaskRunner, NextTick, Platform, System};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation, WieJavaClassProto};
 use wie_util::{Result, WieError};
 
@@ -21,6 +21,7 @@ where
     run_jvm_test_with_system(protos, Box::new(TestPlatform::new()), move |jvm, _system| func(jvm))
 }
 
+/// Runs `func` until it returns or the app exits.
 pub fn run_jvm_test_with_system<T, F>(protos: Box<[Box<[WieJavaClassProto]>]>, platform: Box<dyn Platform>, func: T) -> Result<()>
 where
     T: FnOnce(Jvm, System) -> F + Send + 'static,
@@ -41,12 +42,7 @@ where
         Ok::<_, WieError>(())
     });
 
-    loop {
-        system.tick()?;
-        if done.load(Ordering::Relaxed) {
-            break;
-        }
-    }
+    while !matches!(system.tick()?, NextTick::Exited) && !done.load(Ordering::Relaxed) {}
 
     Ok(())
 }

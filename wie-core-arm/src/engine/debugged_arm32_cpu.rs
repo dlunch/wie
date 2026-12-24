@@ -3,7 +3,7 @@ use alloc::{
     sync::Arc,
     vec::Vec,
 };
-use core::{task::Waker, time::Duration};
+use core::{ops::Range, task::Waker, time::Duration};
 
 use crossbeam::channel;
 use spin::Mutex;
@@ -562,6 +562,10 @@ impl ArmEngine for DebuggedArm32CpuEngine {
 
     fn is_mapped(&self, address: u32, size: usize) -> bool {
         self.debug.cpu.lock().is_mapped(address, size)
+    }
+
+    fn mapped_ranges(&self) -> Vec<Range<u64>> {
+        self.debug.cpu.lock().mapped_ranges()
     }
 
     fn record_image(&mut self, address: u32, size: usize) {

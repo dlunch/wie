@@ -7,7 +7,8 @@ use std::{
 };
 
 use midir::{MidiOutput, MidiOutputConnection};
-use rodio::{DeviceSinkBuilder, Player, buffer::SamplesBuffer, conversions::SampleTypeConverter, mixer::Mixer};
+use rodio::{Player, buffer::SamplesBuffer, conversions::SampleTypeConverter, mixer::Mixer};
+use wie::PcmOutput;
 use wie_backend::{AudioCommand, AudioEventData, AudioHandle, AudioSequence, TimedAudioEvent};
 
 use super::select_midi_output_index;
@@ -89,14 +90,10 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
         }
     };
 
-    let output_sink = match DeviceSinkBuilder::open_default_sink() {
-        Ok(output_sink) => Some(output_sink),
-        Err(error) => {
-            tracing::warn!(%error, "PCM output is unavailable");
-            None
-        }
-    };
-    let mixer = output_sink.as_ref().map(|output_sink| output_sink.mixer());
+    let mut pcm_output = PcmOutput::default();
+    if let Err(error) = pcm_output.mixer() {
+        tracing::warn!(%error, "PCM output is unavailable");
+    }
     let mut playbacks: BTreeMap<AudioHandle, Playback> = BTreeMap::new();
     // PCM that a sequence queued before it ran to its end keeps playing.
     let mut pcm_tails: Vec<Player> = Vec::new();
@@ -142,6 +139,13 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
             continue;
         }
 
+        if pcm_output.close_if_lost() {
+            pcm_tails.clear();
+            for playback in playbacks.values_mut() {
+                playback.pcm_players.clear();
+            }
+        }
+
         let now = Instant::now();
         let handles: Vec<AudioHandle> = playbacks.keys().copied().collect();
         for handle in handles {
@@ -152,6 +156,13 @@ pub fn run(rx: Receiver<AudioCommand>, midi_device: Option<usize>) {
                     break;
                 }
 
+                let mixer = match event.data {
+                    AudioEventData::Midi(_) => None,
+                    AudioEventData::Wave { .. } => pcm_output.mixer().unwrap_or_else(|error| {
+                        tracing::warn!(%error, "PCM output is unavailable");
+                        None
+                    }),
+                };
                 play_event(
                     &mut midi_out,
                     mixer,

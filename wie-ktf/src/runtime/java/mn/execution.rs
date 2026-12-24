@@ -13,7 +13,6 @@ use wie_util::{Result, WieError, read_generic, write_generic};
 use crate::runtime::{
     image::IMAGE_BASE,
     java::jvm_support::{JavaMethod, JavaMethodResult, JavaMethodRunResult, KtfJvmSupport},
-    with_arm_context,
 };
 
 use super::{
@@ -39,7 +38,7 @@ pub async fn run_mn_with_unwind(core: &mut ArmCore, pc: u32, args: &[u32]) -> Re
         None
     };
     write_generic(core, ptr_mn_context, context)?;
-    let result = core.run_function(pc, args).await.map_err(|error| with_arm_context(core, error));
+    let result = core.run_function(pc, args).await;
     core.restore_context(&caller_context);
     write_generic(core, ptr_mn_context, saved)?;
     result

@@ -7642,6 +7642,7 @@ dependencies = [
  "gdbstub_arch",
  "hashbrown 0.17.2",
  "jiff",
+ "miniz_oxide 0.9.1",
  "spin",
  "test-utils",
  "tracing",

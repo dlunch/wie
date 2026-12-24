@@ -3,14 +3,14 @@ use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::{AsyncCallable, Event, Instant, System, canvas::Rgb565Pixel};
+use wie_backend::{Event, Instant, System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{WIPICAllocation, WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
-use crate::runtime::{LgtJvmSupport, with_arm_context};
+use crate::runtime::LgtJvmSupport;
 
 // mostly same as ktf's one, can we merge those?
 #[derive(Clone)]
@@ -84,31 +84,17 @@ impl WIPICContext for LgtWIPICContext {
     }
 
     async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord> {
-        self.core
-            .run_function(address, args)
-            .await
-            .map_err(|error| with_arm_context(&self.core, error))
+        self.core.run_function(address, args).await
     }
 
     fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()> {
-        struct SpawnProxy {
-            context: LgtWIPICContext,
-            callback: WIPICMethodBody,
-        }
+        let mut context = self.clone();
+        self.system.spawn(async move || {
+            context.jvm.attach_thread(None).await.unwrap();
+            callback.call(&mut context, &[]).await?;
+            context.jvm.detach_thread().unwrap();
 
-        impl AsyncCallable<Result<()>> for SpawnProxy {
-            async fn call(mut self) -> Result<()> {
-                self.context.jvm.attach_thread(None).await.unwrap();
-                self.callback.call(&mut self.context, &[]).await?;
-                self.context.jvm.detach_thread().unwrap();
-
-                Ok(())
-            }
-        }
-
-        self.system.spawn(SpawnProxy {
-            context: self.clone(),
-            callback,
+            Ok(())
         });
 
         Ok(())

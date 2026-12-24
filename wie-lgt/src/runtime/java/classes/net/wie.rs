@@ -10,7 +10,7 @@ use wie_util::read_generic;
 use wie_wipi_java::CletContext;
 use wipi_types::lgt::CletFunctions;
 
-use crate::runtime::{globals::CLET_FUNCTIONS, with_arm_context};
+use crate::runtime::globals::CLET_FUNCTIONS;
 
 pub struct LgtCletContext {
     pub core: ArmCore,
@@ -26,7 +26,7 @@ impl LgtCletContext {
         match result {
             Ok(()) => Ok(()),
             Err(error) => {
-                let message = with_arm_context(&self.core, error).to_string();
+                let message = error.to_string();
                 Err(jvm.exception("net/wie/WieError", &message).await)
             }
         }

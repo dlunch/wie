@@ -331,7 +331,7 @@ pub async fn get_free_memory(_context: &mut dyn WIPICContext) -> Result<i32> {
 pub async fn exit(context: &mut dyn WIPICContext, code: i32) -> Result<()> {
     tracing::debug!("MC_knlExit({code})");
 
-    context.system().platform().exit();
+    context.system().exit();
 
     Ok(())
 }
@@ -339,6 +339,16 @@ pub async fn exit(context: &mut dyn WIPICContext, code: i32) -> Result<()> {
 pub async fn execute(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_count: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_knlExecute({name:#x}, {parameter_count})");
     // The execution name does not identify an installed program.
+    Err(WIPICError::Invalid.into())
+}
+
+pub async fn execute_ex(context: &mut dyn WIPICContext, service_name: WIPICWord, parameter_count: i32) -> WIPICMethodResult<i32> {
+    let service_name = read_null_terminated_string_bytes(context, service_name)?;
+    tracing::warn!(
+        "stub OEMC_knlExecuteEx({}, {parameter_count})",
+        encoding_rs::EUC_KR.decode(&service_name).0
+    );
+    // The service name does not identify an installed program.
     Err(WIPICError::Invalid.into())
 }
 

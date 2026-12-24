@@ -10,8 +10,7 @@ use rustjava_runtime::{
     get_runtime_class_proto,
 };
 
-use wie_backend::{AsyncCallable, System};
-use wie_util::WieError;
+use wie_backend::System;
 
 use crate::{JvmImplementation, JvmSupport, WIE_RUSTJAR, WieJavaClassProto, WieJvmContext};
 
@@ -151,33 +150,20 @@ where
     }
 
     fn spawn(&self, jvm: &Jvm, callback: Box<dyn SpawnCallback>) {
-        struct SpawnProxy {
-            jvm: Jvm,
-            callback: Box<dyn SpawnCallback>,
-        }
+        let jvm = jvm.clone();
+        self.system.spawn(async move || {
+            let Err(error) = callback.call().await else { return Ok(()) };
 
-        impl AsyncCallable<Result<(), WieError>> for SpawnProxy {
-            async fn call(self) -> Result<(), WieError> {
-                let result = self.callback.call().await;
-                if let Err(err) = result {
-                    self.jvm.attach_thread(None).await.unwrap();
+            jvm.attach_thread(None).await.unwrap();
+            let error = JvmSupport::to_wie_err(&jvm, error).await;
+            jvm.detach_thread().unwrap();
 
-                    let result = Err(JvmSupport::to_wie_err(&self.jvm, err).await);
-
-                    self.jvm.detach_thread().unwrap();
-
-                    return result;
-                }
-
-                Ok(())
-            }
-        }
-
-        self.system.spawn(SpawnProxy { jvm: jvm.clone(), callback });
+            Err(error)
+        });
     }
 
     fn exit(&self, _status: i32) {
-        self.system.platform().exit();
+        self.system.exit();
     }
 
     fn now(&self) -> u64 {

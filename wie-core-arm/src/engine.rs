@@ -1,6 +1,9 @@
 mod arm32_cpu;
 mod debugged_arm32_cpu;
 
+use alloc::vec::Vec;
+use core::ops::Range;
+
 use wie_core_arm_aot::{CompiledArtifact, PreparationFuture};
 use wie_util::{AsAny, Result};
 
@@ -29,6 +32,8 @@ pub trait ArmEngine: Send + AsAny {
     fn mem_write(&mut self, address: u32, data: &[u8]) -> Result<()>;
     fn mem_read(&mut self, address: u32, size: usize, result: &mut [u8]) -> Result<usize>;
     fn is_mapped(&self, address: u32, size: usize) -> bool;
+    /// Adjacent mapped pages form one range.
+    fn mapped_ranges(&self) -> Vec<Range<u64>>;
     fn record_image(&mut self, address: u32, size: usize);
     fn begin_preparation(&mut self) -> Result<Option<PreparationFuture>>;
     fn is_preparing(&self) -> bool;

@@ -3,7 +3,14 @@ mod stdlib;
 mod svc_ids;
 mod wipi_c;
 
-use alloc::{boxed::Box, collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
+use alloc::{
+    boxed::Box,
+    collections::BTreeMap,
+    string::{String, ToString},
+    sync::Arc,
+    vec,
+    vec::Vec,
+};
 use core::pin::Pin;
 
 use jvm::{Jvm, Result as JvmResult, runtime::JavaLangString};
@@ -31,6 +38,10 @@ impl TaskRunner for SktTaskRunner {
     async fn run(&self, future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
         self.core.run_in_thread(move || future)?.await
     }
+
+    fn shutdown(&self) {
+        self.core.unregister_svc_handlers();
+    }
 }
 
 struct SktCletContext {
@@ -43,10 +54,7 @@ impl SktCletContext {
     async fn run_function(&self, jvm: &Jvm, address: u32, args: &[u32]) -> JvmResult<()> {
         match self.core.clone().run_function(address, args).await {
             Ok(()) => Ok(()),
-            Err(error) => {
-                let message = format!("{error}{}", self.core.dump_reg_stack(daf::CODE_BASE));
-                Err(jvm.exception("net/wie/WieError", &message).await)
-            }
+            Err(error) => Err(jvm.exception("net/wie/WieError", &error.to_string()).await),
         }
     }
 }
@@ -155,6 +163,12 @@ impl SktNativeEmulator {
     }
 }
 
+impl Drop for SktNativeEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for SktNativeEmulator {
     fn is_preparing(&self) -> bool {
         self.core.is_preparing()
@@ -166,5 +180,9 @@ impl Emulator for SktNativeEmulator {
 
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
+    }
+
+    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+        self.core.take_fault_dump()
     }
 }

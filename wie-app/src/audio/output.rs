@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, num::NonZero};
 
 use anyhow::{Context, Result};
-use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, buffer::SamplesBuffer, conversions::SampleTypeConverter, mixer::Mixer};
+use rodio::{Player, buffer::SamplesBuffer, conversions::SampleTypeConverter, mixer::Mixer};
 use tauri::AppHandle;
+use wie::PcmOutput;
 use wie_backend::{AudioEventData, AudioHandle, AudioSequence};
 
 use super::Warning;
@@ -14,20 +15,16 @@ use super::midi::Midi;
 pub(super) struct Output {
     midi: Midi,
     pcm: Pcm,
-    _device: Option<MixerDeviceSink>,
+    pcm_output: PcmOutput,
 }
 
 struct Pcm {
-    mixer: Option<Mixer>,
     players: BTreeMap<AudioHandle, Vec<Player>>,
     volume: f32,
 }
 
 impl Pcm {
-    fn play(&mut self, handle: AudioHandle, channels: u8, sampling_rate: u32, samples: &[i16]) -> Result<()> {
-        let Some(mixer) = &self.mixer else {
-            return Ok(());
-        };
+    fn play(&mut self, mixer: &Mixer, handle: AudioHandle, channels: u8, sampling_rate: u32, samples: &[i16]) -> Result<()> {
         let channels = NonZero::new(u16::from(channels)).context("PCM channel count is zero")?;
         let rate = NonZero::new(sampling_rate).context("PCM sample rate is zero")?;
         let player = Player::connect_new(mixer);
@@ -69,19 +66,15 @@ impl Output {
             let _ = app;
             Midi::new(midi_volume, warning)
         };
-        let device = match DeviceSinkBuilder::open_default_sink() {
-            Ok(device) => Some(device),
-            Err(error) => {
-                warning(format!("PCM audio is unavailable; app and MIDI audio will continue: {error:#}"));
-                None
-            }
-        };
+        let mut pcm_output = PcmOutput::default();
+        if let Err(error) = pcm_output.mixer() {
+            warning(format!("PCM audio is unavailable; app and MIDI audio will continue: {error:#}"));
+        }
         let pcm = Pcm {
-            mixer: device.as_ref().map(|device| device.mixer().clone()),
             players: BTreeMap::new(),
             volume: pcm_volume,
         };
-        Ok(Self { midi, pcm, _device: device })
+        Ok(Self { midi, pcm, pcm_output })
     }
 
     pub fn start(&mut self, handle: AudioHandle, sequence: &AudioSequence, repeat: bool) -> Result<()> {
@@ -89,13 +82,20 @@ impl Output {
     }
 
     pub fn event(&mut self, handle: AudioHandle, event: &AudioEventData) -> Result<()> {
+        if self.pcm_output.close_if_lost() {
+            self.pcm.players.clear();
+        }
         match event {
             AudioEventData::Midi(data) => self.midi.event(handle, data)?,
             AudioEventData::Wave {
                 channels,
                 sampling_rate,
                 samples,
-            } => self.pcm.play(handle, *channels, *sampling_rate, samples)?,
+            } => {
+                if let Some(mixer) = self.pcm_output.mixer().context("PCM audio is unavailable")? {
+                    self.pcm.play(mixer, handle, *channels, *sampling_rate, samples)?;
+                }
+            }
         }
         Ok(())
     }
@@ -152,13 +152,12 @@ mod tests {
     fn waves_overlap_and_handle_drop_volume_and_pause_control_the_mixed_output() {
         let (mixer, mut output) = mixer(NonZero::new(1).unwrap(), NonZero::new(1000).unwrap());
         let mut pcm = Pcm {
-            mixer: Some(mixer),
             players: BTreeMap::new(),
             volume: 1.0,
         };
-        pcm.play(1, 1, 1000, &vec![8192; 1000]).unwrap();
-        pcm.play(1, 1, 1000, &vec![8192; 1000]).unwrap();
-        pcm.play(2, 1, 1000, &vec![4096; 1000]).unwrap();
+        pcm.play(&mixer, 1, 1, 1000, &vec![8192; 1000]).unwrap();
+        pcm.play(&mixer, 1, 1, 1000, &vec![8192; 1000]).unwrap();
+        pcm.play(&mixer, 2, 1, 1000, &vec![4096; 1000]).unwrap();
         let first_sound = output.by_ref().take(100).find(|sample| *sample != 0.0);
         assert_eq!(first_sound, Some(0.625));
         pcm.players.remove(&1);

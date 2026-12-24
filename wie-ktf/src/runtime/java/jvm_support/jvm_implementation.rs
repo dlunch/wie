@@ -1,4 +1,10 @@
-use alloc::{boxed::Box, collections::BTreeMap, format, sync::Arc, vec::Vec};
+use alloc::{
+    boxed::Box,
+    collections::BTreeMap,
+    format,
+    sync::{Arc, Weak},
+    vec::Vec,
+};
 use core::{mem::size_of, pin::Pin};
 
 use jvm::{ClassDefinition, ClassInstance, ExternalRoots, Jvm, Result as JvmResult};
@@ -10,14 +16,15 @@ use wie_core_arm::ArmCore;
 use wie_jvm_support::{JvmImplementation, native::stack_referenced_objects};
 use wie_util::read_generic;
 
-use crate::runtime::java::{JavaSvcFunctions, register_java_svc_handler, self_relocating::visit_gc_roots};
+use crate::runtime::java::{JavaSvcFunctionTable, JavaSvcFunctions, register_java_svc_handler, self_relocating::visit_gc_roots};
 
 use super::{JavaArrayClassDefinition, JavaClassDefinition, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE};
 
 #[derive(Clone)]
 pub struct KtfJvmImplementation {
     core: ArmCore,
-    java_functions: JavaSvcFunctions,
+    // The table is owned by the SVC handler of `core`. Its functions hold the JVM, which owns this implementation.
+    java_functions: Weak<JavaSvcFunctionTable>,
 }
 
 impl KtfJvmImplementation {
@@ -27,12 +34,12 @@ impl KtfJvmImplementation {
 
         Self {
             core: core.clone(),
-            java_functions,
+            java_functions: Arc::downgrade(&java_functions),
         }
     }
 
     pub fn java_functions(&self) -> JavaSvcFunctions {
-        self.java_functions.clone()
+        self.java_functions.upgrade().unwrap()
     }
 }
 
@@ -52,7 +59,7 @@ impl JvmImplementation for KtfJvmImplementation {
     {
         Box::pin(async move {
             Ok(Arc::new(
-                JavaClassDefinition::new(&mut self.core.clone(), jvm, proto, context, self.java_functions.clone())
+                JavaClassDefinition::new(&mut self.core.clone(), jvm, proto, context, self.java_functions())
                     .await
                     .unwrap(),
             ) as _)
