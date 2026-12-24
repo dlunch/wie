@@ -25,10 +25,7 @@ impl LgtCletContext {
         .await;
         match result {
             Ok(()) => Ok(()),
-            Err(error) => {
-                let message = error.to_string();
-                Err(jvm.exception("net/wie/WieError", &message).await)
-            }
+            Err(error) => Err(jvm.exception("net/wie/WieError", &error.to_string()).await),
         }
     }
 }

@@ -12,7 +12,7 @@ use wie_util::{Result, WieError};
 
 use crate::{
     aot::Aot,
-    engine::{ArmEngine, ArmRegister, EngineRunResult, EngineStopReason, MemoryPermission},
+    engine::{ArmEngine, ArmRegister, EngineRunResult, EngineStopReason},
 };
 
 pub struct Arm32CpuEngine {
@@ -52,7 +52,7 @@ impl Arm32CpuEngine {
 
         let svc_address = lr.checked_sub(2).ok_or(WieError::InvalidMemoryAccess(lr))?;
         let mut svc_bytes = [0u8; 2];
-        self.mem.read_range(svc_address, 2, &mut svc_bytes)?;
+        self.mem.read_range(svc_address, &mut svc_bytes)?;
         let instruction = u16::from_le_bytes(svc_bytes);
         if instruction & 0xff00 != 0xdf00 {
             // Leave the exception mode, so the registers describe the faulting instruction.
@@ -226,7 +226,7 @@ impl ArmEngine for Arm32CpuEngine {
         self.cpu.reg_get(Mode::User, reg.into_armv4t())
     }
 
-    fn mem_map(&mut self, address: u32, size: usize, _permission: MemoryPermission) {
+    fn mem_map(&mut self, address: u32, size: usize) {
         self.mem.map(address, size);
     }
 
@@ -234,12 +234,8 @@ impl ArmEngine for Arm32CpuEngine {
         self.mem.write_range(address, data)
     }
 
-    fn mem_read(&mut self, address: u32, size: usize, result: &mut [u8]) -> Result<usize> {
-        self.mem.read_range(address, size, result)
-    }
-
-    fn is_mapped(&self, address: u32, size: usize) -> bool {
-        self.mem.is_mapped(address, size)
+    fn mem_read(&mut self, address: u32, result: &mut [u8]) -> Result<usize> {
+        self.mem.read_range(address, result)
     }
 
     fn mapped_ranges(&self) -> Vec<Range<u64>> {
@@ -364,7 +360,8 @@ impl EmulatedMemory {
         }
     }
 
-    fn read_range(&self, address: u32, size: usize, result: &mut [u8]) -> Result<usize> {
+    fn read_range(&self, address: u32, result: &mut [u8]) -> Result<usize> {
+        let size = result.len();
         let mut remaining_size = size;
         let mut current_address = address;
 
@@ -406,26 +403,8 @@ impl EmulatedMemory {
 
     pub(crate) fn code_image(&self, address: u32, size: usize) -> Result<CodeImage> {
         let mut bytes = alloc::vec![0; size];
-        self.read_range(address, size, &mut bytes)?;
+        self.read_range(address, &mut bytes)?;
         Ok(CodeImage { address, bytes })
-    }
-
-    fn is_mapped(&self, address: u32, size: usize) -> bool {
-        // u64: a range may end at the top of the address space.
-        let page_start = (address & !PAGE_MASK) as u64;
-        let page_end = (address as u64 + size as u64 + PAGE_MASK as u64) & !(PAGE_MASK as u64);
-
-        if self.pages[page_start as usize / PAGE_SIZE].bytes.is_none() {
-            return false;
-        }
-
-        for page in (page_start..page_end).step_by(PAGE_SIZE) {
-            if self.pages[page as usize / PAGE_SIZE].bytes.is_none() {
-                return false;
-            }
-        }
-
-        true
     }
 
     fn mapped_ranges(&self) -> Vec<Range<u64>> {
@@ -460,13 +439,11 @@ impl<'a> Arm32CpuMemory<'a> {
     fn get_page(&mut self, addr: u32) -> Option<&mut [u8; PAGE_SIZE]> {
         let page_address = addr & !PAGE_MASK;
         let page_data = self.emulated_memory.pages[page_address as usize / PAGE_SIZE].bytes.as_deref_mut();
-
-        if let Some(x) = page_data {
-            Some(x)
-        } else {
+        if page_data.is_none() {
             self.memory_error = Some(addr);
-            None
         }
+
+        page_data
     }
 }
 
@@ -474,12 +451,9 @@ impl Memory for Arm32CpuMemory<'_> {
     fn r8(&mut self, addr: u32) -> u8 {
         let offset = addr & PAGE_MASK;
 
-        let page = self.get_page(addr);
-        if page.is_none() {
+        let Some(data) = self.get_page(addr) else {
             return 0;
-        }
-
-        let data = page.unwrap();
+        };
 
         data[offset as usize]
     }
@@ -487,12 +461,9 @@ impl Memory for Arm32CpuMemory<'_> {
     fn r16(&mut self, addr: u32) -> u16 {
         let offset = addr & PAGE_MASK;
 
-        let page = self.get_page(addr);
-        if page.is_none() {
+        let Some(data) = self.get_page(addr) else {
             return 0;
-        }
-
-        let data = page.unwrap();
+        };
 
         u16::from_le_bytes(data[offset as usize..offset as usize + 2].try_into().unwrap())
     }
@@ -500,24 +471,18 @@ impl Memory for Arm32CpuMemory<'_> {
     fn r32(&mut self, addr: u32) -> u32 {
         let offset = addr & PAGE_MASK;
 
-        let page = self.get_page(addr);
-        if page.is_none() {
+        let Some(data) = self.get_page(addr) else {
             return 0;
-        }
-
-        let data = page.unwrap();
+        };
         u32::from_le_bytes(data[offset as usize..offset as usize + 4].try_into().unwrap())
     }
 
     fn w8(&mut self, addr: u32, val: u8) {
         let offset = addr & PAGE_MASK;
 
-        let page = self.get_page(addr);
-        if page.is_none() {
+        let Some(data) = self.get_page(addr) else {
             return;
-        }
-
-        let data = page.unwrap();
+        };
 
         data[offset as usize] = val;
     }
@@ -525,12 +490,9 @@ impl Memory for Arm32CpuMemory<'_> {
     fn w16(&mut self, addr: u32, val: u16) {
         let offset = addr & PAGE_MASK;
 
-        let page = self.get_page(addr);
-        if page.is_none() {
+        let Some(data) = self.get_page(addr) else {
             return;
-        }
-
-        let data = page.unwrap();
+        };
 
         data[offset as usize..offset as usize + 2].copy_from_slice(&val.to_le_bytes());
     }
@@ -538,12 +500,9 @@ impl Memory for Arm32CpuMemory<'_> {
     fn w32(&mut self, addr: u32, val: u32) {
         let offset = addr & PAGE_MASK;
 
-        let page = self.get_page(addr);
-        if page.is_none() {
+        let Some(data) = self.get_page(addr) else {
             return;
-        }
-
-        let data = page.unwrap();
+        };
 
         data[offset as usize..offset as usize + 4].copy_from_slice(&val.to_le_bytes());
     }
@@ -572,7 +531,7 @@ mod tests {
 
     use crate::{
         Allocator, ArmCore,
-        engine::{ArmEngine, ArmRegister, EngineStopReason, MemoryPermission},
+        engine::{ArmEngine, ArmRegister, EngineStopReason},
     };
 
     use super::*;
@@ -583,10 +542,10 @@ mod tests {
         engine.mem.pages[0xffff] = MemoryPage {
             bytes: Some(Box::new([b'x'; PAGE_SIZE])),
         };
-        engine.mem_map(0, PAGE_SIZE, MemoryPermission::ReadWrite);
+        engine.mem_map(0, PAGE_SIZE);
         engine.mem_write(0, b"y").unwrap();
         let mut bytes = [0; 2];
-        assert_eq!(engine.mem_read(u32::MAX, 2, &mut bytes).unwrap(), 2);
+        assert_eq!(engine.mem_read(u32::MAX, &mut bytes).unwrap(), 2);
         assert_eq!(&bytes, b"xy");
     }
 
@@ -660,7 +619,7 @@ mod tests {
     fn invalidated_regions_recompile_on_entry_without_blocking_other_code() {
         let responses = Arc::new(Mutex::new(Responses::default()));
         let mut engine = Arm32CpuEngine::with_backend(Some(Box::new(DeferredExecutor(responses.clone()))));
-        engine.mem_map(0x1000, 0x1000, MemoryPermission::ReadWriteExecute);
+        engine.mem_map(0x1000, 0x1000);
         for pc in [0x1000, 0x1040] {
             engine.mem_write(pc, &[1, 0x30, 0x70, 0x47]).unwrap();
             engine.record_image(pc, 4);
@@ -797,8 +756,8 @@ mod tests {
                 calls: calls.clone(),
                 completed,
             })));
-            engine.mem_map(0x1000, 6, MemoryPermission::ReadWriteExecute);
-            engine.mem_map(0x20000, 4, MemoryPermission::ReadWrite);
+            engine.mem_map(0x1000, 6);
+            engine.mem_map(0x20000, 4);
             engine.mem_write(0x1000, &[0x08, 0x60, 0x01, 0x30, 0x70, 0x47]).unwrap(); // str r0, [r1]; add r0, #1; bx lr
             engine.reg_write(ArmRegister::R0, 42);
             engine.reg_write(ArmRegister::R1, 0x20000);
@@ -823,7 +782,7 @@ mod tests {
             assert_eq!(calls.lock().0, if completed.is_some() { 1 } else { 2 });
             assert_eq!(engine.reg_read(ArmRegister::R0), 43);
             let mut value = [0; 4];
-            engine.mem_read(0x20000, 4, &mut value).unwrap();
+            engine.mem_read(0x20000, &mut value).unwrap();
             assert_eq!(u32::from_le_bytes(value), 42);
             assert_eq!(calls.lock().1, completed.is_some());
             assert!(matches!(result.stop_reason, EngineStopReason::End));
@@ -894,7 +853,7 @@ mod tests {
         for cpsr in [0x3f, 0x30, 0x33, 0x0100_003f] {
             let calls = Arc::new(Mutex::new((0, false)));
             let mut engine = Arm32CpuEngine::new();
-            engine.mem_map(0x1000, 4, MemoryPermission::ReadWriteExecute);
+            engine.mem_map(0x1000, 4);
             engine.mem_write(0x1000, &[0x01, 0x30, 0xc0, 0x46]).unwrap();
             let mut aot = Aot::new(Box::new(TestExecutor {
                 calls: calls.clone(),
@@ -981,8 +940,8 @@ mod tests {
         ] {
             let responses = Arc::new(Mutex::new(Responses::default()));
             let mut engine = Arm32CpuEngine::with_backend(Some(Box::new(DeferredExecutor(responses.clone()))));
-            engine.mem_map(0x1000, 4, MemoryPermission::ReadWriteExecute);
-            engine.mem_map(0x20000, 0x10000, MemoryPermission::ReadWriteExecute);
+            engine.mem_map(0x1000, 4);
+            engine.mem_map(0x20000, 0x10000);
             engine.mem_write(0x1000, &(opcode | u32::from(register) << 12).to_le_bytes()).unwrap();
             // A four-byte Thumb BL crosses the invalidated line at 0x20020.
             engine.mem_write(0x2001e, &[0, 0xf0, 0, 0xf8, 0x70, 0x47]).unwrap();
@@ -1012,7 +971,7 @@ mod tests {
     #[test]
     fn run_reports_consumed_budget_at_yield_and_return_boundaries() {
         let mut engine = Arm32CpuEngine::new();
-        engine.mem_map(0x1000, 0x1000, MemoryPermission::ReadWriteExecute);
+        engine.mem_map(0x1000, 0x1000);
         engine.mem_write(0x1000, &[0xc0, 0x46, 0xc0, 0x46, 0x70, 0x47]).unwrap(); // nop; nop; bx lr
         engine.reg_write(ArmRegister::Cpsr, 0x3f);
         engine.reg_write(ArmRegister::PC, 0x1001);
@@ -1044,9 +1003,9 @@ mod tests {
                 executed,
             };
             for engine in [&mut engines.interpreted, &mut engines.native] {
-                engine.mem_map(0x1000, bytes.len(), MemoryPermission::ReadWriteExecute);
+                engine.mem_map(0x1000, bytes.len());
                 engine.mem_write(0x1000, bytes).unwrap();
-                engine.mem_map(0x20000, 0x20000, MemoryPermission::ReadWrite);
+                engine.mem_map(0x20000, 0x20000);
             }
             engines.native.record_image(0x1000, bytes.len());
             let preparation = engines.native.begin_preparation().unwrap().unwrap();

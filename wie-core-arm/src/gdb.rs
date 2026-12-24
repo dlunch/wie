@@ -161,7 +161,7 @@ impl MultiThreadBase for GdbTarget {
         let ctx = if self.debug.current_thread() == Some(thread_id) {
             self.debug.read_registers()
         } else {
-            self.core.read_thread_context(thread_id).map_err(|_| TargetError::NonFatal)?
+            self.core.read_thread_context(thread_id)
         };
 
         context_to_regs(&ctx, regs);

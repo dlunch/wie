@@ -28,23 +28,15 @@ pub trait ArmEngine: Send + AsAny {
     fn run(&mut self, end: u32, count: u32) -> Result<EngineRunResult>;
     fn reg_write(&mut self, reg: ArmRegister, value: u32);
     fn reg_read(&self, reg: ArmRegister) -> u32;
-    fn mem_map(&mut self, address: u32, size: usize, permission: MemoryPermission);
+    fn mem_map(&mut self, address: u32, size: usize);
     fn mem_write(&mut self, address: u32, data: &[u8]) -> Result<()>;
-    fn mem_read(&mut self, address: u32, size: usize, result: &mut [u8]) -> Result<usize>;
-    fn is_mapped(&self, address: u32, size: usize) -> bool;
+    fn mem_read(&mut self, address: u32, result: &mut [u8]) -> Result<usize>;
     /// Adjacent mapped pages form one range.
     fn mapped_ranges(&self) -> Vec<Range<u64>>;
     fn record_image(&mut self, address: u32, size: usize);
     fn begin_preparation(&mut self) -> Result<Option<PreparationFuture>>;
     fn is_preparing(&self) -> bool;
     fn finish_preparation(&mut self, result: Result<CompiledArtifact>);
-}
-
-#[allow(clippy::enum_variant_names)]
-pub enum MemoryPermission {
-    ReadExecute = 5,
-    ReadWrite = 6,
-    ReadWriteExecute = 7,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
