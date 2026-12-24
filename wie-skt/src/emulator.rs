@@ -203,6 +203,12 @@ impl SktEmulator {
     }
 }
 
+impl Drop for SktEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for SktEmulator {
     fn is_preparing(&self) -> bool {
         false

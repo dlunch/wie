@@ -48,6 +48,10 @@ impl TaskRunner for LgtTaskRunner {
         exception::destroy(&mut core, ptr_context)?;
         result
     }
+
+    fn shutdown(&self) {
+        self.core.unregister_svc_handlers();
+    }
 }
 
 pub struct LgtEmulator {
@@ -198,6 +202,12 @@ impl LgtEmulator {
         jvm.detach_thread().unwrap();
 
         Ok(())
+    }
+}
+
+impl Drop for LgtEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
     }
 }
 

@@ -3,7 +3,7 @@ mod event_queue;
 mod file_system;
 
 use alloc::{borrow::ToOwned, boxed::Box, string::String, sync::Arc};
-use core::future::Future;
+use core::{future::Future, mem::replace};
 
 use spin::{RwLock, RwLockWriteGuard};
 
@@ -74,6 +74,15 @@ impl System {
     // Polled tasks take the locks behind the accessors below, so the single caller driving ticks must hold none of their guards.
     pub fn tick(&self) -> Result<NextTick> {
         self.inner.executor.tick(|| self.inner.platform.now())
+    }
+
+    /// Ends the app by dropping its tasks and queued timers and shutting its task runner down.
+    /// They refer to this `System`, which is therefore not freed while they exist.
+    pub fn shutdown(&self) {
+        self.inner.executor.cancel_all();
+        let events = replace(&mut *self.event_queue(), EventQueue::new());
+        drop(events);
+        self.inner.task_runner.shutdown();
     }
 
     pub fn spawn<F, Fut>(&self, task: F)

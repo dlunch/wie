@@ -230,6 +230,12 @@ impl BrewEmulator {
     }
 }
 
+impl Drop for BrewEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for BrewEmulator {
     fn is_preparing(&self) -> bool {
         self.core.is_preparing()

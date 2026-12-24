@@ -199,6 +199,12 @@ impl KtfEmulator {
     }
 }
 
+impl Drop for KtfEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for KtfEmulator {
     fn is_preparing(&self) -> bool {
         self.core.is_preparing()
@@ -215,11 +221,11 @@ impl Emulator for KtfEmulator {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, vec, vec::Vec};
+    use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 
     use futures::FutureExt;
     use test_utils::TestPlatform;
-    use wie_backend::{Emulator, NextTick, extract_zip};
+    use wie_backend::{Emulator, Event, Instant, NextTick, extract_zip};
     use wie_util::Result;
 
     use super::KtfEmulator;
@@ -255,5 +261,29 @@ mod tests {
         }
         .now_or_never()
         .unwrap()
+    }
+
+    #[test]
+    fn dropping_the_emulator_releases_the_app() -> Result<()> {
+        let archive = extract_zip(include_bytes!("../tests/data/helloworld_ktf.zip"))?;
+        let platform_alive = Arc::new(());
+        let platform_reference = platform_alive.clone();
+        let platform = TestPlatform::with_stdout_handler(move |_| {
+            let _ = &platform_reference;
+        });
+        let mut emulator = KtfEmulator::from_archive(Box::new(platform), archive, Vec::new(), Default::default())?;
+        while !matches!(emulator.tick()?, NextTick::Exited) {}
+        let timer_system = emulator.system.clone();
+        emulator
+            .system
+            .event_queue()
+            .push(Event::timer(Instant::from_epoch_millis(u64::MAX), move || async move {
+                timer_system.exit();
+                Ok(())
+            }));
+
+        drop(emulator);
+        assert_eq!(Arc::strong_count(&platform_alive), 1);
+        Ok(())
     }
 }

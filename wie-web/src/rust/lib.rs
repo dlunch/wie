@@ -169,7 +169,7 @@ pub struct WieWeb {
 
 impl Drop for WieWeb {
     fn drop(&mut self) {
-        // Runtime tasks can retain platform references after the view closes.
+        // Releasing the player does not stop its audio.
         self.audio_player.dispose();
     }
 }

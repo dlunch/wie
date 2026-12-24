@@ -515,6 +515,12 @@ impl ArmCore {
         Ok(())
     }
 
+    pub fn unregister_svc_handlers(&self) {
+        // The handlers' contexts can hold this core, so their destructors run outside the lock.
+        let handlers = core::mem::take(&mut self.inner.lock().svc_handlers);
+        drop(handlers);
+    }
+
     pub fn make_svc_stub(&mut self, category: u32, id: impl Into<u32>) -> Result<u32> {
         let mut inner = self.inner.lock();
         let id = id.into();

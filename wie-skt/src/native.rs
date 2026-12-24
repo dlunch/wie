@@ -38,6 +38,10 @@ impl TaskRunner for SktTaskRunner {
     async fn run(&self, future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
         self.core.run_in_thread(move || future)?.await
     }
+
+    fn shutdown(&self) {
+        self.core.unregister_svc_handlers();
+    }
 }
 
 struct SktCletContext {
@@ -156,6 +160,12 @@ impl SktNativeEmulator {
         }
         jvm.detach_thread().unwrap();
         Ok(())
+    }
+}
+
+impl Drop for SktNativeEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
     }
 }
 

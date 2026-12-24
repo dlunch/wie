@@ -293,6 +293,12 @@ async fn run(mut vm: Vm, mut library: Library, system: System, events: Events) -
     }
 }
 
+impl Drop for GnexEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
+    }
+}
+
 impl Emulator for GnexEmulator {
     fn handle_event(&mut self, event: Event) {
         let mut queue = self.events.queue.lock();
