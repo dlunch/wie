@@ -216,7 +216,7 @@ mod tests {
     use jvm_types::ClassAccessFlags;
 
     use test_utils::TestPlatform;
-    use wie_backend::{DefaultTaskRunner, RunningApp, System};
+    use wie_backend::{DefaultTaskRunner, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_jvm_support::JvmSupport;
     use wie_util::Result;
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn fixed_slots_hold_the_methods_they_name() -> Result<()> {
-        let system = RunningApp::new(System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner));
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();

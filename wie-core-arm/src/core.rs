@@ -1476,15 +1476,10 @@ mod tests {
     #[test]
     fn ready_arm_threads_yield_and_allow_host_tasks_to_run() {
         use test_utils::{TestClock, TestPlatform};
-        use wie_backend::{DefaultTaskRunner, RunningApp, System};
+        use wie_backend::{DefaultTaskRunner, System};
 
         let clock = TestClock::new();
-        let system = RunningApp::new(System::new(
-            Box::new(TestPlatform::with_clock(clock.clone())),
-            "test",
-            "test",
-            DefaultTaskRunner,
-        ));
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "test", "test", DefaultTaskRunner);
         let mut core = ArmCore::new(Options::default()).unwrap();
         crate::Allocator::init(&mut core).unwrap();
         core.load(&[0x01, 0x30, 0xfd, 0xe7], 0x1000, 4).unwrap(); // add r0, #1; b 0x1000

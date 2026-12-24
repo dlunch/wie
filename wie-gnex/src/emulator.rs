@@ -11,7 +11,7 @@ use event_listener::Event as Wake;
 use futures::future::select;
 use spin::Mutex;
 
-use wie_backend::{DefaultTaskRunner, Emulator, Event, Instant, KeyCode, NextTick, Options, Platform, RunningApp, System};
+use wie_backend::{DefaultTaskRunner, Emulator, Event, Instant, KeyCode, NextTick, Options, Platform, System};
 use wie_util::{Result, WieError};
 
 use crate::{
@@ -114,7 +114,7 @@ impl Events {
 }
 
 pub struct GnexEmulator {
-    system: RunningApp,
+    system: System,
     events: Events,
     gnex: bool,
 }
@@ -196,7 +196,7 @@ impl GnexEmulator {
         let mut sgs = Sgs::parse(bytes)?;
         let (class, (width, height)) = sgs.screen(options.screen_size)?;
         platform.screen().resize(width, height)?;
-        let system = RunningApp::new(System::new(platform, pid, pid, DefaultTaskRunner));
+        let system = System::new(platform, pid, pid, DefaultTaskRunner);
         for (name, bytes) in sgs.files.drain(..).chain(files) {
             let path = name.to_ascii_lowercase();
             system
@@ -290,6 +290,12 @@ async fn run(mut vm: Vm, mut library: Library, system: System, events: Events) -
             system.exit();
             return Ok(());
         }
+    }
+}
+
+impl Drop for GnexEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
     }
 }
 

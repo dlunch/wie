@@ -454,7 +454,7 @@ mod test {
     use jvm_class_proto::{java_class, java_methods};
 
     use test_utils::{TestClock, TestPlatform, run_jvm_test_with_system};
-    use wie_backend::{DefaultTaskRunner, Event, KeyCode, RunningApp, System};
+    use wie_backend::{DefaultTaskRunner, Event, KeyCode, System};
     use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation, WieJvmContext};
     use wie_util::Result;
 
@@ -502,7 +502,7 @@ mod test {
     #[test]
     fn recurring_callback_waits_while_the_backend_queue_is_empty() -> Result<()> {
         let clock = TestClock::new();
-        let system = RunningApp::new(System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner));
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
         let completed = Arc::new(AtomicBool::new(false));
         let completed_task = completed.clone();
         let system_task = system.clone();

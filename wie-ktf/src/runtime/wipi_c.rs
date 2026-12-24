@@ -54,7 +54,7 @@ mod tests {
         wipic::{WIPICFramebuffer, WIPICGraphicsInterface},
     };
 
-    use wie_backend::{DefaultTaskRunner, Options, RunningApp, System};
+    use wie_backend::{DefaultTaskRunner, Options, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, read_generic, write_generic};
 
@@ -77,7 +77,7 @@ mod tests {
             let neighbor = image.get_pixel(1, 1);
             assert_eq!((neighbor.r, neighbor.g, neighbor.b), (0, 0, 255));
         });
-        let system = RunningApp::new(System::new(Box::new(platform), "", "", DefaultTaskRunner));
+        let system = System::new(Box::new(platform), "", "", DefaultTaskRunner);
         system.platform().screen().resize(3, 2)?;
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();

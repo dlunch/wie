@@ -2,7 +2,7 @@ use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::
 
 use jvm::{ClassInstance, Result as JvmResult, runtime::JavaLangString};
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, RunningApp, System, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError};
@@ -18,7 +18,7 @@ use crate::{
 
 pub struct KtfEmulator {
     core: ArmCore,
-    system: RunningApp,
+    system: System,
 }
 
 impl KtfEmulator {
@@ -126,7 +126,7 @@ impl KtfEmulator {
             .ok_or_else(|| WieError::FatalError(format!("Missing {jar_filename} in KTF archive")))?;
         let (filename, data) = find_client_bin(jar)?;
         let layout = ClientBin::probe(&filename, &data)?;
-        let system = RunningApp::new(System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone(), layout }));
+        let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone(), layout });
 
         let mut databases = PackagedDatabases::default();
         for (path, data) in files {
@@ -196,6 +196,12 @@ impl KtfEmulator {
         jvm.detach_thread().unwrap();
 
         Ok(())
+    }
+}
+
+impl Drop for KtfEmulator {
+    fn drop(&mut self) {
+        self.system.shutdown();
     }
 }
 

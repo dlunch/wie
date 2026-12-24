@@ -62,7 +62,7 @@ mod tests {
     };
 
     use test_utils::TestPlatform;
-    use wie_backend::{RunningApp, System, YieldFuture};
+    use wie_backend::{System, YieldFuture};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{Result, WieError, read_generic};
 
@@ -88,12 +88,7 @@ mod tests {
                 set_mn_thread_context_slot(&mut core, IMAGE_BASE)?;
             }
             let current_context = if mn { current_mn_thread_context } else { current_thread_context };
-            let system = RunningApp::new(System::new(
-                Box::new(TestPlatform::new()),
-                "",
-                "",
-                KtfTaskRunner { core: core.clone(), layout },
-            ));
+            let system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone(), layout });
             let contexts = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
             let completed = Arc::new(AtomicUsize::new(0));
 
