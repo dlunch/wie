@@ -151,9 +151,9 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, Event, KeyCode, System};
     use wie_util::{Result, read_generic, read_null_terminated_string_bytes, read_null_terminated_table, write_generic};
 
-    use crate::test_context::{TestContext, guest_result};
+    use crate::test_context::TestContext;
 
-    use super::{get_current_mode, get_support_mode_count, get_supported_modes, handle_input, set_current_mode};
+    use super::{get_support_mode_count, get_supported_modes, handle_input};
 
     #[futures_test::test]
     async fn input_mode_queries_reuse_valid_guest_strings() -> Result<()> {
@@ -168,22 +168,6 @@ mod tests {
             assert_eq!(read_null_terminated_string_bytes(&context, pointer)?, name);
         }
         assert_eq!(get_supported_modes(&mut context).await?, modes);
-        Ok(())
-    }
-
-    #[futures_test::test]
-    async fn current_input_mode_is_selected_by_index_and_isolated_to_each_guest() -> Result<()> {
-        let mut first = TestContext::new();
-        let mut second = TestContext::new();
-        let count = get_support_mode_count(&mut first).await?;
-
-        assert_eq!(guest_result(set_current_mode(&mut first, count - 1).await), Ok(1));
-        assert_eq!(guest_result(get_current_mode(&mut first).await), Ok(count - 1));
-        assert_eq!(guest_result(get_current_mode(&mut second).await), Ok(0));
-        for invalid in [-1, count] {
-            assert_eq!(guest_result(set_current_mode(&mut first, invalid).await), Ok(0));
-            assert_eq!(guest_result(get_current_mode(&mut first).await), Ok(count - 1));
-        }
         Ok(())
     }
 

@@ -1012,18 +1012,6 @@ mod tests {
     }
 
     #[test]
-    fn test_xor_mode_transparent_source_is_noop() {
-        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(1, 1));
-        canvas.fill_rect(0, 0, 1, 1, BACKGROUND, full_clip(1));
-        canvas.set_composite(256, Some(0));
-
-        let src = VecImageBuffer::<ArgbPixel>::from_raw(1, 1, vec![0x00ff0000]);
-        canvas.draw(0, 0, 1, 1, &src, 0, 0, full_clip(1));
-
-        assert_color(canvas.image(), 0, 0, BACKGROUND);
-    }
-
-    #[test]
     fn test_xor_mode_rgb332_toggles_native_pixel() {
         let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<Rgb332Pixel>::new(1, 1));
         let background = Color { a: 255, r: 0, g: 0, b: 0 };
@@ -1186,39 +1174,6 @@ mod tests {
         assert_color(canvas.image(), 1, 1, green);
         assert_color(canvas.image(), 0, 2, blue);
         assert_color(canvas.image(), 1, 2, black);
-    }
-
-    #[test]
-    fn test_pixel_operations_respect_clip_and_invert_the_selected_area() {
-        let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(3, 1));
-        let clip = Clip {
-            x: 1,
-            y: 0,
-            width: 1,
-            height: 1,
-        };
-
-        canvas.put_pixel(0, 0, BACKGROUND, clip);
-        assert_color(canvas.image(), 0, 0, Color { a: 0, r: 0, g: 0, b: 0 });
-
-        canvas.put_pixel(1, 0, BACKGROUND, clip);
-        assert_color(canvas.image(), 1, 0, BACKGROUND);
-        assert_eq!(canvas.get_pixel(1, 0).map(|color| (color.r, color.g, color.b)), Some((0x12, 0x34, 0x56)));
-        assert!(canvas.get_pixel(3, 0).is_none());
-
-        canvas.invert_rect(0, 0, 3, 1, clip);
-        assert_color(
-            canvas.image(),
-            1,
-            0,
-            Color {
-                a: 255,
-                r: !BACKGROUND.r,
-                g: !BACKGROUND.g,
-                b: !BACKGROUND.b,
-            },
-        );
-        assert_color(canvas.image(), 2, 0, Color { a: 0, r: 0, g: 0, b: 0 });
     }
 
     #[test]

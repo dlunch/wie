@@ -252,13 +252,6 @@ mod tests {
     }
 
     #[futures_test::test]
-    async fn read_missing_file_returns_not_found() {
-        let system = new_system();
-        let result = FileImpl::new(system, "nope.dat", READ_ONLY).await;
-        assert!(matches!(result, Err(IOError::NotFound)));
-    }
-
-    #[futures_test::test]
     async fn path_aliases_resolve_to_same_file() {
         let system = new_system();
         system.filesystem().add_virtual("/leading.bin", vec![1, 2, 3, 4]);

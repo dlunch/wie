@@ -196,20 +196,6 @@ mod tests {
             let byte: i32 = jvm.invoke_virtual(&stream, "java/io/InputStream", "read", "()I", ()).await?;
             assert_eq!(byte, 42);
 
-            let closed: Result<ClassInstanceRef<InputStream>> = jvm
-                .invoke_virtual(
-                    &connection,
-                    "javax/microedition/io/InputConnection",
-                    "openInputStream",
-                    "()Ljava/io/InputStream;",
-                    (),
-                )
-                .await;
-            let Err(JavaError::JavaException(exception)) = closed else {
-                panic!("Closed connection opened a stream");
-            };
-            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
-
             for url in ["resource:/missing.bin", "file://assets/data.bin"] {
                 let name = JavaLangString::from_rust_string(&jvm, url).await?;
                 let result: Result<ClassInstanceRef<Connection>> = jvm

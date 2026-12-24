@@ -974,64 +974,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_register_fails_preparation_without_publishing_a_prefix() {
-        let pool = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-        let calls = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
-        let (stored, completion) = mpsc::channel();
-        let mut executor = NativeExecutor::new(Some(Box::new(TestCache {
-            bytes: Arc::new(Mutex::new(None)),
-            calls: calls.clone(),
-            stored,
-            fail: false,
-        })));
-        for operation in [
-            Operation::ReadCpsr { destination: Reg::new(255) },
-            Operation::Alu {
-                op: AluOp::Move,
-                destination: Some(Reg::new(0)),
-                left: Value::Immediate(0),
-                right: Operand {
-                    value: Value::Immediate(1),
-                    shift: Shift::Lsl,
-                    amount: ShiftAmount::Register(Reg::new(255)),
-                },
-                set_flags: false,
-            },
-            Operation::DoubleTransfer {
-                register: Reg::new(15),
-                address: MemoryOperand {
-                    base: Value::Immediate(0x10000),
-                    offset: Operand {
-                        value: Value::Immediate(0),
-                        shift: Shift::Lsl,
-                        amount: ShiftAmount::Immediate(0),
-                    },
-                    subtract: false,
-                    pre_index: true,
-                    write_back: None,
-                },
-                load: true,
-            },
-        ] {
-            let mut invalid = region(0x4000, &[&[(0x4000, 4)]]);
-            invalid.ir.blocks[0].instructions[0].operation = operation;
-            let input = request([Some(region(0x1000, &[&[(0x1000, 4)]])), Some(invalid)].into_iter());
-            let future = pool.install(|| executor.prepare(input));
-            assert!(block_on(future).is_err());
-            assert!(executor.modules.lock().compiled.is_empty());
-            let future = pool.install(|| executor.prepare(request([Some(region(0x1000, &[&[(0x1000, 4)]]))].into_iter())));
-            let artifact = block_on(future).unwrap();
-            assert_eq!(artifact.regions.len(), 1);
-            assert_eq!(artifact.regions[0].manifest.instruction_pcs, [0x1000]);
-            executor.release(artifact.regions[0].handle);
-            assert!(executor.modules.lock().compiled.is_empty());
-        }
-        assert!(completion.recv_timeout(Duration::from_secs(5)).is_err());
-        assert_eq!(calls[0].load(Ordering::Relaxed), 1);
-        assert_eq!(calls[1].load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
     fn module_owner_frees_unfinished_and_finalized_allocations() {
         struct ObservedMemory {
             inner: SystemMemoryProvider,

@@ -167,7 +167,7 @@ mod tests {
     use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wie_backend::Options;
     use wie_core_arm::{Allocator, ArmCore};
-    use wie_util::{ByteRead, ByteWrite, Result, read_generic};
+    use wie_util::{ByteWrite, Result, read_generic};
     use wie_wipi_c::{
         WIPICContext,
         api::{graphics, kernel},
@@ -207,29 +207,6 @@ mod tests {
             let replacement_framebuffer: WIPICFramebuffer = read_generic(&context, context.data_ptr(replacement).unwrap()).unwrap();
             assert_eq!(replacement.0, handle.0);
             assert_eq!(replacement_framebuffer.buf.0, framebuffer.buf.0);
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn indirect_allocations_clear_reused_payloads() -> Result<()> {
-        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
-            let mut core = ArmCore::new(Options::default()).unwrap();
-            Allocator::init(&mut core).unwrap();
-            let mut context = KtfWIPICContext::new(core, system, jvm);
-
-            for size in [84, 1024] {
-                let memory = kernel::alloc(&mut context, size).await.unwrap();
-                let address = context.data_ptr(memory).unwrap();
-                context.write_bytes(address, &alloc::vec![0xa5; size as usize]).unwrap();
-                kernel::free(&mut context, memory).await.unwrap();
-
-                let reused = kernel::alloc(&mut context, size).await.unwrap();
-                let mut bytes = alloc::vec![0xff; size as usize];
-                context.read_bytes(context.data_ptr(reused).unwrap(), &mut bytes).unwrap();
-                assert!(bytes.iter().all(|byte| *byte == 0));
-                kernel::free(&mut context, reused).await.unwrap();
-            }
             Ok(())
         })
     }

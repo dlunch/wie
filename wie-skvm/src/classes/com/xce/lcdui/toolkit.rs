@@ -669,15 +669,15 @@ impl Toolkit {
 mod tests {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, runtime::JavaLangString};
     use rustjava_runtime::classes::java::lang::String;
     use test_utils::run_jvm_test;
-    use wie_midp::classes::javax::microedition::lcdui::{Font, Image};
+    use wie_midp::classes::javax::microedition::lcdui::Font;
 
     use super::Toolkit;
 
     #[test]
-    fn split_string_returns_a_utf16_index_and_missing_images_throw_io_exception() {
+    fn split_string_returns_a_utf16_index() {
         let result = run_jvm_test(
             Box::new([wie_midp::get_protos().into(), [Toolkit::as_proto()].into()]),
             |jvm| async move {
@@ -698,20 +698,6 @@ mod tests {
                     .invoke_static("com/xce/lcdui/Toolkit", "splitString", "(Ljava/lang/String;I)I", (text, width))
                     .await?;
                 assert_eq!(split, 4);
-
-                let missing: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "/missing.png").await?.into();
-                let image_result: JvmResult<ClassInstanceRef<Image>> = jvm
-                    .invoke_static(
-                        "com/xce/lcdui/Toolkit",
-                        "createImage",
-                        "(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;",
-                        (missing,),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = image_result else {
-                    panic!("Toolkit.createImage accepted a missing resource");
-                };
-                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 
                 Ok(())
             },

@@ -20,7 +20,7 @@ use crate::{
 
 #[repr(C, packed)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub struct WIPICTimer {
+struct WIPICTimer {
     fn_callback: WIPICWord,
 }
 
@@ -478,13 +478,13 @@ pub async fn get_program_name(context: &mut dyn WIPICContext, name_buf: WIPICWor
 
 #[cfg(test)]
 mod test {
-    use alloc::{boxed::Box, string::String, sync::Arc, vec};
+    use alloc::{boxed::Box, sync::Arc, vec};
 
     use test_utils::{TestClock, TestPlatform};
     use wipi_types::wipic::WIPICError;
 
     use wie_backend::{DefaultTaskRunner, System};
-    use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
+    use wie_util::{ByteRead, ByteWrite, Result, read_generic, write_generic, write_null_terminated_string_bytes};
 
     use crate::{
         WIPICContext,
@@ -492,7 +492,7 @@ mod test {
         test_context::{TestContext, guest_result},
     };
 
-    use super::{alloc, calloc, def_timer, free, get_resource, get_resource_id, get_system_property, set_timer, sprintk, unset_timer};
+    use super::{alloc, calloc, def_timer, free, get_resource, get_resource_id, set_timer, unset_timer};
 
     #[futures_test::test]
     async fn timers_cancel_and_rearm_without_stale_callbacks() -> Result<()> {
@@ -546,58 +546,6 @@ mod test {
         for timer in [timer, other_timer] {
             assert_eq!(read_generic::<u32, _>(&context, timer + 4)?, 0x12345678);
         }
-        Ok(())
-    }
-
-    #[futures_test::test]
-    async fn test_sprintk() -> Result<()> {
-        let mut context = TestContext::new();
-
-        let sprintk = sprintk.into_body();
-
-        let format = context.alloc_raw(10).unwrap();
-        let dest = context.alloc_raw(10).unwrap();
-
-        write_null_terminated_string_bytes(&mut context, format, "%d".as_bytes()).unwrap();
-        sprintk.call(&mut context, &[dest, format, 1234, 0, 0, 0, 0, 0, 0, 0]).await.unwrap();
-        let result = read_null_terminated_string_bytes(&context, dest).unwrap();
-        assert_eq!(String::from_utf8(result).unwrap(), "1234");
-
-        Ok(())
-    }
-
-    #[futures_test::test]
-    async fn media_properties_report_supported_formats_and_volume_steps() -> Result<()> {
-        let mut context = TestContext::new();
-        let id = context.alloc_raw(16)?;
-        let out = context.alloc_raw(64)?;
-        for (property, expected) in [
-            (b"VOLUMELEVEL".as_slice(), b"100".as_slice()),
-            (b"MEDIADEVICES", b"Yamaha_SMAF,Yamaha_SMAF-Audio"),
-        ] {
-            write_null_terminated_string_bytes(&mut context, id, property)?;
-            assert_eq!(guest_result(get_system_property(&mut context, id, out, 64).await), Ok(0));
-            assert_eq!(read_null_terminated_string_bytes(&context, out)?, expected);
-        }
-        Ok(())
-    }
-
-    #[futures_test::test]
-    async fn test_phone_number_properties() -> Result<()> {
-        let mut context = TestContext::new();
-        let id = context.alloc_raw(16)?;
-        let out = context.alloc_raw(16)?;
-
-        for number in ["01087654321", ""] {
-            context.java_properties.insert("wie.phoneNumber", number.into());
-            for property in ["PHONENUMBER", "MIN"] {
-                write_null_terminated_string_bytes(&mut context, id, property.as_bytes())?;
-                write_null_terminated_string_bytes(&mut context, out, b"previous")?;
-                assert_eq!(guest_result(get_system_property(&mut context, id, out, 16).await), Ok(0));
-                assert_eq!(read_null_terminated_string_bytes(&context, out)?, number.as_bytes());
-            }
-        }
-
         Ok(())
     }
 

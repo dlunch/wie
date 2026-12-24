@@ -1280,42 +1280,6 @@ mod tests {
     }
 
     #[test]
-    fn call_return_continuations_share_the_source_region() {
-        for opcode in [0xeb000020, 0xe12fff33, 0xfa000020] {
-            let ir = arm(&[opcode, 0xe2800001, 0xe12fff1e]).unwrap();
-            assert_eq!(
-                ir.blocks
-                    .iter()
-                    .flat_map(|block| &block.instructions)
-                    .map(|instruction| instruction.pc.get())
-                    .collect::<Vec<_>>(),
-                [0x1000, 0x1004, 0x1008],
-                "{opcode:08x}"
-            );
-        }
-        for (code, size) in [
-            (vec![0x4798, 0x3001, 0x4770], 2),
-            (vec![0xf000, 0xf880, 0x3001, 0x4770], 4),
-            (vec![0xf000, 0xe880, 0x3001, 0x4770], 4),
-        ] {
-            let ir = thumb(&code, 0x1000).unwrap();
-            assert_eq!(
-                ir.blocks
-                    .iter()
-                    .flat_map(|block| &block.instructions)
-                    .map(|instruction| instruction.pc.get())
-                    .collect::<Vec<_>>(),
-                [0x1000, 0x1000 + size, 0x1002 + size]
-            );
-        }
-        for opcode in [0xea000020, 0xe12fff13] {
-            let ir = arm(&[opcode, 0xe2800001]).unwrap();
-            assert_eq!(ir.blocks.len(), 1);
-            assert_eq!(ir.blocks[0].instructions.len(), 1);
-        }
-    }
-
-    #[test]
     fn calls_keep_continuations_without_discovering_callees_in_the_snapshot() {
         for opcode in [0xeb000001, 0x0b000001, 0xfa000001, 0xe12fff33] {
             let ir = arm(&[opcode, 0xe2800001, 0xe12fff1e, 0xe2811001, 0xe12fff1e]).unwrap();

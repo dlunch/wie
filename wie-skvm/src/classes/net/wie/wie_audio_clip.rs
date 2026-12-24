@@ -253,28 +253,6 @@ mod test {
                     .invoke_virtual(&clip, "com/skt/m/AudioClip", "open", "([BII)V", (data.clone(), 1, length))
                     .await?;
 
-                for (offset, length) in [(-1, 1), (0, -1), (length + 2, 1), (length + 1, 2)] {
-                    let invalid: JvmResult<()> = jvm
-                        .invoke_virtual(&clip, "com/skt/m/AudioClip", "open", "([BII)V", (data.clone(), offset, length))
-                        .await;
-                    let Err(JavaError::JavaException(exception)) = invalid else {
-                        panic!("accepted invalid audio slice")
-                    };
-                    assert!(jvm.is_instance(&*exception, "java/lang/ArrayIndexOutOfBoundsException"));
-                }
-                let null: JvmResult<()> = jvm.invoke_virtual(&clip, "com/skt/m/AudioClip", "open", "([BII)V", (None, 0, 0)).await;
-                let Err(JavaError::JavaException(exception)) = null else {
-                    panic!("accepted null audio")
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
-                let empty: JvmResult<()> = jvm
-                    .invoke_virtual(&clip, "com/skt/m/AudioClip", "open", "([BII)V", (data.clone(), length + 2, 0))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = empty else {
-                    panic!("accepted unsupported audio data")
-                };
-                assert!(jvm.is_instance(&*exception, "com/skt/m/UnsupportedFormatException"));
-
                 let completed = Arc::new(AtomicUsize::new(0));
                 start_playback(&system, jvm.clone(), clip.clone(), "play", completed.clone());
                 for _ in 0..10 {

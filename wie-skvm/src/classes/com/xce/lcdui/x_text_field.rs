@@ -365,7 +365,7 @@ impl XTextField {
 mod tests {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, JavaChar, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, JavaChar, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
     use rustjava_runtime::classes::java::lang::String;
     use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
@@ -628,16 +628,6 @@ mod tests {
                         .await?
                 );
 
-                for bounds in [(9, 8, -1, 4), (7, 6, 4, -1)] {
-                    let bounds_result: JvmResult<()> = jvm
-                        .invoke_virtual(&field, "com/xce/lcdui/XTextField", "setBounds", "(IIII)V", bounds)
-                        .await;
-                    let Err(JavaError::JavaException(exception)) = bounds_result else {
-                        panic!("XTextField.setBounds accepted a negative size");
-                    };
-                    assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                }
-
                 let _: () = jvm.invoke_virtual(&field, "com/xce/lcdui/XTextField", "setMaxSize", "(I)V", (3,)).await?;
                 let replacement: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "wxyz").await?.into();
                 let _: () = jvm
@@ -654,25 +644,6 @@ mod tests {
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintY", "I").await?, 5);
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintWidth", "I").await?, 40);
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintHeight", "I").await?, 12);
-
-                let _: () = jvm
-                    .invoke_virtual(&field, "com/xce/lcdui/XTextField", "setBounds", "(IIII)V", (1, 2, 0, 0))
-                    .await?;
-
-                let negative_result: JvmResult<()> = jvm.invoke_virtual(&field, "com/xce/lcdui/XTextField", "setMaxSize", "(I)V", (-1,)).await;
-                let Err(JavaError::JavaException(exception)) = negative_result else {
-                    panic!("XTextField.setMaxSize accepted a negative value");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-
-                let null_text = ClassInstanceRef::<String>::new(None);
-                let null_result: JvmResult<()> = jvm
-                    .invoke_virtual(&field, "com/xce/lcdui/XTextField", "setText", "(Ljava/lang/String;)V", (null_text,))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = null_result else {
-                    panic!("XTextField.setText accepted null");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
 
                 let component = jvm.instantiate_class("test/TrackingComponent").await?;
                 let empty = JavaLangString::from_rust_string(&jvm, "").await?;

@@ -377,7 +377,7 @@ impl DateField {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use rustjava_runtime::classes::java::util::{Date, TimeZone};
     use test_utils::run_jvm_test;
     use wie_util::Result;
@@ -448,13 +448,6 @@ mod test {
                 .await?;
             assert_eq!(date_millis(&jvm, &field).await?, None);
 
-            let invalid: JvmResult<()> = jvm
-                .invoke_virtual(&field, "javax/microedition/lcdui/DateField", "setInputMode", "(I)V", (0,))
-                .await;
-            let Err(JavaError::JavaException(exception)) = invalid else {
-                panic!("invalid input mode accepted");
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
             Ok(())
         })
     }

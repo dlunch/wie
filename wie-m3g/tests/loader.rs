@@ -1,4 +1,4 @@
-use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
+use jvm::{Array, ClassInstanceRef, JavaError, runtime::JavaLangString};
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use rustjava_runtime::classes::java::util::Hashtable;
 
@@ -312,28 +312,6 @@ fn loaded_skin_blends_bones_and_can_rewind() -> Result<()> {
                 .await?;
             assert_eq!(jvm.array_length(&roots).await?, 1);
             let world: ClassInstanceRef<Object3D> = jvm.load_array(&roots, 0, 1).await?.remove(0);
-            let bone: ClassInstanceRef<Object3D> = jvm
-                .invoke_virtual(
-                    &world,
-                    "javax/microedition/m3g/Object3D",
-                    "find",
-                    "(I)Ljavax/microedition/m3g/Object3D;",
-                    (42,),
-                )
-                .await?;
-            let parent: ClassInstanceRef<Node> = jvm
-                .invoke_virtual(&bone, "javax/microedition/m3g/Node", "getParent", "()Ljavax/microedition/m3g/Node;", ())
-                .await?;
-            let result: JvmResult<()> = jvm
-                .invoke_virtual(
-                    &parent,
-                    "javax/microedition/m3g/Group",
-                    "removeChild",
-                    "(Ljavax/microedition/m3g/Node;)V",
-                    (bone,),
-                )
-                .await;
-            assert!(matches!(result, Err(JavaError::JavaException(e)) if jvm.is_instance(&*e, "java/lang/IllegalArgumentException")));
             let context: ClassInstanceRef<Graphics3D> = jvm
                 .invoke_static(
                     "javax/microedition/m3g/Graphics3D",

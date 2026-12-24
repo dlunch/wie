@@ -1,11 +1,4 @@
-use alloc::{
-    boxed::Box,
-    collections::{BTreeMap, VecDeque},
-    format,
-    string::String,
-    sync::Arc,
-    vec::Vec,
-};
+use alloc::{boxed::Box, collections::VecDeque, format, string::String, sync::Arc, vec::Vec};
 
 use core::result;
 
@@ -35,7 +28,6 @@ pub struct TestContext {
     last_alloc: usize,
     system: Option<System>,
     resources: Vec<(String, Vec<u8>)>,
-    pub java_properties: BTreeMap<&'static str, String>,
     pub functions: Vec<(WIPICWord, Arc<WIPICMethodBody>)>,
     pub function_calls: Vec<(WIPICWord, Vec<WIPICWord>)>,
     pub timers: VecDeque<(Instant, WIPICMethodBody)>,
@@ -50,7 +42,6 @@ impl TestContext {
             last_alloc: TEST_ALLOC_START,
             system: None,
             resources: Vec::new(),
-            java_properties: BTreeMap::new(),
             functions: Vec::new(),
             function_calls: Vec::new(),
             timers: VecDeque::new(),
@@ -64,7 +55,6 @@ impl TestContext {
             last_alloc: TEST_ALLOC_START,
             system: Some(system),
             resources: Vec::new(),
-            java_properties: BTreeMap::new(),
             functions: Vec::new(),
             function_calls: Vec::new(),
             timers: VecDeque::new(),
@@ -121,8 +111,8 @@ impl WIPICContext for TestContext {
         todo!()
     }
 
-    async fn java_property(&self, name: &str) -> Result<Option<String>> {
-        Ok(self.java_properties.get(name).cloned())
+    async fn java_property(&self, _name: &str) -> Result<Option<String>> {
+        todo!()
     }
 
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {

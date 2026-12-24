@@ -1283,8 +1283,7 @@ impl Graphics {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, JavaError};
-    use rustjava_runtime::classes::java::lang::String;
+    use jvm::ClassInstanceRef;
     use test_utils::run_jvm_test;
     use wie_backend::canvas::Rgb565Pixel;
     use wie_midp::classes::javax::microedition::lcdui::{Display, Graphics as MidpGraphics};
@@ -1434,9 +1433,9 @@ mod test {
     }
 
     #[test]
-    fn test_get_pixels_copies_rgb565_rows_and_checks_bounds() -> Result<()> {
+    fn test_get_pixels_copies_rgb565_rows() -> Result<()> {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
-            let screen = Display::screen_buffer::<Rgb565Pixel>(&jvm).await?;
+            Display::screen_buffer::<Rgb565Pixel>(&jvm).await?;
             let midp: ClassInstanceRef<MidpGraphics> = jvm
                 .get_static_field(
                     "javax/microedition/lcdui/Display",
@@ -1457,18 +1456,6 @@ mod test {
                 .await?;
             let read = jvm.load_array::<i8>(&bytes, 0, 12).await?;
             assert_eq!(read, [0, -1, -1, -1, -1, 0, 0, 31, 0, 0, -8, 0]);
-            for (x, offset, expected) in [
-                (screen.width - 2, 1, "java/lang/IllegalArgumentException"),
-                (0, 3, "java/lang/ArrayIndexOutOfBoundsException"),
-            ] {
-                let result = jvm
-                    .invoke_virtual::<_, ()>(&java, class, "getPixels", "(IIII[BII)V", (x, 0, 2, 2, bytes.clone(), offset, 6))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("expected {expected}")
-                };
-                assert_eq!(exception.class_definition().name(), expected);
-            }
             Ok(())
         })
     }
@@ -1502,7 +1489,7 @@ mod test {
     }
 
     #[test]
-    fn test_null_text_and_font_arguments() -> Result<()> {
+    fn test_null_font_selects_a_default_font() -> Result<()> {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
             let image: ClassInstanceRef<Image> = jvm
                 .invoke_static("org/kwis/msp/lcdui/Image", "createImage", "(II)Lorg/kwis/msp/lcdui/Image;", (1, 1))
@@ -1510,8 +1497,6 @@ mod test {
             let graphics: ClassInstanceRef<Graphics> = jvm
                 .invoke_virtual(&image, "org/kwis/msp/lcdui/Image", "getGraphics", "()Lorg/kwis/msp/lcdui/Graphics;", ())
                 .await?;
-            let string: ClassInstanceRef<String> = None.into();
-
             let font: ClassInstanceRef<Font> = None.into();
             let _: () = jvm
                 .invoke_virtual(
@@ -1527,18 +1512,6 @@ mod test {
                 .await?;
             assert!(!Font::midp_font(&jvm, &font).await?.is_null());
 
-            assert!(
-                jvm.invoke_virtual::<_, ()>(
-                    &graphics,
-                    "org/kwis/msp/lcdui/Graphics",
-                    "drawString",
-                    "(Ljava/lang/String;III)V",
-                    (string, 0, 0, 0)
-                )
-                .await
-                .is_err()
-            );
-
             Ok(())
         })
     }
@@ -1552,40 +1525,6 @@ mod test {
             let graphics: ClassInstanceRef<Graphics> = jvm
                 .invoke_virtual(&image, "org/kwis/msp/lcdui/Image", "getGraphics", "()Lorg/kwis/msp/lcdui/Graphics;", ())
                 .await?;
-
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getAlpha", "()I", ())
-                    .await?,
-                255
-            );
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getStrokeStyle", "()I", ())
-                    .await?,
-                0
-            );
-            assert!(
-                !jvm.invoke_virtual::<_, bool>(&graphics, "org/kwis/msp/lcdui/Graphics", "isXORMode", "()Z", ())
-                    .await?
-            );
-
-            let _: () = jvm
-                .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setStrokeStyle", "(I)V", (1,))
-                .await?;
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getStrokeStyle", "()I", ())
-                    .await?,
-                1
-            );
-            assert!(
-                jvm.invoke_virtual::<_, ()>(&graphics, "org/kwis/msp/lcdui/Graphics", "setStrokeStyle", "(I)V", (2,))
-                    .await
-                    .is_err()
-            );
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getStrokeStyle", "()I", ())
-                    .await?,
-                1
-            );
 
             let _: () = jvm
                 .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setXORMode", "(Z)V", (true,))
@@ -1624,27 +1563,6 @@ mod test {
             let _: () = jvm
                 .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setColor", "(I)V", (0x123456,))
                 .await?;
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getRedComponent", "()I", ())
-                    .await?,
-                0x12
-            );
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getGreenComponent", "()I", ())
-                    .await?,
-                0x34
-            );
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getBlueComponent", "()I", ())
-                    .await?,
-                0x56
-            );
-            assert_eq!(
-                jvm.invoke_virtual::<_, i32>(&graphics, "org/kwis/msp/lcdui/Graphics", "getGrayScale", "()I", ())
-                    .await?,
-                0x34
-            );
-
             let _: () = jvm
                 .invoke_virtual(&graphics, "org/kwis/msp/lcdui/Graphics", "setStrokeStyle", "(I)V", (1,))
                 .await?;

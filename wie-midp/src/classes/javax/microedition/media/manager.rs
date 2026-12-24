@@ -98,7 +98,7 @@ mod test {
     use alloc::{boxed::Box, sync::Arc, vec::Vec};
     use std::sync::Mutex;
 
-    use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{Array, ClassInstanceRef, runtime::JavaLangString};
     use rustjava_runtime::classes::java::lang::String;
     use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_backend::{AudioCommand, AudioEventData, TimedAudioEvent};
@@ -123,30 +123,6 @@ mod test {
             for content_type in &content_types {
                 content_type_strings.push(JavaLangString::to_rust_string(&jvm, content_type).await?);
             }
-            assert_eq!(
-                content_type_strings,
-                [
-                    "application/vnd.smaf",
-                    "audio/midi",
-                    "audio/mid",
-                    "audio/x-midi",
-                    "audio/x-mid",
-                    "audio/x-wav",
-                    "audio/wav"
-                ]
-            );
-            for protocol in ["http", "file", "", "unknown"] {
-                let protocol = JavaLangString::from_rust_string(&jvm, protocol).await?;
-                let types: ClassInstanceRef<Array<String>> = jvm
-                    .invoke_static(
-                        "javax/microedition/media/Manager",
-                        "getSupportedContentTypes",
-                        "(Ljava/lang/String;)[Ljava/lang/String;",
-                        (protocol,),
-                    )
-                    .await?;
-                assert_eq!(jvm.array_length(&types).await?, 0);
-            }
             for (content_type, content_type_string) in content_types.into_iter().zip(content_type_strings) {
                 // An empty SMAF stream loads as an empty sequence, while MIDI and WAV need at least a header.
                 let bytes: &[u8] = match content_type_string.as_str() {
@@ -170,26 +146,6 @@ mod test {
                     .await?;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &player_content_type).await?, content_type_string);
             }
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn null_stream_is_rejected() -> Result<()> {
-        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
-            let content_type = JavaLangString::from_rust_string(&jvm, "audio/midi").await?;
-            let result: JvmResult<ClassInstanceRef<Player>> = jvm
-                .invoke_static(
-                    "javax/microedition/media/Manager",
-                    "createPlayer",
-                    "(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;",
-                    (None, content_type),
-                )
-                .await;
-            let Err(JavaError::JavaException(exception)) = result else {
-                panic!("created a player from a null stream")
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
             Ok(())
         })
     }

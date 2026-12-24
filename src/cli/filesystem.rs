@@ -229,3 +229,32 @@ impl Filesystem for CliFilesystem {
         result.map(|()| true).map_err(|error| storage_error("truncate file", error))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Result;
+
+    use wie_backend::Filesystem as _;
+
+    use super::CliFilesystem;
+
+    #[futures_test::test]
+    async fn directories_list_their_entries_and_are_removed_only_when_empty() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let filesystem = CliFilesystem::new(root.path());
+        assert!(filesystem.list("app", "").await?.is_empty());
+
+        assert!(filesystem.create_directory("app", "empty").await?);
+        assert_eq!(filesystem.write("app", "save", 0, b"data").await?, 4);
+        let mut names = filesystem.list("app", "").await?;
+        names.sort();
+        assert_eq!(names, ["empty", "save"]);
+        assert_eq!(filesystem.write("app", "empty/slot", 0, b"data").await?, 4);
+        assert_eq!(filesystem.list("app", "empty").await?, ["slot"]);
+        assert!(!filesystem.remove_directory("app", "empty").await?);
+        assert!(filesystem.remove("app", "empty/slot").await?);
+        assert!(filesystem.remove_directory("app", "empty").await?);
+        assert!(!filesystem.is_directory("app", "empty").await?);
+        Ok(())
+    }
+}

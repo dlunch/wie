@@ -211,16 +211,74 @@ mod tests {
         sync::atomic::{AtomicBool, Ordering},
     };
 
-    use jvm::ClassInstance;
+    use jvm::{ClassInstance, runtime::JavaLangString};
     use wipi_types::lgt::java::{LgtJavaClassFieldStorage as RawJavaClassFieldStorage, LgtJavaClassInstance as RawJavaClassInstance};
 
     use test_utils::TestPlatform;
-    use wie_backend::{DefaultTaskRunner, System};
+    use wie_backend::{DefaultTaskRunner, Options, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_jvm_support::JvmSupport;
     use wie_util::Result;
 
-    use crate::runtime::java::jvm_support::{JavaClassDefinition, LgtJvmImplementation, LgtJvmWord};
+    use crate::runtime::{
+        LgtJvmSupport,
+        java::jvm_support::{JavaClassDefinition, LgtJvmImplementation, LgtJvmWord},
+    };
+
+    #[test]
+    fn cloned_thread_keeps_its_runtime_fields_and_is_rooted_by_a_guest_register() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let task_system = system.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let task_done = done.clone();
+        system.spawn(async move || {
+            let mut core = ArmCore::new(Options::default())?;
+            Allocator::init(&mut core)?;
+            let mut registers = core.save_context();
+            registers.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
+            core.restore_context(&registers);
+            let jvm = LgtJvmSupport::init(&mut core, &task_system, None, &[]).await?;
+
+            let copied = {
+                let _frame = jvm.push_native_frame(&[]);
+                let original = {
+                    let _frame = jvm.push_native_frame(&[]);
+                    let name = JavaLangString::from_rust_string(&jvm, "copied thread").await.unwrap();
+                    jvm.new_class("java/lang/Thread", "(Ljava/lang/String;)V", (name,)).await.unwrap()
+                };
+                let copied = jvm.shallow_clone(&original).unwrap();
+                // Only the copy remains rooted, so its runtime fields must retain the name.
+                jvm.collect_garbage().unwrap();
+                let thread_name: Arc<dyn ClassInstance> = jvm
+                    .invoke_virtual(&copied, "java/lang/Thread", "getName", "()Ljava/lang/String;", ())
+                    .await
+                    .unwrap();
+                assert_eq!(JavaLangString::to_rust_string(&jvm, &thread_name).await.unwrap(), "copied thread");
+                copied
+            };
+            // Guest code may hold the only reference in a register.
+            let mut registers = core.save_context();
+            registers.r4 = copied.identity() as u32;
+            core.restore_context(&registers);
+            assert_eq!(
+                jvm.collect_garbage().unwrap(),
+                0,
+                "A guest register must keep the copied thread reachable"
+            );
+            registers.r4 = 0;
+            core.restore_context(&registers);
+            assert!(
+                jvm.collect_garbage().unwrap() >= 3,
+                "The copied thread, name and character array must be released"
+            );
+            task_done.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+        while !done.load(Ordering::Relaxed) {
+            system.tick()?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn destroying_a_bound_class_object_keeps_the_static_fields_of_its_class() -> Result<()> {
@@ -230,7 +288,7 @@ mod tests {
         let system_clone = system.clone();
 
         system.spawn(async move || {
-            let mut core = ArmCore::new(wie_backend::Options::default())?;
+            let mut core = ArmCore::new(Options::default())?;
             Allocator::init(&mut core)?;
 
             let mut context = core.save_context();

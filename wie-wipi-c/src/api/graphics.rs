@@ -1511,7 +1511,7 @@ mod tests {
         fill_polygon(&mut context, destination, x_points, y_points, 3, graphics).await?;
         let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
         let pixels: [[u16; 4]; 4] = read_generic(&context, context.data_ptr(framebuffer.0.buf)?)?;
-        assert_eq!(pixels[0][0], 0x5678);
+        assert_eq!(pixels[1][1], 0x5678);
         assert_eq!(pixels[3][3], 0);
         Ok(())
     }

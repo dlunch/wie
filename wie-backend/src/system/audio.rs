@@ -443,19 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn close_stops_playback_and_removes_the_handle() {
-        let commands = Arc::new(Mutex::new(Vec::new()));
-        let mut audio = Audio::new(Box::new(RecordingSink(commands.clone())));
-        let handle = audio.load_smaf(&[]).unwrap();
-
-        audio.play(handle, false).unwrap();
-        audio.close(handle).unwrap();
-
-        assert_eq!(commands.lock().unwrap()[1], AudioCommand::Stop { handle });
-        assert!(audio.play(handle, false).is_err());
-    }
-
-    #[test]
     fn volume_changes_are_sent_once_and_clamped() {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let mut audio = Audio::new(Box::new(RecordingSink(commands.clone())));

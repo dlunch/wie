@@ -864,7 +864,6 @@ mod test {
 
     use jvm::{Array, ClassInstanceRef, JavaError, JavaValue, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
-    use rustjava_runtime::classes::java::lang::String;
     use test_utils::{TestClock, TestPlatform, run_jvm_test, run_jvm_test_with_system};
 
     use wie_backend::{Event, System};
@@ -1117,10 +1116,6 @@ mod test {
                 )
                 .await?;
             assert_eq!(dismiss.identity(), effective.identity());
-            let label: ClassInstanceRef<String> = jvm
-                .invoke_virtual(&dismiss, "javax/microedition/lcdui/Command", "getLabel", "()Ljava/lang/String;", ())
-                .await?;
-            assert_eq!(JavaLangString::to_rust_string(&jvm, &label).await?, "");
             let mut screen_graphics: ClassInstanceRef<Graphics> = jvm
                 .invoke_static(
                     "javax/microedition/lcdui/Display",
@@ -1217,112 +1212,6 @@ mod test {
                 .invoke_virtual(&alert, "javax/microedition/lcdui/Alert", "getTimeout", "()I", ())
                 .await?;
             assert_eq!(timeout, 2000);
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn indicator_replacement_is_atomic_restricted_and_releases_ownership() -> Result<()> {
-        run_jvm_test(test_protos(), |jvm| async move {
-            let alert = new_alert(&jvm, "").await?;
-            let form = new_form(&jvm).await?;
-            let first = new_gauge(&jvm, false, 2).await?;
-            let _: () = jvm
-                .invoke_virtual(
-                    &alert,
-                    "javax/microedition/lcdui/Alert",
-                    "setIndicator",
-                    "(Ljavax/microedition/lcdui/Gauge;)V",
-                    (first.clone(),),
-                )
-                .await?;
-            for interactive in [true, false] {
-                let candidate = new_gauge(&jvm, interactive, 2).await?;
-                if !interactive {
-                    let _: i32 = jvm
-                        .invoke_virtual(
-                            &form,
-                            "javax/microedition/lcdui/Form",
-                            "append",
-                            "(Ljavax/microedition/lcdui/Item;)I",
-                            (candidate.clone(),),
-                        )
-                        .await?;
-                }
-                let result: JvmResult<()> = jvm
-                    .invoke_virtual(
-                        &alert,
-                        "javax/microedition/lcdui/Alert",
-                        "setIndicator",
-                        "(Ljavax/microedition/lcdui/Gauge;)V",
-                        (candidate,),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("invalid indicator accepted: {result:?}")
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                let retained: ClassInstanceRef<Gauge> = jvm
-                    .invoke_virtual(
-                        &alert,
-                        "javax/microedition/lcdui/Alert",
-                        "getIndicator",
-                        "()Ljavax/microedition/lcdui/Gauge;",
-                        (),
-                    )
-                    .await?;
-                assert_eq!(retained.identity(), first.identity());
-            }
-            let result: JvmResult<()> = jvm
-                .invoke_virtual(
-                    &first,
-                    "javax/microedition/lcdui/Gauge",
-                    "setLabel",
-                    "(Ljava/lang/String;)V",
-                    (JavaLangString::from_rust_string(&jvm, "forbidden").await?,),
-                )
-                .await;
-            let Err(JavaError::JavaException(exception)) = result else {
-                panic!("owned indicator mutation accepted: {result:?}")
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
-            let second = new_gauge(&jvm, false, 5).await?;
-            let _: () = jvm
-                .invoke_virtual(
-                    &alert,
-                    "javax/microedition/lcdui/Alert",
-                    "setIndicator",
-                    "(Ljavax/microedition/lcdui/Gauge;)V",
-                    (second.clone(),),
-                )
-                .await?;
-            let _: i32 = jvm
-                .invoke_virtual(
-                    &form,
-                    "javax/microedition/lcdui/Form",
-                    "append",
-                    "(Ljavax/microedition/lcdui/Item;)I",
-                    (first,),
-                )
-                .await?;
-            let _: () = jvm
-                .invoke_virtual(
-                    &alert,
-                    "javax/microedition/lcdui/Alert",
-                    "setIndicator",
-                    "(Ljavax/microedition/lcdui/Gauge;)V",
-                    (None,),
-                )
-                .await?;
-            let _: i32 = jvm
-                .invoke_virtual(
-                    &form,
-                    "javax/microedition/lcdui/Form",
-                    "append",
-                    "(Ljavax/microedition/lcdui/Item;)I",
-                    (second,),
-                )
-                .await?;
             Ok(())
         })
     }

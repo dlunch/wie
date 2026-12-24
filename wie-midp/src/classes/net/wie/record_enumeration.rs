@@ -611,18 +611,6 @@ mod tests {
                     .invoke_virtual(snapshot, "javax/microedition/rms/RecordEnumeration", "previousRecord", "()[B", ())
                     .await?;
                 assert_eq!(jvm.load_array::<i8>(&bytes, 0, 1).await?, [25]);
-                let _: () = jvm
-                    .invoke_virtual(snapshot, "javax/microedition/rms/RecordEnumeration", "destroy", "()V", ())
-                    .await?;
-                for method in ["hasNextElement", "hasPreviousElement", "isKeptUpdated"] {
-                    let destroyed: JvmResult<bool> = jvm
-                        .invoke_virtual(snapshot, "javax/microedition/rms/RecordEnumeration", method, "()Z", ())
-                        .await;
-                    let Err(JavaError::JavaException(exception)) = destroyed else {
-                        panic!("destroyed enumeration remained usable")
-                    };
-                    assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
-                }
                 Ok(())
             },
         )

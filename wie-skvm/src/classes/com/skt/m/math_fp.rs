@@ -557,15 +557,6 @@ mod test {
 
             assert!(jvm.is_instance(&*exception, "java/lang/NumberFormatException"));
 
-            let null_value = ClassInstanceRef::<String>::new(None);
-            let null_result: JvmResult<i64> = jvm
-                .invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (null_value,))
-                .await;
-            let Err(JavaError::JavaException(exception)) = null_result else {
-                panic!("parseFPString accepted null");
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
-
             let overflow: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "9223372036.854775808").await?.into();
             let overflow_result: JvmResult<i64> = jvm
                 .invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (overflow,))

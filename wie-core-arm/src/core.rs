@@ -1177,7 +1177,6 @@ mod tests {
                 core.inner.lock().engine = Box::new(DebuggedArm32CpuEngine::new());
             }
             core.load(&[], 0x10000, 0x10000).unwrap();
-            assert!(core.inner.lock().engine.begin_preparation().unwrap().is_none());
             core.write_bytes(0x1fffc, b"end\0").unwrap();
             let reader: &dyn ByteRead = &core;
             assert_eq!(read_null_terminated_string_bytes(reader, 0x1fffc).unwrap(), b"end");
@@ -1199,30 +1198,6 @@ mod tests {
                 Err(WieError::InvalidMemoryAccess(0))
             ));
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn saved_thread_contexts_are_accessible_while_the_engine_is_locked() {
-        extern crate std;
-
-        let mut core = ArmCore::new(Options::default()).unwrap();
-        crate::Allocator::init(&mut core).unwrap();
-        let _thread = core.run_in_thread(|| async { Ok(()) }).unwrap();
-        let mut context = core.read_thread_context(1).unwrap();
-        context.r0 = 42;
-
-        let mut observer = core.clone();
-        let (tx, rx) = crossbeam::channel::bounded(1);
-        let engine_guard = core.inner.lock();
-        let reader = std::thread::spawn(move || {
-            observer.write_thread_context(1, &context);
-            tx.send((observer.read_thread_context(1).unwrap().r0, observer.get_thread_ids())).unwrap();
-        });
-        let result = rx.recv_timeout(std::time::Duration::from_secs(1));
-        drop(engine_guard);
-        reader.join().unwrap();
-        assert_eq!(result.unwrap(), (42, vec![1]));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

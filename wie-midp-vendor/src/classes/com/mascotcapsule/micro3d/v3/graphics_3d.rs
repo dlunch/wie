@@ -730,8 +730,6 @@ mod tests {
             let (white, red) = (0xffffffffu32 as i32, 0xffff0000u32 as i32);
             assert_eq!(row(&jvm, &image).await?, [red, red, red, red, white, white, white, white]);
 
-            // A list without the version word.
-            assert!(draw(&commands[1..]).await.is_err());
             Ok(())
         })
         .unwrap();

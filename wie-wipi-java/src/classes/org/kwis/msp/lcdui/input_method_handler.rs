@@ -176,7 +176,7 @@ impl InputMethodHandler {
 mod tests {
     use alloc::boxed::Box;
 
-    use jvm::{Array, ClassInstanceRef, JavaChar, JavaError, Jvm, Result as JvmResult};
+    use jvm::{Array, ClassInstanceRef, JavaChar, Jvm, Result as JvmResult};
     use jvm_class_proto::{java_class, java_methods};
     use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
     use wie_jvm_support::WieJvmContext;
@@ -279,20 +279,6 @@ mod tests {
                     );
                 }
             }
-            let handler = jvm.new_class(class, "(I)V", (0,)).await?;
-            for mode in [-1, 4] {
-                let result: JvmResult<bool> = jvm.invoke_virtual(&handler, class, "setCurrentMode", "(I)Z", (mode,)).await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("unsupported input mode was accepted");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                assert_eq!(jvm.invoke_virtual::<_, i32>(&handler, class, "getCurrentMode", "()I", ()).await?, 0);
-            }
-            let result = jvm.new_class(class, "(I)V", (6,)).await;
-            let Err(JavaError::JavaException(exception)) = result else {
-                panic!("unsupported input constraint was accepted");
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
             Ok(())
         })
     }

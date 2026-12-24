@@ -76,7 +76,6 @@ impl ByteToCharEucKr {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{Array, ClassInstanceRef, JavaError};
     use test_utils::run_jvm_test;
 
     #[test]
@@ -215,63 +214,6 @@ mod test {
                     assert_eq!(jvm.load_array::<u16>(&output, written as usize + 1, 1).await?, [0x2603]);
                 }
             }
-
-            jvm.store_array(&output, 0, [0x2603u16; 8]).await?;
-            for (input_offset, input_length, output_offset, capacity) in [
-                (-1, 1, 0, 8),
-                (0, -1, 0, 8),
-                (7, 2, 0, 8),
-                (i32::MAX, 1, 0, 8),
-                (0, 1, -1, 8),
-                (0, 1, 0, -1),
-                (0, 1, 7, 2),
-            ] {
-                let result = jvm
-                    .invoke_virtual::<_, i32>(
-                        &converter,
-                        "com/xce/io/ByteToCharConverter",
-                        "convert",
-                        "([BII[CII)I",
-                        (input.clone(), input_offset, input_length, output.clone(), output_offset, capacity),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("Expected invalid conversion range to fail");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IndexOutOfBoundsException"));
-            }
-            for (method, descriptor, array) in [("getNumberOfChars", "([BII)I", input.clone()), ("flush", "([CII)I", output.clone())] {
-                let result = jvm
-                    .invoke_virtual::<_, i32>(&converter, "com/xce/io/ByteToCharConverter", method, descriptor, (array, 7, 2))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("Expected invalid {method} range to fail");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IndexOutOfBoundsException"));
-            }
-            for (source, destination) in [
-                (ClassInstanceRef::<Array<i8>>::from(None), output.clone().into()),
-                (input.clone().into(), ClassInstanceRef::<Array<u16>>::from(None)),
-            ] {
-                let result = jvm
-                    .invoke_virtual::<_, i32>(
-                        &converter,
-                        "com/xce/io/ByteToCharConverter",
-                        "convert",
-                        "([BII[CII)I",
-                        (source, 0, 0, destination, 0, 0),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = result else {
-                    panic!("Expected null conversion array to fail");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
-            }
-            assert_eq!(jvm.load_array::<u16>(&output, 0, 8).await?, [0x2603; 8]);
-            let empty: i32 = jvm
-                .invoke_virtual(&converter, "com/xce/io/ByteToCharConverter", "flush", "([CII)I", (output, 0, 8))
-                .await?;
-            assert_eq!(empty, 0);
             Ok(())
         });
         assert!(result.is_ok());

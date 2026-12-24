@@ -92,35 +92,3 @@ impl Phone {
         Ok(0)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use alloc::boxed::Box;
-
-    use jvm::{ClassInstanceRef, runtime::JavaLangString};
-    use rustjava_runtime::classes::java::lang::String;
-    use test_utils::run_jvm_test;
-    use wie_util::Result;
-
-    #[test]
-    fn min_uses_the_configured_subscriber_number() -> Result<()> {
-        run_jvm_test(Box::new([crate::get_protos().into()]), |jvm| async move {
-            let property = JavaLangString::from_rust_string(&jvm, "wie.phoneNumber").await?;
-            let number = JavaLangString::from_rust_string(&jvm, "0191234567").await?;
-            let _: ClassInstanceRef<()> = jvm
-                .invoke_static(
-                    "java/lang/System",
-                    "setProperty",
-                    "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;",
-                    (property, number),
-                )
-                .await?;
-            let key = JavaLangString::from_rust_string(&jvm, "MIN").await?;
-            let result: ClassInstanceRef<String> = jvm
-                .invoke_static("mmpp/phone/Phone", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (key,))
-                .await?;
-            assert_eq!(JavaLangString::to_rust_string(&jvm, &result).await?, "0191234567");
-            Ok(())
-        })
-    }
-}

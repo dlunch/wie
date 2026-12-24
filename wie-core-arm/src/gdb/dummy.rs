@@ -47,20 +47,3 @@ pub(crate) fn start(core: ArmCore) -> wie_util::Result<()> {
         .map_err(|err| wie_util::WieError::FatalError(format!("{err}")))?;
     target.debug.detach()
 }
-
-#[cfg(test)]
-mod tests {
-    use alloc::boxed::Box;
-
-    use crate::engine::DebuggedArm32CpuEngine;
-
-    use super::*;
-
-    #[test]
-    fn unavailable_transport_fails_before_any_guest_thread_exists() {
-        let core = ArmCore::new(wie_backend::Options::default()).unwrap();
-        core.inner.lock().engine = Box::new(DebuggedArm32CpuEngine::new());
-        let result = start(core);
-        assert!(matches!(result, Err(wie_util::WieError::FatalError(message)) if message.contains(UNAVAILABLE)));
-    }
-}

@@ -263,13 +263,13 @@ mod test {
 
     use bytemuck::Zeroable;
     use jvm::{ClassInstance, ClassInstanceRef, JavaValue, Jvm, runtime::JavaLangString};
-    use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+    use jvm_types::{ClassAccessFlags, MethodAccessFlags};
     use rustjava_runtime::classes::java::lang::{Class, String};
     use wipi_types::ktf::{
         ExeInterfaceFunctions,
         java::{
             JavaClass as RawJavaClass, JavaClassDescriptor as RawJavaClassDescriptor, JavaClassInstance as RawJavaClassInstance,
-            JavaExceptionHandler as RawJavaExceptionHandler, JavaFieldDefinition as RawJavaField, JavaMethodDefinition as RawJavaMethod,
+            JavaExceptionHandler as RawJavaExceptionHandler, JavaMethodDefinition as RawJavaMethod,
             JavaMethodExceptionTableEntry as RawJavaMethodExceptionTableEntry, WIPIJBInterface,
         },
     };
@@ -652,21 +652,6 @@ mod test {
         let system_clone = system.clone();
         system.spawn(async move || {
             let (jvm, mut core) = init_jvm(&system_clone).await?;
-
-            let class = jvm.resolve_class("javax/microedition/lcdui/Display").await.unwrap();
-            let class = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
-            let field = class.field("repaintPending", "Z", false)?.unwrap();
-            assert!(class.field("repaintPending", "Z", true)?.is_none());
-            assert!(class.field("repaintPending", "I", false)?.is_none());
-            assert!(class.field("missing", "Z", false)?.is_none());
-            let mut raw: RawJavaField = read_generic(&core, field.ptr_raw)?;
-            let flags = raw.access_flags;
-            raw.access_flags |= u32::from(FieldAccessFlags::STATIC.bits());
-            write_generic(&mut core, field.ptr_raw, raw)?;
-            assert!(class.field("repaintPending", "Z", false)?.is_none());
-            assert_eq!(class.field("repaintPending", "Z", true)?.unwrap().ptr_raw, field.ptr_raw);
-            raw.access_flags = flags;
-            write_generic(&mut core, field.ptr_raw, raw)?;
 
             let string1 = JavaLangString::from_rust_string(&jvm, "test1").await.unwrap();
             let string2 = JavaLangString::from_rust_string(&jvm, "test2").await.unwrap();

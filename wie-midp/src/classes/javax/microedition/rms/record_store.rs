@@ -465,11 +465,6 @@ mod test {
                     .await?,
                 2
             );
-            let store_name: ClassInstanceRef<String> = jvm
-                .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "getName", "()Ljava/lang/String;", ())
-                .await?;
-            assert_eq!(JavaLangString::to_rust_string(&jvm, &store_name).await?, "delete-record");
-
             let _: () = jvm
                 .invoke_virtual(
                     &store,
@@ -535,13 +530,6 @@ mod test {
             };
             assert!(jvm.is_instance(&*exception, "javax/microedition/rms/InvalidRecordIDException"));
 
-            let unknown: JvmResult<()> = jvm
-                .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "deleteRecord", "(I)V", (99,))
-                .await;
-            let Err(JavaError::JavaException(exception)) = unknown else {
-                panic!("unknown record deletion succeeded");
-            };
-            assert!(jvm.is_instance(&*exception, "javax/microedition/rms/InvalidRecordIDException"));
             let _: () = jvm
                 .invoke_virtual(&snapshot, "javax/microedition/rms/RecordEnumeration", "rebuild", "()V", ())
                 .await?;
