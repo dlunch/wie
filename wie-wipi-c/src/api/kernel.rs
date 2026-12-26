@@ -207,6 +207,8 @@ fn alloc_cleared(context: &mut dyn WIPICContext, size: WIPICWord) -> Result<WIPI
     if size > i32::MAX as WIPICWord {
         return Ok(WIPICIndirectPtr(0));
     }
+    // Apps that ran on handsets read a record past the end of a table, so the bytes after a block must be clear too.
+    let size = size + 24;
     let memory = match context.alloc(size) {
         Err(WieError::AllocationFailure) => return Ok(WIPICIndirectPtr(0)),
         result => result?,
@@ -566,12 +568,13 @@ mod test {
         let mut context = TestContext::new();
 
         let next = context.alloc_raw(0)?;
-        context.write_bytes(next, &[0xff; 32])?;
+        context.write_bytes(next, &[0xff; 64])?;
 
-        let memory = alloc(&mut context, 16).await?;
-        let mut data = [0xff; 16];
+        // A table of two 21-byte records, read one record past its end.
+        let memory = alloc(&mut context, 42).await?;
+        let mut data = [0xff; 63];
         context.read_bytes(context.data_ptr(memory)?, &mut data)?;
-        assert_eq!(data, [0; 16]);
+        assert_eq!(data, [0; 63]);
 
         Ok(())
     }
