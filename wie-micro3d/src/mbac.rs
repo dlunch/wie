@@ -9,9 +9,11 @@ use wie_backend::canvas::Color;
 
 use crate::{bits::Bits, primitive::Blend};
 
-// The layouts this parser reads: version 5 with bit-packed vertices, bit-packed or no normals, polygon format 3
-// and bone format 1.
-const VERSION: u8 = 5;
+const VERSION_3: u8 = 3;
+const VERSION_5: u8 = 5;
+
+// The version 5 layouts this parser reads: bit-packed vertices, bit-packed or no normals, polygon format 3 and bone
+// format 1.
 const FORMATS: [u8; 4] = [2, 2, 3, 1];
 const FORMATS_WITHOUT_NORMALS: [u8; 4] = [2, 0, 3, 1];
 
@@ -25,10 +27,27 @@ const NORMAL_AXES: [DVec3; 6] = [DVec3::X, DVec3::Y, DVec3::Z, DVec3::NEG_X, DVe
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-struct Header {
+struct Signature {
     _magic: [u8; 2],
     version: u8,
     _reserved: u8,
+}
+
+/// Version 3 has only textured polygons, all of one texture and always drawn.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct HeaderV3 {
+    _signature: Signature,
+    vertex_count: u16,
+    triangles: u16,
+    quads: u16,
+    bone_count: u16,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct HeaderV5 {
+    _signature: Signature,
     formats: [u8; 4],
     vertex_count: u16,
     textured_triangles: u16,
@@ -107,11 +126,55 @@ pub struct Face {
     pub paint: Paint,
 }
 
+/// The bit widths of a textured polygon's fields.
+struct TexturedFaceBits {
+    material: u32,
+    index: u32,
+    texture_coord: u32,
+}
+
+impl Face {
+    fn read_textured(bits: &mut Bits, widths: &TexturedFaceBits, vertex_count: usize, pattern: usize, texture: usize) -> Self {
+        let material = Material::from_bits_retain(bits.unsigned(widths.material));
+        let mut vertices = [0; 4];
+        for vertex in &mut vertices[..vertex_count] {
+            *vertex = bits.unsigned(widths.index) as usize;
+        }
+        let mut texture_coords = [IVec2::ZERO; 4];
+        for coord in &mut texture_coords[..vertex_count] {
+            *coord = IVec2::from_array([(); 2].map(|_| bits.unsigned(widths.texture_coord) as i32));
+        }
+        // Quads are stored in strip order, the fourth vertex opposite the first, in every model examined.
+        vertices[2..vertex_count].reverse();
+        texture_coords[2..vertex_count].reverse();
+        Self {
+            pattern,
+            material,
+            vertices,
+            vertex_count,
+            paint: Paint::Texture {
+                index: texture,
+                coords: texture_coords,
+            },
+        }
+    }
+}
+
 pub struct Bone {
     /// The bone owns the next `vertex_count` vertices in file order.
     pub vertex_count: usize,
     pub parent: Option<usize>,
     pub bind: DAffine3,
+}
+
+impl Bone {
+    fn read(bits: &mut Bits) -> Self {
+        Self {
+            vertex_count: bits.unsigned(16) as usize,
+            parent: usize::try_from(bits.signed(16)).ok(),
+            bind: bits.matrix(),
+        }
+    }
 }
 
 pub struct Model {
@@ -124,9 +187,57 @@ pub struct Model {
 
 impl Model {
     pub fn parse(data: &[u8]) -> Option<Self> {
-        let header: Header = pod_read_unaligned(data.get(..size_of::<Header>())?);
-        if header.version != VERSION || ![FORMATS, FORMATS_WITHOUT_NORMALS].contains(&header.formats) {
-            tracing::warn!("Unsupported MBAC version {} formats {:?}", header.version, header.formats);
+        let signature: Signature = pod_read_unaligned(data.get(..size_of::<Signature>())?);
+        let model = match signature.version {
+            VERSION_3 => Self::parse_v3(data)?,
+            VERSION_5 => Self::parse_v5(data)?,
+            version => {
+                tracing::warn!("Unsupported MBAC version {version}");
+                return None;
+            }
+        };
+        // Other bits are ignored.
+        if let Some(face) = model.faces.iter().find(|face| Material::from_bits(face.material.bits()).is_none()) {
+            tracing::warn!("Unsupported MBAC material {:#x}", face.material.bits());
+        }
+        Some(model)
+    }
+
+    fn parse_v3(data: &[u8]) -> Option<Self> {
+        let header: HeaderV3 = pod_read_unaligned(data.get(..size_of::<HeaderV3>())?);
+        let count = |value: u16| usize::from(u16::from_le(value));
+        let triangles = count(header.triangles);
+        let quads = count(header.quads);
+
+        let mut bits = Bits::new(&data[size_of::<HeaderV3>()..]);
+        let vertices = (0..count(header.vertex_count))
+            .map(|_| IVec3::from_array([(); 3].map(|_| bits.signed(16))))
+            .collect();
+        let widths = TexturedFaceBits {
+            material: 16,
+            index: 16,
+            texture_coord: 8,
+        };
+        let faces = (0..triangles + quads)
+            .map(|index| {
+                let vertex_count = if index < triangles { 3 } else { 4 };
+                Face::read_textured(&mut bits, &widths, vertex_count, 0, 0)
+            })
+            .collect();
+        let bones = (0..count(header.bone_count)).map(|_| Bone::read(&mut bits)).collect();
+
+        Some(Self {
+            vertices,
+            normals: None,
+            faces,
+            bones,
+        })
+    }
+
+    fn parse_v5(data: &[u8]) -> Option<Self> {
+        let header: HeaderV5 = pod_read_unaligned(data.get(..size_of::<HeaderV5>())?);
+        if ![FORMATS, FORMATS_WITHOUT_NORMALS].contains(&header.formats) {
+            tracing::warn!("Unsupported MBAC formats {:?}", header.formats);
             return None;
         }
         let count = |value: u16| usize::from(u16::from_le(value));
@@ -140,7 +251,7 @@ impl Model {
         let pattern_count = count(header.pattern_count);
         let color_count = count(header.color_count);
 
-        let mut bits = Bits::new(&data[size_of::<Header>()..]);
+        let mut bits = Bits::new(&data[size_of::<HeaderV5>()..]);
         // Per pattern, the colour (triangle, quad) counts, then the textured (triangle, quad) counts of each texture.
         // Each polygon block is taken to follow the table's order (by pattern, then texture), all triangles before all
         // quads: on the models with several patterns and textures, this order keeps each pattern's polygons on the
@@ -203,7 +314,7 @@ impl Model {
                 for vertex in &mut vertices[..vertex_count] {
                     *vertex = bits.unsigned(index_bits) as usize;
                 }
-                // Quads are stored in strip order, the fourth vertex opposite the first, in every model examined.
+                // Strip order, as for textured quads.
                 vertices[2..vertex_count].reverse();
                 let color = palette[bits.unsigned(color_index_bits) as usize];
                 faces.push(Face {
@@ -216,50 +327,20 @@ impl Model {
             }
         }
         if textured_triangles + textured_quads > 0 {
-            let [material_bits, index_bits, texture_coord_bits, _] = [(); 4].map(|_| bits.unsigned(8));
+            let [material, index, texture_coord, _] = [(); 4].map(|_| bits.unsigned(8));
+            let widths = TexturedFaceBits {
+                material,
+                index,
+                texture_coord,
+            };
             for (index, (pattern, texture)) in textured_groups.concat().into_iter().enumerate() {
-                let material = Material::from_bits_retain(bits.unsigned(material_bits));
                 let vertex_count = if index < textured_triangles { 3 } else { 4 };
-                let mut vertices = [0; 4];
-                for vertex in &mut vertices[..vertex_count] {
-                    *vertex = bits.unsigned(index_bits) as usize;
-                }
-                let mut texture_coords = [IVec2::ZERO; 4];
-                for coord in &mut texture_coords[..vertex_count] {
-                    *coord = IVec2::from_array([(); 2].map(|_| bits.unsigned(texture_coord_bits) as i32));
-                }
-                // Strip order, as for colour quads.
-                vertices[2..vertex_count].reverse();
-                texture_coords[2..vertex_count].reverse();
-                faces.push(Face {
-                    pattern,
-                    material,
-                    vertices,
-                    vertex_count,
-                    paint: Paint::Texture {
-                        index: texture,
-                        coords: texture_coords,
-                    },
-                });
+                faces.push(Face::read_textured(&mut bits, &widths, vertex_count, pattern, texture));
             }
-        }
-        // Other bits are ignored.
-        if let Some(face) = faces.iter().find(|face| Material::from_bits(face.material.bits()).is_none()) {
-            tracing::warn!("Unsupported MBAC material {:#x}", face.material.bits());
         }
         bits.align();
 
-        let bones = (0..bone_count)
-            .map(|_| {
-                let vertex_count = bits.unsigned(16) as usize;
-                let parent = usize::try_from(bits.signed(16)).ok();
-                Bone {
-                    vertex_count,
-                    parent,
-                    bind: bits.matrix(),
-                }
-            })
-            .collect();
+        let bones = (0..bone_count).map(|_| Bone::read(&mut bits)).collect();
 
         Some(Self {
             vertices,
@@ -374,5 +455,44 @@ mod tests {
         assert_eq!(model.vertices[2], IVec3::new(7, 8, 9));
         assert_eq!(model.faces[0].vertices[..3], [0, 1, 2]);
         assert_eq!(model.bones[0].vertex_count, 3);
+    }
+
+    #[test]
+    fn parse_reads_version_3() {
+        let byte = |value: i32| (value, 8);
+        let word = |value: i32| (value, 16);
+        let header = [b'M', b'B', 3, 0].map(|value| byte(value.into()));
+        // 4 vertices, 1 triangle, 1 quad, 1 bone.
+        let counts = [4, 1, 1, 1].map(word);
+        let vertices = [1, -2, 300, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(word);
+        let triangle = [0, 0, 1, 2].map(word);
+        let triangle_coords = [1, 2, 3, 4, 5, 255].map(byte);
+        // Transparent, in strip order.
+        let quad = [1, 0, 1, 2, 3].map(word);
+        let quad_coords = [0, 0, 8, 0, 0, 8, 8, 8].map(byte);
+        let bones = [4, -1, 4096, 0, 0, 10, 0, 4096, 0, 20, 0, 0, 4096, 30].map(word);
+        let data = pack(&[&header, &counts, &vertices, &triangle, &triangle_coords, &quad, &quad_coords, &bones]);
+
+        let model = Model::parse(&data).unwrap();
+
+        assert_eq!(
+            cast_slice::<_, [i32; 3]>(&model.vertices),
+            [[1, -2, 300], [4, 5, 6], [7, 8, 9], [10, 11, 12]]
+        );
+        assert!(model.normals.is_none());
+        let [triangle, quad] = &model.faces[..] else {
+            panic!("two faces expected")
+        };
+        assert!(triangle.material.is_empty() && quad.material.contains(Material::TRANSPARENT));
+        assert_eq!(triangle.vertices[..triangle.vertex_count], [0, 1, 2]);
+        assert_eq!(quad.vertices[..quad.vertex_count], [0, 1, 3, 2]);
+        let [Paint::Texture { coords: triangle, .. }, Paint::Texture { coords: quad, .. }] = [&triangle.paint, &quad.paint] else {
+            panic!("textured faces expected")
+        };
+        assert_eq!(triangle[..3], [IVec2::new(1, 2), IVec2::new(3, 4), IVec2::new(5, 255)]);
+        assert_eq!(quad[..], [IVec2::ZERO, IVec2::new(8, 0), IVec2::new(8, 8), IVec2::new(0, 8)]);
+        let [bone] = &model.bones[..] else { panic!("one bone expected") };
+        assert_eq!((bone.vertex_count, bone.parent), (4, None));
+        assert_eq!(bone.bind.translation, DVec3::new(10.0, 20.0, 30.0));
     }
 }

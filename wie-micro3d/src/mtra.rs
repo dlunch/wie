@@ -9,7 +9,8 @@ use crate::{
     mbac::PatternMask,
 };
 
-const VERSION: u8 = 5;
+const VERSION_4: u8 = 4;
+const VERSION_5: u8 = 5;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -85,7 +86,7 @@ pub struct Animation {
 impl Animation {
     pub fn parse(data: &[u8]) -> Option<Self> {
         let header: Header = pod_read_unaligned(data.get(..size_of::<Header>())?);
-        if header.version != VERSION {
+        if ![VERSION_4, VERSION_5].contains(&header.version) {
             tracing::warn!("Unsupported MTRA version {}", header.version);
             return None;
         }
@@ -153,8 +154,13 @@ impl Animation {
                 };
                 segments.push(segment);
             }
-            // A count, then per switch a 16-bit frame and a 32-bit mask.
-            let pattern_switches = keys(&mut bits, |bits| PatternMask(bits.unsigned(16) | bits.unsigned(16) << 16));
+            // A count, then per switch a 16-bit frame and a 32-bit mask. Version 4 has no such list and is otherwise
+            // the same.
+            let pattern_switches = if header.version == VERSION_4 {
+                Vec::new()
+            } else {
+                keys(&mut bits, |bits| PatternMask(bits.unsigned(16) | bits.unsigned(16) << 16))
+            };
             actions.push(Action {
                 last_frame,
                 segments,
@@ -263,5 +269,27 @@ mod tests {
         };
         assert_eq!(cast::<_, [i32; 3]>(constant.translation[0].value), [7, 8, 9]);
         assert_eq!(constant.roll[0].value.0, -5);
+    }
+
+    #[test]
+    fn parse_reads_version_4_without_pattern_switches() {
+        let mut data = Vec::from(*b"MT\x04\x00");
+        let words = |data: &mut Vec<u8>, values: &[i32]| data.extend(values.iter().flat_map(|&value| (value as i16).to_le_bytes()));
+        // 2 actions of 1 segment; the per-type counts and the data size are not used.
+        words(&mut data, &[2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        words(&mut data, &[49]);
+        data.push(5);
+        words(&mut data, &[1, 0, 0, 0, 4096]);
+        words(&mut data, &[120]);
+        data.push(1);
+
+        let animation = Animation::parse(&data).unwrap();
+
+        let [first, second] = &animation.actions[..] else {
+            panic!("two actions expected")
+        };
+        assert_eq!((first.last_frame.0, second.last_frame.0), (49 << 16, 120 << 16));
+        assert!(matches!(first.segments[..], [Segment::Keyed(_)]) && matches!(second.segments[..], [Segment::Identity]));
+        assert!(first.pattern_switches.is_empty() && second.pattern_switches.is_empty());
     }
 }
