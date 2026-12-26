@@ -11,7 +11,7 @@ use event_listener::Event as Wake;
 use futures::future::select;
 use spin::Mutex;
 
-use wie_backend::{DefaultTaskRunner, Emulator, Event, Instant, KeyCode, NextTick, Options, Platform, System};
+use wie_backend::{DefaultTaskRunner, Emulator, Event, Instant, KeyCode, NextTick, Options, Platform, StateDump, System};
 use wie_util::{Result, WieError};
 
 use crate::{
@@ -357,7 +357,7 @@ impl Emulator for GnexEmulator {
         false
     }
 
-    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+    fn take_state_dump(&mut self) -> Option<StateDump> {
         None
     }
 }

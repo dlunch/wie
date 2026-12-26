@@ -14,7 +14,7 @@ use alloc::{
 use core::pin::Pin;
 
 use jvm::{Jvm, Result as JvmResult, runtime::JavaLangString};
-use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, TaskRunner};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, StateDump, System, TaskRunner};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::{JvmImplementation, JvmSupport, RustJavaJvmImplementation};
 use wie_util::Result;
@@ -179,7 +179,7 @@ impl Emulator for SktNativeEmulator {
         self.system.tick()
     }
 
-    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+    fn take_state_dump(&mut self) -> Option<StateDump> {
         self.core.take_fault_dump()
     }
 }

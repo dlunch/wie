@@ -5,7 +5,7 @@ use bytemuck::cast_slice;
 use miniz_oxide::deflate::{CompressionLevel, compress_to_vec_zlib};
 use spin::Mutex;
 
-use wie_backend::{Options, ProfileCallback, ProfileSample, YieldFuture};
+use wie_backend::{Options, ProfileCallback, ProfileSample, StateDump, YieldFuture};
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 
 use crate::{
@@ -183,10 +183,13 @@ impl ArmCore {
         Ok(ArmCoreThreadWrapper::new(self.clone(), thread_id, entry))
     }
 
-    /// Takes the state at the fault that ended a guest thread, as the zlib-compressed bytes of `ArmCoreState::to_bytes`.
-    pub fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+    /// Takes the state at the fault that ended a guest thread, as a file holding the zlib-compressed bytes of `ArmCoreState::to_bytes`.
+    pub fn take_fault_dump(&mut self) -> Option<StateDump> {
         let state = self.inner.lock().fault_state.take()?;
-        Some(compress_to_vec_zlib(&state.to_bytes(), CompressionLevel::DefaultLevel as u8))
+        Some(StateDump {
+            filename: "guest-state.zz",
+            data: compress_to_vec_zlib(&state.to_bytes(), CompressionLevel::DefaultLevel as u8),
+        })
     }
 
     pub fn delete_thread_context(&self, thread_id: ThreadId) {

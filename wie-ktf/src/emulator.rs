@@ -2,7 +2,7 @@ use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::
 
 use jvm::{ClassInstance, Result as JvmResult, runtime::JavaLangString};
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, NextTick, Options, Platform, StateDump, System, extract_zip};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError};
@@ -219,7 +219,7 @@ impl Emulator for KtfEmulator {
         self.system.tick()
     }
 
-    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+    fn take_state_dump(&mut self) -> Option<StateDump> {
         self.core.take_fault_dump()
     }
 }
