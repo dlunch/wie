@@ -37,4 +37,12 @@ impl Connection {
 
         Ok(())
     }
+
+    // The published API declares an instance method, but some apps call it with invokestatic.
+    #[method(public, static, name = "setListener")]
+    async fn set_listener_static(_: &Jvm, _: &mut WieJvmContext, listener: ClassInstanceRef<ConnectionListener>) -> JvmResult<()> {
+        tracing::warn!("stub com.siemens.mp.io.Connection::setListener({listener:?})");
+
+        Ok(())
+    }
 }
