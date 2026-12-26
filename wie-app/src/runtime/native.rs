@@ -337,10 +337,10 @@ impl NativeSessionWorker {
                     Ok(NextTick::Exited) => break,
                     Ok(_) => {}
                     Err(error) => {
-                        if let Some(dump) = emulator.take_fault_dump() {
+                        if let Some(dump) = emulator.take_state_dump() {
                             let attachment = Attachment {
-                                buffer: dump,
-                                filename: "guest-state.zz".into(),
+                                buffer: dump.data,
+                                filename: dump.filename.into(),
                                 ..Default::default()
                             };
                             // The scope of this session reports the error.

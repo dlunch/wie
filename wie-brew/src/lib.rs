@@ -52,7 +52,7 @@ use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
 use futures::future::{BoxFuture, select};
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, KeyCode, NextTick, Options, Platform, System};
+use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, KeyCode, NextTick, Options, Platform, StateDump, System};
 use wie_core_arm::{Allocator, ArmCore, DoNothing, HEAP_BASE, SvcId};
 use wie_util::{Result, WieError, read_generic, write_generic, write_null_terminated_string_bytes};
 
@@ -246,7 +246,7 @@ impl Emulator for BrewEmulator {
     fn tick(&mut self) -> Result<NextTick> {
         self.system.tick()
     }
-    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
+    fn take_state_dump(&mut self) -> Option<StateDump> {
         self.core.take_fault_dump()
     }
 }

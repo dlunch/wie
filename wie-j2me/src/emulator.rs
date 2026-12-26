@@ -8,7 +8,7 @@ use alloc::{
 
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, StateDump, System, extract_zip};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation, WieJavaClassProto};
 use wie_midp::classes::{
     javax::microedition::lcdui::{Canvas, Image},
@@ -122,6 +122,7 @@ impl J2MESuite {
 
 pub struct J2MEEmulator {
     system: System,
+    jar_filename: String,
 }
 
 impl J2MEEmulator {
@@ -150,13 +151,14 @@ impl J2MEEmulator {
         system.filesystem().add_virtual(&jar_filename, jar);
 
         let system_clone = system.clone();
+        let jar_filename_clone = jar_filename.clone();
         let phone_number = options.phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let encoding = options.j2me_encoding.unwrap_or_else(|| "ISO-8859-1".into());
 
         system.spawn(async move || {
             Self::do_start(
                 &system_clone,
-                jar_filename,
+                jar_filename_clone,
                 vendor_protos,
                 descriptor.properties,
                 descriptor.main_class_name,
@@ -166,7 +168,7 @@ impl J2MEEmulator {
             .await
         });
 
-        Ok(J2MEEmulator { system })
+        Ok(J2MEEmulator { system, jar_filename })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
@@ -264,8 +266,11 @@ impl Emulator for J2MEEmulator {
         self.system.tick()
     }
 
-    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
-        None
+    fn take_state_dump(&mut self) -> Option<StateDump> {
+        Some(StateDump {
+            filename: "app.jar",
+            data: self.system.filesystem().read_virtual(&self.jar_filename)?,
+        })
     }
 }
 

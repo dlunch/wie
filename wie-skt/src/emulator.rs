@@ -12,7 +12,7 @@ use encoding_rs::EUC_KR;
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
 use wie_backend::{
-    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, System,
+    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, StateDump, System,
     canvas::{decode_res, encode_png},
     extract_zip,
 };
@@ -23,6 +23,7 @@ use crate::archive::wmr_icon;
 
 pub struct SktEmulator {
     system: System,
+    jar_filename: String,
 }
 
 impl SktEmulator {
@@ -129,7 +130,10 @@ impl SktEmulator {
 
         system.spawn(async move || Self::do_start(&system_clone, jar_filename_clone, properties, main_class_name, &phone_number).await);
 
-        Ok(Self { system })
+        Ok(Self {
+            system,
+            jar_filename: jar_filename.to_owned(),
+        })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
@@ -222,8 +226,11 @@ impl Emulator for SktEmulator {
         self.system.tick()
     }
 
-    fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
-        None
+    fn take_state_dump(&mut self) -> Option<StateDump> {
+        Some(StateDump {
+            filename: "app.jar",
+            data: self.system.filesystem().read_virtual(&self.jar_filename)?,
+        })
     }
 }
 

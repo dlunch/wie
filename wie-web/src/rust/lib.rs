@@ -30,6 +30,7 @@ use web_sys::HtmlCanvasElement;
 
 use wie_backend::{
     DatabaseRepository as BackendDatabaseRepository, Emulator, Event, Filesystem, Font, Instant, KeyCode, NextTick, Options, Platform, Screen,
+    StateDump as BackendStateDump,
 };
 use wie_util::WieError;
 
@@ -199,6 +200,22 @@ impl ImportedAppMetadata {
     }
 }
 
+#[wasm_bindgen]
+pub struct StateDump(BackendStateDump);
+
+#[wasm_bindgen]
+impl StateDump {
+    #[wasm_bindgen(getter)]
+    pub fn filename(&self) -> String {
+        self.0.filename.into()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn data(&self) -> Uint8Array {
+        self.0.data.as_slice().into()
+    }
+}
+
 // The frontend tells a damaged app archive, which the user must replace, apart from loader failures by the `WieError` variant name.
 fn app_load_error(error: anyhow::Error) -> JsValue {
     let js_error = js_sys::Error::new(&error.to_string());
@@ -308,9 +325,9 @@ impl WieWeb {
         })
     }
 
-    /// Takes the guest state at the fault behind an error of `tick`, zlib-compressed.
-    pub fn take_fault_dump(&mut self) -> Option<Vec<u8>> {
-        self.emulator.take_fault_dump()
+    /// Takes the dump for diagnosing an error that `tick` returned, if the emulator has one.
+    pub fn take_state_dump(&mut self) -> Option<StateDump> {
+        self.emulator.take_state_dump().map(StateDump)
     }
 
     pub fn key_down(&mut self, key: String) {

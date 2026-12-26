@@ -70,6 +70,12 @@ impl FilesystemOverlay {
         self.virtual_files.lock().insert(key, data);
     }
 
+    /// The contents of a file in the virtual layer, whether or not the platform backend overrides it.
+    pub fn read_virtual(&self, path: &str) -> Option<Vec<u8>> {
+        let key = normalize_guest_path(path).unwrap_or_else(|| path.trim_start_matches('/').to_owned());
+        self.virtual_files.lock().get(&key).cloned()
+    }
+
     pub fn is_valid_path(&self, path: &str) -> bool {
         normalize_guest_path(path).is_some()
     }
