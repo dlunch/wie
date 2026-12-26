@@ -11,6 +11,7 @@ async-trait = { workspace = true }
 bitflags = { workspace = true }
 bytemuck = { workspace = true }
 encoding_rs = { workspace = true }
+glam = { workspace = true }
 tracing = { workspace = true }
 
 jvm = { workspace = true }
@@ -19,6 +20,7 @@ rustjava-runtime = { workspace = true }
 
 wie-backend = { workspace = true }
 wie-jvm-support = { workspace = true }
+wie-micro3d = { workspace = true }
 wie-midp = { workspace = true }
 
 [dev-dependencies]
