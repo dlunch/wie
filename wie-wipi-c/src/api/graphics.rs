@@ -998,6 +998,13 @@ pub async fn get_annunciator_info(context: &mut dyn WIPICContext, screen: i32, c
     Ok(0)
 }
 
+pub async fn change_display_settings(_context: &mut dyn WIPICContext, disp_size_info: WIPICWord) -> WIPICMethodResult<i32> {
+    tracing::warn!("stub OEMC_grpChangeDisplaySettings({disp_size_info:#x})");
+
+    // The emulated handset has a single display mode.
+    Err(WIPICError::NotSupported.into())
+}
+
 pub async fn post_event(context: &mut dyn WIPICContext, id: i32, r#type: i32, param1: i32, param2: i32) -> Result<i32> {
     tracing::debug!("MC_grpPostEvent({id}, {type}, {param1}, {param2})");
 

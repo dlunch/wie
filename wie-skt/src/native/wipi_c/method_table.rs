@@ -913,7 +913,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICGraphicsMethodId::GetCharGlyphInfo => gen_stub(function_id, "OEMC_grpGetCharGlyphInfo"),
             WIPICGraphicsMethodId::OemGetStringWidth => gen_stub(function_id, "OEMC_grpGetStringWidth"),
             WIPICGraphicsMethodId::SupportDisplayModes => gen_stub(function_id, "OEMC_grpSupportDisplayModes"),
-            WIPICGraphicsMethodId::ChangeDisplaySettings => gen_stub(function_id, "OEMC_grpChangeDisplaySettings"),
+            WIPICGraphicsMethodId::ChangeDisplaySettings => graphics::change_display_settings.into_body(),
         }),
         WIPICTableId::Database => get_database_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Fs => Some(match WIPICFsMethodId::from_integer(function_id)? {
