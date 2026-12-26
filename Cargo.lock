@@ -7736,6 +7736,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
  "encoding_rs",
+ "glam",
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
@@ -7744,6 +7745,7 @@ dependencies = [
  "tracing",
  "wie-backend",
  "wie-jvm-support",
+ "wie-micro3d",
  "wie-midp",
 ]
 
