@@ -658,6 +658,12 @@ pub async fn get_font(_: &mut dyn WIPICContext, face: i32, size: i32, style: i32
     Ok(0)
 }
 
+pub async fn get_font_ex(_: &mut dyn WIPICContext, font_name: WIPICWord, size: i32, style: i32) -> Result<i32> {
+    tracing::warn!("stub OEMC_grpGetFontEx({font_name:#x}, {size}, {style})");
+
+    Ok(0)
+}
+
 pub async fn get_font_height(_: &mut dyn WIPICContext, font: i32) -> Result<i32> {
     tracing::warn!("stub MC_grpGetFontHeight({font})");
 
