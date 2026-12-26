@@ -78,6 +78,10 @@ impl Player {
     async fn play_clip(jvm: &Jvm, _context: &mut WieJvmContext, clip: ClassInstanceRef<Clip>, repeat: bool) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Player::play({clip:?}, {repeat})");
 
+        if clip.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "clip is null").await);
+        }
+
         let player: ClassInstanceRef<MidpPlayer> = jvm
             .invoke_virtual(
                 &clip,
@@ -133,6 +137,10 @@ impl Player {
     async fn pause_clip(jvm: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<Clip>) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Player::pause({clip:?})");
 
+        if clip.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "clip is null").await);
+        }
+
         let playing: bool = jvm.get_field(&clip, "org/kwis/msp/media/Clip", "playing", "Z").await?;
         let paused: bool = jvm.get_field(&clip, "org/kwis/msp/media/Clip", "paused", "Z").await?;
         if !playing || paused {
@@ -156,6 +164,10 @@ impl Player {
     #[method(name = "resume", public, static)]
     async fn resume_clip(jvm: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<Clip>) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Player::resume({clip:?})");
+
+        if clip.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "clip is null").await);
+        }
 
         let paused: bool = jvm.get_field(&clip, "org/kwis/msp/media/Clip", "paused", "Z").await?;
         if !paused {
