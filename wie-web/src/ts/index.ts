@@ -28,6 +28,7 @@ const main = async () => {
       "Blocked a frame with origin",
       "Failed to fetch",
       "Load failed",
+      "NetworkError when attempting to fetch resource",
       "Response body loading was aborted",
       "ResizeObserver loop limit exceeded",
     ],
