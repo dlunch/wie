@@ -11,10 +11,7 @@ use core::mem::size_of;
 
 use wie_backend::{
     Event,
-    canvas::{
-        ArgbPixel, Clip, Color, FONT_SIZE, Image, ImageBuffer, PixelType, Rgb8Pixel, Rgb565Pixel, TextAlignment, VecImageBuffer, encode_bmp,
-        string_width,
-    },
+    canvas::{ArgbPixel, Clip, Color, FONT_SIZE, Image, PixelType, Rgb8Pixel, Rgb565Pixel, TextAlignment, VecImageBuffer, encode_bmp, string_width},
 };
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
@@ -361,14 +358,7 @@ pub async fn encode_image(
         return Ok(0);
     }
 
-    let source = framebuffer.image(context)?;
-    let mut region = VecImageBuffer::<ArgbPixel>::new(width as u32, height as u32);
-    for row in 0..height {
-        for col in 0..width {
-            region.put_pixel(col, row, source.get_pixel(x + col, y + row));
-        }
-    }
-    let encoded = encode_bmp(&region)?;
+    let encoded = encode_bmp(&*framebuffer.image(context)?, x, y, width as _, height as _)?;
     let buffer = context.alloc(encoded.len() as u32)?;
     context.write_bytes(context.data_ptr(buffer)?, &encoded)?;
     write_generic(context, length, encoded.len() as u32)?;

@@ -817,15 +817,15 @@ pub fn decode_indexed_bmp(data: &[u8], transparent: u8) -> Result<VecImageBuffer
     Ok(VecImageBuffer::from_raw(indices.width(), indices.height(), pixels))
 }
 
-pub fn encode_bmp(image: &dyn Image) -> Result<Vec<u8>> {
-    let rgb = image
-        .colors()
-        .into_iter()
+/// Encode an in-bounds region of an image.
+pub fn encode_bmp(image: &dyn Image, x: i32, y: i32, width: u32, height: u32) -> Result<Vec<u8>> {
+    let rgb = (y..y + height as i32)
+        .flat_map(|y| image.get_pixels(x, y, width))
         .flat_map(|color| [color.r, color.g, color.b])
         .collect::<Vec<_>>();
     let mut encoded = Vec::new();
     BmpEncoder::new(&mut encoded)
-        .encode(&rgb, image.width(), image.height(), ExtendedColorType::Rgb8)
+        .encode(&rgb, width, height, ExtendedColorType::Rgb8)
         .map_err(|error| WieError::FatalError(error.to_string()))?;
 
     Ok(encoded)
