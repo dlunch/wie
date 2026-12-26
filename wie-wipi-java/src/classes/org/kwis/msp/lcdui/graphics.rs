@@ -1,11 +1,11 @@
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 use jvm::{Array, ClassInstanceRef, JavaChar, Jvm, Result as JvmResult};
 
 use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_backend::canvas::Clip;
+use wie_backend::canvas::{Clip, encode_bmp};
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Font as MidpFont, Graphics as MidpGraphics, Image as MidpImage};
 
@@ -1174,48 +1174,44 @@ impl Graphics {
         width: i32,
         height: i32,
     ) -> JvmResult<ClassInstanceRef<Array<i8>>> {
-        tracing::warn!("stub org.kwis.msp.lcdui.Graphics::encodeImage({this:?}, {x}, {y}, {width}, {height})");
+        tracing::debug!("org.kwis.msp.lcdui.Graphics::encodeImage({this:?}, {x}, {y}, {width}, {height})");
 
-        if width <= 0 || height <= 0 {
-            return Ok(jvm.instantiate_array("B", 0).await?.into());
+        let mut graphics: ClassInstanceRef<MidpGraphics> = jvm
+            .get_field(
+                &this,
+                "org/kwis/msp/lcdui/Graphics",
+                "midpGraphics",
+                "Ljavax/microedition/lcdui/Graphics;",
+            )
+            .await?;
+        let image = MidpGraphics::image(jvm, &mut graphics).await?;
+        let backend_image = MidpImage::image(jvm, &image).await?;
+        let translate_x: i32 = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateX", "()I", ())
+            .await?;
+        let translate_y: i32 = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getTranslateY", "()I", ())
+            .await?;
+        let x = i64::from(x) + i64::from(translate_x);
+        let y = i64::from(y) + i64::from(translate_y);
+        if x < 0
+            || y < 0
+            || width < 0
+            || height < 0
+            || x + i64::from(width) > i64::from(backend_image.width())
+            || y + i64::from(height) > i64::from(backend_image.height())
+        {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "region exceeds image bounds").await);
+        }
+        if width == 0 || height == 0 {
+            return Ok(None.into());
         }
 
-        let w = width as u32;
-        let h = height as u32;
-
-        // Each BMP row is padded to a multiple of 4 bytes
-        let row_stride = (w * 3).div_ceil(4) * 4; // 24bpp (3 bytes per pixel)
-        let image_size = row_stride * h;
-        let header_size = 14 + 40; // BITMAPFILEHEADER (14) + BITMAPINFOHEADER (40)
-        let file_size = header_size as u32 + image_size;
-
-        let mut result = vec![0u8; file_size as usize];
-
-        // BITMAPFILEHEADER
-        result[0] = b'B';
-        result[1] = b'M';
-        result[2..6].copy_from_slice(&(file_size).to_le_bytes());
-        // reserved1 (2 bytes) + reserved2 (2 bytes) already zero
-        result[10..14].copy_from_slice(&(header_size as u32).to_le_bytes()); // pixel data offset
-
-        // BITMAPINFOHEADER
-        result[14..18].copy_from_slice(&(40u32).to_le_bytes()); // DIB header size
-        result[18..22].copy_from_slice(&width.to_le_bytes()); // width (i32)
-        result[22..26].copy_from_slice(&height.to_le_bytes()); // height (i32), positive = bottom-up
-        result[26..28].copy_from_slice(&(1u16).to_le_bytes()); // planes
-        result[28..30].copy_from_slice(&(24u16).to_le_bytes()); // bits per pixel
-        result[30..34].copy_from_slice(&(0u32).to_le_bytes()); // compression = BI_RGB
-        result[34..38].copy_from_slice(&image_size.to_le_bytes()); // image size
-        result[38..42].copy_from_slice(&(2835u32).to_le_bytes()); // X pixels per meter (72 DPI)
-        result[42..46].copy_from_slice(&(2835u32).to_le_bytes()); // Y pixels per meter (72 DPI)
-        result[46..50].copy_from_slice(&(0u32).to_le_bytes()); // colors used
-        result[50..54].copy_from_slice(&(0u32).to_le_bytes()); // important colors
-
-        // TODO: fill in pixel data
-
-        // Return as Java byte array
-        let data_array = jvm.instantiate_array("B", result.len()).await?;
-        data_array.as_array_instance().unwrap().write(0, &result)?;
+        let Ok(encoded) = encode_bmp(&*backend_image, x as _, y as _, width as _, height as _) else {
+            return Ok(None.into());
+        };
+        let data_array = jvm.instantiate_array("B", encoded.len()).await?;
+        data_array.as_array_instance().unwrap().write(0, &encoded)?;
 
         Ok(data_array.into())
     }
@@ -1283,7 +1279,7 @@ impl Graphics {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::ClassInstanceRef;
+    use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult};
     use test_utils::run_jvm_test;
     use wie_backend::canvas::Rgb565Pixel;
     use wie_midp::classes::javax::microedition::lcdui::{Display, Graphics as MidpGraphics};
@@ -1484,6 +1480,53 @@ mod test {
             jvm.invoke_virtual::<_, ()>(&java, class, "getPixels", "(IIII[BII)V", (0, 0, 2, 2, read.clone(), 0, 4))
                 .await?;
             assert_eq!(jvm.load_array::<i8>(&read, 0, 8).await?, [-1, -1, 0, -8, -1, -1, -32, 7]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn test_encoded_region_follows_translation_and_can_be_loaded_as_an_image() -> Result<()> {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
+            let image: ClassInstanceRef<Image> = jvm
+                .invoke_static("org/kwis/msp/lcdui/Image", "createImage", "(II)Lorg/kwis/msp/lcdui/Image;", (3, 3))
+                .await?;
+            let graphics: ClassInstanceRef<Graphics> = jvm
+                .invoke_virtual(&image, "org/kwis/msp/lcdui/Image", "getGraphics", "()Lorg/kwis/msp/lcdui/Graphics;", ())
+                .await?;
+            let class = "org/kwis/msp/lcdui/Graphics";
+            let pixels = [(1, 1, 0xff0000), (2, 1, 0x00ff00), (1, 2, 0x0000ff), (2, 2, 0xffff00)];
+            for (x, y, color) in pixels {
+                let _: () = jvm.invoke_virtual(&graphics, class, "setColor", "(I)V", (color,)).await?;
+                let _: () = jvm.invoke_virtual(&graphics, class, "fillRect", "(IIII)V", (x, y, 1, 1)).await?;
+            }
+            let _: () = jvm.invoke_virtual(&graphics, class, "translate", "(II)V", (1, 1)).await?;
+            let _: () = jvm.invoke_virtual(&graphics, class, "setClip", "(IIII)V", (0, 0, 0, 0)).await?;
+
+            let encoded: ClassInstanceRef<Array<i8>> = jvm.invoke_virtual(&graphics, class, "encodeImage", "(IIII)[B", (0, 0, 2, 2)).await?;
+            let length = jvm.array_length(&encoded).await? as i32;
+            let decoded: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "org/kwis/msp/lcdui/Image",
+                    "createImage",
+                    "([BII)Lorg/kwis/msp/lcdui/Image;",
+                    (encoded, 0, length),
+                )
+                .await?;
+            let _: () = jvm.invoke_virtual(&graphics, class, "setClip", "(IIII)V", (-1, -1, 2, 2)).await?;
+            let _: () = jvm
+                .invoke_virtual(&graphics, class, "drawImage", "(Lorg/kwis/msp/lcdui/Image;III)V", (decoded, -1, -1, 0))
+                .await?;
+            for (x, y, color) in pixels {
+                let drawn: i32 = jvm.invoke_virtual(&graphics, class, "getPixel", "(II)I", (x - 2, y - 2)).await?;
+                assert_eq!(drawn, color);
+            }
+
+            let outside: JvmResult<ClassInstanceRef<Array<i8>>> = jvm.invoke_virtual(&graphics, class, "encodeImage", "(IIII)[B", (0, 0, 3, 2)).await;
+            let Err(JavaError::JavaException(exception)) = outside else {
+                panic!("expected an exception");
+            };
+            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+
             Ok(())
         })
     }
