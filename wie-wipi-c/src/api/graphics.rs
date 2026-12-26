@@ -877,8 +877,13 @@ pub async fn get_image_framebuffer(context: &mut dyn WIPICContext, image: WIPICI
     Ok(image.img)
 }
 
-pub async fn get_image_property(context: &mut dyn WIPICContext, image: WIPICIndirectPtr, property: i32) -> Result<i32> {
+pub async fn get_image_property(context: &mut dyn WIPICContext, image: WIPICIndirectPtr, property: i32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_grpGetImageProperty({:#x}, {property})", image.0);
+
+    // Apps read the size of an image without checking whether loading it left a null handle.
+    if image.0 == 0 {
+        return Err(WIPICError::Invalid.into());
+    }
 
     let image: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
 
