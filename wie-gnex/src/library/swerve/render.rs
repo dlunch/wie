@@ -11,10 +11,13 @@ use wie_backend::{
         vertex::{self, Vertex, VertexState},
     },
 };
-use wie_m3g_core::geometry::{Ray, SpriteQuad};
+use wie_m3g_core::{
+    geometry::{Ray, SpriteQuad},
+    lighting::LightMode,
+};
 
 use super::scene::{
-    Appearance, Coordinates, Graphics3D, Handle, Kind, Light, LightMode, Mesh, RayIntersection, Scene, Sprite3D, Texture2D, VertexArray, VertexBuffer,
+    Appearance, Coordinates, Graphics3D, Handle, Kind, Light, Mesh, RayIntersection, Scene, Sprite3D, Texture2D, VertexArray, VertexBuffer,
 };
 
 const MAX_LIGHTS: usize = 8;
@@ -444,10 +447,10 @@ impl Light {
                 LightMode::Ambient => LightSource::Ambient,
                 LightMode::Directional => LightSource::Directional { toward_light: axis },
                 LightMode::Omni => point(None),
-                LightMode::Spot { cutoff_cos, exponent } => point(Some(Spot {
+                LightMode::Spot => point(Some(Spot {
                     direction: -axis,
-                    cutoff_cos,
-                    exponent,
+                    cutoff_cos: self.spot_cutoff_cos,
+                    exponent: self.spot_exponent,
                 })),
             },
             intensity: Vec4::from(self.color).truncate() * self.intensity,

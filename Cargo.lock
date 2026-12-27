@@ -7516,7 +7516,6 @@ dependencies = [
 name = "wie-gnex"
 version = "0.3.7"
 dependencies = [
- "bitflags 2.13.2",
  "bytemuck",
  "encoding_rs",
  "event-listener",

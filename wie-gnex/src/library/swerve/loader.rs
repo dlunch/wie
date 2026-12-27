@@ -7,62 +7,26 @@ use alloc::{
 use glam::{Mat4, Vec3, Vec4};
 use wie_backend::{
     canvas::{ArgbPixel, Color, PixelType},
-    render::{
-        fragment::{BlendFactor, Cull},
-        lighting::Material,
-        texture::{Combine, Wrap},
-    },
+    render::{lighting::Material, texture::Wrap},
 };
 use wie_m3g_core::{
+    alignment::AlignmentTarget,
+    animation::AnimationProperty,
+    compositing::BlendMode,
     image::PixelFormat,
+    lighting::LightMode,
+    polygon::{Culling, Shading, Winding},
     projection::{Projection, ProjectionParams},
     reader::{Invalid, ObjectType, Reader},
+    texture::{TextureFunction, WrapMode},
 };
 
 use super::scene::{
-    Alignment, AlignmentTarget, AnimationController, AnimationTrack, Appearance, Background, CompositingMode, Coordinates, Handle, Image2D, Kind,
-    Light, LightMode, Mesh, MorphTarget, Node, Object, PolygonMode, Property, Scene, Sprite3D, Submesh, Texture2D, Transformable, VertexArray,
-    VertexBuffer, World,
+    Alignment, AnimationController, AnimationTrack, Appearance, Background, CompositingMode, Coordinates, Handle, Image2D, Kind, Light, Mesh,
+    MorphTarget, Node, Object, PolygonMode, Scene, Sprite3D, Submesh, Texture2D, Transformable, VertexArray, VertexBuffer, World,
 };
 
 type Result<T> = core::result::Result<T, Invalid>;
-
-// JSR-184 constants stored in the file.
-const BLEND_ALPHA: i32 = 64;
-const BLEND_ALPHA_ADD: i32 = 65;
-const BLEND_MODULATE: i32 = 66;
-const BLEND_MODULATE_X2: i32 = 67;
-const BLEND_REPLACE: i32 = 68;
-
-const LIGHT_AMBIENT: i32 = 128;
-const LIGHT_DIRECTIONAL: i32 = 129;
-const LIGHT_OMNI: i32 = 130;
-const LIGHT_SPOT: i32 = 131;
-
-const ALIGN_NONE: i32 = 144;
-const ALIGN_ORIGIN: i32 = 145;
-const ALIGN_X_AXIS: i32 = 146;
-const ALIGN_Y_AXIS: i32 = 147;
-const ALIGN_Z_AXIS: i32 = 148;
-
-const CULL_BACK: i32 = 160;
-const CULL_FRONT: i32 = 161;
-const CULL_NONE: i32 = 162;
-
-const SHADE_FLAT: i32 = 164;
-const SHADE_SMOOTH: i32 = 165;
-
-const WINDING_CCW: i32 = 168;
-const WINDING_CW: i32 = 169;
-
-const FUNC_ADD: i32 = 224;
-const FUNC_BLEND: i32 = 225;
-const FUNC_DECAL: i32 = 226;
-const FUNC_MODULATE: i32 = 227;
-const FUNC_REPLACE: i32 = 228;
-
-const WRAP_CLAMP: i32 = 240;
-const WRAP_REPEAT: i32 = 241;
 
 /// Adds the objects of an M3G file to `scene` and returns the ones no other object of the file refers to.
 pub fn load(scene: &mut Scene, data: &[u8]) -> Result<Vec<Handle>> {
@@ -87,10 +51,12 @@ pub fn load(scene: &mut Scene, data: &[u8]) -> Result<Vec<Handle>> {
     Ok(handles)
 }
 
-/// Warns about a code the format does not define and continues with `fallback`.
-fn unknown_code<T>(enumeration: &str, code: i32, fallback: T) -> T {
-    tracing::warn!("Unknown M3G {enumeration} {code}");
-    fallback
+/// Decodes a code, or warns and continues with `fallback` when the format does not define it.
+fn decode<T: TryFrom<i32>>(enumeration: &str, code: i32, fallback: T) -> T {
+    T::try_from(code).unwrap_or_else(|_| {
+        tracing::warn!("Unknown M3G {enumeration} {code}");
+        fallback
+    })
 }
 
 struct Loader<'a> {
@@ -219,15 +185,10 @@ impl Loader<'_> {
 
     fn alignment(&mut self, target: i32, input: &mut Reader<'_>) -> Result<Option<Alignment>> {
         let reference = self.reference(input)?;
-        let target = match target {
-            ALIGN_NONE => return Ok(None),
-            ALIGN_ORIGIN => AlignmentTarget::Origin,
-            ALIGN_X_AXIS => AlignmentTarget::Axis(Vec3::X),
-            ALIGN_Y_AXIS => AlignmentTarget::Axis(Vec3::Y),
-            ALIGN_Z_AXIS => AlignmentTarget::Axis(Vec3::Z),
-            code => return Ok(unknown_code("alignment target", code, None)),
-        };
-        Ok(Some(Alignment { reference, target }))
+        Ok(match decode("alignment target", target, AlignmentTarget::None) {
+            AlignmentTarget::None => None,
+            target => Some(Alignment { reference, target }),
+        })
     }
 
     fn animation_controller(input: &mut Reader<'_>) -> Result<Kind> {
@@ -242,10 +203,17 @@ impl Loader<'_> {
     }
 
     fn animation_track(&mut self, input: &mut Reader<'_>) -> Result<Kind> {
+        let sequence = self.reference(input)?;
+        let controller = self.reference(input)?;
+        let code = input.uint()? as i32;
+        let property = AnimationProperty::try_from(code).ok();
+        if property.is_none() {
+            tracing::warn!("Unknown M3G animation property {code}");
+        }
         Ok(Kind::AnimationTrack(AnimationTrack {
-            sequence: self.reference(input)?,
-            controller: self.reference(input)?,
-            property: Property::from(input.uint()? as i32),
+            sequence,
+            controller,
+            property,
         }))
     }
 
@@ -290,7 +258,10 @@ impl Loader<'_> {
         Ok(Kind::Camera(match projection_type {
             Projection::PARALLEL => Projection::Parallel(params),
             Projection::PERSPECTIVE => Projection::Perspective(params),
-            code => unknown_code("projection type", code, Projection::Perspective(params)),
+            code => {
+                tracing::warn!("Unknown M3G projection type {code}");
+                Projection::Perspective(params)
+            }
         }))
     }
 
@@ -300,14 +271,7 @@ impl Loader<'_> {
             depth_write: input.boolean()?,
             color_write: input.boolean()?,
             alpha_write: input.boolean()?,
-            blend: match input.byte()? {
-                BLEND_ALPHA => (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha),
-                BLEND_ALPHA_ADD => (BlendFactor::SourceAlpha, BlendFactor::One),
-                BLEND_MODULATE => (BlendFactor::DestinationColor, BlendFactor::Zero),
-                BLEND_MODULATE_X2 => (BlendFactor::DestinationColor, BlendFactor::SourceColor),
-                BLEND_REPLACE => (BlendFactor::One, BlendFactor::Zero),
-                code => unknown_code("blend mode", code, (BlendFactor::One, BlendFactor::Zero)),
-            },
+            blend: decode("blend mode", input.byte()?, BlendMode::Replace).factors(),
             alpha_threshold: input.byte()? as f32 / 255.0,
             depth_offset_factor: input.float()?,
             depth_offset_units: input.float()?,
@@ -316,22 +280,9 @@ impl Loader<'_> {
 
     fn polygon_mode(input: &mut Reader<'_>) -> Result<Kind> {
         let mode = PolygonMode {
-            cull: match input.byte()? {
-                CULL_BACK => Cull::Back,
-                CULL_FRONT => Cull::Front,
-                CULL_NONE => Cull::None,
-                code => unknown_code("culling mode", code, Cull::Back),
-            },
-            flat: match input.byte()? {
-                SHADE_FLAT => true,
-                SHADE_SMOOTH => false,
-                code => unknown_code("shading mode", code, false),
-            },
-            clockwise: match input.byte()? {
-                WINDING_CCW => false,
-                WINDING_CW => true,
-                code => unknown_code("winding", code, false),
-            },
+            cull: decode("culling mode", input.byte()?, Culling::Back).into(),
+            flat: decode("shading mode", input.byte()?, Shading::Smooth) == Shading::Flat,
+            clockwise: decode("winding", input.byte()?, Winding::CounterClockwise) == Winding::Clockwise,
             two_sided: input.boolean()?,
             local_viewer: input.boolean()?,
         };
@@ -363,24 +314,13 @@ impl Loader<'_> {
     fn light(input: &mut Reader<'_>) -> Result<Kind> {
         let attenuation = Self::vector(input)?;
         let color = ArgbPixel::to_color(input.rgb()? as u32);
-        let mode = input.byte()?;
-        let intensity = input.float()?;
-        let spot_angle_degrees = input.float()?;
-        let exponent = input.float()?;
         Ok(Kind::Light(Light {
-            mode: match mode {
-                LIGHT_AMBIENT => LightMode::Ambient,
-                LIGHT_DIRECTIONAL => LightMode::Directional,
-                LIGHT_OMNI => LightMode::Omni,
-                LIGHT_SPOT => LightMode::Spot {
-                    cutoff_cos: libm::cosf(spot_angle_degrees.to_radians()).max(0.0),
-                    exponent,
-                },
-                code => unknown_code("light mode", code, LightMode::Omni),
-            },
+            mode: decode("light mode", input.byte()?, LightMode::Omni),
             color,
-            intensity,
+            intensity: input.float()?,
             attenuation,
+            spot_cutoff_cos: libm::cosf(input.float()?.to_radians()).max(0.0),
+            spot_exponent: input.float()?,
         }))
     }
 
@@ -428,19 +368,8 @@ impl Loader<'_> {
     fn texture(&mut self, input: &mut Reader<'_>) -> Result<Kind> {
         let image = self.reference(input)?;
         let blend_color = Self::rgb_vector(input)?;
-        let combine = match input.byte()? {
-            FUNC_ADD => Combine::Add,
-            FUNC_BLEND => Combine::Blend(blend_color),
-            FUNC_DECAL => Combine::Decal,
-            FUNC_MODULATE => Combine::Modulate,
-            FUNC_REPLACE => Combine::Replace,
-            code => unknown_code("texture function", code, Combine::Modulate),
-        };
-        let wrap = |mode| match mode {
-            WRAP_CLAMP => Wrap::Clamp,
-            WRAP_REPEAT => Wrap::Repeat,
-            code => unknown_code("texture wrapping", code, Wrap::Repeat),
-        };
+        let combine = decode("texture function", input.byte()?, TextureFunction::Modulate).combine(blend_color);
+        let wrap = |code| Wrap::from(decode("texture wrapping", code, WrapMode::Repeat));
         Ok(Kind::Texture2D(Texture2D {
             image,
             combine,

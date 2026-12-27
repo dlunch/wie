@@ -6,11 +6,11 @@ pub mod scene;
 use alloc::vec::Vec;
 use core::mem;
 
-use bitflags::bitflags;
 use glam::{Mat4, Vec4};
 use wie_backend::canvas::{ArgbPixel, Clip, PixelType};
 use wie_m3g_core::{
     geometry::Ray,
+    lighting::MaterialColors,
     projection::{Projection, ProjectionParams},
 };
 use wie_util::Result;
@@ -29,17 +29,6 @@ const R_OK: i32 = 0;
 // The handle types of swv_engine_getHandleType.
 const TYPE_GROUP: i32 = 8;
 const TYPE_MESH: i32 = 14;
-
-bitflags! {
-    /// The colours of a material that swv_material_setColor sets.
-    #[derive(Clone, Copy, Debug)]
-    pub struct MaterialColors: i32 {
-        const AMBIENT = 1024;
-        const DIFFUSE = 2048;
-        const EMISSIVE = 4096;
-        const SPECULAR = 8192;
-    }
-}
 
 impl Argument for MaterialColors {
     fn from_cell(cell: i32) -> Self {

@@ -14,7 +14,13 @@ use wie_backend::{
         texture::{Combine, Wrap},
     },
 };
-use wie_m3g_core::{animation::Keyframes, geometry::Ray, projection::Projection};
+use wie_m3g_core::{
+    alignment::AlignmentTarget,
+    animation::{AnimationProperty, Keyframes},
+    geometry::Ray,
+    lighting::LightMode,
+    projection::Projection,
+};
 
 /// The number by which scripts and scene objects refer to an engine object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -135,12 +141,6 @@ pub struct Alignment {
     pub target: AlignmentTarget,
 }
 
-#[derive(Clone, Copy)]
-pub enum AlignmentTarget {
-    Origin,
-    Axis(Vec3),
-}
-
 pub struct AnimationController {
     pub speed: f32,
     pub weight: f32,
@@ -159,34 +159,8 @@ impl AnimationController {
 pub struct AnimationTrack {
     pub sequence: Handle,
     pub controller: Handle,
-    pub property: Property,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Property {
-    Alpha,
-    MorphWeights,
-    Orientation,
-    Pickability,
-    Scale,
-    Translation,
-    Visibility,
-    Unknown(i32),
-}
-
-impl From<i32> for Property {
-    fn from(value: i32) -> Self {
-        match value {
-            256 => Self::Alpha,
-            266 => Self::MorphWeights,
-            268 => Self::Orientation,
-            269 => Self::Pickability,
-            270 => Self::Scale,
-            275 => Self::Translation,
-            276 => Self::Visibility,
-            _ => Self::Unknown(value),
-        }
-    }
+    /// `None` for a property the format does not define.
+    pub property: Option<AnimationProperty>,
 }
 
 pub struct Appearance {
@@ -249,13 +223,8 @@ pub struct Light {
     pub intensity: f32,
     /// The constant, linear and quadratic attenuation.
     pub attenuation: Vec3,
-}
-
-pub enum LightMode {
-    Ambient,
-    Directional,
-    Omni,
-    Spot { cutoff_cos: f32, exponent: f32 },
+    pub spot_cutoff_cos: f32,
+    pub spot_exponent: f32,
 }
 
 pub struct Mesh {
@@ -522,7 +491,10 @@ impl Scene {
         let source_to_parent = self.transform_to(source, self.node(handle)?.parent)?;
         let direction = match alignment.target {
             AlignmentTarget::Origin => source_to_parent.w_axis.truncate() - self.transformable(handle)?.translation,
-            AlignmentTarget::Axis(axis) => source_to_parent.transform_vector3(axis),
+            AlignmentTarget::XAxis => source_to_parent.x_axis.truncate(),
+            AlignmentTarget::YAxis => source_to_parent.y_axis.truncate(),
+            AlignmentTarget::ZAxis => source_to_parent.z_axis.truncate(),
+            AlignmentTarget::None => return None,
         };
         direction.try_normalize()
     }
@@ -615,7 +587,7 @@ mod tests {
         });
         node.y_alignment = Some(Alignment {
             reference: Handle::NULL,
-            target: AlignmentTarget::Axis(Vec3::Z),
+            target: AlignmentTarget::ZAxis,
         });
 
         scene.align(aligned, Handle::NULL);

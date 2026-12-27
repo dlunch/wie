@@ -21,6 +21,7 @@ impl TryFrom<i32> for LightMode {
 
 bitflags! {
     /// The colours of a material that a colour setter changes.
+    #[derive(Clone, Copy, Debug)]
     pub struct MaterialColors: i32 {
         const AMBIENT = 1024;
         const DIFFUSE = 2048;
