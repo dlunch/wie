@@ -20,6 +20,16 @@ screen_size = [176, 220]
 pid = "0053688813"
 screen_size = [128, 160]
 
+[[app]]
+# Scenes are 120x144 and centered on the screen; 128x146 is the closest SDK handset profile.
+pid = "gnex-3406429000"
+screen_size = [128, 146]
+
+[[app]]
+# The playfield and its side panels are 220x176, the area every frame flushes.
+pid = "gnex-5400005366"
+screen_size = [220, 176]
+
 [[j2me]]
 # The color SpeedChaser build checks that its Canvas matches a 101x80 image.
 name = "SpeedChaser"
