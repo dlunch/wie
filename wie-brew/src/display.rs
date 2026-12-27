@@ -694,14 +694,16 @@ pub fn control_text(core: &mut ArmCore, system: &System, address: u32, rect: [i1
 
 #[cfg(test)]
 mod tests {
+    use core::mem::size_of;
+
     use bytemuck::Zeroable;
 
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{ByteWrite, Result, read_generic};
 
-    use crate::{allocate, shell::Shell};
+    use crate::{allocate, bitmap::Dib, shell::Shell};
 
-    use super::{AEECLSID_WINBMP, convert_bmp};
+    use super::{AEECLSID_WINBMP, DeviceBitmap, convert_bmp};
 
     #[test]
     fn converted_bitmap_describes_its_pixels() -> Result<()> {
@@ -716,11 +718,10 @@ mod tests {
         core.write_bytes(source, BMP)?;
 
         let bitmap = convert_bmp(&mut core, shell, AEECLSID_WINBMP, source, 0, 0)?;
-        let pixels: u32 = read_generic(&core, bitmap + 8)?;
-        let [width, height, pitch]: [u16; 3] = read_generic(&core, bitmap + 20)?;
-        assert_eq!(pixels, bitmap + 52);
-        assert_eq!([width, height, pitch], [1, 2, 4]);
-        assert_eq!(read_generic::<[u16; 3], _>(&core, pixels)?, [0xf800, 0, 0x001f]);
+        let dib: Dib = read_generic(&core, bitmap)?;
+        assert_eq!(dib.pixels, bitmap + size_of::<DeviceBitmap>() as u32);
+        assert_eq!((dib.width, dib.height, dib.pitch), (1, 2, 4));
+        assert_eq!(read_generic::<[u16; 3], _>(&core, dib.pixels)?, [0xf800, 0, 0x001f]);
         Ok(())
     }
 }
