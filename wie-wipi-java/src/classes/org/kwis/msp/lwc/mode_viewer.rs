@@ -45,12 +45,4 @@ impl ModeViewer {
         // Text is typed in the host's input dialog, so there is no handset input mode to show.
         Ok(())
     }
-
-    #[method(protected)]
-    async fn key_notify(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, kind: i32, key: i32) -> JvmResult<bool> {
-        tracing::debug!("org.kwis.msp.lwc.TextComponent$ModeViewer::keyNotify({this:?}, {kind}, {key})");
-
-        // CardCanvas continues to the card below when a card returns true.
-        Ok(true)
-    }
 }

@@ -244,11 +244,11 @@ impl CardCanvas {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
-            let propagate: bool = jvm
+            let handled: bool = jvm
                 .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "keyNotify", "(II)Z", (1i32, key_code))
                 .await?;
 
-            if !propagate {
+            if handled {
                 break;
             }
         }
@@ -269,11 +269,11 @@ impl CardCanvas {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
-            let propagate: bool = jvm
+            let handled: bool = jvm
                 .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "keyNotify", "(II)Z", (3i32, key_code))
                 .await?;
 
-            if !propagate {
+            if handled {
                 break;
             }
         }
@@ -294,11 +294,11 @@ impl CardCanvas {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
-            let propagate: bool = jvm
+            let handled: bool = jvm
                 .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "keyNotify", "(II)Z", (2i32, key_code))
                 .await?;
 
-            if !propagate {
+            if handled {
                 break;
             }
         }
