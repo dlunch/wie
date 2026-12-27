@@ -82,7 +82,9 @@ impl WIPICContext for SktWIPICContext {
     fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()> {
         let mut context = self.clone();
         self.system.spawn(move || async move {
+            context.jvm.attach_thread(None).await.unwrap();
             callback.call(&mut context, &[]).await?;
+            context.jvm.detach_thread().unwrap();
             Ok(())
         });
         Ok(())
