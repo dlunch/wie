@@ -2,7 +2,7 @@ mod inflate;
 
 use alloc::{boxed::Box, vec, vec::Vec};
 
-use wie_util::{Result, WieError};
+use wie_util::{ByteRead, Result, WieError, read_generic};
 
 use self::inflate::Tables;
 use super::{ArgbPixel, Image, VecImageBuffer};
@@ -127,6 +127,11 @@ fn first_frame(mut data: &[u8]) -> Option<VecImageBuffer<ArgbPixel>> {
 pub fn decode_saf(data: &[u8]) -> Result<Box<dyn Image>> {
     let image = first_frame(data).ok_or_else(|| WieError::FatalError("Invalid or unsupported SAF image".into()))?;
     Ok(Box::new(image))
+}
+
+pub fn saf_size(reader: &dyn ByteRead, address: u32) -> Result<u32> {
+    let [_, _, _, _, _, hi, lo]: [u8; 7] = read_generic(reader, address)?;
+    Ok(u16::from_be_bytes([hi, lo]).into())
 }
 
 #[cfg(test)]

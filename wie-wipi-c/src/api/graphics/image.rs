@@ -1,6 +1,6 @@
 use alloc::{boxed::Box, vec, vec::Vec};
 
-use wie_backend::canvas::{ArgbPixel, Image, PixelType, Rgb565Pixel, VecImageBuffer, decode_image};
+use wie_backend::canvas::{ArgbPixel, Image, PixelType, Rgb565Pixel, VecImageBuffer, decode_image, encoded_image_size};
 use wie_util::{Result, WieError};
 
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
@@ -14,12 +14,8 @@ pub fn decode_image_planes(
     len: WIPICWord,
 ) -> Result<(WIPICFramebuffer, WIPICFramebuffer)> {
     let address = context.data_ptr(buf)?.checked_add(offset).ok_or(WieError::AllocationFailure)?;
-    // The image format delimits its own data, so an app may pass a length that runs past the end of its buffer.
-    let len = match context.live_allocation(buf)? {
-        Some(allocation) => len.min((allocation.address + allocation.size).saturating_sub(address)),
-        None => len,
-    };
-    let mut data = vec![0; len as usize];
+    let size = encoded_image_size(context, address, len)?;
+    let mut data = vec![0; size as usize];
     context.read_bytes(address, &mut data)?;
     let image = decode_image(&data)?;
     let colors = image.colors();

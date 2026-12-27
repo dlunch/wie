@@ -1,3 +1,4 @@
+mod encoded_size;
 mod lbmp;
 mod raster;
 mod res;
@@ -21,6 +22,7 @@ use wie_util::{Result, WieError};
 
 use self::lbmp::decode_lbmp;
 pub use self::{
+    encoded_size::encoded_image_size,
     raster::{Rasterizer, draw_arc},
     res::decode_res,
 };

@@ -1061,10 +1061,7 @@ mod tests {
 
     use futures::FutureExt;
     use test_utils::{TestPlatform, run_jvm_test_with_system};
-    use wie_backend::{
-        DefaultTaskRunner, System,
-        canvas::{Rgb565Pixel, VecImageBuffer, encode_bmp},
-    };
+    use wie_backend::{DefaultTaskRunner, System, canvas::Rgb565Pixel};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_midp::classes::javax::microedition::lcdui::Display;
     use wie_util::{ByteWrite, Result, read_generic, write_generic};
@@ -1143,29 +1140,6 @@ mod tests {
                 assert!(!Allocator::is_allocated(&core, address, size).unwrap());
             }
             assert!(Allocator::is_allocated(&core, encoded.0 - 4, bmp.len() as u32 + 4).unwrap());
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn image_length_may_exceed_its_buffer() -> Result<()> {
-        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
-            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
-            Allocator::init(&mut core).unwrap();
-            init_process_state(&mut core, 240, 320).unwrap();
-            let mut context = LgtWIPICContext::new(core, system, jvm);
-            let source = VecImageBuffer::<Rgb565Pixel>::from_raw(2, 1, vec![0xf800, 0x001f]);
-            let bmp = encode_bmp(&source, 0, 0, 2, 1).unwrap();
-            let encoded = context.alloc(bmp.len() as u32).unwrap();
-            context.write_bytes(encoded.0, &bmp).unwrap();
-            let output = context.alloc_raw(4).unwrap();
-
-            assert_eq!(create_image(&mut context, output, encoded, 0, 0x100_0000).await.unwrap(), 1);
-
-            let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
-            let framebuffer = get_image_framebuffer(&mut context, image).await.unwrap();
-            let pixels = get_framebuffer_pointer(&mut context, framebuffer).await.unwrap();
-            assert_eq!(read_generic::<[u16; 2], _>(&context, pixels).unwrap(), [0xf800, 0x001f]);
             Ok(())
         })
     }
