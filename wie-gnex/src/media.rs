@@ -55,14 +55,16 @@ const MASTER: [u32; 182] = [
     0x609020, 0x6060ae, 0x606090, 0x606060, 0x606020, 0x6020ae, 0x602090, 0x602060, 0x602020, 0x20aeae, 0x20ae90, 0x20ae60, 0x20ae20, 0x2090ae,
 ];
 
-pub fn master_color(index: i32) -> Result<Color> {
-    let raw = MASTER
-        .get(index as usize)
-        .ok_or_else(|| WieError::FatalError(format!("Invalid master palette index {index}")))?;
-    Ok(Color {
+/// The colour of a master palette index, or white for an index the palette does not define.
+pub fn master_color(index: i32) -> Color {
+    let raw = MASTER.get(index as usize).unwrap_or_else(|| {
+        tracing::warn!("Undefined master palette index {index}");
+        &MASTER[0]
+    });
+    Color {
         a: if index == 4 { 0 } else { 255 },
         ..Rgb8Pixel::to_color(*raw)
-    })
+    }
 }
 
 pub fn nearest_index(color: Color) -> i32 {
@@ -210,7 +212,7 @@ impl<'a> Vdi<'a> {
                         ..Rgb8Pixel::to_color(rgb)
                     }
                 } else {
-                    master_color(selector)?
+                    master_color(selector)
                 }
             };
             if gamma != 3 {
