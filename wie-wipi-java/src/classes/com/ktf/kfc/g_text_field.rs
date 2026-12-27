@@ -6,7 +6,7 @@ use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::net::wie::KeyboardEventType;
 
 use crate::classes::{
-    com::ktf::kfc::{GMenubarForm, GTextListener},
+    com::ktf::kfc::{GMenuBar, GMenubarForm, GTextListener},
     net::wie::WIPIKeyCode,
     org::kwis::msp::lcdui::InputMethodHandler,
 };
@@ -128,6 +128,15 @@ impl GTextField {
                 }
                 return Ok(true);
             }
+            if !form.is_null() {
+                let bar: ClassInstanceRef<GMenuBar> = jvm
+                    .invoke_virtual(&form, "com/ktf/kfc/GMenubarForm", "getGMenuBar", "()Lcom/ktf/kfc/GMenuBar;", ())
+                    .await?;
+                // The field can be placed in a shell other than its form, where only the field passes keys to the form's menu bar.
+                if !bar.is_null() {
+                    return jvm.invoke_virtual(&bar, "com/ktf/kfc/GMenuBar", "keyNotify", "(II)Z", (kind, key)).await;
+                }
+            }
         }
         jvm.invoke_special(&this, "org/kwis/msp/lwc/TextFieldComponent", "keyNotify", "(II)Z", (kind, key))
             .await
@@ -138,10 +147,11 @@ impl GTextField {
 mod test {
     use alloc::boxed::Box;
 
-    use jvm::{ClassInstanceRef, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
     use jvm_class_proto::{java_class, java_methods};
-    use rustjava_runtime::classes::java::lang::String;
-    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use rustjava_runtime::classes::java::lang::{Object, String};
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
+    use wie_jvm_support::WieJvmContext;
     use wie_midp::classes::{javax::microedition::midlet::MIDlet, net::wie::MIDPKeyCode};
     use wie_util::Result;
 
@@ -157,6 +167,28 @@ mod test {
 
     #[java_methods]
     impl TextFieldJlet {}
+
+    #[java_class(name = "test/SearchForm", extends = "com/ktf/kfc/GMenubarForm", public)]
+    struct SearchForm {
+        #[field(private)]
+        chosen: ClassInstanceRef<Command>,
+    }
+
+    #[java_methods]
+    impl SearchForm {
+        #[method(public)]
+        async fn command_action(
+            jvm: &Jvm,
+            _: &mut WieJvmContext,
+            this: ClassInstanceRef<Self>,
+            command: ClassInstanceRef<Command>,
+            _: i32,
+            _: ClassInstanceRef<Object>,
+        ) -> JvmResult<()> {
+            jvm.put_field(&this, "test/SearchForm", "chosen", "Lorg/kwis/msp/lwc/Command;", command)
+                .await
+        }
+    }
 
     #[test]
     fn text_field_shows_its_input_mode_and_accepts_host_text() -> Result<()> {
@@ -220,6 +252,69 @@ mod test {
                 let text: ClassInstanceRef<String> = jvm.invoke_virtual(&field, field_class, "getString", "()Ljava/lang/String;", ()).await?;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "가나다");
 
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn action_key_runs_the_form_command_when_the_field_is_in_another_shell() -> Result<()> {
+        run_jvm_test(
+            Box::new([
+                wie_midp::get_protos().into(),
+                get_protos().into(),
+                Box::new([TextFieldJlet::as_proto(), SearchForm::as_proto()]),
+            ]),
+            |jvm| async move {
+                let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (wipi_midlet_class,),
+                    )
+                    .await?;
+                let jlet = jvm.instantiate_class("test/TextFieldJlet").await?;
+                let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_static("org/kwis/msp/lcdui/Display", "getDefaultDisplay", "()Lorg/kwis/msp/lcdui/Display;", ())
+                    .await?;
+                let canvas: ClassInstanceRef<CardCanvas> = jvm
+                    .get_field(&display, "org/kwis/msp/lcdui/Display", "cardCanvas", "Lnet/wie/CardCanvas;")
+                    .await?;
+
+                let form = jvm.instantiate_class("test/SearchForm").await?;
+                let _: () = jvm.invoke_special(&form, "com/ktf/kfc/GMenubarForm", "<init>", "()V", ()).await?;
+                let bar: ClassInstanceRef<GMenuBar> = jvm
+                    .invoke_virtual(&form, "com/ktf/kfc/GMenubarForm", "getGMenuBar", "()Lcom/ktf/kfc/GMenuBar;", ())
+                    .await?;
+                let label = JavaLangString::from_rust_string(&jvm, "Search").await?;
+                let _: () = jvm
+                    .invoke_virtual(&bar, "com/ktf/kfc/GMenuBar", "setItem", "(ILjava/lang/String;)V", (1, label))
+                    .await?;
+                let field = jvm
+                    .new_class(
+                        "com/ktf/kfc/GTextField",
+                        "(Lcom/ktf/kfc/GMenubarForm;Ljava/lang/String;I)V",
+                        (form.clone(), None, 0),
+                    )
+                    .await?;
+                let shell_class = "org/kwis/msp/lwc/ShellComponent";
+                let shell = jvm.new_class(shell_class, "()V", ()).await?;
+                let _: () = jvm
+                    .invoke_virtual(&shell, shell_class, "setWorkComponent", "(Lorg/kwis/msp/lwc/Component;)V", (field,))
+                    .await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
+
+                let _: () = jvm
+                    .invoke_virtual(&canvas, "net/wie/CardCanvas", "keyPressed", "(I)V", (MIDPKeyCode::FIRE as i32,))
+                    .await?;
+                let command: ClassInstanceRef<Command> = jvm
+                    .invoke_virtual(&bar, "com/ktf/kfc/GMenuBar", "itemAt", "(I)Lorg/kwis/msp/lwc/Command;", (1,))
+                    .await?;
+                let chosen: ClassInstanceRef<Command> = jvm.get_field(&form, "test/SearchForm", "chosen", "Lorg/kwis/msp/lwc/Command;").await?;
+                assert!(chosen.equals(&**command)?);
                 Ok(())
             },
         )
