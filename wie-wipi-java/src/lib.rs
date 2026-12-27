@@ -9,7 +9,7 @@ pub use context::CletContext;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 77] {
+pub fn get_protos() -> [WieJavaClassProto; 78] {
     [
         crate::classes::com::ktf::kfc::ChoiceText::as_proto(),
         crate::classes::com::ktf::kfc::GForm::as_proto(),
@@ -18,6 +18,7 @@ pub fn get_protos() -> [WieJavaClassProto; 77] {
         crate::classes::com::ktf::kfc::GLabel::as_proto(),
         crate::classes::com::ktf::kfc::GMenuBar::as_proto(),
         crate::classes::com::ktf::kfc::GMenubarForm::as_proto(),
+        crate::classes::com::ktf::kfc::GMsgBox::as_proto(),
         crate::classes::com::ktf::kfc::GProgressBar::as_proto(),
         crate::classes::com::ktf::kfc::GTextField::as_proto(),
         crate::classes::com::ktf::kfc::GTextListener::as_proto(),
