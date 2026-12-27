@@ -20,6 +20,11 @@ screen_size = [176, 220]
 pid = "0053688813"
 screen_size = [128, 160]
 
+[[app]]
+# The title picture is 120x143 and is drawn whole only up to a width of 125; larger screens cut it into pieces.
+pid = "brew-0101f107"
+screen_size = [120, 146]
+
 [[j2me]]
 # The color SpeedChaser build checks that its Canvas matches a 101x80 image.
 name = "SpeedChaser"
