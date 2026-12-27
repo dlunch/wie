@@ -427,6 +427,10 @@ pub async fn draw_image(
         image.0
     );
 
+    if image.0 == 0 {
+        return Ok(());
+    }
+
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(framebuffer)?)?);
     let image: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
     let gctx: WIPICGraphicsContext = read_generic(context, graphics_context)?;

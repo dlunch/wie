@@ -731,7 +731,7 @@ pub async fn draw_image(
         dst.0,
         ptr_image.0
     );
-    if width <= 0 || height <= 0 {
+    if width <= 0 || height <= 0 || ptr_image.0 == 0 {
         return Ok(());
     }
     let image = read_image(context, ptr_image)?;
