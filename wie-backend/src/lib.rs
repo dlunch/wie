@@ -80,6 +80,11 @@ pub fn extract_zip(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     use std::io::{Cursor, Read};
     use zip::{ZipArchive, result::ZipError};
 
+    // An OMA DRM content file takes the place of the JAR it encrypts.
+    if zip.starts_with(b"odcf") {
+        return Err(WieError::DrmProtected);
+    }
+
     // Invalid structure or entry data means the bytes are damaged; other errors are features the reader does not support.
     let archive_error = |message: String, error: ZipError| match error {
         ZipError::Io(_) | ZipError::InvalidArchive(_) => WieError::DamagedArchive(message),
@@ -138,5 +143,10 @@ mod test {
         assert!(matches!(extract_zip(b"not an archive"), Err(WieError::DamagedArchive(_))));
 
         Ok(())
+    }
+
+    #[test]
+    fn drm_content_is_reported_as_protected() {
+        assert!(matches!(extract_zip(b"odcf\0\0\0\x02"), Err(WieError::DrmProtected)));
     }
 }
