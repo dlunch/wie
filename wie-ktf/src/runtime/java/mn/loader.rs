@@ -11,7 +11,7 @@ use wie_util::{Result, WieError, read_generic};
 
 use crate::runtime::{
     image::IMAGE_BASE,
-    wipi_c::{mn::write_method_table, register_wipic_svc_handler},
+    wipi_c::{interface::get_mn_wipic_interface, register_wipic_svc_handler},
 };
 
 use super::{
@@ -104,7 +104,7 @@ pub async fn load_mn(core: &mut ArmCore, system: &System, jvm: &Jvm, header: &[u
     set_mn_thread_context_slot(core, IMAGE_BASE + offset_of!(MnImageDescriptor, marker1) as u32)?;
     tracing::debug!("Loaded MN image at {IMAGE_BASE:#x}, entry {:#x}", image.fn_entry);
     register_wipic_svc_handler(core, system, jvm)?;
-    let ptr_wipic_table = write_method_table(core)?;
+    let ptr_wipic_table = get_mn_wipic_interface(core)?;
     set_mn_wipic_table(core, ptr_wipic_table)?;
     let ptr_platform = install_mn_platform(core, jvm, image.ptr_dispatch)?;
     let result = core.run_function::<u32>(image.fn_entry, &[ptr_platform]).await?;
