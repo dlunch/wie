@@ -8,6 +8,31 @@ use wie_backend::render::{
     vertex::Vertex,
 };
 
+/// Consecutive runs of vertex indices, each of which forms a strip of triangles.
+pub struct TriangleStrips {
+    pub indices: Vec<i32>,
+    pub lengths: Vec<i32>,
+}
+
+impl TriangleStrips {
+    pub fn triangles(&self) -> Vec<[usize; 3]> {
+        let mut triangles = Vec::new();
+        let mut offset = 0;
+        for &length in &self.lengths {
+            let end = offset + length as usize;
+            for (i, window) in self.indices[offset..end].windows(3).enumerate() {
+                let mut triangle = [window[0] as usize, window[1] as usize, window[2] as usize];
+                if i % 2 == 1 {
+                    triangle.swap(0, 1);
+                }
+                triangles.push(triangle);
+            }
+            offset = end;
+        }
+        triangles
+    }
+}
+
 pub struct Ray {
     pub origin: Vec3,
     pub direction: Vec3,

@@ -107,6 +107,7 @@ wie-j2me = { version = "0.3.7", path = "wie-j2me" }
 wie-ktf = { version = "0.3.7", path = "wie-ktf" }
 wie-lgt = { version = "0.3.7", path = "wie-lgt" }
 wie-m3g = { version = "0.3.7", path = "wie-m3g" }
+wie-m3g-core = { version = "0.3.7", path = "wie-m3g-core" }
 wie-micro3d = { version = "0.3.7", path = "wie-micro3d" }
 wie-midp = { version = "0.3.7", path = "wie-midp" }
 wie-midp-vendor = { version = "0.3.7", path = "wie-midp-vendor" }

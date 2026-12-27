@@ -7650,8 +7650,19 @@ dependencies = [
  "tracing",
  "wie-backend",
  "wie-jvm-support",
+ "wie-m3g-core",
  "wie-midp",
  "wie-util",
+]
+
+[[package]]
+name = "wie-m3g-core"
+version = "0.3.7"
+dependencies = [
+ "glam",
+ "libm",
+ "miniz_oxide 0.9.1",
+ "wie-backend",
 ]
 
 [[package]]

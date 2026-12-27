@@ -9,7 +9,6 @@ repository.workspace = true
 [dependencies]
 glam = { workspace = true }
 libm = { workspace = true }
-miniz_oxide = { version = "^0.9" }
 tracing = { workspace = true }
 
 jvm = { workspace = true }
@@ -19,8 +18,11 @@ rustjava-runtime = { workspace = true }
 
 wie-backend = { workspace = true }
 wie-jvm-support = { workspace = true }
+wie-m3g-core = { workspace = true }
 wie-midp = { workspace = true }
 
 [dev-dependencies]
+miniz_oxide = { version = "^0.9" }
+
 test-utils = { workspace = true }
 wie-util = { workspace = true }

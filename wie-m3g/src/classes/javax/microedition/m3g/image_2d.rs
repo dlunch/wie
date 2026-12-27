@@ -9,6 +9,7 @@ use wie_backend::{
     render::texture::{Combine, Texture, Wrap},
 };
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::image::PixelFormat;
 use wie_midp::classes::javax::microedition::lcdui::Image;
 
 // class javax.microedition.m3g.Image2D
@@ -34,11 +35,11 @@ pub struct Image2D {
 
 #[java_methods]
 impl Image2D {
-    pub const ALPHA: i32 = 96;
-    pub const LUMINANCE: i32 = 97;
-    pub const LUMINANCE_ALPHA: i32 = 98;
-    pub const RGB: i32 = 99;
-    pub const RGBA: i32 = 100;
+    pub const ALPHA: i32 = PixelFormat::Alpha as i32;
+    pub const LUMINANCE: i32 = PixelFormat::Luminance as i32;
+    pub const LUMINANCE_ALPHA: i32 = PixelFormat::LuminanceAlpha as i32;
+    pub const RGB: i32 = PixelFormat::Rgb as i32;
+    pub const RGBA: i32 = PixelFormat::Rgba as i32;
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -184,46 +185,13 @@ impl Image2D {
     ) -> JvmResult<Vec<i32>> {
         let bytes: Vec<i8> = jvm.load_array(image, 0, jvm.array_length(image).await?).await?;
         let bytes: Vec<u8> = bytes.into_iter().map(|b| b as u8).collect();
-        let Some(colors) = Self::decode(format, width, height, &bytes, palette) else {
+        let colors = PixelFormat::try_from(format)
+            .ok()
+            .and_then(|format| format.decode(width, height, &bytes, palette));
+        let Some(colors) = colors else {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "image format, size or data").await);
         };
         Ok(colors)
-    }
-
-    pub fn decode(format: i32, width: i32, height: i32, pixels: &[u8], palette: Option<&[u8]>) -> Option<Vec<i32>> {
-        let bytes_per_color = match format {
-            Self::ALPHA | Self::LUMINANCE => 1,
-            Self::LUMINANCE_ALPHA => 2,
-            Self::RGB => 3,
-            Self::RGBA => 4,
-            _ => return None,
-        };
-        let palette = palette.map(|p| &p[..p.len().min(256 * bytes_per_color)]);
-        if width <= 0 || height <= 0 || palette.is_some_and(|p| !p.len().is_multiple_of(bytes_per_color)) {
-            return None;
-        }
-        let bytes_per_pixel = if palette.is_none() { bytes_per_color } else { 1 };
-        let len = width.checked_mul(height).and_then(|n| n.checked_mul(bytes_per_pixel as i32))?;
-        let pixels = pixels.get(..len as usize)?;
-        let mut colors = Vec::new();
-        for pixel in pixels.chunks_exact(bytes_per_pixel) {
-            let pixel = if let Some(palette) = palette {
-                let offset = pixel[0] as usize * bytes_per_color;
-                // Unspecified entries in a short palette have undefined values.
-                palette.get(offset..offset + bytes_per_color).unwrap_or(&[0; 4])
-            } else {
-                pixel
-            };
-            let argb = match format {
-                Self::ALPHA => [pixel[0], 255, 255, 255],
-                Self::LUMINANCE => [255, pixel[0], pixel[0], pixel[0]],
-                Self::LUMINANCE_ALPHA => [pixel[1], pixel[0], pixel[0], pixel[0]],
-                Self::RGB => [255, pixel[0], pixel[1], pixel[2]],
-                _ => [pixel[3], pixel[0], pixel[1], pixel[2]],
-            };
-            colors.push(i32::from_be_bytes(argb));
-        }
-        Some(colors)
     }
 
     pub async fn from_pixels(jvm: &Jvm, format: i32, width: i32, height: i32, pixels: Vec<i32>) -> JvmResult<Arc<dyn ClassInstance>> {

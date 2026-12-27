@@ -16,14 +16,12 @@ use wie_backend::{
     },
 };
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::geometry::{Ray, ViewPick};
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
-use crate::{
-    classes::javax::microedition::m3g::{
-        Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, MorphingMesh, Node, PolygonMode,
-        RayIntersection, SkinnedMesh, Sprite3D, Texture2D, Transform, Transformable, TriangleStripArray, VertexBuffer, World,
-    },
-    geometry::{Ray, ViewPick},
+use crate::classes::javax::microedition::m3g::{
+    Appearance, Background, Camera, CompositingMode, Fog, Group, Image2D, IndexBuffer, Light, Material, Mesh, MorphingMesh, Node, PolygonMode,
+    RayIntersection, SkinnedMesh, Sprite3D, Texture2D, Transform, Transformable, TriangleStripArray, VertexBuffer, World,
 };
 
 struct Submesh {

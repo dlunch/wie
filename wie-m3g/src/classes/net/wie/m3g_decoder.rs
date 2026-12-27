@@ -10,11 +10,9 @@ use rustjava_runtime::classes::java::lang::String as JavaString;
 
 use wie_backend::canvas::{ArgbPixel, PixelType, decode_png};
 use wie_jvm_support::{JvmSupport, WieJvmContext};
+use wie_m3g_core::reader::{Invalid, ObjectType, Reader};
 
-use crate::{
-    classes::javax::microedition::m3g::{Image2D, Object3D},
-    m3g_reader::{Invalid, ObjectType, Reader},
-};
+use crate::classes::javax::microedition::m3g::{Image2D, Object3D};
 
 #[derive(Debug)]
 pub enum DecodeError {

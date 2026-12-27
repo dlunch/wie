@@ -1,10 +1,11 @@
 use alloc::vec::Vec;
 
-use glam::{Mat4, dcamera::rh::proj::opengl};
+use glam::Mat4;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::projection::{Projection, ProjectionParams};
 
 use crate::classes::javax::microedition::m3g::Transform;
 
@@ -25,9 +26,9 @@ pub struct Camera {
 
 #[java_methods]
 impl Camera {
-    pub const GENERIC: i32 = 48;
-    pub const PARALLEL: i32 = 49;
-    pub const PERSPECTIVE: i32 = 50;
+    pub const GENERIC: i32 = Projection::GENERIC;
+    pub const PARALLEL: i32 = Projection::PARALLEL;
+    pub const PERSPECTIVE: i32 = Projection::PERSPECTIVE;
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Camera::<clinit>()");
@@ -114,17 +115,18 @@ impl Camera {
             return Ok(Some(Transform::matrix(jvm, &params).await?));
         }
         let p: Vec<f32> = jvm.load_array(&params, 0, 4).await?;
-        let (fovy_or_height, aspect_ratio, near, far) = (p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64);
-        if near == far {
-            return Ok(None);
-        }
-        if kind == Self::PARALLEL {
-            let y = fovy_or_height * 0.5;
-            let x = y * aspect_ratio;
-            return Ok(Some(opengl::orthographic(-x, x, -y, y, near, far).as_mat4()));
-        }
-        // Build in double precision so 2 * near * far can exceed f32::MAX before division.
-        Ok(Some(opengl::perspective(fovy_or_height.to_radians(), aspect_ratio, near, far).as_mat4()))
+        let params = ProjectionParams {
+            fov_y_or_height: p[0],
+            aspect_ratio: p[1],
+            near: p[2],
+            far: p[3],
+        };
+        let projection = if kind == Self::PARALLEL {
+            Projection::Parallel(params)
+        } else {
+            Projection::Perspective(params)
+        };
+        Ok(projection.matrix())
     }
 
     #[method(public, name = "getProjection")]

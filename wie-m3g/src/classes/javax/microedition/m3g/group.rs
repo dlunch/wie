@@ -5,11 +5,9 @@ use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::geometry::{Ray, ViewPick};
 
-use crate::{
-    classes::javax::microedition::m3g::{Camera, Graphics3D, Node, RayIntersection, SkinnedMesh},
-    geometry::{Ray, ViewPick},
-};
+use crate::classes::javax::microedition::m3g::{Camera, Graphics3D, Node, RayIntersection, SkinnedMesh};
 
 // class javax.microedition.m3g.Group
 #[java_class(name = "javax/microedition/m3g/Group", extends = "javax/microedition/m3g/Node", public)]

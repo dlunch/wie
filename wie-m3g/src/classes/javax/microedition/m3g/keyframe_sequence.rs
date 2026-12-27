@@ -5,8 +5,7 @@ use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
-
-use crate::animation;
+use wie_m3g_core::animation::{Interpolation, Keyframes, RepeatMode};
 
 // class javax.microedition.m3g.KeyframeSequence
 #[java_class(name = "javax/microedition/m3g/KeyframeSequence", extends = "javax/microedition/m3g/Object3D", public)]
@@ -45,13 +44,13 @@ pub struct KeyframeSequence {
 
 #[java_methods]
 impl KeyframeSequence {
-    pub const LINEAR: i32 = 176;
-    pub const SLERP: i32 = 177;
-    pub const SPLINE: i32 = 178;
-    pub const SQUAD: i32 = 179;
-    pub const STEP: i32 = 180;
-    pub const CONSTANT: i32 = 192;
-    pub const LOOP: i32 = 193;
+    pub const LINEAR: i32 = Interpolation::Linear as i32;
+    pub const SLERP: i32 = Interpolation::Slerp as i32;
+    pub const SPLINE: i32 = Interpolation::Spline as i32;
+    pub const SQUAD: i32 = Interpolation::Squad as i32;
+    pub const STEP: i32 = Interpolation::Step as i32;
+    pub const CONSTANT: i32 = RepeatMode::Constant as i32;
+    pub const LOOP: i32 = RepeatMode::Loop as i32;
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -266,27 +265,30 @@ impl KeyframeSequence {
             .get_field(this, "javax/microedition/m3g/KeyframeSequence", "interpolation", "I")
             .await?;
         let repeat: i32 = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "repeatMode", "I").await?;
-        let looping = repeat == Self::LOOP;
-        let first = jvm
-            .get_field::<i32>(this, "javax/microedition/m3g/KeyframeSequence", "first", "I")
-            .await? as usize;
-        let last = jvm.get_field::<i32>(this, "javax/microedition/m3g/KeyframeSequence", "last", "I").await? as usize;
+        let (Ok(interpolation), Ok(repeat_mode)) = (Interpolation::try_from(interpolation), RepeatMode::try_from(repeat)) else {
+            return Err(jvm.exception("java/lang/IllegalStateException", "keyframe sequence mode").await);
+        };
+        let first: i32 = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "first", "I").await?;
+        let last: i32 = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "last", "I").await?;
+        let components: i32 = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "components", "I").await?;
         let times: ClassInstanceRef<Array<i32>> = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "times", "[I").await?;
         let values: ClassInstanceRef<Array<f32>> = jvm.get_field(this, "javax/microedition/m3g/KeyframeSequence", "values", "[F").await?;
-        let mut times: Vec<i32> = jvm.load_array(&times, 0, jvm.array_length(&times).await?).await?;
-        let mut values: Vec<f32> = jvm.load_array(&values, 0, jvm.array_length(&values).await?).await?;
-        let size = values.len() / times.len();
-        // The valid range may wrap past the last keyframe; rotate it to start at index 0.
-        let count = (last + times.len() - first) % times.len() + 1;
-        times.rotate_left(first);
-        values.rotate_left(first * size);
-        times.truncate(count);
-        values.truncate(count * size);
-        if duration == 0 || times[count - 1] > duration || !times.is_sorted() {
+        let mut keyframes = Keyframes {
+            interpolation,
+            repeat_mode,
+            duration,
+            valid_first: first as usize,
+            valid_last: last as usize,
+            components: components as usize,
+            times: jvm.load_array(&times, 0, jvm.array_length(&times).await?).await?,
+            values: jvm.load_array(&values, 0, jvm.array_length(&values).await?).await?,
+        };
+        keyframes.restrict_to_valid_range();
+        if duration == 0 || keyframes.times[keyframes.valid_last] > duration || !keyframes.times.is_sorted() {
             return Err(jvm
                 .exception("java/lang/IllegalStateException", "invalid keyframe times or duration")
                 .await);
         }
-        Ok(animation::interpolate(&times, &values, interpolation, duration, looping, time))
+        Ok(keyframes.sample(time))
     }
 }

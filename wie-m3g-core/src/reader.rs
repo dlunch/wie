@@ -3,12 +3,17 @@ use core::ffi::CStr;
 
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 
+use crate::{
+    animation::{Interpolation, Keyframes, RepeatMode},
+    geometry::TriangleStrips,
+};
+
 #[derive(Debug)]
 pub struct Invalid;
 
 type Result<T> = core::result::Result<T, Invalid>;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ObjectType {
     Header,
     AnimationController,
@@ -98,6 +103,50 @@ impl TryFrom<i32> for VertexEncoding {
         match value {
             0 => Ok(Self::Absolute),
             1 => Ok(Self::Delta),
+            _ => Err(Invalid),
+        }
+    }
+}
+
+enum IndexEncoding {
+    Start32,
+    Start8,
+    Start16,
+    Explicit32,
+    Explicit8,
+    Explicit16,
+}
+
+impl TryFrom<i32> for IndexEncoding {
+    type Error = Invalid;
+
+    fn try_from(value: i32) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Start32),
+            1 => Ok(Self::Start8),
+            2 => Ok(Self::Start16),
+            128 => Ok(Self::Explicit32),
+            129 => Ok(Self::Explicit8),
+            130 => Ok(Self::Explicit16),
+            _ => Err(Invalid),
+        }
+    }
+}
+
+enum KeyframeEncoding {
+    Float,
+    Byte,
+    Short,
+}
+
+impl TryFrom<i32> for KeyframeEncoding {
+    type Error = Invalid;
+
+    fn try_from(value: i32) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Float),
+            1 => Ok(Self::Byte),
+            2 => Ok(Self::Short),
             _ => Err(Invalid),
         }
     }
@@ -226,5 +275,96 @@ impl<'a> Reader<'a> {
             values.push(value);
         }
         Ok(values)
+    }
+
+    pub fn triangle_strips(&mut self) -> Result<TriangleStrips> {
+        let encoding = IndexEncoding::try_from(self.byte()?)?;
+        let explicit = matches!(encoding, IndexEncoding::Explicit32 | IndexEncoding::Explicit8 | IndexEncoding::Explicit16);
+        // Implicit encodings store only the first index of consecutive strips.
+        let index_count = if explicit { self.uint()? } else { 1 };
+        let mut indices = Vec::new();
+        for _ in 0..index_count {
+            indices.push(match encoding {
+                IndexEncoding::Start32 | IndexEncoding::Explicit32 => self.uint()? as i32,
+                IndexEncoding::Start8 | IndexEncoding::Explicit8 => self.byte()?,
+                IndexEncoding::Start16 | IndexEncoding::Explicit16 => u16::from_le_bytes(self.take()?) as i32,
+            });
+        }
+        let mut lengths = Vec::new();
+        for _ in 0..self.uint()? {
+            lengths.push(self.uint()? as i32);
+        }
+        let strip_indices = lengths.iter().map(|&length| length as i64).sum::<i64>();
+        if lengths.iter().any(|&length| length < 3) || (explicit && strip_indices > indices.len() as i64) {
+            return Err(Invalid);
+        }
+        if !explicit {
+            let start = indices[0] as i64;
+            let end = start + strip_indices;
+            // Reject invalid ranges before expanding them into an index array.
+            if start < 0 || end > 65536 {
+                return Err(Invalid);
+            }
+            indices = (start as i32..end as i32).collect();
+        }
+        Ok(TriangleStrips { indices, lengths })
+    }
+
+    pub fn keyframes(&mut self) -> Result<Keyframes> {
+        let interpolation = Interpolation::try_from(self.byte()?)?;
+        let repeat_mode = RepeatMode::try_from(self.byte()?)?;
+        let encoding = KeyframeEncoding::try_from(self.byte()?)?;
+        let duration = self.uint()? as i32;
+        let valid_first = self.uint()?;
+        let valid_last = self.uint()?;
+        let components = self.uint()?;
+        let count = self.uint()?;
+        let width = match encoding {
+            KeyframeEncoding::Float => 4,
+            KeyframeEncoding::Byte => 1,
+            KeyframeEncoding::Short => 2,
+        };
+        // Check the record bounds before the keyframes are allocated.
+        if count == 0 || components > self.0.len() / count / width {
+            return Err(Invalid);
+        }
+        if valid_first >= count || valid_last >= count {
+            return Err(Invalid);
+        }
+        if matches!(interpolation, Interpolation::Slerp | Interpolation::Squad) && components != 4 {
+            return Err(Invalid);
+        }
+        let mut bias = Vec::new();
+        let mut scale = Vec::new();
+        if !matches!(encoding, KeyframeEncoding::Float) {
+            for _ in 0..components {
+                bias.push(self.float()?);
+            }
+            for _ in 0..components {
+                scale.push(self.float()?);
+            }
+        }
+        let mut times = Vec::new();
+        let mut values = Vec::new();
+        for _ in 0..count {
+            times.push(self.uint()? as i32);
+            for k in 0..components {
+                values.push(match encoding {
+                    KeyframeEncoding::Float => self.float()?,
+                    KeyframeEncoding::Byte => bias[k] + scale[k] * (self.byte()? as f32 / 255.0),
+                    KeyframeEncoding::Short => bias[k] + scale[k] * (u16::from_le_bytes(self.take()?) as f32 / 65535.0),
+                });
+            }
+        }
+        Ok(Keyframes {
+            interpolation,
+            repeat_mode,
+            duration,
+            valid_first,
+            valid_last,
+            components,
+            times,
+            values,
+        })
     }
 }

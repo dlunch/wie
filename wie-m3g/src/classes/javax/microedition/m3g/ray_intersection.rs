@@ -5,11 +5,9 @@ use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::render::texture::TEXTURE_UNITS;
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::geometry::{Hit, Ray};
 
-use crate::{
-    classes::javax::microedition::m3g::Node,
-    geometry::{Hit, Ray},
-};
+use crate::classes::javax::microedition::m3g::Node;
 
 // class javax.microedition.m3g.RayIntersection
 #[java_class(name = "javax/microedition/m3g/RayIntersection", public)]

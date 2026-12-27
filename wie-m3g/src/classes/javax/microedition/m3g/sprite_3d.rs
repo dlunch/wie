@@ -6,11 +6,9 @@ use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::{canvas::Color, render::texture::Texture};
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::geometry::SpriteQuad;
 
-use crate::{
-    classes::javax::microedition::m3g::{Appearance, Image2D},
-    geometry::SpriteQuad,
-};
+use crate::classes::javax::microedition::m3g::{Appearance, Image2D};
 
 // class javax.microedition.m3g.Sprite3D
 #[java_class(name = "javax/microedition/m3g/Sprite3D", extends = "javax/microedition/m3g/Node", public)]
