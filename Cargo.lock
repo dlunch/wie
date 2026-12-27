@@ -7739,6 +7739,7 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
