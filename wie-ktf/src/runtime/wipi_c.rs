@@ -9,6 +9,7 @@ use crate::runtime::svc_ids::{WIPICKernelMethodId, WIPICTableId};
 mod context;
 pub mod interface;
 mod method_table;
+pub mod mn;
 mod plugin;
 mod user_memory;
 
@@ -23,6 +24,10 @@ async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm),
         return interface::get_wipic_interfaces(core, &mut KtfWIPICContext::new(core.clone(), system.clone(), jvm.clone()))
             .await?
             .write(core, lr);
+    }
+
+    if table_id == WIPICTableId::Mn {
+        mn::restore_thunk_arguments(core, function_id)?;
     }
 
     let body = method_table::get_method_body(table_id, function_id)

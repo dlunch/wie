@@ -1,6 +1,6 @@
 use core::mem::{offset_of, size_of};
 
-use bytemuck::Zeroable;
+use bytemuck::{Pod, Zeroable};
 use wipi_types::ktf::mn::context::MnThreadContext;
 
 use wie_core_arm::{Allocator, AlternateStack, ArmCore};
@@ -13,17 +13,28 @@ use crate::runtime::{
 
 pub const MN_NATIVE_STACK_SIZE: u32 = 0x10000;
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MnWipicThreadContext {
+    java: MnThreadContext,
+    ptr_wipic_table: u32,
+}
+
 pub fn allocate_thread_context(core: &mut ArmCore) -> Result<(u32, u32, AlternateStack)> {
     let stack = core.allocate_alternate_stack(MN_NATIVE_STACK_SIZE)?;
-    let size = size_of::<MnThreadContext>() as u32;
+    let size = size_of::<MnWipicThreadContext>() as u32;
+    let support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
     let ptr = Allocator::alloc(core, size)?;
     write_generic(
         core,
         ptr,
-        MnThreadContext {
-            native_sp: stack.top(),
-            class_base: IMAGE_BASE,
-            ..MnThreadContext::zeroed()
+        MnWipicThreadContext {
+            java: MnThreadContext {
+                native_sp: stack.top(),
+                class_base: IMAGE_BASE,
+                ..MnThreadContext::zeroed()
+            },
+            ptr_wipic_table: support.ptr_mn_wipic_table,
         },
     )?;
     let mut registers = core.save_context();
@@ -51,6 +62,16 @@ pub fn set_mn_thread_context_slot(core: &mut ArmCore, ptr_slot: u32) -> Result<(
         core,
         SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_mn_thread_context_slot) as u32,
         ptr_slot,
+    )
+}
+
+pub fn set_mn_wipic_table(core: &mut ArmCore, ptr_table: u32) -> Result<()> {
+    let ptr_context = current_mn_thread_context(core)?;
+    write_generic(core, ptr_context + offset_of!(MnWipicThreadContext, ptr_wipic_table) as u32, ptr_table)?;
+    write_generic(
+        core,
+        SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_mn_wipic_table) as u32,
+        ptr_table,
     )
 }
 

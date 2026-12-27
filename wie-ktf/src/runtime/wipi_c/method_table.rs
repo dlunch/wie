@@ -15,7 +15,7 @@ use wie_wipi_c::{
 use crate::runtime::{
     SVC_CATEGORY_INIT, SVC_CATEGORY_WIPIC,
     svc_ids::{InitSvcId, WIPICFsMethodId, WIPICGraphicsMethodId, WIPICKernelMethodId, WIPICTableId},
-    wipi_c::{plugin, user_memory},
+    wipi_c::{mn, plugin, user_memory},
 };
 
 fn gen_stub(id: WIPICWord, name: &'static str) -> WIPICMethodBody {
@@ -299,17 +299,17 @@ pub fn get_media_method_table() -> Vec<WIPICMethodBody> {
     ]
 }
 
-async fn net_reserved1(_: &mut dyn WIPICContext, fd: i32, address: u32, port: u32, a3: u32, cb: u32, param: u32) -> WIPICMethodResult<i32> {
+pub async fn net_reserved1(_: &mut dyn WIPICContext, fd: i32, address: u32, port: u32, a3: u32, cb: u32, param: u32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netReserved1({fd}, {address:#x}, {port}, {a3:#x}, {cb:#x}, {param:#x})");
     Err(WIPICError::Error.into())
 }
 
-async fn net_reserved2(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
+pub async fn net_reserved2(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netReserved2({fd}, {buffer:#x}, {length})");
     Err(WIPICError::Error.into())
 }
 
-async fn net_reserved3(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
+pub async fn net_reserved3(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_netReserved3({fd}, {buffer:#x}, {length})");
     Err(WIPICError::Error.into())
 }
@@ -372,7 +372,7 @@ pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
     ]
 }
 
-fn gen_unk_stub(id: u32, index: u32) -> WIPICMethodBody {
+pub fn gen_unk_stub(id: u32, index: u32) -> WIPICMethodBody {
     let body = move |_: &mut dyn WIPICContext| async move {
         tracing::warn!("stub unk{id}-{index}");
         Ok::<u32, WieError>(0)
@@ -511,6 +511,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICKernelMethodId::GetPlatformVersion => Some(gen_stub(63, "OEMC_knlGetPlatformVersion")),
             WIPICKernelMethodId::GetToken => Some(gen_stub(64, "OEMC_knlGetToken")),
         },
+        WIPICTableId::Mn => Some(mn::get_method_body(function_id)),
         WIPICTableId::UserMemory => get_user_memory_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Util => get_util_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Misc => get_misc_method_table().into_iter().nth(function_id as usize),

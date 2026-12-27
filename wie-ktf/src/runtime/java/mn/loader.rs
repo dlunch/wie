@@ -5,12 +5,21 @@ use bytemuck::pod_read_unaligned;
 use jvm::Jvm;
 use wipi_types::ktf::mn::{MN_IMAGE_MARKER, MnImageDescriptor, MnImageHeader};
 
+use wie_backend::System;
 use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError, read_generic};
 
-use crate::runtime::image::IMAGE_BASE;
+use crate::runtime::{
+    image::IMAGE_BASE,
+    wipi_c::{mn::write_method_table, register_wipic_svc_handler},
+};
 
-use super::{install_mn_platform, linker::link_classes, literals::link_string_literals, thread_context::set_mn_thread_context_slot};
+use super::{
+    install_mn_platform,
+    linker::link_classes,
+    literals::link_string_literals,
+    thread_context::{set_mn_thread_context_slot, set_mn_wipic_table},
+};
 
 pub struct MnImageLayout {
     pub image_offset: usize,
@@ -90,10 +99,13 @@ fn relocate_word(word: &mut [u8; size_of::<u32>()], image_size: u64) -> Result<(
     Ok(())
 }
 
-pub async fn load_mn(core: &mut ArmCore, jvm: &Jvm, header: &[u8]) -> Result<()> {
+pub async fn load_mn(core: &mut ArmCore, system: &System, jvm: &Jvm, header: &[u8]) -> Result<()> {
     let image: MnImageDescriptor = read_generic(core, IMAGE_BASE)?;
     set_mn_thread_context_slot(core, IMAGE_BASE + offset_of!(MnImageDescriptor, marker1) as u32)?;
     tracing::debug!("Loaded MN image at {IMAGE_BASE:#x}, entry {:#x}", image.fn_entry);
+    register_wipic_svc_handler(core, system, jvm)?;
+    let ptr_wipic_table = write_method_table(core)?;
+    set_mn_wipic_table(core, ptr_wipic_table)?;
     let ptr_platform = install_mn_platform(core, jvm, image.ptr_dispatch)?;
     let result = core.run_function::<u32>(image.fn_entry, &[ptr_platform]).await?;
     if result != 0 {
