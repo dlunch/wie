@@ -170,6 +170,8 @@ impl BrewEmulator {
         state.class_id = archive.class_id;
         state.boot_ms = system.platform().now().raw();
         state.random_state = 1;
+        // Handsets load the module into the heap, so it counts as memory in use.
+        state.allocated_bytes = archive.module.len() as u32;
         let mut core = ArmCore::new(options)?;
         Allocator::init(&mut core)?;
         for (name, data) in archive.files.into_iter().chain(additional_archives.into_iter().flatten()) {
