@@ -349,37 +349,31 @@ mod tests {
 
     #[test]
     fn imports_native_skt_metadata_with_and_without_registration() -> anyhow::Result<()> {
-        let mut descriptor = vec![0; 20]; // Format flags and fixed descriptor header.
-        for field in [b"".as_slice(), b"application/x-wipi-app", b"daf", b"1.0.0"] {
-            descriptor.extend_from_slice(&(field.len() as u32).to_le_bytes());
-            descriptor.extend_from_slice(field);
-        }
-        descriptor.extend_from_slice(&[0; 12]);
-        for field in [b"".as_slice(), b"http://example.org/ID12345678.smf?PT=/wipic/"] {
-            descriptor.extend_from_slice(&(field.len() as u32).to_le_bytes());
-            descriptor.extend_from_slice(field);
-        }
         let registry = b"\x01\0\0\0\x1b\0\0\0\0\0\0\0\x07\0\0\0CONTENT\x0a\0\0\0CID00SID01\x16\0\0\0application/x-wipi-app\0\0\0\0\x01\0\0\0\x04\0\0\0\xb0\xa1\xb3\xaa";
-        for registered in [true, false] {
+        let mob = [[0; 12].as_slice(), registry].concat(); // Record sizes precede the registration.
+        for registration in [
+            Some(("package/registry.dat", registry.as_slice())),
+            Some(("package/0000000001.mob", &mob)),
+            None,
+        ] {
             let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
             for (path, data) in [
                 ("package/0000000001.daf", b"".as_slice()),
-                ("package/0000000001.mod", &descriptor),
                 ("package/0000000001.wmr", b"\xad\xde\xce\xfa\x0a\0\0\0\0\0\0\0\x02\0\0\0BM"),
             ] {
                 writer.start_file(path, SimpleFileOptions::default())?;
                 writer.write_all(data)?;
             }
-            if registered {
-                writer.start_file("package/registry.dat", SimpleFileOptions::default())?;
-                writer.write_all(registry)?;
+            if let Some((path, data)) = registration {
+                writer.start_file(path, SimpleFileOptions::default())?;
+                writer.write_all(data)?;
             }
             let bytes = writer.finish()?.into_inner();
             let file_type = determine_file_type("Download.zip", &bytes)?;
             assert!(matches!(file_type, FileType::SktNative));
             let metadata = extract_app_metadata("Download.zip", &bytes, file_type)?;
-            assert_eq!(metadata.id, if registered { "CID00SID01" } else { "ID12345678" });
-            assert_eq!(metadata.title, if registered { "가나" } else { "Download" });
+            assert_eq!(metadata.id, "0000000001");
+            assert_eq!(metadata.title, if registration.is_some() { "가나" } else { "Download" });
             assert_eq!(metadata.icon.as_deref(), Some(b"BM".as_slice()));
         }
         Ok(())
