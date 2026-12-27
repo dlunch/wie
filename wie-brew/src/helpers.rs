@@ -479,6 +479,9 @@ async fn get_aee_version(core: &mut ArmCore, _: &mut Context, dst: u32, capacity
 
 async fn atoi(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
     tracing::debug!("ATOI({src:#x})");
+    if src == 0 {
+        return Ok(0);
+    }
     let bytes = read_null_terminated_string_bytes(core, src)?;
     let trimmed = bytes.trim_ascii_start();
     let (digits, negative) = match trimmed.split_first() {
