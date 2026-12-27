@@ -5,7 +5,7 @@ use wie_util::{Result, WieError};
 use super::{
     Context, R_FAIL, R_NOTSUPPORT, files,
     graphics::{self, image, text},
-    math, memory, network, sound, system,
+    math, memory, network, sound, swerve, system,
 };
 
 // Patterns for `Vm::gnex`.
@@ -296,7 +296,7 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 127) => context.stub_function("ComWriteMedia", 2, R_FAIL),
         (GNEX, 94) => context.stub_function("DecodeImage", 2, 0),
         (GNEX, 254) => context.stub_function("Div32", 2, 0),
-        (GNEX, 255) => context.stub_function("Div64", 2, 0),
+        (GNEX, 255) => context.function("Div64", math::div64).await,
         (GVM, 114) | (GNEX, 270) => context.stub_procedure("Download", 6),
         (GVM, 137) | (GNEX, 271) => context.stub_procedure("Download2", 6),
         (GVM, 36) => context.stub_procedure("DrawDepthQ", 1),
@@ -436,7 +436,7 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 250) => context.stub_function("MelodyWriteData", 4, R_FAIL),
         (GNEX, 481) => context.stub_function("MoA_GetProbability", 2, 0),
         (GNEX, 252) => context.stub_function("Mult32", 2, 0),
-        (GNEX, 253) => context.stub_function("Mult64", 2, 0),
+        (GNEX, 253) => context.function("Mult64", math::mult64).await,
         (GVM, 143) => context.stub_procedure("OemApi", 6),
         (GNEX, 230) => context.stub_function("PBCheckUsing", 1, R_FAIL),
         (GNEX, 229) => context.stub_function("PBDeleteData", 1, R_FAIL),
@@ -676,15 +676,52 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 890) => context.stub_function("cmsRead", 3, 0),
         (GNEX, 889) => context.stub_function("cmsWrite", 3, 0),
         (GNEX, 487) => context.stub_function("swv_animationcontroller_create", 1, 0),
-        (GNEX, 488) => context.stub_procedure("swv_animationcontroller_getActiveIntervalEnd", 2),
-        (GNEX, 489) => context.stub_procedure("swv_animationcontroller_getActiveIntervalStart", 2),
-        (GNEX, 490) => context.stub_procedure("swv_animationcontroller_getPosition", 3),
+        (GNEX, 488) => {
+            context
+                .procedure(
+                    "swv_animationcontroller_getActiveIntervalEnd",
+                    swerve::animationcontroller_get_active_interval_end,
+                )
+                .await
+        }
+        (GNEX, 489) => {
+            context
+                .procedure(
+                    "swv_animationcontroller_getActiveIntervalStart",
+                    swerve::animationcontroller_get_active_interval_start,
+                )
+                .await
+        }
+        (GNEX, 490) => {
+            context
+                .procedure("swv_animationcontroller_getPosition", swerve::animationcontroller_get_position)
+                .await
+        }
         (GNEX, 491) => context.stub_procedure("swv_animationcontroller_getSpeed", 2),
-        (GNEX, 492) => context.stub_procedure("swv_animationcontroller_getWeight", 2),
-        (GNEX, 493) => context.stub_function("swv_animationcontroller_setActiveInterval", 3, 0),
-        (GNEX, 494) => context.stub_function("swv_animationcontroller_setPosition", 3, 0),
+        (GNEX, 492) => {
+            context
+                .procedure("swv_animationcontroller_getWeight", swerve::animationcontroller_get_weight)
+                .await
+        }
+        (GNEX, 493) => {
+            context
+                .function(
+                    "swv_animationcontroller_setActiveInterval",
+                    swerve::animationcontroller_set_active_interval,
+                )
+                .await
+        }
+        (GNEX, 494) => {
+            context
+                .function("swv_animationcontroller_setPosition", swerve::animationcontroller_set_position)
+                .await
+        }
         (GNEX, 495) => context.stub_function("swv_animationcontroller_setSpeed", 3, 0),
-        (GNEX, 496) => context.stub_function("swv_animationcontroller_setWeight", 2, 0),
+        (GNEX, 496) => {
+            context
+                .function("swv_animationcontroller_setWeight", swerve::animationcontroller_set_weight)
+                .await
+        }
         (GNEX, 497) => context.stub_function("swv_animationtrack_create", 3, 0),
         (GNEX, 498) => context.stub_procedure("swv_animationtrack_getController", 2),
         (GNEX, 499) => context.stub_procedure("swv_animationtrack_getKeyframeSequence", 2),
@@ -694,16 +731,16 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 503) => context.stub_procedure("swv_appearance_getCompositingMode", 2),
         (GNEX, 504) => context.stub_procedure("swv_appearance_getFog", 2),
         (GNEX, 505) => context.stub_procedure("swv_appearance_getLayer", 2),
-        (GNEX, 506) => context.stub_procedure("swv_appearance_getMaterial", 2),
+        (GNEX, 506) => context.procedure("swv_appearance_getMaterial", swerve::appearance_get_material).await,
         (GNEX, 507) => context.stub_procedure("swv_appearance_getPolygonMode", 2),
-        (GNEX, 508) => context.stub_function("swv_appearance_getTexture", 3, 0),
+        (GNEX, 508) => context.function("swv_appearance_getTexture", swerve::appearance_get_texture).await,
         (GNEX, 509) => context.stub_procedure("swv_appearance_setCompositingMode", 2),
         (GNEX, 510) => context.stub_procedure("swv_appearance_setFog", 2),
         (GNEX, 511) => context.stub_function("swv_appearance_setLayer", 2, 0),
         (GNEX, 512) => context.stub_procedure("swv_appearance_setMaterial", 2),
         (GNEX, 513) => context.stub_procedure("swv_appearance_setPolygonMode", 2),
         (GNEX, 514) => context.stub_function("swv_appearance_setTexture", 3, 0),
-        (GNEX, 515) => context.stub_function("swv_background_create", 1, 0),
+        (GNEX, 515) => context.function("swv_background_create", swerve::background_create).await,
         (GNEX, 516) => context.stub_procedure("swv_background_getColor", 2),
         (GNEX, 517) => context.stub_procedure("swv_background_getCropHeight", 2),
         (GNEX, 518) => context.stub_procedure("swv_background_getCropWidth", 2),
@@ -714,18 +751,30 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 523) => context.stub_procedure("swv_background_getImageModeY", 2),
         (GNEX, 524) => context.stub_procedure("swv_background_isColorClearEnabled", 2),
         (GNEX, 525) => context.stub_procedure("swv_background_isDepthClearEnabled", 2),
-        (GNEX, 526) => context.stub_procedure("swv_background_setColor", 2),
-        (GNEX, 527) => context.stub_procedure("swv_background_setColorClearEnable", 2),
+        (GNEX, 526) => context.procedure("swv_background_setColor", swerve::background_set_color).await,
+        (GNEX, 527) => {
+            context
+                .procedure("swv_background_setColorClearEnable", swerve::background_set_color_clear_enable)
+                .await
+        }
         (GNEX, 528) => context.stub_function("swv_background_setCrop", 5, 0),
         (GNEX, 529) => context.stub_procedure("swv_background_setDepthClearEnable", 2),
         (GNEX, 530) => context.stub_function("swv_background_setImage", 2, 0),
         (GNEX, 531) => context.stub_function("swv_background_setImageMode", 3, 0),
         (GNEX, 532) => context.stub_function("swv_camera_create", 1, 0),
-        (GNEX, 533) => context.stub_function("swv_camera_getProjectionParams", 4, 0),
-        (GNEX, 534) => context.stub_function("swv_camera_getProjectionTransform", 3, 0),
+        (GNEX, 533) => {
+            context
+                .function("swv_camera_getProjectionParams", swerve::camera_get_projection_params)
+                .await
+        }
+        (GNEX, 534) => {
+            context
+                .function("swv_camera_getProjectionTransform", swerve::camera_get_projection_transform)
+                .await
+        }
         (GNEX, 535) => context.stub_function("swv_camera_setGeneric", 2, 0),
         (GNEX, 536) => context.stub_function("swv_camera_setParallel", 5, 0),
-        (GNEX, 537) => context.stub_function("swv_camera_setPerspective", 5, 0),
+        (GNEX, 537) => context.function("swv_camera_setPerspective", swerve::camera_set_perspective).await,
         (GNEX, 538) => context.stub_function("swv_compositingmode_create", 1, 0),
         (GNEX, 539) => context.stub_procedure("swv_compositingmode_getAlphaThreshold", 2),
         (GNEX, 540) => context.stub_procedure("swv_compositingmode_getBlending", 2),
@@ -744,14 +793,14 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 553) => context.stub_procedure("swv_compositingmode_setDepthWriteEnable", 2),
         (GNEX, 554) => context.stub_function("swv_decompress_AcceptBytes", 3, 0),
         (GNEX, 555) => context.stub_procedure("swv_engine_getEdition", 1),
-        (GNEX, 556) => context.stub_procedure("swv_engine_getHandleType", 2),
+        (GNEX, 556) => context.procedure("swv_engine_getHandleType", swerve::engine_get_handle_type).await,
         (GNEX, 557) => context.stub_procedure("swv_engine_getLastError", 1),
         (GNEX, 558) => context.stub_procedure("swv_engine_getRefCount", 2),
         (GNEX, 559) => context.stub_procedure("swv_engine_getSysInfo", 1),
         (GNEX, 560) => context.stub_procedure("swv_engine_getVersion", 1),
-        (GNEX, 561) => context.stub_function("swv_engine_initialize", 0, 0),
-        (GNEX, 562) => context.stub_procedure("swv_engine_releaseHandle", 1),
-        (GNEX, 563) => context.stub_procedure("swv_engine_uninitialize", 0),
+        (GNEX, 561) => context.function("swv_engine_initialize", swerve::engine_initialize).await,
+        (GNEX, 562) => context.procedure("swv_engine_releaseHandle", swerve::engine_release_handle).await,
+        (GNEX, 563) => context.procedure("swv_engine_uninitialize", swerve::engine_uninitialize).await,
         (GNEX, 564) => context.stub_function("swv_fog_create", 1, 0),
         (GNEX, 565) => context.stub_procedure("swv_fog_getColor", 2),
         (GNEX, 566) => context.stub_procedure("swv_fog_getDensity", 2),
@@ -764,31 +813,35 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 573) => context.stub_function("swv_fog_setMode", 2, 0),
         (GNEX, 574) => context.stub_function("swv_graphics3d_addLight", 4, 0),
         (GNEX, 575) => context.stub_function("swv_graphics3d_clear", 2, 0),
-        (GNEX, 576) => context.stub_procedure("swv_graphics3d_getHeight", 2),
-        (GNEX, 577) => context.stub_function("swv_graphics3d_getInstance", 1, 0),
+        (GNEX, 576) => context.procedure("swv_graphics3d_getHeight", swerve::graphics3d_get_height).await,
+        (GNEX, 577) => context.function("swv_graphics3d_getInstance", swerve::graphics3d_get_instance).await,
         (GNEX, 578) => context.stub_procedure("swv_graphics3d_getPitch", 2),
         (GNEX, 579) => context.stub_procedure("swv_graphics3d_getPixels", 2),
         (GNEX, 580) => context.stub_procedure("swv_graphics3d_getStatistics", 2),
-        (GNEX, 581) => context.stub_procedure("swv_graphics3d_getWidth", 2),
+        (GNEX, 581) => context.procedure("swv_graphics3d_getWidth", swerve::graphics3d_get_width).await,
         (GNEX, 582) => context.stub_function("swv_graphics3d_renderNode", 3, 0),
         (GNEX, 583) => context.stub_function("swv_graphics3d_renderPrimitive", 6, 0),
-        (GNEX, 584) => context.stub_function("swv_graphics3d_renderWorld", 2, 0),
+        (GNEX, 584) => context.function("swv_graphics3d_renderWorld", swerve::graphics3d_render_world).await,
         (GNEX, 585) => context.stub_function("swv_graphics3d_resetLights", 1, 0),
-        (GNEX, 586) => context.stub_function("swv_graphics3d_setBackBufferData", 5, 0),
+        (GNEX, 586) => {
+            context
+                .function("swv_graphics3d_setBackBufferData", swerve::graphics3d_set_back_buffer_data)
+                .await
+        }
         (GNEX, 587) => context.stub_function("swv_graphics3d_setBackBufferImage2D", 2, 0),
         (GNEX, 588) => context.stub_function("swv_graphics3d_setCamera", 3, 0),
         (GNEX, 589) => context.stub_function("swv_graphics3d_setCroppedBackBufferData", 9, 0),
         (GNEX, 590) => context.stub_function("swv_graphics3d_setDepthRange", 3, 0),
         (GNEX, 591) => context.stub_function("swv_graphics3d_setHints", 3, 0),
         (GNEX, 592) => context.stub_function("swv_graphics3d_setLight", 4, 0),
-        (GNEX, 593) => context.stub_function("swv_graphics3d_setViewport", 5, 0),
+        (GNEX, 593) => context.function("swv_graphics3d_setViewport", swerve::graphics3d_set_viewport).await,
         (GNEX, 594) => context.stub_procedure("swv_graphics3d_updateBackBufferData", 2),
         (GNEX, 595) => context.stub_function("swv_group_addChild", 2, 0),
         (GNEX, 596) => context.stub_function("swv_group_create", 1, 0),
-        (GNEX, 597) => context.stub_function("swv_group_getChild", 3, 0),
-        (GNEX, 598) => context.stub_procedure("swv_group_getChildCount", 2),
+        (GNEX, 597) => context.function("swv_group_getChild", swerve::group_get_child).await,
+        (GNEX, 598) => context.procedure("swv_group_getChildCount", swerve::group_get_child_count).await,
         (GNEX, 599) => context.stub_function("swv_group_pickCamera", 7, 0),
-        (GNEX, 600) => context.stub_function("swv_group_pickNode", 6, 0),
+        (GNEX, 600) => context.function("swv_group_pickNode", swerve::group_pick_node).await,
         (GNEX, 601) => context.stub_function("swv_group_removeChild", 2, 0),
         (GNEX, 602) => context.stub_function("swv_image2d_create", 6, 0),
         (GNEX, 603) => context.stub_function("swv_image2d_createMutable", 4, 0),
@@ -796,10 +849,10 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 605) => context.stub_function("swv_image2d_createUninitialized", 5, 0),
         (GNEX, 606) => context.stub_procedure("swv_image2d_getAlpha", 2),
         (GNEX, 607) => context.stub_procedure("swv_image2d_getFormat", 2),
-        (GNEX, 608) => context.stub_procedure("swv_image2d_getHeight", 2),
+        (GNEX, 608) => context.procedure("swv_image2d_getHeight", swerve::image2d_get_height).await,
         (GNEX, 609) => context.stub_procedure("swv_image2d_getPalette", 2),
         (GNEX, 610) => context.stub_procedure("swv_image2d_getPixels", 2),
-        (GNEX, 611) => context.stub_procedure("swv_image2d_getWidth", 2),
+        (GNEX, 611) => context.procedure("swv_image2d_getWidth", swerve::image2d_get_width).await,
         (GNEX, 612) => context.stub_procedure("swv_image2d_isMutable", 2),
         (GNEX, 613) => context.stub_function("swv_image2d_set", 7, 0),
         (GNEX, 614) => context.stub_function("swv_keyframesequence_create", 4, 0),
@@ -827,14 +880,14 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 787) => context.stub_function("swv_loader_create", 1, 0),
         (GNEX, 790) => context.stub_function("swv_loader_getRoot", 2, 0),
         (GNEX, 789) => context.stub_function("swv_loader_getRootCount", 1, 0),
-        (GNEX, 786) => context.stub_function("swv_loader_load", 2, 0),
+        (GNEX, 786) => context.function("swv_loader_load", swerve::loader_load).await,
         (GNEX, 788) => context.stub_function("swv_loader_loadNamed", 4, 0),
         (GNEX, 791) => context.stub_procedure("swv_loader_release", 1),
         (GNEX, 636) => context.stub_function("swv_material_create", 1, 0),
         (GNEX, 637) => context.stub_function("swv_material_getColor", 3, 0),
         (GNEX, 638) => context.stub_procedure("swv_material_getShininess", 2),
         (GNEX, 639) => context.stub_procedure("swv_material_isVertexColorTrackingEnabled", 2),
-        (GNEX, 640) => context.stub_function("swv_material_setColor", 3, 0),
+        (GNEX, 640) => context.function("swv_material_setColor", swerve::material_set_color).await,
         (GNEX, 641) => context.stub_function("swv_material_setShininess", 2, 0),
         (GNEX, 642) => context.stub_procedure("swv_material_setVertexColorTrackingEnable", 2),
         (GNEX, 643) => context.stub_function("swv_mesh_createMultiSubmesh", 6, 0),
@@ -842,41 +895,49 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 645) => context.stub_function("swv_mesh_getAppearance", 3, 0),
         (GNEX, 646) => context.stub_function("swv_mesh_getIndexBuffer", 3, 0),
         (GNEX, 647) => context.stub_procedure("swv_mesh_getSubmeshCount", 2),
-        (GNEX, 648) => context.stub_procedure("swv_mesh_getVertexBuffer", 2),
-        (GNEX, 649) => context.stub_function("swv_mesh_setAppearance", 3, 0),
+        (GNEX, 648) => context.procedure("swv_mesh_getVertexBuffer", swerve::mesh_get_vertex_buffer).await,
+        (GNEX, 649) => context.function("swv_mesh_setAppearance", swerve::mesh_set_appearance).await,
         (GNEX, 650) => context.stub_function("swv_morphingmesh_createMultiSubmesh", 8, 0),
         (GNEX, 651) => context.stub_function("swv_morphingmesh_createSingleSubmesh", 6, 0),
         (GNEX, 652) => context.stub_function("swv_morphingmesh_getMorphTarget", 3, 0),
         (GNEX, 653) => context.stub_procedure("swv_morphingmesh_getMorphTargetCount", 2),
         (GNEX, 654) => context.stub_function("swv_morphingmesh_getWeights", 3, 0),
         (GNEX, 655) => context.stub_function("swv_morphingmesh_setWeights", 3, 0),
-        (GNEX, 656) => context.stub_function("swv_node_align", 2, 0),
+        (GNEX, 656) => context.function("swv_node_align", swerve::node_align).await,
         (GNEX, 657) => context.stub_procedure("swv_node_getAlphaFactor", 2),
-        (GNEX, 658) => context.stub_procedure("swv_node_getParent", 2),
+        (GNEX, 658) => context.procedure("swv_node_getParent", swerve::node_get_parent).await,
         (GNEX, 659) => context.stub_procedure("swv_node_getScope", 2),
-        (GNEX, 660) => context.stub_function("swv_node_getTransformTo", 4, 0),
+        (GNEX, 660) => context.function("swv_node_getTransformTo", swerve::node_get_transform_to).await,
         (GNEX, 661) => context.stub_procedure("swv_node_isPickingEnabled", 2),
-        (GNEX, 662) => context.stub_procedure("swv_node_isRenderingEnabled", 2),
+        (GNEX, 662) => context.procedure("swv_node_isRenderingEnabled", swerve::node_is_rendering_enabled).await,
         (GNEX, 663) => context.stub_function("swv_node_setAlignment", 5, 0),
-        (GNEX, 664) => context.stub_function("swv_node_setAlphaFactor", 2, 0),
-        (GNEX, 665) => context.stub_procedure("swv_node_setPickingEnable", 2),
-        (GNEX, 666) => context.stub_procedure("swv_node_setRenderingEnable", 2),
+        (GNEX, 664) => context.function("swv_node_setAlphaFactor", swerve::node_set_alpha_factor).await,
+        (GNEX, 665) => context.procedure("swv_node_setPickingEnable", swerve::node_set_picking_enable).await,
+        (GNEX, 666) => context.procedure("swv_node_setRenderingEnable", swerve::node_set_rendering_enable).await,
         (GNEX, 667) => context.stub_procedure("swv_node_setScope", 2),
         (GNEX, 668) => context.stub_function("swv_object3d_addAnimationTrack", 2, 0),
-        (GNEX, 669) => context.stub_function("swv_object3d_animate", 3, 0),
+        (GNEX, 669) => context.function("swv_object3d_animate", swerve::object3d_animate).await,
         (GNEX, 682) => context.stub_function("swv_object3d_duplicate", 2, 0),
-        (GNEX, 670) => context.stub_procedure("swv_object3d_find", 3),
+        (GNEX, 670) => context.procedure("swv_object3d_find", swerve::object3d_find).await,
         (GNEX, 671) => context.stub_function("swv_object3d_getAnimationTrack", 3, 0),
         (GNEX, 672) => context.stub_procedure("swv_object3d_getAnimationTrackCount", 2),
         (GNEX, 673) => context.stub_procedure("swv_object3d_getReferences", 4),
-        (GNEX, 674) => context.stub_procedure("swv_object3d_getUserID", 2),
-        (GNEX, 675) => context.stub_procedure("swv_object3d_getUserParameter", 5),
+        (GNEX, 674) => context.procedure("swv_object3d_getUserID", swerve::object3d_get_user_id).await,
+        (GNEX, 675) => {
+            context
+                .procedure("swv_object3d_getUserParameter", swerve::object3d_get_user_parameter)
+                .await
+        }
         (GNEX, 676) => context.stub_procedure("swv_object3d_getUserParameterID", 3),
         (GNEX, 677) => context.stub_procedure("swv_object3d_getUserParameterValue", 5),
         (GNEX, 678) => context.stub_function("swv_object3d_removeAnimationTrack", 2, 0),
         (GNEX, 679) => context.stub_procedure("swv_object3d_removeUserParameters", 1),
         (GNEX, 680) => context.stub_procedure("swv_object3d_setUserID", 2),
-        (GNEX, 681) => context.stub_function("swv_object3d_setUserParameter", 4, 0),
+        (GNEX, 681) => {
+            context
+                .function("swv_object3d_setUserParameter", swerve::object3d_set_user_parameter)
+                .await
+        }
         (GNEX, 683) => context.stub_function("swv_polygonmode_create", 1, 0),
         (GNEX, 684) => context.stub_procedure("swv_polygonmode_getCulling", 2),
         (GNEX, 685) => context.stub_procedure("swv_polygonmode_getShading", 2),
@@ -888,14 +949,26 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 691) => context.stub_function("swv_polygonmode_setShading", 2, 0),
         (GNEX, 692) => context.stub_procedure("swv_polygonmode_setTwoSidedLightingEnable", 2),
         (GNEX, 693) => context.stub_function("swv_polygonmode_setWinding", 2, 0),
-        (GNEX, 694) => context.stub_function("swv_rayintersection_create", 1, 0),
-        (GNEX, 695) => context.stub_procedure("swv_rayintersection_getDistance", 2),
-        (GNEX, 696) => context.stub_procedure("swv_rayintersection_getIntersected", 2),
+        (GNEX, 694) => context.function("swv_rayintersection_create", swerve::rayintersection_create).await,
+        (GNEX, 695) => {
+            context
+                .procedure("swv_rayintersection_getDistance", swerve::rayintersection_get_distance)
+                .await
+        }
+        (GNEX, 696) => {
+            context
+                .procedure("swv_rayintersection_getIntersected", swerve::rayintersection_get_intersected)
+                .await
+        }
         (GNEX, 697) => context.stub_procedure("swv_rayintersection_getNormalX", 2),
         (GNEX, 698) => context.stub_procedure("swv_rayintersection_getNormalY", 2),
         (GNEX, 699) => context.stub_procedure("swv_rayintersection_getNormalZ", 2),
-        (GNEX, 700) => context.stub_function("swv_rayintersection_getRay", 3, 0),
-        (GNEX, 701) => context.stub_procedure("swv_rayintersection_getSubmeshIndex", 2),
+        (GNEX, 700) => context.function("swv_rayintersection_getRay", swerve::rayintersection_get_ray).await,
+        (GNEX, 701) => {
+            context
+                .procedure("swv_rayintersection_getSubmeshIndex", swerve::rayintersection_get_submesh_index)
+                .await
+        }
         (GNEX, 702) => context.stub_function("swv_rayintersection_getTextureS", 3, 0),
         (GNEX, 703) => context.stub_function("swv_rayintersection_getTextureT", 3, 0),
         (GNEX, 704) => context.stub_function("swv_skinnedmesh_addTransform", 5, 0),
@@ -930,10 +1003,10 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 733) => context.stub_function("swv_texture2d_setFiltering", 3, 0),
         (GNEX, 734) => context.stub_function("swv_texture2d_setImage", 2, 0),
         (GNEX, 735) => context.stub_function("swv_texture2d_setWrapping", 3, 0),
-        (GNEX, 736) => context.stub_function("swv_transform_create", 1, 0),
+        (GNEX, 736) => context.function("swv_transform_create", swerve::transform_create).await,
         (GNEX, 737) => context.stub_function("swv_transform_createCopy", 2, 0),
         (GNEX, 738) => context.stub_function("swv_transform_get", 3, 0),
-        (GNEX, 739) => context.stub_function("swv_transform_invert", 1, 0),
+        (GNEX, 739) => context.function("swv_transform_invert", swerve::transform_invert).await,
         (GNEX, 740) => context.stub_function("swv_transform_postMultiply", 2, 0),
         (GNEX, 741) => context.stub_function("swv_transform_postRotate", 2, 0),
         (GNEX, 742) => context.stub_function("swv_transform_postRotateQuat", 2, 0),
@@ -942,21 +1015,45 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 745) => context.stub_procedure("swv_transform_setIdentity", 1),
         (GNEX, 746) => context.stub_function("swv_transform_setMatrix", 3, 0),
         (GNEX, 747) => context.stub_function("swv_transform_setTransform", 2, 0),
-        (GNEX, 748) => context.stub_function("swv_transform_transform", 5, 0),
-        (GNEX, 749) => context.stub_function("swv_transform_transformPoints", 3, 0),
+        (GNEX, 748) => context.function("swv_transform_transform", swerve::transform_transform).await,
+        (GNEX, 749) => {
+            context
+                .function("swv_transform_transformPoints", swerve::transform_transform_points)
+                .await
+        }
         (GNEX, 750) => context.stub_procedure("swv_transform_transpose", 1),
-        (GNEX, 751) => context.stub_function("swv_transformable_getCompositeTransform", 2, 0),
-        (GNEX, 752) => context.stub_procedure("swv_transformable_getOrientation", 2),
+        (GNEX, 751) => {
+            context
+                .function("swv_transformable_getCompositeTransform", swerve::transformable_get_composite_transform)
+                .await
+        }
+        (GNEX, 752) => {
+            context
+                .procedure("swv_transformable_getOrientation", swerve::transformable_get_orientation)
+                .await
+        }
         (GNEX, 753) => context.stub_function("swv_transformable_getScale", 2, 0),
         (GNEX, 754) => context.stub_function("swv_transformable_getTransform", 2, 0),
-        (GNEX, 755) => context.stub_procedure("swv_transformable_getTranslation", 2),
+        (GNEX, 755) => {
+            context
+                .procedure("swv_transformable_getTranslation", swerve::transformable_get_translation)
+                .await
+        }
         (GNEX, 756) => context.stub_function("swv_transformable_postRotate", 2, 0),
-        (GNEX, 757) => context.stub_function("swv_transformable_preRotate", 2, 0),
+        (GNEX, 757) => context.function("swv_transformable_preRotate", swerve::transformable_pre_rotate).await,
         (GNEX, 758) => context.stub_function("swv_transformable_scale", 2, 0),
-        (GNEX, 759) => context.stub_function("swv_transformable_setOrientation", 2, 0),
-        (GNEX, 760) => context.stub_function("swv_transformable_setScale", 2, 0),
+        (GNEX, 759) => {
+            context
+                .function("swv_transformable_setOrientation", swerve::transformable_set_orientation)
+                .await
+        }
+        (GNEX, 760) => context.function("swv_transformable_setScale", swerve::transformable_set_scale).await,
         (GNEX, 761) => context.stub_function("swv_transformable_setTransform", 2, 0),
-        (GNEX, 762) => context.stub_function("swv_transformable_setTranslation", 2, 0),
+        (GNEX, 762) => {
+            context
+                .function("swv_transformable_setTranslation", swerve::transformable_set_translation)
+                .await
+        }
         (GNEX, 763) => context.stub_function("swv_transformable_translate", 2, 0),
         (GNEX, 764) => context.stub_function("swv_trianglestriparray_createExplicit", 5, 0),
         (GNEX, 765) => context.stub_function("swv_trianglestriparray_createImplicit", 4, 0),
@@ -967,19 +1064,31 @@ pub async fn call(context: &mut Context<'_>, number: u32) -> Result<bool> {
         (GNEX, 772) => context.stub_procedure("swv_vertexbuffer_getColors", 2),
         (GNEX, 774) => context.stub_procedure("swv_vertexbuffer_getDefaultColor", 2),
         (GNEX, 770) => context.stub_procedure("swv_vertexbuffer_getNormals", 2),
-        (GNEX, 777) => context.stub_function("swv_vertexbuffer_getPositions", 4, 0),
+        (GNEX, 777) => {
+            context
+                .function("swv_vertexbuffer_getPositions", swerve::vertexbuffer_get_positions)
+                .await
+        }
         (GNEX, 779) => context.stub_function("swv_vertexbuffer_getTexCoords", 5, 0),
-        (GNEX, 776) => context.stub_procedure("swv_vertexbuffer_getVertexCount", 2),
+        (GNEX, 776) => {
+            context
+                .procedure("swv_vertexbuffer_getVertexCount", swerve::vertexbuffer_get_vertex_count)
+                .await
+        }
         (GNEX, 773) => context.stub_function("swv_vertexbuffer_setColors", 2, 0),
-        (GNEX, 775) => context.stub_procedure("swv_vertexbuffer_setDefaultColor", 2),
+        (GNEX, 775) => {
+            context
+                .procedure("swv_vertexbuffer_setDefaultColor", swerve::vertexbuffer_set_default_color)
+                .await
+        }
         (GNEX, 771) => context.stub_function("swv_vertexbuffer_setNormals", 2, 0),
         (GNEX, 778) => context.stub_function("swv_vertexbuffer_setPositions", 5, 0),
         (GNEX, 780) => context.stub_function("swv_vertexbuffer_setTexCoords", 6, 0),
         (GNEX, 781) => context.stub_function("swv_world_create", 1, 0),
-        (GNEX, 782) => context.stub_procedure("swv_world_getActiveCamera", 2),
-        (GNEX, 783) => context.stub_procedure("swv_world_getBackground", 2),
-        (GNEX, 784) => context.stub_function("swv_world_setActiveCamera", 2, 0),
-        (GNEX, 785) => context.stub_procedure("swv_world_setBackground", 2),
+        (GNEX, 782) => context.procedure("swv_world_getActiveCamera", swerve::world_get_active_camera).await,
+        (GNEX, 783) => context.procedure("swv_world_getBackground", swerve::world_get_background).await,
+        (GNEX, 784) => context.function("swv_world_setActiveCamera", swerve::world_set_active_camera).await,
+        (GNEX, 785) => context.procedure("swv_world_setBackground", swerve::world_set_background).await,
         (gnex, number) => Err(WieError::Unimplemented(format!(
             "{} library number {number}",
             if gnex { "GNEX" } else { "GVM" }

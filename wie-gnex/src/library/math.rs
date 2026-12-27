@@ -1,8 +1,43 @@
+use core::ops::Mul;
+
 use wie_backend::System;
 use wie_util::{Result, WieError};
 
-use super::{Context, memory::cells};
+use super::{Argument, Context, ReturnValue, memory::cells};
 use crate::vm::Vm;
+
+/// A 16.16 fixed-point number.
+#[derive(Clone, Copy, Debug)]
+pub struct Fixed(i32);
+
+impl Fixed {
+    const FRACTION_BITS: u32 = 16;
+
+    fn checked_div(self, divisor: Self) -> Option<Self> {
+        let quotient = (i64::from(self.0) << Self::FRACTION_BITS).checked_div(divisor.0.into())?;
+        Some(Self(quotient as i32))
+    }
+}
+
+impl Mul for Fixed {
+    type Output = Self;
+
+    fn mul(self, factor: Self) -> Self {
+        Self(((i64::from(self.0) * i64::from(factor.0)) >> Self::FRACTION_BITS) as i32)
+    }
+}
+
+impl Argument for Fixed {
+    fn from_cell(cell: i32) -> Self {
+        Self(cell)
+    }
+}
+
+impl ReturnValue for Fixed {
+    fn into_cell(self) -> i32 {
+        self.0
+    }
+}
 
 pub async fn abs(_context: &mut Context<'_>, value: i32) -> Result<i32> {
     tracing::debug!("Abs({value})");
@@ -225,16 +260,28 @@ pub async fn make_float(_context: &mut Context<'_>, mantissa: i32, exponent: i32
     Ok(mantissa as f32 * libm::powf(10.0, exponent as f32))
 }
 
-pub async fn fixed_to_float(_context: &mut Context<'_>, value: i32) -> Result<f32> {
-    tracing::debug!("FixedToFloat({value})");
+pub async fn fixed_to_float(_context: &mut Context<'_>, value: Fixed) -> Result<f32> {
+    tracing::debug!("FixedToFloat({value:?})");
 
-    Ok(value as f32 / 65536.0)
+    Ok(value.0 as f32 / (1 << Fixed::FRACTION_BITS) as f32)
 }
 
-pub async fn float_to_fixed(_context: &mut Context<'_>, value: f32) -> Result<i32> {
+pub async fn float_to_fixed(_context: &mut Context<'_>, value: f32) -> Result<Fixed> {
     tracing::debug!("FloatToFixed({value})");
 
-    Ok((value * 65536.0) as i32)
+    Ok(Fixed((value * (1 << Fixed::FRACTION_BITS) as f32) as i32))
+}
+
+pub async fn mult64(_context: &mut Context<'_>, a: Fixed, b: Fixed) -> Result<Fixed> {
+    tracing::debug!("Mult64({a:?}, {b:?})");
+
+    Ok(a * b)
+}
+
+pub async fn div64(_context: &mut Context<'_>, a: Fixed, b: Fixed) -> Result<Fixed> {
+    tracing::debug!("Div64({a:?}, {b:?})");
+
+    a.checked_div(b).ok_or_else(|| WieError::FatalError("Division by zero in Div64".into()))
 }
 
 pub async fn float_to_int(_context: &mut Context<'_>, value: f32) -> Result<i32> {
@@ -328,4 +375,19 @@ pub async fn compare_float(_context: &mut Context<'_>, a: f32, b: f32, condition
         0 => a != b,
         flags => (flags & 1 != 0 && a == b) || (flags & 2 != 0 && a < b) || (flags & 4 != 0 && a > b),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fixed;
+
+    #[test]
+    fn fixed_product_rounds_down_and_quotient_toward_zero() {
+        let (three_halves, minus_epsilon) = (Fixed(0x18000), Fixed(-1));
+
+        assert_eq!((Fixed(300 << 16) * Fixed(-200 << 15)).0, -30000 << 16);
+        assert_eq!((minus_epsilon * three_halves).0, -2);
+        assert_eq!(minus_epsilon.checked_div(three_halves).unwrap().0, 0);
+        assert!(three_halves.checked_div(Fixed(0)).is_none());
+    }
 }

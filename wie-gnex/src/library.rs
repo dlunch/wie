@@ -5,6 +5,7 @@ mod math;
 mod memory;
 mod network;
 mod sound;
+mod swerve;
 mod system;
 
 use alloc::format;
@@ -12,7 +13,7 @@ use alloc::format;
 use wie_backend::{Options, System};
 use wie_util::{Result, WieError};
 
-use self::{files::Files, graphics::Graphics, memory::Heap, sound::Sound, system::Device};
+use self::{files::Files, graphics::Graphics, memory::Heap, sound::Sound, swerve::scene::Scene, system::Device};
 use crate::{emulator::Events, vm::Vm};
 
 // The SDK's generic failure and unsupported-feature results (`S_*_R_FAIL`, `S_*_R_NOTSUPPORT` in SScript.h).
@@ -25,6 +26,7 @@ pub struct Library {
     files: Files,
     sound: Sound,
     heap: Heap,
+    scene: Scene,
 }
 
 impl Library {
@@ -35,6 +37,7 @@ impl Library {
             files: Files::default(),
             sound: Sound::default(),
             heap: Heap::default(),
+            scene: Scene::default(),
         }
     }
 

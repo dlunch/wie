@@ -35,6 +35,7 @@ pub enum BlendEquation {
     ReverseSubtract,
 }
 
+#[derive(Clone, Copy)]
 pub enum Cull {
     Front,
     Back,

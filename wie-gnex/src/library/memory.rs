@@ -22,6 +22,35 @@ impl Heap {
         let media = vm.media.entries.iter().filter(|m| m.variable).map(|m| m.extent.len()).sum::<usize>();
         HEAP_BYTES.saturating_sub(ints + media)
     }
+
+    /// The address of a new zeroed buffer of `size` integers, or 0 when it does not fit.
+    pub fn allocate(&mut self, vm: &mut Vm, size: i32) -> i32 {
+        if size as usize > self.free_bytes(vm) / 4 {
+            return 0;
+        }
+        if size <= 0 {
+            return 0;
+        }
+        let mut start = *self.start.get_or_insert(vm.cells.len());
+        for (&base, &len) in &self.allocations {
+            if base - start >= size as usize {
+                break;
+            }
+            start = base + len;
+        }
+        let Some(end) = start.checked_add(size as usize).filter(|n| *n <= i32::MAX as usize) else {
+            return 0;
+        };
+        if end > vm.cells.len() {
+            if vm.cells.try_reserve(end - vm.cells.len()).is_err() {
+                return 0;
+            }
+            vm.cells.resize(end, 0);
+        }
+        vm.cells[start..end].fill(0);
+        self.allocations.insert(start, size as usize);
+        start as i32
+    }
 }
 
 pub fn range(start: i32, length: usize, limit: usize) -> Result<Range<usize>> {
@@ -100,33 +129,7 @@ pub async fn get_free_memory(context: &mut Context<'_>) -> Result<i32> {
 pub async fn malloc_int(context: &mut Context<'_>, size: i32) -> Result<i32> {
     tracing::debug!("MallocInt({size})");
 
-    let heap = &mut context.library.heap;
-    let vm = &mut *context.vm;
-    if size as usize > heap.free_bytes(vm) / 4 {
-        return Ok(0);
-    }
-    if size <= 0 {
-        return Ok(0);
-    }
-    let mut start = *heap.start.get_or_insert(vm.cells.len());
-    for (&base, &len) in &heap.allocations {
-        if base - start >= size as usize {
-            break;
-        }
-        start = base + len;
-    }
-    let Some(end) = start.checked_add(size as usize).filter(|n| *n <= i32::MAX as usize) else {
-        return Ok(0);
-    };
-    if end > vm.cells.len() {
-        if vm.cells.try_reserve(end - vm.cells.len()).is_err() {
-            return Ok(0);
-        }
-        vm.cells.resize(end, 0);
-    }
-    vm.cells[start..end].fill(0);
-    heap.allocations.insert(start, size as usize);
-    Ok(start as i32)
+    Ok(context.library.heap.allocate(context.vm, size))
 }
 
 pub async fn free_int(context: &mut Context<'_>, address: i32) -> Result<i32> {
