@@ -30,6 +30,9 @@ macro_rules! stub {
 mod archive;
 mod billing;
 mod bitmap;
+mod database;
+mod db_mgr;
+mod db_record;
 mod display;
 mod file;
 mod file_mgr;
@@ -78,6 +81,9 @@ const GRAPHICS: u32 = 14;
 const TEXT: u32 = 15;
 const TAPI: u32 = 16;
 const BITMAP: u32 = 17;
+const DBMGR: u32 = 18;
+const DATABASE: u32 = 19;
+const DBRECORD: u32 = 20;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -201,6 +207,9 @@ impl BrewEmulator {
             (TEXT, text_ctl::METHODS),
             (TAPI, tapi::METHODS),
             (BITMAP, bitmap::METHODS),
+            (DBMGR, db_mgr::METHODS),
+            (DATABASE, database::METHODS),
+            (DBRECORD, db_record::METHODS),
         ] {
             state.tables[category as usize] = table(&mut core, category, methods, &ctx)?;
         }
