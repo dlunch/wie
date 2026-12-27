@@ -7590,6 +7590,7 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7631,6 +7632,7 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
 ]
@@ -7722,6 +7724,7 @@ dependencies = [
  "wie-skvm",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7792,13 +7795,25 @@ dependencies = [
  "encoding_rs",
  "futures-test",
  "glam",
- "jvm",
  "test-utils",
  "tracing",
  "wie-backend",
- "wie-core-arm",
  "wie-micro3d",
  "wie-util",
+ "wipi-types",
+]
+
+[[package]]
+name = "wie-wipi-c-runtime"
+version = "0.3.7"
+dependencies = [
+ "async-trait",
+ "jvm",
+ "tracing",
+ "wie-backend",
+ "wie-core-arm",
+ "wie-util",
+ "wie-wipi-c",
  "wipi-types",
 ]
 

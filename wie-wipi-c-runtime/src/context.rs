@@ -7,8 +7,7 @@ use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 use wie_backend::{Event, Instant, System};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, ByteWrite, Result, WieError};
-
-use crate::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
+use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
 /// Heap block behind a handle, including the header its carrier puts before the payload.
 pub struct WIPICAllocation {

@@ -13,12 +13,10 @@ encoding_rs = { workspace = true }
 glam = { workspace = true }
 tracing = { workspace = true }
 
-jvm = { workspace = true }
 wipi-types = { workspace = true }
 
 wie-util = { workspace = true }
 wie-backend = { workspace = true }
-wie-core-arm = { workspace = true }
 wie-micro3d = { workspace = true }
 
 [dev-dependencies]
