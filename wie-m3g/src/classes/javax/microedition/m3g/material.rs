@@ -7,6 +7,7 @@ use wie_backend::{
     render::lighting::Material as RenderMaterial,
 };
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::lighting::MaterialColors;
 
 // class javax.microedition.m3g.Material
 #[java_class(name = "javax/microedition/m3g/Material", extends = "javax/microedition/m3g/Object3D", public)]
@@ -35,10 +36,10 @@ pub struct Material {
 
 #[java_methods]
 impl Material {
-    pub const AMBIENT: i32 = 1024;
-    pub const DIFFUSE: i32 = 2048;
-    pub const EMISSIVE: i32 = 4096;
-    pub const SPECULAR: i32 = 8192;
+    pub const AMBIENT: i32 = MaterialColors::AMBIENT.bits();
+    pub const DIFFUSE: i32 = MaterialColors::DIFFUSE.bits();
+    pub const EMISSIVE: i32 = MaterialColors::EMISSIVE.bits();
+    pub const SPECULAR: i32 = MaterialColors::SPECULAR.bits();
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -70,21 +71,21 @@ impl Material {
     async fn set_color(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, target: i32, argb: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Material::setColor({this:?}, {target}, {argb})");
 
-        if target == 0 || target & !(Self::AMBIENT | Self::DIFFUSE | Self::EMISSIVE | Self::SPECULAR) != 0 {
+        let Some(target) = MaterialColors::from_bits(target).filter(|target| !target.is_empty()) else {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "color target").await);
-        }
-        if target & Self::AMBIENT != 0 {
+        };
+        if target.contains(MaterialColors::AMBIENT) {
             jvm.put_field(&this, "javax/microedition/m3g/Material", "ambient", "I", argb & 0xffffff)
                 .await?;
         }
-        if target & Self::DIFFUSE != 0 {
+        if target.contains(MaterialColors::DIFFUSE) {
             jvm.put_field(&this, "javax/microedition/m3g/Material", "diffuse", "I", argb).await?;
         }
-        if target & Self::EMISSIVE != 0 {
+        if target.contains(MaterialColors::EMISSIVE) {
             jvm.put_field(&this, "javax/microedition/m3g/Material", "emissive", "I", argb & 0xffffff)
                 .await?;
         }
-        if target & Self::SPECULAR != 0 {
+        if target.contains(MaterialColors::SPECULAR) {
             jvm.put_field(&this, "javax/microedition/m3g/Material", "specular", "I", argb & 0xffffff)
                 .await?;
         }

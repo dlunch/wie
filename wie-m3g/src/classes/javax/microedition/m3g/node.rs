@@ -6,6 +6,7 @@ use jvm_class_proto::{java_class, java_methods};
 use libm::atan2f;
 
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::alignment::AlignmentTarget;
 
 use crate::classes::javax::microedition::m3g::{Object3D, Transform, Transformable};
 
@@ -44,11 +45,11 @@ pub struct Node {
 
 #[java_methods]
 impl Node {
-    const NONE: i32 = 144;
-    const ORIGIN: i32 = 145;
-    const X_AXIS: i32 = 146;
-    const Y_AXIS: i32 = 147;
-    const Z_AXIS: i32 = 148;
+    const NONE: i32 = AlignmentTarget::None as i32;
+    const ORIGIN: i32 = AlignmentTarget::Origin as i32;
+    const X_AXIS: i32 = AlignmentTarget::XAxis as i32;
+    const Y_AXIS: i32 = AlignmentTarget::YAxis as i32;
+    const Z_AXIS: i32 = AlignmentTarget::ZAxis as i32;
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Node::<clinit>()");
@@ -214,8 +215,8 @@ impl Node {
 
         let z = z_ref.instance.as_ref().map(|node| node.identity());
         let y = y_ref.instance.as_ref().map(|node| node.identity());
-        if !(Self::NONE..=Self::Z_AXIS).contains(&z_target)
-            || !(Self::NONE..=Self::Z_AXIS).contains(&y_target)
+        if AlignmentTarget::try_from(z_target).is_err()
+            || AlignmentTarget::try_from(y_target).is_err()
             || z == Some(this.identity())
             || y == Some(this.identity())
             || (z == y && z_target == y_target && z_target != Self::NONE)
@@ -295,7 +296,9 @@ impl Node {
     async fn align_node(jvm: &Jvm, node: &ClassInstanceRef<Node>, reference: &ClassInstanceRef<Node>) -> JvmResult<()> {
         let z_target: i32 = jvm.get_field(node, "javax/microedition/m3g/Node", "zTarget", "I").await?;
         let y_target: i32 = jvm.get_field(node, "javax/microedition/m3g/Node", "yTarget", "I").await?;
-        if z_target == Self::NONE && y_target == Self::NONE {
+        let z_target = AlignmentTarget::try_from(z_target).unwrap_or(AlignmentTarget::None);
+        let y_target = AlignmentTarget::try_from(y_target).unwrap_or(AlignmentTarget::None);
+        if z_target == AlignmentTarget::None && y_target == AlignmentTarget::None {
             return Ok(());
         }
         let parent: ClassInstanceRef<Node> = jvm
@@ -303,7 +306,7 @@ impl Node {
             .await?;
         let mut rotation = Quat::IDENTITY;
         for (target, reference_field, axis) in [(z_target, "zRef", Vec3::Z), (y_target, "yRef", Vec3::Y)] {
-            if target == Self::NONE {
+            if target == AlignmentTarget::None {
                 continue;
             }
             let own_reference: ClassInstanceRef<Node> = jvm
@@ -318,7 +321,7 @@ impl Node {
             };
             // The aligned frame starts at T, independent of the previous R, scale and general transform.
             let direction = match target {
-                Self::ORIGIN => {
+                AlignmentTarget::Origin => {
                     let translation: ClassInstanceRef<Array<f32>> =
                         jvm.get_field(node, "javax/microedition/m3g/Transformable", "translation", "[F").await?;
                     let mut origin = matrix.w_axis.truncate();
@@ -328,15 +331,15 @@ impl Node {
                     }
                     origin
                 }
-                Self::X_AXIS => matrix.x_axis.truncate(),
-                Self::Y_AXIS => matrix.y_axis.truncate(),
+                AlignmentTarget::XAxis => matrix.x_axis.truncate(),
+                AlignmentTarget::YAxis => matrix.y_axis.truncate(),
                 _ => matrix.z_axis.truncate(),
             };
             let Some(direction) = direction.try_normalize() else {
                 return Err(jvm.exception("java/lang/ArithmeticException", "zero alignment direction").await);
             };
             // Z is aligned first; a Y alignment after it may only rotate about the new Z axis.
-            let twist_about_z = axis == Vec3::Y && z_target != Self::NONE;
+            let twist_about_z = axis == Vec3::Y && z_target != AlignmentTarget::None;
             if twist_about_z {
                 let local = rotation.inverse() * direction;
                 rotation *= Quat::from_rotation_z(atan2f(-local.x, local.y));

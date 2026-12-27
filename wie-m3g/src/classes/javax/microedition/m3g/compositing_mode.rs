@@ -1,8 +1,9 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::render::fragment::{BlendFactor, FragmentState};
+use wie_backend::render::fragment::FragmentState;
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::compositing::BlendMode;
 
 // class javax.microedition.m3g.CompositingMode
 #[java_class(name = "javax/microedition/m3g/CompositingMode", extends = "javax/microedition/m3g/Object3D", public)]
@@ -37,11 +38,11 @@ pub struct CompositingMode {
 
 #[java_methods]
 impl CompositingMode {
-    const ALPHA: i32 = 64;
-    const ALPHA_ADD: i32 = 65;
-    const MODULATE: i32 = 66;
-    const MODULATE_X2: i32 = 67;
-    const REPLACE: i32 = 68;
+    const ALPHA: i32 = BlendMode::Alpha as i32;
+    const ALPHA_ADD: i32 = BlendMode::AlphaAdd as i32;
+    const MODULATE: i32 = BlendMode::Modulate as i32;
+    const MODULATE_X2: i32 = BlendMode::ModulateX2 as i32;
+    const REPLACE: i32 = BlendMode::Replace as i32;
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -81,7 +82,7 @@ impl CompositingMode {
     async fn set_blending(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, mode: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.CompositingMode::setBlending({this:?}, {mode})");
 
-        if !matches!(mode, Self::ALPHA | Self::ALPHA_ADD | Self::MODULATE | Self::MODULATE_X2 | Self::REPLACE) {
+        if BlendMode::try_from(mode).is_err() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "blending mode").await);
         }
         jvm.put_field(&this, "javax/microedition/m3g/CompositingMode", "blending", "I", mode)
@@ -146,15 +147,8 @@ impl CompositingMode {
             return Ok(FragmentState::default());
         }
         let blending: i32 = jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "blending", "I").await?;
-        let blend = match blending {
-            Self::ALPHA => (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha),
-            Self::ALPHA_ADD => (BlendFactor::SourceAlpha, BlendFactor::One),
-            Self::MODULATE => (BlendFactor::DestinationColor, BlendFactor::Zero),
-            Self::MODULATE_X2 => (BlendFactor::DestinationColor, BlendFactor::SourceColor),
-            _ => (BlendFactor::One, BlendFactor::Zero),
-        };
         Ok(FragmentState {
-            blend,
+            blend: BlendMode::try_from(blending).unwrap_or(BlendMode::Replace).factors(),
             depth_offset_factor: jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetFactor", "F").await?,
             depth_offset_units: jvm.get_field(mode, "javax/microedition/m3g/CompositingMode", "offsetUnits", "F").await?,
             alpha_threshold: jvm
