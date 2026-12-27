@@ -156,7 +156,9 @@ impl SktEmulator {
             ("m.VENDER", "vender"),
             ("m.MODEL", "0"), // Stub model identifier.
             ("m.CARRIER", "SKT"),
+            ("m.TYPE", "2"), // IS-95C phone.
             ("m.SK_VM", "10"),
+            ("m.EXT_SW", "000"), // No extension software.
             ("com.xce.wipi.version", ""),
             // SK-VM resolves a relative Class resource name from the JAR root, whatever the receiver class.
             ("rustjava.class.resource.mode", "root"),
