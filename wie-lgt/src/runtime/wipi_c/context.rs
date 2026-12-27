@@ -1,37 +1,30 @@
-use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
+use alloc::{boxed::Box, format, vec, vec::Vec};
 
-use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
+use jvm::Jvm;
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
 use wie_backend::{Event, Instant, System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
-use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICAllocation, WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
+use wie_util::{Result, WieError, read_generic, write_generic};
+use wie_wipi_c::{ArmWIPICContext, WIPICAllocation, WIPICCarrier, api::graphics::PixelOrder};
 
 use crate::runtime::LgtJvmSupport;
 
-// mostly same as ktf's one, can we merge those?
-#[derive(Clone)]
-pub struct LgtWIPICContext {
-    core: ArmCore,
-    system: System,
-    jvm: Jvm,
-}
+pub type LgtWIPICContext = ArmWIPICContext<LgtWIPICCarrier>;
 
-impl LgtWIPICContext {
-    pub fn new(core: ArmCore, system: System, jvm: Jvm) -> Self {
-        Self { core, system, jvm }
-    }
-}
+#[derive(Clone)]
+pub struct LgtWIPICCarrier;
 
 #[async_trait::async_trait]
-impl WIPICContext for LgtWIPICContext {
-    async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
-        let screen = match Display::screen_buffer::<Rgb565Pixel>(&self.jvm).await {
+impl WIPICCarrier for LgtWIPICCarrier {
+    const PIXEL_OPERATION_ORDER: PixelOrder = PixelOrder::DestinationFirst;
+
+    async fn screen_framebuffer(_core: &mut ArmCore, jvm: &Jvm) -> Result<Option<WIPICFramebuffer>> {
+        let screen = match Display::screen_buffer::<Rgb565Pixel>(jvm).await {
             Ok(screen) => screen,
-            Err(error) => return Err(JvmSupport::to_wie_err(&self.jvm, error).await),
+            Err(error) => return Err(JvmSupport::to_wie_err(jvm, error).await),
         };
         // LGT handles address their data directly, so the pixel handle is the Java array's elements.
         Ok(Some(WIPICFramebuffer {
@@ -43,126 +36,56 @@ impl WIPICContext for LgtWIPICContext {
         }))
     }
 
-    fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord> {
-        Allocator::alloc(&mut self.core, size)
-    }
-
-    fn alloc(&mut self, size: WIPICWord) -> Result<WIPICIndirectPtr> {
-        let address = Allocator::alloc(&mut self.core, size + size_of::<WIPICWord>() as WIPICWord)?;
-        write_generic(&mut self.core, address, size)?;
+    fn alloc(core: &mut ArmCore, size: WIPICWord) -> Result<WIPICIndirectPtr> {
+        let address = Allocator::alloc(core, size + size_of::<WIPICWord>() as WIPICWord)?;
+        write_generic(core, address, size)?;
 
         Ok(WIPICIndirectPtr(address + size_of::<WIPICWord>() as WIPICWord))
     }
 
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+    fn live_allocation(core: &ArmCore, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
         let Some(address) = memory.0.checked_sub(size_of::<WIPICWord>() as WIPICWord) else {
             return Ok(None);
         };
-        let payload_size: WIPICWord = read_generic(&self.core, address)?;
+        let payload_size: WIPICWord = read_generic(core, address)?;
         let Some(size) = payload_size.checked_add(size_of::<WIPICWord>() as WIPICWord) else {
             return Ok(None);
         };
-        if !Allocator::is_allocated(&self.core, address, size)? {
+        if !Allocator::is_allocated(core, address, size)? {
             return Ok(None);
         }
 
         Ok(Some(WIPICAllocation { address, size }))
     }
 
-    fn free_raw(&mut self, address: WIPICWord, size: WIPICWord) -> Result<()> {
-        Allocator::free(&mut self.core, address, size)?;
-
-        Ok(())
-    }
-
-    fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<WIPICWord> {
+    fn data_ptr(_core: &ArmCore, memory: WIPICIndirectPtr) -> Result<WIPICWord> {
         Ok(memory.0)
     }
 
-    fn system(&self) -> &System {
-        &self.system
-    }
-
-    async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord> {
-        self.core.run_function(address, args).await
-    }
-
-    fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()> {
-        let mut context = self.clone();
-        self.system.spawn(async move || {
-            context.jvm.attach_thread(None).await.unwrap();
-            callback.call(&mut context, &[]).await?;
-            context.jvm.detach_thread().unwrap();
-
-            Ok(())
-        });
-
-        Ok(())
-    }
-
-    async fn java_property(&self, name: &str) -> Result<Option<String>> {
-        let name = JavaLangString::from_rust_string(&self.jvm, name).await.unwrap();
-        let value: Option<Arc<dyn ClassInstance>> = self
-            .jvm
-            .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (name,))
-            .await
-            .unwrap();
-
-        Ok(match value {
-            Some(value) => Some(JavaLangString::to_rust_string(&self.jvm, &value).await.unwrap()),
-            None => None,
-        })
-    }
-
-    async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
-        if let Some(size) = JvmSupport::resource_size(&self.jvm, name).await? {
+    async fn get_resource_size(system: &System, jvm: &Jvm, name: &str) -> Result<Option<usize>> {
+        if let Some(size) = JvmSupport::resource_size(jvm, name).await? {
             return Ok(Some(size));
         }
 
-        self.system.filesystem().size(name).await
+        system.filesystem().size(name).await
     }
 
-    async fn read_resource(&self, name: &str) -> Result<Vec<u8>> {
-        if let Some(data) = JvmSupport::read_resource(&self.jvm, name).await? {
+    async fn read_resource(system: &System, jvm: &Jvm, name: &str) -> Result<Vec<u8>> {
+        if let Some(data) = JvmSupport::read_resource(jvm, name).await? {
             return Ok(data);
         }
 
-        let Some(size) = self.system.filesystem().size(name).await? else {
+        let Some(size) = system.filesystem().size(name).await? else {
             return Err(WieError::FatalError(format!("Missing resource: {name}")));
         };
         let mut data = vec![0; size];
-        let read = self.system.filesystem().read(name, 0, size, &mut data).await?.unwrap_or(0);
+        let read = system.filesystem().read(name, 0, size, &mut data).await?.unwrap_or(0);
         data.truncate(read);
 
         Ok(data)
     }
 
-    fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody) {
-        let context = self.clone();
-
-        self.system().event_queue().push(Event::timer(due, move || {
-            let mut context = context.clone();
-
-            async move {
-                callback.call(&mut context, &[]).await?;
-                Ok(())
-            }
-        }))
-    }
-
-    fn pixel_operation_order(&self) -> PixelOrder {
-        PixelOrder::DestinationFirst
-    }
-}
-
-impl ByteRead for LgtWIPICContext {
-    fn read_bytes(&self, address: WIPICWord, result: &mut [u8]) -> wie_util::Result<usize> {
-        self.core.read_bytes(address, result)
-    }
-}
-
-impl ByteWrite for LgtWIPICContext {
-    fn write_bytes(&mut self, address: WIPICWord, data: &[u8]) -> wie_util::Result<()> {
-        self.core.write_bytes(address, data)
+    fn queue_timer(system: &System, _due: Instant, event: Event) {
+        system.event_queue().push(event);
     }
 }
