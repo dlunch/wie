@@ -1,5 +1,6 @@
 use alloc::{
     boxed::Box,
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -361,16 +362,33 @@ pub async fn load(_context: &mut dyn WIPICContext, name: WIPICWord, parameter_co
 }
 
 pub async fn get_exec_names(
-    _context: &mut dyn WIPICContext,
+    context: &mut dyn WIPICContext,
     program_name: WIPICWord,
     version: WIPICWord,
     vendor: WIPICWord,
     buf: WIPICWord,
     buf_size: i32,
-) -> Result<i32> {
-    tracing::warn!("stub MC_knlGetExecNames({program_name:#x}, {version:#x}, {vendor:#x}, {buf:#x}, {buf_size})");
+) -> WIPICMethodResult<i32> {
+    tracing::debug!("MC_knlGetExecNames({program_name:#x}, {version:#x}, {vendor:#x}, {buf:#x}, {buf_size})");
 
-    Ok(0)
+    if version != 0 || vendor != 0 {
+        tracing::warn!("MC_knlGetExecNames does not match the version and the vendor");
+    }
+
+    let aid = context.system().aid().to_string();
+    if program_name != 0 && read_null_terminated_string_bytes(context, program_name)? != aid.as_bytes() {
+        return Ok(0);
+    }
+
+    // Apps locate the AID at a fixed distance from the end of the name.
+    let exec_name = format!("/{aid}/{aid}.jar");
+    if buf_size < exec_name.len() as i32 + 1 {
+        return Err(WIPICError::InsufficientBufferSize.into());
+    }
+
+    write_null_terminated_string_bytes(context, buf, exec_name.as_bytes())?;
+
+    Ok(1)
 }
 
 pub async fn get_cur_program_id(_context: &mut dyn WIPICContext) -> Result<WIPICWord> {
@@ -486,7 +504,7 @@ mod test {
     use wipi_types::wipic::WIPICError;
 
     use wie_backend::{DefaultTaskRunner, System};
-    use wie_util::{ByteRead, ByteWrite, Result, read_generic, write_generic, write_null_terminated_string_bytes};
+    use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
     use crate::{
         WIPICContext,
@@ -494,7 +512,7 @@ mod test {
         test_context::{TestContext, guest_result},
     };
 
-    use super::{alloc, calloc, def_timer, free, get_resource, get_resource_id, set_timer, unset_timer};
+    use super::{alloc, calloc, def_timer, free, get_exec_names, get_resource, get_resource_id, set_timer, unset_timer};
 
     #[futures_test::test]
     async fn timers_cancel_and_rearm_without_stale_callbacks() -> Result<()> {
@@ -621,6 +639,29 @@ mod test {
         let mut result = [0; 4];
         context.read_bytes(size, &mut result).unwrap();
         assert_eq!(u32::from_le_bytes(result), 0);
+
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn test_exec_names_lists_the_running_program() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "pid", "0002EBC9", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        let name = context.alloc_raw(16)?;
+        let buf = context.alloc_raw(32)?;
+
+        write_null_terminated_string_bytes(&mut context, name, b"0002EBC9")?;
+        for program_name in [0, name] {
+            assert_eq!(guest_result(get_exec_names(&mut context, program_name, 0, 0, buf, 32).await), Ok(1));
+            assert_eq!(read_null_terminated_string_bytes(&context, buf)?, b"/0002EBC9/0002EBC9.jar");
+        }
+        assert_eq!(
+            guest_result(get_exec_names(&mut context, name, 0, 0, buf, 22).await),
+            Err(WIPICError::InsufficientBufferSize)
+        );
+
+        write_null_terminated_string_bytes(&mut context, name, b"0102B95C")?;
+        assert_eq!(guest_result(get_exec_names(&mut context, name, 0, 0, buf, 32).await), Ok(0));
 
         Ok(())
     }
