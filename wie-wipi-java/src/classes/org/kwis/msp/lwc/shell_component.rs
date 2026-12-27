@@ -457,6 +457,28 @@ impl ShellComponent {
     }
 
     #[method(public)]
+    #[allow(clippy::too_many_arguments)]
+    async fn configure(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, w: i32, h: i32, mask: i32) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::configure({this:?}, {x}, {y}, {w}, {h}, {mask})");
+
+        let _: () = jvm
+            .invoke_special(&this, "org/kwis/msp/lwc/Component", "configure", "(IIIII)V", (x, y, w, h, mask))
+            .await?;
+        let x: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "x", "I").await?;
+        let y: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "y", "I").await?;
+        let width: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "w", "I").await?;
+        let height: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/Component", "h", "I").await?;
+        let card: ClassInstanceRef<Card> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cd", "Lorg/kwis/msp/lcdui/Card;")
+            .await?;
+        let _: () = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "move", "(II)V", (x, y)).await?;
+        let _: () = jvm
+            .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "resize", "(II)V", (width, height))
+            .await?;
+        jvm.invoke_virtual(&this, "org/kwis/msp/lwc/Component", "repaint", "()V", ()).await
+    }
+
+    #[method(public)]
     async fn get_card(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Card>> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::getCard({this:?})");
 
@@ -1178,6 +1200,40 @@ mod test {
                         .await?;
                     assert_eq!(source.is_null(), consumed);
                     assert_eq!(jvm.get_field::<i32>(&grab, "test/TestGrab", "lastKey", "I").await? != 0, !ungrab);
+                }
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn configure_moves_and_resizes_the_card_as_the_mask_selects() -> Result<()> {
+        run_jvm_test(
+            Box::new([wie_midp::get_protos().into(), get_protos().into(), Box::new([ShellJlet::as_proto()])]),
+            |jvm| async move {
+                let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (wipi_midlet_class,),
+                    )
+                    .await?;
+                let jlet = jvm.instantiate_class("test/ShellJlet").await?;
+                let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
+
+                let shell_class = "org/kwis/msp/lwc/ShellComponent";
+                let shell = jvm.new_class(shell_class, "(IIII)V", (1, 2, 30, 40)).await?;
+                let card: ClassInstanceRef<Card> = jvm
+                    .invoke_virtual(&shell, shell_class, "getCard", "()Lorg/kwis/msp/lcdui/Card;", ())
+                    .await?;
+                for (request, expected) in [((5, 6, 70, 80, 1), [5, 6, 30, 40]), ((9, 9, 70, 80, 2), [5, 6, 70, 80])] {
+                    let _: () = jvm.invoke_virtual(&shell, shell_class, "configure", "(IIIII)V", request).await?;
+                    for (method, value) in ["getX", "getY", "getWidth", "getHeight"].into_iter().zip(expected) {
+                        let actual: i32 = jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", method, "()I", ()).await?;
+                        assert_eq!(actual, value, "{method}");
+                    }
                 }
                 Ok(())
             },
