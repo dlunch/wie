@@ -3,7 +3,7 @@ use alloc::{boxed::Box, format, vec, vec::Vec};
 use jvm::Jvm;
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::{Event, Instant, System, canvas::Rgb565Pixel};
+use wie_backend::{System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
@@ -83,9 +83,5 @@ impl WIPICCarrier for LgtWIPICCarrier {
         data.truncate(read);
 
         Ok(data)
-    }
-
-    fn queue_timer(system: &System, _due: Instant, event: Event) {
-        system.event_queue().push(event);
     }
 }

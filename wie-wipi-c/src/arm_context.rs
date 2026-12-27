@@ -28,8 +28,6 @@ pub trait WIPICCarrier: Clone + Send + Sync + 'static {
     fn data_ptr(core: &ArmCore, memory: WIPICIndirectPtr) -> Result<WIPICWord>;
     async fn get_resource_size(system: &System, jvm: &Jvm, name: &str) -> Result<Option<usize>>;
     async fn read_resource(system: &System, jvm: &Jvm, name: &str) -> Result<Vec<u8>>;
-    /// Queues the event of a timer that expires at `due`.
-    fn queue_timer(system: &System, due: Instant, event: Event);
 }
 
 /// Context of WIPI C code that runs on the ARM core next to the JVM.
@@ -133,12 +131,11 @@ impl<C: WIPICCarrier> WIPICContext for ArmWIPICContext<C> {
 
     fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody) {
         let mut context = self.clone();
-        let event = Event::timer(due, move || async move {
+
+        self.system.event_queue().push(Event::timer(due, move || async move {
             callback.call(&mut context, &[]).await?;
             Ok(())
-        });
-
-        C::queue_timer(&self.system, due, event)
+        }))
     }
 
     fn pixel_operation_order(&self) -> PixelOrder {

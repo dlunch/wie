@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use jvm::Jvm;
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
 
-use wie_backend::{Event, Instant, System};
+use wie_backend::System;
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{ArmWIPICContext, WIPICAllocation, WIPICCarrier, api::graphics::PixelOrder};
@@ -77,18 +77,6 @@ impl WIPICCarrier for SktWIPICCarrier {
         let count = fs.read(name, 0, size, &mut data).await?.unwrap_or_default();
         data.truncate(count);
         Ok(data)
-    }
-
-    fn queue_timer(system: &System, due: Instant, event: Event) {
-        let task_system = system.clone();
-        system.spawn(move || async move {
-            let now = task_system.platform().now();
-            if due > now {
-                task_system.sleep(due - now).await;
-            }
-            task_system.event_queue().push(event);
-            Ok(())
-        });
     }
 }
 
