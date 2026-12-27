@@ -151,10 +151,11 @@ impl SktEmulator {
             ("MIN", phone_number),
             // The subscriber number without the three-digit carrier prefix; a handset may have no number.
             ("m.MIN", phone_number.get(3..).unwrap_or_default()),
+            ("m.SOUND_POLY", "124"), // 16-voice Yamaha MA-2.
             ("m.COLOR", "7"),
             ("m.LCD_PIXEL", lcd_pixel.as_str()),
             ("m.VENDER", "vender"),
-            ("m.MODEL", "0"), // Stub model identifier.
+            ("m.MODEL", "00"), // Names no known handset, so apps apply no model workaround.
             ("m.CARRIER", "SKT"),
             ("m.TYPE", "2"), // IS-95C phone.
             ("m.SK_VM", "10"),
