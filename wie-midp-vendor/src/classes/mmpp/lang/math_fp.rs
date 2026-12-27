@@ -3,10 +3,38 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
-use wie_micro3d::fixed::Fixed;
 
 const MAX_VALUE_INT: i32 = 524287;
 const MIN_VALUE_INT: i32 = -524287;
+
+/// A number with 12 fraction bits. The field is the guest's raw value.
+#[derive(Clone, Copy)]
+struct FixedPoint(i32);
+
+impl FixedPoint {
+    const FRACTION_BITS: u32 = 12;
+    const ONE: Self = Self(1 << Self::FRACTION_BITS);
+    const HALF: Self = Self(Self::ONE.0 / 2);
+
+    fn from_int(value: i32) -> Self {
+        Self(value << Self::FRACTION_BITS)
+    }
+
+    /// Rounds half up; `None` when the product exceeds the largest magnitude.
+    fn checked_mul(self, other: Self) -> Option<Self> {
+        let product = i64::from(self.0) * i64::from(other.0);
+        if product.abs() > i64::from(i32::MAX) << Self::FRACTION_BITS {
+            return None;
+        }
+
+        Some(Self(((product + i64::from(Self::HALF.0)) >> Self::FRACTION_BITS) as i32))
+    }
+
+    /// The nearest integer, rounding half up.
+    fn round(self) -> i32 {
+        ((i64::from(self.0) + i64::from(Self::HALF.0)) >> Self::FRACTION_BITS) as i32
+    }
+}
 
 // class mmpp.lang.MathFP
 #[java_class(name = "mmpp/lang/MathFP", public, final)]
@@ -32,19 +60,21 @@ impl MathFP {
     async fn multiply(jvm: &Jvm, _: &mut WieJvmContext, a: i32, b: i32) -> JvmResult<i32> {
         tracing::debug!("mmpp.lang.MathFP::multiply({a}, {b})");
 
-        let product = Fixed(a).to_f64() * Fixed(b).to_f64();
-        if product.abs() > Fixed(i32::MAX).to_f64() {
-            return Err(jvm.exception("java/lang/ArithmeticException", "overflow").await);
+        match FixedPoint(a).checked_mul(FixedPoint(b)) {
+            Some(product) => Ok(product.0),
+            None => Err(jvm.exception("java/lang/ArithmeticException", "overflow").await),
         }
-
-        Ok(Fixed::from_f64(product).0)
     }
 
     #[method(name = "parseFP", public, static)]
     async fn parse_fp(jvm: &Jvm, _: &mut WieJvmContext, value: i32) -> JvmResult<i32> {
         tracing::debug!("mmpp.lang.MathFP::parseFP({value})");
 
-        Ok(Self::to_fixed(jvm, f64::from(value)).await?.0)
+        if !(MIN_VALUE_INT..=MAX_VALUE_INT).contains(&value) {
+            return Err(jvm.exception("java/lang/NumberFormatException", "out of the fixed point range").await);
+        }
+
+        Ok(FixedPoint::from_int(value).0)
     }
 
     #[method(name = "parseFP", public, static)]
@@ -55,22 +85,22 @@ impl MathFP {
             .invoke_static("java/lang/Double", "parseDouble", "(Ljava/lang/String;)D", (value,))
             .await?;
 
-        Ok(Self::to_fixed(jvm, value).await?.0)
+        if !(f64::from(MIN_VALUE_INT)..=f64::from(MAX_VALUE_INT)).contains(&value) {
+            return Err(jvm.exception("java/lang/NumberFormatException", "out of the fixed point range").await);
+        }
+
+        let raw: i64 = jvm
+            .invoke_static("java/lang/Math", "round", "(D)J", (value * f64::from(FixedPoint::ONE.0),))
+            .await?;
+
+        Ok(raw as i32)
     }
 
     #[method(public, static)]
     async fn to_int(_: &Jvm, _: &mut WieJvmContext, value: i32) -> JvmResult<i32> {
         tracing::debug!("mmpp.lang.MathFP::toInt({value})");
 
-        Ok(Fixed(value).round())
-    }
-
-    async fn to_fixed(jvm: &Jvm, value: f64) -> JvmResult<Fixed> {
-        if !(f64::from(MIN_VALUE_INT)..=f64::from(MAX_VALUE_INT)).contains(&value) {
-            return Err(jvm.exception("java/lang/NumberFormatException", "out of the fixed point range").await);
-        }
-
-        Ok(Fixed::from_f64(value))
+        Ok(FixedPoint(value).round())
     }
 }
 
