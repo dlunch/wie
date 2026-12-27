@@ -60,7 +60,8 @@ use archive::BrewArchive;
 use sdk::*;
 use shell::Shell;
 
-const IMAGE_BASE: u32 = 0x100000;
+// The base address modules are linked for. References that the module does not relocate itself stay valid there.
+const IMAGE_BASE: u32 = 0x8000;
 const HELPERS: u32 = 1;
 const SHELL: u32 = 2;
 const DISPLAY: u32 = 3;
