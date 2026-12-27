@@ -284,10 +284,7 @@ impl<'a> Sgs<'a> {
             sym_pool,
             cells,
             symbols,
-            media: MediaPool {
-                entries: media_entries,
-                bytes: pool.to_vec(),
-            },
+            media: MediaPool::new(media_entries, pool),
             files,
         })
     }
