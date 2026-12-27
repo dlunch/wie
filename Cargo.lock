@@ -7445,6 +7445,7 @@ dependencies = [
  "bytemuck",
  "encoding_rs",
  "futures",
+ "futures-test",
  "jiff",
  "test-utils",
  "tracing",
