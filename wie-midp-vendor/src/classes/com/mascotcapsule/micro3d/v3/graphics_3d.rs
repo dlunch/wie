@@ -1,16 +1,16 @@
 use alloc::vec::Vec;
 
 use bytemuck::{cast_slice, pod_collect_to_vec};
-use glam::{IVec2, IVec3};
+use glam::IVec2;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::render::target::Target;
 use wie_jvm_support::{WieJvmContext, WieResultExt};
 use wie_micro3d::{
-    fixed::Fixed,
+    command_list::{self, ListCommand},
     primitive::Command,
-    scene::{self, Effect, EnvironmentAttribute, Layout, Polygon, Primitives, SpecialPrimitiveOrder, TextureHandle},
+    scene::{self, Effect, Layout, Polygon, Primitives, SpecialPrimitiveOrder, TextureHandle},
 };
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -32,25 +32,6 @@ pub struct Graphics3D {
 #[java_methods]
 impl Graphics3D {
     const MAX_PRIMITIVES: i32 = 255;
-    // Command list words (Graphics3D COMMAND_*): the command is in the top byte, and some take an operand in the
-    // others. Primitive command words are positive.
-    const COMMAND_LIST_VERSION_1_0: u32 = 0xfe00_0001;
-    const COMMAND_MASK: u32 = 0xff00_0000;
-    const COMMAND_END: u32 = 0x8000_0000;
-    const COMMAND_NOP: u32 = 0x8100_0000;
-    const COMMAND_FLUSH: u32 = 0x8200_0000;
-    const COMMAND_ATTRIBUTE: u32 = 0x8300_0000;
-    const COMMAND_CLIP: u32 = 0x8400_0000;
-    const COMMAND_CENTER: u32 = 0x8500_0000;
-    const COMMAND_TEXTURE_INDEX: u32 = 0x8600_0000;
-    const COMMAND_AFFINE_INDEX: u32 = 0x8700_0000;
-    const COMMAND_PARALLEL_SCALE: u32 = 0x9000_0000;
-    const COMMAND_PARALLEL_SIZE: u32 = 0x9100_0000;
-    const COMMAND_PERSPECTIVE_FOV: u32 = 0x9200_0000;
-    const COMMAND_PERSPECTIVE_WH: u32 = 0x9300_0000;
-    const COMMAND_AMBIENT_LIGHT: u32 = 0xa000_0000;
-    const COMMAND_DIRECTION_LIGHT: u32 = 0xa100_0000;
-    const COMMAND_THRESHOLD: u32 = 0xaf00_0000;
 
     #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
@@ -248,60 +229,23 @@ impl Graphics3D {
         }
         let graphics = Self::bound_graphics(jvm, &this).await?;
         let words: Vec<i32> = jvm.load_array(&command_list, 0, jvm.array_length(&command_list).await?).await?;
-        let Some((&version, mut rest)) = words.split_first() else {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "version").await);
+        let Some(commands) = command_list::decode(&words) else {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "command list").await);
         };
-        if version as u32 != Self::COMMAND_LIST_VERSION_1_0 {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "version").await);
-        }
 
         // The commands replace the setters of the layout and the light (Graphics3D.drawCommandList); they act on
         // copies, so the objects passed in keep their state.
         let layout: ClassInstanceRef<FigureLayout> = jvm.shallow_clone(&layout)?.into();
         let mut scene_effect = Self::effect(jvm, &this, &effect).await?;
         let mut polygons = Self::queued(jvm, &this).await?;
-        // The end of the array also ends the list: a title's lists have no COMMAND_END.
-        while let Some((&word, tail)) = rest.split_first() {
-            let word = word as u32;
-            let (primitive, operand_count) = match word & Self::COMMAND_MASK {
-                Self::COMMAND_END | Self::COMMAND_FLUSH | Self::COMMAND_ATTRIBUTE | Self::COMMAND_TEXTURE_INDEX | Self::COMMAND_AFFINE_INDEX => {
-                    (None, 0)
+        for command in commands {
+            match command {
+                ListCommand::Primitives(command, arrays) => {
+                    let scene_layout = Self::target_layout(jvm, graphics.clone(), &layout, x, y).await?;
+                    let primitives = Primitives::new(command, &arrays, Self::texture_handle(jvm, &this, texture.clone()).await?);
+                    scene::submit_primitives(&scene_layout, &scene_effect, &primitives, &mut polygons);
                 }
-                Self::COMMAND_NOP => (None, (word & !Self::COMMAND_MASK) as usize),
-                Self::COMMAND_AMBIENT_LIGHT => (None, 1),
-                Self::COMMAND_CENTER | Self::COMMAND_PARALLEL_SCALE | Self::COMMAND_PARALLEL_SIZE => (None, 2),
-                Self::COMMAND_PERSPECTIVE_FOV | Self::COMMAND_THRESHOLD => (None, 3),
-                Self::COMMAND_CLIP | Self::COMMAND_PERSPECTIVE_WH | Self::COMMAND_DIRECTION_LIGHT => (None, 4),
-                _ if (word as i32) > 0 => match Command::decode(word) {
-                    Some(command) => {
-                        let length = command.array_lengths().iter().sum();
-                        (Some(command), length)
-                    }
-                    None => return Err(jvm.exception("java/lang/IllegalArgumentException", "primitive command").await),
-                },
-                _ => return Err(jvm.exception("java/lang/IllegalArgumentException", "command").await),
-            };
-            let Some((operands, tail)) = tail.split_at_checked(operand_count) else {
-                return Err(jvm.exception("java/lang/IllegalArgumentException", "command list too short").await);
-            };
-            rest = tail;
-
-            if let Some(command) = primitive {
-                let mut arrays: [Vec<i32>; 4] = Default::default();
-                let mut data = operands;
-                for (array, length) in arrays.iter_mut().zip(command.array_lengths()) {
-                    let (head, tail) = data.split_at(length);
-                    *array = head.to_vec();
-                    data = tail;
-                }
-                let scene_layout = Self::target_layout(jvm, graphics.clone(), &layout, x, y).await?;
-                let primitives = Primitives::new(command, &arrays, Self::texture_handle(jvm, &this, texture.clone()).await?);
-                scene::submit_primitives(&scene_layout, &scene_effect, &primitives, &mut polygons);
-                continue;
-            }
-            match word & Self::COMMAND_MASK {
-                Self::COMMAND_END => break,
-                Self::COMMAND_FLUSH => {
+                ListCommand::Flush => {
                     Self::set_queue(jvm, &this, &polygons).await?;
                     let _: () = jvm
                         .invoke_virtual(&this, "com/mascotcapsule/micro3d/v3/Graphics3D", "flush", "()V", ())
@@ -310,74 +254,64 @@ impl Graphics3D {
                     // The flush released the queue's texture handles.
                     scene_effect.sphere_texture = Self::effect(jvm, &this, &effect).await?.sphere_texture;
                 }
-                Self::COMMAND_ATTRIBUTE => {
-                    scene_effect.attribute = EnvironmentAttribute::from_bits_truncate((word & !Self::COMMAND_MASK) as i32);
-                }
+                ListCommand::Attribute(attribute) => scene_effect.attribute = attribute,
                 // The only texture and transform are index 0.
-                Self::COMMAND_TEXTURE_INDEX | Self::COMMAND_AFFINE_INDEX if word & !Self::COMMAND_MASK != 0 => {
+                ListCommand::TextureIndex(index) | ListCommand::AffineIndex(index) if index != 0 => {
                     return Err(jvm.exception("java/lang/IllegalArgumentException", "index").await);
                 }
-                Self::COMMAND_CENTER => {
+                ListCommand::Center(center) => {
                     let _: () = jvm
                         .invoke_virtual(
                             &layout,
                             "com/mascotcapsule/micro3d/v3/FigureLayout",
                             "setCenter",
                             "(II)V",
-                            (operands[0], operands[1]),
+                            (center.x, center.y),
                         )
                         .await?;
                 }
-                Self::COMMAND_PARALLEL_SCALE => {
+                ListCommand::ParallelScale { x, y } => {
                     let _: () = jvm
-                        .invoke_virtual(
-                            &layout,
-                            "com/mascotcapsule/micro3d/v3/FigureLayout",
-                            "setScale",
-                            "(II)V",
-                            (operands[0], operands[1]),
-                        )
+                        .invoke_virtual(&layout, "com/mascotcapsule/micro3d/v3/FigureLayout", "setScale", "(II)V", (x.0, y.0))
                         .await?;
                 }
-                Self::COMMAND_PARALLEL_SIZE => {
+                ListCommand::ParallelSize { width, height } => {
                     let _: () = jvm
                         .invoke_virtual(
                             &layout,
                             "com/mascotcapsule/micro3d/v3/FigureLayout",
                             "setParallelSize",
                             "(II)V",
-                            (operands[0], operands[1]),
+                            (width, height),
                         )
                         .await?;
                 }
-                Self::COMMAND_PERSPECTIVE_FOV => {
+                ListCommand::Perspective { near, far, angle } => {
                     let _: () = jvm
                         .invoke_virtual(
                             &layout,
                             "com/mascotcapsule/micro3d/v3/FigureLayout",
                             "setPerspective",
                             "(III)V",
-                            (operands[0], operands[1], operands[2]),
+                            (near, far, angle.0),
                         )
                         .await?;
                 }
-                Self::COMMAND_PERSPECTIVE_WH => {
+                ListCommand::PerspectiveSize { near, far, width, height } => {
                     let _: () = jvm
                         .invoke_virtual(
                             &layout,
                             "com/mascotcapsule/micro3d/v3/FigureLayout",
                             "setPerspective",
                             "(IIII)V",
-                            (operands[0], operands[1], operands[2], operands[3]),
+                            (near, far, width.0, height.0),
                         )
                         .await?;
                 }
-                Self::COMMAND_AMBIENT_LIGHT => scene_effect.ambient = Fixed(operands[0]),
-                Self::COMMAND_DIRECTION_LIGHT => {
-                    scene_effect.light = Effect::light_vector(IVec3::new(operands[0], operands[1], operands[2]), Fixed(operands[3]));
-                }
-                // NOP skips its operands. Toon shading and the clip of COMMAND_CLIP are not drawn.
-                _ => {}
+                ListCommand::AmbientLight(intensity) => scene_effect.ambient = intensity,
+                ListCommand::DirectionLight { direction, intensity } => scene_effect.light = Effect::light_vector(direction, intensity),
+                // Toon shading and the clip are not drawn.
+                ListCommand::Clip { .. } | ListCommand::Threshold { .. } | ListCommand::TextureIndex(_) | ListCommand::AffineIndex(_) => {}
             }
         }
         Self::set_queue(jvm, &this, &polygons).await

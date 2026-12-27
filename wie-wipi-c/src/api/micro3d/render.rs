@@ -8,6 +8,7 @@ use wie_backend::{
     render::target::Target,
 };
 use wie_micro3d::{
+    command_list::{self, ListCommand},
     fixed::{Affine, Angle, Fixed, FixedVector},
     primitive::Command,
     scene::{self, Effect, EnvironmentAttribute, Layout, Polygon, Primitives, Projection, SpecialPrimitiveOrder, TextureHandle},
@@ -141,6 +142,23 @@ impl Render {
             light: self.light,
             sphere_texture: TextureHandle::new(self.state.sphere_texture),
         }
+    }
+
+    /// Queues the primitives for the next flush and stores the Render at `this`.
+    async fn enqueue_primitives(
+        self,
+        context: &mut dyn WIPICContext,
+        this: WIPICWord,
+        command: Command,
+        arrays: &[Vec<i32>; 4],
+    ) -> Result<WIPICWord> {
+        let Some(layout) = self.layout() else {
+            return Ok(0);
+        };
+        let primitives = Primitives::new(command, arrays, TextureHandle::new(self.state.texture));
+        let mut polygons = Vec::new();
+        scene::submit_primitives(&layout, &self.effect(), &primitives, &mut polygons);
+        self.enqueue(context, this, &polygons).await
     }
 
     /// Appends `polygons` to the queue for the next flush and stores the Render at `this`.
@@ -431,11 +449,63 @@ pub async fn draw_primitive(
     }
 
     let render: Render = read_generic(context, this)?;
-    let Some(layout) = render.layout() else {
+    render.enqueue_primitives(context, this, command, &arrays).await
+}
+
+pub async fn draw_command_list(context: &mut dyn WIPICContext, this: WIPICWord, command_list: WIPICWord) -> Result<WIPICWord> {
+    tracing::debug!("OEMC_Micro3D_Render_drawCommandList({this:#x}, {command_list:#x})");
+
+    let array: IntArray = read_generic(context, command_list)?;
+    let mut words = vec![0i32; array.num as usize];
+    context.read_bytes(array.array, cast_slice_mut(&mut words))?;
+    let Some(commands) = command_list::decode(&words) else {
         return Ok(0);
     };
-    let primitives = Primitives::new(command, &arrays, TextureHandle::new(render.state.texture));
-    let mut polygons = Vec::new();
-    scene::submit_primitives(&layout, &render.effect(), &primitives, &mut polygons);
-    render.enqueue(context, this, &polygons).await
+    for command in commands {
+        let mut render: Render = read_generic(context, this)?;
+        let state = &mut render.state;
+        match command {
+            ListCommand::Primitives(command, arrays) => {
+                render.enqueue_primitives(context, this, command, &arrays).await?;
+                continue;
+            }
+            ListCommand::Flush => {
+                flush(context, this).await?;
+                continue;
+            }
+            ListCommand::Attribute(attribute) => state.attribute = attribute,
+            ListCommand::Clip { left, top, right, bottom } => state.clip = ClipRect { left, top, right, bottom },
+            ListCommand::Center(center) => {
+                state.center_x = center.x;
+                state.center_y = center.y;
+            }
+            ListCommand::Perspective { near, far, angle } => {
+                state.projection = ProjectionState {
+                    kind: ProjectionKind::PERSPECTIVE,
+                    near,
+                    far,
+                    angle,
+                    ..Zeroable::zeroed()
+                };
+            }
+            ListCommand::ParallelSize { width, height } => {
+                state.projection = ProjectionState {
+                    kind: ProjectionKind::ORTHOGRAPHIC,
+                    width,
+                    height,
+                    ..Zeroable::zeroed()
+                };
+            }
+            ListCommand::AmbientLight(intensity) => render.ambient_light = intensity,
+            ListCommand::DirectionLight { direction, intensity } => render.light = Effect::light_vector(direction, intensity),
+            ListCommand::TextureIndex(0) | ListCommand::AffineIndex(0) => {}
+            ListCommand::TextureIndex(_)
+            | ListCommand::AffineIndex(_)
+            | ListCommand::ParallelScale { .. }
+            | ListCommand::PerspectiveSize { .. }
+            | ListCommand::Threshold { .. } => tracing::warn!("Unsupported command list command"),
+        }
+        write_generic(context, this, render)?;
+    }
+    Ok(1)
 }

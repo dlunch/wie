@@ -506,7 +506,7 @@ pub fn get_micro3d_method_table() -> Vec<WIPICMethodBody> {
         gen_stub(71, "OEMC_Micro3D_Render_setViewTransArray"),
         gen_stub(72, "OEMC_Micro3D_Render_setViewTransIndex"),
         render::draw_primitive.into_body(),
-        gen_unk_stub(19, 74),
+        render::draw_command_list.into_body(),
         gen_unk_stub(19, 75),
         gen_unk_stub(19, 76),
         gen_unk_stub(19, 77),
