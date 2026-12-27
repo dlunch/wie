@@ -7,6 +7,7 @@ use wie_backend::{
     render::lighting::{Light as RenderLight, LightSource, Spot},
 };
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::lighting::LightMode;
 
 // class javax.microedition.m3g.Light
 #[java_class(name = "javax/microedition/m3g/Light", extends = "javax/microedition/m3g/Node", public)]
@@ -39,10 +40,10 @@ pub struct Light {
 
 #[java_methods]
 impl Light {
-    const AMBIENT: i32 = 128;
-    const DIRECTIONAL: i32 = 129;
-    const OMNI: i32 = 130;
-    const SPOT: i32 = 131;
+    const AMBIENT: i32 = LightMode::Ambient as i32;
+    const DIRECTIONAL: i32 = LightMode::Directional as i32;
+    const OMNI: i32 = LightMode::Omni as i32;
+    const SPOT: i32 = LightMode::Spot as i32;
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -76,7 +77,7 @@ impl Light {
     async fn set_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Light::setMode({this:?}, {value})");
 
-        if !(Self::AMBIENT..=Self::SPOT).contains(&value) {
+        if LightMode::try_from(value).is_err() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "mode").await);
         }
         jvm.put_field(&this, "javax/microedition/m3g/Light", "mode", "I", value).await
@@ -199,11 +200,11 @@ impl Light {
         let rgb: i32 = jvm.get_field(this, "javax/microedition/m3g/Light", "color", "I").await?;
         let intensity: f32 = jvm.get_field(this, "javax/microedition/m3g/Light", "intensity", "F").await?;
         let axis = model_view.z_axis.truncate().normalize_or_zero();
-        let source = match mode {
-            Self::AMBIENT => LightSource::Ambient,
-            Self::DIRECTIONAL => LightSource::Directional { toward_light: axis },
-            _ => {
-                let spot = if mode == Self::SPOT {
+        let source = match LightMode::try_from(mode).unwrap_or(LightMode::Omni) {
+            LightMode::Ambient => LightSource::Ambient,
+            LightMode::Directional => LightSource::Directional { toward_light: axis },
+            mode @ (LightMode::Omni | LightMode::Spot) => {
+                let spot = if mode == LightMode::Spot {
                     let angle: f32 = jvm.get_field(this, "javax/microedition/m3g/Light", "spotAngle", "F").await?;
                     Some(Spot {
                         direction: -axis,

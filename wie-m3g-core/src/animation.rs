@@ -38,6 +38,63 @@ impl TryFrom<i32> for RepeatMode {
     }
 }
 
+/// What an animation track changes on its target.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AnimationProperty {
+    Alpha = 256,
+    AmbientColor = 257,
+    Color = 258,
+    Crop = 259,
+    Density = 260,
+    DiffuseColor = 261,
+    EmissiveColor = 262,
+    FarDistance = 263,
+    FieldOfView = 264,
+    Intensity = 265,
+    MorphWeights = 266,
+    NearDistance = 267,
+    Orientation = 268,
+    Pickability = 269,
+    Scale = 270,
+    Shininess = 271,
+    SpecularColor = 272,
+    SpotAngle = 273,
+    SpotExponent = 274,
+    Translation = 275,
+    Visibility = 276,
+}
+
+impl TryFrom<i32> for AnimationProperty {
+    type Error = Invalid;
+
+    fn try_from(value: i32) -> Result<Self, Invalid> {
+        let properties = [
+            Self::Alpha,
+            Self::AmbientColor,
+            Self::Color,
+            Self::Crop,
+            Self::Density,
+            Self::DiffuseColor,
+            Self::EmissiveColor,
+            Self::FarDistance,
+            Self::FieldOfView,
+            Self::Intensity,
+            Self::MorphWeights,
+            Self::NearDistance,
+            Self::Orientation,
+            Self::Pickability,
+            Self::Scale,
+            Self::Shininess,
+            Self::SpecularColor,
+            Self::SpotAngle,
+            Self::SpotExponent,
+            Self::Translation,
+            Self::Visibility,
+        ];
+        properties.into_iter().find(|&property| property as i32 == value).ok_or(Invalid)
+    }
+}
+
 // M3G interpolates the supplied quaternions, including rotations over 180 degrees.
 // Quat::slerp would negate the second endpoint for a negative dot product.
 fn slerp(a: Quat, b: Quat, s: f32) -> Quat {

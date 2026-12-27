@@ -1,11 +1,9 @@
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::render::{
-    fragment::{Cull, FragmentState},
-    vertex::VertexState,
-};
+use wie_backend::render::{fragment::FragmentState, vertex::VertexState};
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::polygon::{Culling, Shading, Winding};
 
 // class javax.microedition.m3g.PolygonMode
 #[java_class(name = "javax/microedition/m3g/PolygonMode", extends = "javax/microedition/m3g/Object3D", public)]
@@ -40,13 +38,13 @@ pub struct PolygonMode {
 
 #[java_methods]
 impl PolygonMode {
-    const CULL_BACK: i32 = 160;
-    const CULL_FRONT: i32 = 161;
-    const CULL_NONE: i32 = 162;
-    const SHADE_FLAT: i32 = 164;
-    const SHADE_SMOOTH: i32 = 165;
-    const WINDING_CCW: i32 = 168;
-    const WINDING_CW: i32 = 169;
+    const CULL_BACK: i32 = Culling::Back as i32;
+    const CULL_FRONT: i32 = Culling::Front as i32;
+    const CULL_NONE: i32 = Culling::None as i32;
+    const SHADE_FLAT: i32 = Shading::Flat as i32;
+    const SHADE_SMOOTH: i32 = Shading::Smooth as i32;
+    const WINDING_CCW: i32 = Winding::CounterClockwise as i32;
+    const WINDING_CW: i32 = Winding::Clockwise as i32;
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -87,7 +85,7 @@ impl PolygonMode {
     async fn set_culling(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.PolygonMode::setCulling({this:?}, {value})");
 
-        if !matches!(value, Self::CULL_BACK | Self::CULL_FRONT | Self::CULL_NONE) {
+        if Culling::try_from(value).is_err() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "culling").await);
         }
         jvm.put_field(&this, "javax/microedition/m3g/PolygonMode", "culling", "I", value).await
@@ -104,7 +102,7 @@ impl PolygonMode {
     async fn set_shading(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.PolygonMode::setShading({this:?}, {value})");
 
-        if !matches!(value, Self::SHADE_FLAT | Self::SHADE_SMOOTH) {
+        if Shading::try_from(value).is_err() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "shading").await);
         }
         jvm.put_field(&this, "javax/microedition/m3g/PolygonMode", "shading", "I", value).await
@@ -121,7 +119,7 @@ impl PolygonMode {
     async fn set_winding(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.PolygonMode::setWinding({this:?}, {value})");
 
-        if !matches!(value, Self::WINDING_CCW | Self::WINDING_CW) {
+        if Winding::try_from(value).is_err() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "winding").await);
         }
         jvm.put_field(&this, "javax/microedition/m3g/PolygonMode", "winding", "I", value).await
@@ -182,13 +180,12 @@ impl PolygonMode {
     }
 
     pub async fn apply(jvm: &Jvm, this: &ClassInstanceRef<Self>, vertex: &mut VertexState, fragment: &mut FragmentState) -> JvmResult<()> {
-        fragment.cull = match jvm.get_field::<i32>(this, "javax/microedition/m3g/PolygonMode", "culling", "I").await? {
-            Self::CULL_FRONT => Cull::Front,
-            Self::CULL_NONE => Cull::None,
-            _ => Cull::Back,
-        };
-        fragment.clockwise = jvm.get_field::<i32>(this, "javax/microedition/m3g/PolygonMode", "winding", "I").await? == Self::WINDING_CW;
-        vertex.flat = jvm.get_field::<i32>(this, "javax/microedition/m3g/PolygonMode", "shading", "I").await? == Self::SHADE_FLAT;
+        let culling: i32 = jvm.get_field(this, "javax/microedition/m3g/PolygonMode", "culling", "I").await?;
+        let winding: i32 = jvm.get_field(this, "javax/microedition/m3g/PolygonMode", "winding", "I").await?;
+        let shading: i32 = jvm.get_field(this, "javax/microedition/m3g/PolygonMode", "shading", "I").await?;
+        fragment.cull = Culling::try_from(culling).unwrap_or(Culling::Back).into();
+        fragment.clockwise = Winding::try_from(winding).unwrap_or(Winding::CounterClockwise) == Winding::Clockwise;
+        vertex.flat = Shading::try_from(shading).unwrap_or(Shading::Smooth) == Shading::Flat;
         vertex.local_viewer = jvm
             .get_field(this, "javax/microedition/m3g/PolygonMode", "localCameraLighting", "Z")
             .await?;

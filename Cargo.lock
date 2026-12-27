@@ -7662,6 +7662,7 @@ dependencies = [
 name = "wie-m3g-core"
 version = "0.3.7"
 dependencies = [
+ "bitflags 2.13.2",
  "glam",
  "libm",
  "miniz_oxide 0.9.1",

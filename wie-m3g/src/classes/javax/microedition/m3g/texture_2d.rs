@@ -6,9 +6,10 @@ use jvm_class_proto::{java_class, java_methods};
 
 use wie_backend::{
     canvas::{ArgbPixel, Color, PixelType},
-    render::texture::{Combine, Texture, Wrap},
+    render::texture::{Texture, Wrap},
 };
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::texture::{TextureFunction, WrapMode};
 use wie_midp::classes::javax::microedition::lcdui::Image;
 
 use crate::classes::javax::microedition::m3g::Image2D;
@@ -58,13 +59,13 @@ impl Texture2D {
     const FILTER_BASE_LEVEL: i32 = 208;
     const FILTER_LINEAR: i32 = 209;
     const FILTER_NEAREST: i32 = 210;
-    const FUNC_ADD: i32 = 224;
-    const FUNC_BLEND: i32 = 225;
-    const FUNC_DECAL: i32 = 226;
-    const FUNC_MODULATE: i32 = 227;
-    const FUNC_REPLACE: i32 = 228;
-    const WRAP_CLAMP: i32 = 240;
-    const WRAP_REPEAT: i32 = 241;
+    const FUNC_ADD: i32 = TextureFunction::Add as i32;
+    const FUNC_BLEND: i32 = TextureFunction::Blend as i32;
+    const FUNC_DECAL: i32 = TextureFunction::Decal as i32;
+    const FUNC_MODULATE: i32 = TextureFunction::Modulate as i32;
+    const FUNC_REPLACE: i32 = TextureFunction::Replace as i32;
+    const WRAP_CLAMP: i32 = WrapMode::Clamp as i32;
+    const WRAP_REPEAT: i32 = WrapMode::Repeat as i32;
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -172,7 +173,7 @@ impl Texture2D {
     async fn set_wrapping(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, wrap_s: i32, wrap_t: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Texture2D::setWrapping({this:?}, {wrap_s}, {wrap_t})");
 
-        if !matches!(wrap_s, Self::WRAP_REPEAT | Self::WRAP_CLAMP) || !matches!(wrap_t, Self::WRAP_REPEAT | Self::WRAP_CLAMP) {
+        if WrapMode::try_from(wrap_s).is_err() || WrapMode::try_from(wrap_t).is_err() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "texture wrap").await);
         }
         jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "wrapS", "I", wrap_s).await?;
@@ -183,10 +184,7 @@ impl Texture2D {
     async fn set_blending(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, func: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.m3g.Texture2D::setBlending({this:?}, {func})");
 
-        if !matches!(
-            func,
-            Self::FUNC_ADD | Self::FUNC_BLEND | Self::FUNC_DECAL | Self::FUNC_REPLACE | Self::FUNC_MODULATE
-        ) {
+        if TextureFunction::try_from(func).is_err() {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "texture function").await);
         }
         jvm.put_field(&this, "javax/microedition/m3g/Texture2D", "blending", "I", func).await
@@ -205,17 +203,12 @@ impl Texture2D {
             .get_field(this, "javax/microedition/m3g/Texture2D", "image", "Ljavax/microedition/m3g/Image2D;")
             .await?;
         let mut texture = Image2D::texture(jvm, &image, images).await?;
-        let wrap = |mode: i32| if mode == Self::WRAP_CLAMP { Wrap::Clamp } else { Wrap::Repeat };
-        texture.combine = match jvm.get_field::<i32>(this, "javax/microedition/m3g/Texture2D", "blending", "I").await? {
-            Self::FUNC_REPLACE => Combine::Replace,
-            Self::FUNC_ADD => Combine::Add,
-            Self::FUNC_DECAL => Combine::Decal,
-            Self::FUNC_BLEND => {
-                let rgb: i32 = jvm.get_field(this, "javax/microedition/m3g/Texture2D", "blendColor", "I").await?;
-                Combine::Blend(Vec4::from(ArgbPixel::to_color(rgb as u32)).truncate())
-            }
-            _ => Combine::Modulate,
-        };
+        let function: i32 = jvm.get_field(this, "javax/microedition/m3g/Texture2D", "blending", "I").await?;
+        let blend_color: i32 = jvm.get_field(this, "javax/microedition/m3g/Texture2D", "blendColor", "I").await?;
+        texture.combine = TextureFunction::try_from(function)
+            .unwrap_or(TextureFunction::Modulate)
+            .combine(Vec4::from(ArgbPixel::to_color(blend_color as u32)).truncate());
+        let wrap = |mode: i32| Wrap::from(WrapMode::try_from(mode).unwrap_or(WrapMode::Repeat));
         texture.wrap_s = wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapS", "I").await?);
         texture.wrap_t = wrap(jvm.get_field(this, "javax/microedition/m3g/Texture2D", "wrapT", "I").await?);
         Ok(texture)
