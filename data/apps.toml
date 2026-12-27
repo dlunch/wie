@@ -20,6 +20,36 @@ screen_size = [176, 220]
 pid = "0053688813"
 screen_size = [128, 160]
 
+[[app]]
+# The bowler and the lane are laid out over 176x220 backgrounds.
+pid = "PD001050"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001452"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001461"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001475"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001477"
+screen_size = [176, 220]
+
+[[app]]
+# The table is drawn over a 176x220 background.
+pid = "PD004346"
+screen_size = [176, 220]
+
 [[j2me]]
 # The color SpeedChaser build checks that its Canvas matches a 101x80 image.
 name = "SpeedChaser"
