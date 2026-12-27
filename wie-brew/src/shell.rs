@@ -337,7 +337,18 @@ async fn cancel_timer(core: &mut ArmCore, _: &mut Context, this: u32, callback: 
     Ok(SUCCESS)
 }
 
-stub!(get_timer_expiration, "ISHELL_GetTimerExpiration", (this, callback, user), 0);
+async fn get_timer_expiration(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32, user: u32) -> Result<u32> {
+    tracing::debug!("ISHELL_GetTimerExpiration({this:#x}, {callback:#x}, {user:#x})");
+    let mut ptr: u32 = read_generic(core, this + offset_of!(Shell, timers) as u32)?;
+    while ptr != 0 {
+        let timer: Timer = read_generic(core, ptr)?;
+        if timer.owner == this && timer.callback == callback && timer.args[0] == user {
+            return Ok(timer.deadline.saturating_sub(ctx.system.platform().now().raw()) as u32);
+        }
+        ptr = timer.next;
+    }
+    Ok(0)
+}
 
 stub!(create_dialog, "ISHELL_CreateDialog", (this, file, id, info), 0);
 
@@ -468,4 +479,43 @@ async fn load_res_data_ex(core: &mut ArmCore, ctx: &mut Context, this: u32, file
         return Ok(0);
     }
     copy_resource(core, this, data, buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+
+    use bytemuck::Zeroable;
+
+    use test_utils::{TestClock, TestPlatform};
+    use wie_backend::{DefaultTaskRunner, System};
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::Result;
+
+    use crate::{Context, allocate};
+
+    use super::{Shell, get_timer_expiration, set_timer};
+
+    fn context(platform: TestPlatform) -> Result<(ArmCore, Context)> {
+        let mut core = ArmCore::new(Default::default())?;
+        Allocator::init(&mut core)?;
+        let shell = allocate(&mut core, Shell::zeroed())?;
+        let system = System::new(Box::new(platform), "test-pid", "test-aid", DefaultTaskRunner);
+        Ok((core, Context { system, shell }))
+    }
+
+    #[futures_test::test]
+    async fn timer_expiration_counts_down_to_zero() -> Result<()> {
+        let clock = TestClock::new();
+        let (mut core, mut ctx) = context(TestPlatform::with_clock(clock.clone()))?;
+        let shell = ctx.shell;
+        set_timer(&mut core, &mut ctx, shell, 50, 0x1000, 1).await?;
+        set_timer(&mut core, &mut ctx, shell, 100, 0x1000, 2).await?;
+        clock.advance(30);
+        assert_eq!(get_timer_expiration(&mut core, &mut ctx, shell, 0x1000, 2).await?, 70);
+        assert_eq!(get_timer_expiration(&mut core, &mut ctx, shell, 0x2000, 2).await?, 0);
+        clock.advance(100);
+        assert_eq!(get_timer_expiration(&mut core, &mut ctx, shell, 0x1000, 2).await?, 0);
+        Ok(())
+    }
 }
