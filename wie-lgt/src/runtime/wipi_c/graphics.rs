@@ -13,7 +13,8 @@ use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
     WIPICContext,
     api::graphics::{
-        FrameBuffer, PixelOperation, copy_rgb_pixels, decode_image_planes, image_buffer, read_polygon_points, read_rgb_pixels, read_text,
+        FrameBuffer, PixelOperation, copy_rgb_pixels, decode_image_planes, encode_framebuffer, image_buffer, read_polygon_points, read_rgb_pixels,
+        read_text,
     },
 };
 
@@ -613,6 +614,32 @@ pub async fn draw_polygon(
         .await
 }
 
+pub async fn fill_polygon(
+    context: &mut dyn WIPICContext,
+    dst: WIPICIndirectPtr,
+    x_points: WIPICWord,
+    y_points: WIPICWord,
+    n_points: i32,
+    ptr_graphics: WIPICWord,
+) -> Result<()> {
+    tracing::debug!(
+        "MC_grpFillPolygon({:#x}, {x_points:#x}, {y_points:#x}, {n_points}, {ptr_graphics:#x})",
+        dst.0
+    );
+    let resolved = resolve_framebuffer(context, dst)?;
+    let graphics = resolve_context(context, &resolved, ptr_graphics)?;
+    let color = resolved.framebuffer.pixel_to_color(graphics.foreground);
+    let points = read_polygon_points(context, x_points, y_points, n_points, |x, y| {
+        (x.wrapping_add(graphics.translation_x), y.wrapping_add(graphics.translation_y))
+    })?;
+    resolved
+        .framebuffer
+        .draw(context, graphics.operation, move |canvas| {
+            canvas.fill_polygon(&points, color, graphics.clip)
+        })
+        .await
+}
+
 pub async fn draw_rect(
     context: &mut dyn WIPICContext,
     dst: WIPICIndirectPtr,
@@ -985,6 +1012,20 @@ pub async fn get_display_info(context: &mut dyn WIPICContext, kind: WIPICWord, o
     Ok(1)
 }
 
+pub async fn encode_image(
+    context: &mut dyn WIPICContext,
+    source: WIPICIndirectPtr,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    length: WIPICWord,
+) -> Result<WIPICWord> {
+    tracing::debug!("MC_grpEncodeImage({:#x}, {x}, {y}, {width}, {height}, {length:#x})", source.0);
+    let framebuffer = resolve_framebuffer(context, source)?.framebuffer;
+    encode_framebuffer(context, &framebuffer, x, y, width, height, length)
+}
+
 pub async fn create_image(
     context: &mut dyn WIPICContext,
     output: WIPICWord,
@@ -1077,6 +1118,7 @@ mod tests {
     };
     use crate::runtime::{
         LgtJvmSupport, SVC_CATEGORY_WIPIC,
+        svc_ids::WIPICSvcId,
         wipi_c::{context::LgtWIPICContext, register_wipic_svc_handler},
     };
 
@@ -1198,6 +1240,45 @@ mod tests {
                 read_generic::<[[u16; 3]; 3], _>(&context, pixels).unwrap(),
                 [[0x52aa, 0x52aa, 0x52aa], [0xffff, 0x52aa, 0x52aa], [0xffff, 0xffff, 0x52aa]],
             );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn filled_polygons_and_encoded_images_use_the_lgt_framebuffer() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            init_process_state(&mut core, 240, 320).unwrap();
+            register_wipic_svc_handler(&mut core, &system, &jvm).unwrap();
+            let mut registers = core.save_context();
+            registers.sp = Allocator::alloc(&mut core, 0x100).unwrap() + 0x100;
+            core.restore_context(&registers);
+            let mut context = LgtWIPICContext::new(core.clone(), system, jvm);
+            let dst = create_offscreen_framebuffer(&mut context, 4, 4).await.unwrap();
+            let pixels = get_framebuffer_pointer(&mut context, dst).await.unwrap();
+            let gc = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
+            init_context(&mut context, gc).await.unwrap();
+            set_context(&mut context, gc, 1, 0xf800).await.unwrap();
+            let x = context.alloc_raw(size_of::<[i32; 3]>() as u32).unwrap();
+            let y = context.alloc_raw(size_of::<[i32; 3]>() as u32).unwrap();
+            write_generic(&mut context, x, [0i32, 4, 0]).unwrap();
+            write_generic(&mut context, y, [0i32, 0, 4]).unwrap();
+            let fill = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICSvcId::FillPolygon as u32).unwrap();
+            core.run_function::<()>(fill, &[dst.0, x, y, 3, gc]).await.unwrap();
+            let filled: [[u16; 4]; 4] = read_generic(&context, pixels).unwrap();
+            assert_eq!((filled[1][1], filled[3][3]), (0xf800, 0));
+
+            let ptr_length = context.alloc_raw(size_of::<u32>() as u32).unwrap();
+            let encode = core.make_svc_stub(SVC_CATEGORY_WIPIC, WIPICSvcId::EncodeImage as u32).unwrap();
+            let encoded: u32 = core.run_function(encode, &[dst.0, 0, 0, 4, 4, ptr_length]).await.unwrap();
+            let output = context.alloc_raw(size_of::<WIPICIndirectPtr>() as u32).unwrap();
+            let length: u32 = read_generic(&context, ptr_length).unwrap();
+            create_image(&mut context, output, WIPICIndirectPtr(encoded), 0, length).await.unwrap();
+            let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
+            let framebuffer = get_image_framebuffer(&mut context, image).await.unwrap();
+            let pixels = get_framebuffer_pointer(&mut context, framebuffer).await.unwrap();
+            assert_eq!(read_generic::<[[u16; 4]; 4], _>(&context, pixels).unwrap(), filled);
             Ok(())
         })
     }

@@ -346,8 +346,21 @@ pub async fn encode_image(
     length: WIPICWord,
 ) -> Result<u32> {
     tracing::debug!("MC_grpEncodeImage({:#x}, {x}, {y}, {width}, {height}, {length:#x})", source.0);
-    write_generic(context, length, 0u32)?;
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(source)?)?);
+    encode_framebuffer(context, &framebuffer, x, y, width, height, length)
+}
+
+/// Encodes a framebuffer region into a new guest buffer and returns its handle; 0 when the region is outside the framebuffer.
+pub fn encode_framebuffer(
+    context: &mut dyn WIPICContext,
+    framebuffer: &FrameBuffer,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    length: WIPICWord,
+) -> Result<u32> {
+    write_generic(context, length, 0u32)?;
     if x < 0
         || y < 0
         || width <= 0
