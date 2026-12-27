@@ -249,11 +249,11 @@ impl LgtAppInfo {
             if line.starts_with(b"Name:") {
                 name = EUC_KR.decode(&line[5..]).0.trim().to_string();
             } else if line.starts_with(b"AID:") {
-                aid = String::from_utf8_lossy(&line[4..]).into();
+                aid = String::from_utf8_lossy(&line[4..]).trim().into();
             } else if line.starts_with(b"PID:") {
-                pid = String::from_utf8_lossy(&line[4..]).into();
+                pid = String::from_utf8_lossy(&line[4..]).trim().into();
             } else if line.starts_with(b"MClass:") {
-                mclass = String::from_utf8_lossy(&line[7..]).into();
+                mclass = String::from_utf8_lossy(&line[7..]).trim().into();
             } else if line.starts_with(b"SLvl:") {
                 slvl = Some(String::from_utf8_lossy(&line[5..]).trim().into());
             }
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn parse_app_info_name() {
         let app_info =
-            LgtAppInfo::parse(b"PID:pid\nAID:aid\nName:\xbf\xb5\xbf\xf5\xbc\xad\xb1\xe24-\xc8\xaf\xbf\xb5\xc0\xc7\xb0\xa1\xb8\xe9\nMClass:Clet\nSLvl:0000000000000000000001C7E33D2FBC\n");
+            LgtAppInfo::parse(b"PID:pid\r\nAID:aid\r\nName:\xbf\xb5\xbf\xf5\xbc\xad\xb1\xe24-\xc8\xaf\xbf\xb5\xc0\xc7\xb0\xa1\xb8\xe9\r\nMClass:Clet\r\nSLvl:0000000000000000000001C7E33D2FBC\r\n");
 
         assert_eq!(app_info.name, "영웅서기4-환영의가면");
         assert_eq!(app_info.aid, "aid");
