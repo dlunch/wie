@@ -9,7 +9,7 @@ use wie_core_arm::ArmCore;
 use wie_util::{Result, WieError};
 use wie_wipi_c::{
     MethodImpl, WIPICContext, WIPICMethodBody, WIPICMethodResult,
-    api::{database, fs, graphics, im, kernel, media, misc, net, uic, util},
+    api::{database, fs, graphics, im, kernel, media, misc, net, phone, uic, util},
 };
 
 use crate::runtime::{
@@ -239,7 +239,7 @@ pub fn get_uic_method_table() -> Vec<WIPICMethodBody> {
         uic::set_bg_color.into_body(),
         gen_stub(20, "MC_uicSetLabel"),
         gen_stub(21, "MC_uicGetLabel"),
-        gen_stub(22, "MC_uicSetLabelAlignment"),
+        uic::set_label_alignment.into_body(),
         gen_stub(23, "MC_uicSetTimeMask"),
         gen_stub(24, "MC_uicSetTime"),
         gen_stub(25, "MC_uicSetTimeLong"),
@@ -369,6 +369,17 @@ pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
         gen_stub(40, "MC_netReserved11"),
         gen_stub(41, "MC_netReserved12"),
         gen_stub(42, "MC_netReserved13"),
+    ]
+}
+
+pub fn get_phone_method_table() -> Vec<WIPICMethodBody> {
+    vec![
+        phone::call_place.into_body(),
+        gen_stub(1, "MC_phnSmsOpen"),
+        gen_stub(2, "MC_phnGetSMSAvailable"),
+        gen_stub(3, "MC_phnSmsClose"),
+        gen_stub(4, "MC_phnSmsRead"),
+        phone::sms_send.into_body(),
     ]
 }
 
@@ -608,13 +619,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
         WIPICTableId::Uic => get_uic_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Media => get_media_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Net => get_net_method_table().into_iter().nth(function_id as usize),
-        WIPICTableId::Interface11 => {
-            if function_id < 64 {
-                Some(gen_stub(11, "stub"))
-            } else {
-                None
-            }
-        }
+        WIPICTableId::Interface11 => get_phone_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Interface12 => get_unk12_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Interface13 => {
             if function_id < 64 {
