@@ -13,7 +13,6 @@ use crate::{
 };
 
 const OFM_NO_BUFFER: u32 = 0x8000;
-const EFILENOEXISTS: u32 = 0x101;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -95,7 +94,7 @@ async fn remove(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32) -> 
     let bytes = read_null_terminated_string_bytes(core, name)?;
     let path = path(&bytes);
     let fs = ctx.system.filesystem();
-    Ok(if fs.remove(&path).await? { SUCCESS } else { EFILENOEXISTS })
+    Ok(if fs.remove(&path).await? { SUCCESS } else { EFAILED })
 }
 
 stub!(mk_dir, "IFILEMGR_MkDir", (this, name), EFAILED);
@@ -110,7 +109,7 @@ async fn test(core: &mut ArmCore, ctx: &mut Context, this: u32, name: u32) -> Re
     Ok(if fs.exists(&path).await? || fs.is_directory(&path).await? {
         SUCCESS
     } else {
-        EFILENOEXISTS
+        EFAILED
     })
 }
 
