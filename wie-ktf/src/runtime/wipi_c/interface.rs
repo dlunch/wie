@@ -13,14 +13,14 @@ use crate::runtime::wipi_c::method_table::{self, get_fs_interface, get_graphics_
 
 use crate::runtime::svc_ids::WIPICTableId;
 
-fn write_methods(core: &mut ArmCore, context: &mut dyn WIPICContext, table_id: WIPICTableId, methods: Vec<WIPICMethodBody>) -> Result<u32> {
-    let address = context.alloc_raw((methods.len() * 4) as u32)?;
+fn write_methods(core: &mut ArmCore, table_id: WIPICTableId, methods: Vec<WIPICMethodBody>) -> Result<u32> {
+    let address = Allocator::alloc(core, (methods.len() * 4) as u32)?;
 
     let mut cursor = address;
     for (index, _) in methods.into_iter().enumerate() {
         let address = core.make_svc_stub(crate::runtime::SVC_CATEGORY_WIPIC, table_id.function_id(index as u16))?;
 
-        write_generic(context, cursor, address)?;
+        write_generic(core, cursor, address)?;
         cursor += 4;
     }
 
@@ -37,18 +37,11 @@ pub fn get_wipic_knl_interface(core: &mut ArmCore) -> Result<u32> {
 }
 
 pub fn get_user_memory_interface(core: &mut ArmCore) -> Result<u32> {
-    let methods = method_table::get_user_memory_method_table();
-    let address = Allocator::alloc(core, (methods.len() * 4) as u32)?;
+    write_methods(core, WIPICTableId::UserMemory, method_table::get_user_memory_method_table())
+}
 
-    let mut cursor = address;
-    for (index, _) in methods.into_iter().enumerate() {
-        let address = core.make_svc_stub(crate::runtime::SVC_CATEGORY_WIPIC, WIPICTableId::UserMemory.function_id(index as u16))?;
-
-        write_generic(core, cursor, address)?;
-        cursor += 4;
-    }
-
-    Ok(address)
+pub fn get_micro3d_interface(core: &mut ArmCore) -> Result<u32> {
+    write_methods(core, WIPICTableId::Micro3D, method_table::get_micro3d_method_table())
 }
 
 fn write_interface<T: Pod>(context: &mut dyn WIPICContext, interface: T) -> Result<u32> {
@@ -64,23 +57,23 @@ pub async fn get_wipic_interfaces(core: &mut ArmCore, context: &mut dyn WIPICCon
     let graphics_interface = get_graphics_interface(core)?;
     let fs_interface = get_fs_interface(core)?;
 
-    let util_interface = write_methods(core, context, WIPICTableId::Util, method_table::get_util_method_table())?;
-    let misc_interface = write_methods(core, context, WIPICTableId::Misc, method_table::get_misc_method_table())?;
+    let util_interface = write_methods(core, WIPICTableId::Util, method_table::get_util_method_table())?;
+    let misc_interface = write_methods(core, WIPICTableId::Misc, method_table::get_misc_method_table())?;
     let graphics_interface = write_interface(context, graphics_interface)?;
-    let interface_3 = write_methods(core, context, WIPICTableId::Interface3, method_table::get_im_method_table())?;
-    let database_interface = write_methods(core, context, WIPICTableId::Database, method_table::get_database_method_table())?;
-    let interface_5 = write_methods(core, context, WIPICTableId::Interface5, method_table::get_plugin_method_table())?;
+    let interface_3 = write_methods(core, WIPICTableId::Interface3, method_table::get_im_method_table())?;
+    let database_interface = write_methods(core, WIPICTableId::Database, method_table::get_database_method_table())?;
+    let interface_5 = write_methods(core, WIPICTableId::Interface5, method_table::get_plugin_method_table())?;
     let fs_interface = write_interface(context, fs_interface)?;
-    let interface_7 = write_methods(core, context, WIPICTableId::Interface7, method_table::get_stub_method_table(7))?;
-    let uic_interface = write_methods(core, context, WIPICTableId::Uic, method_table::get_uic_method_table())?;
-    let media_interface = write_methods(core, context, WIPICTableId::Media, method_table::get_media_method_table())?;
-    let net_interface = write_methods(core, context, WIPICTableId::Net, method_table::get_net_method_table())?;
-    let interface_11 = write_methods(core, context, WIPICTableId::Interface11, method_table::get_stub_method_table(11))?;
-    let interface_12 = write_methods(core, context, WIPICTableId::Interface12, method_table::get_unk12_method_table())?;
-    let interface_13 = write_methods(core, context, WIPICTableId::Interface13, method_table::get_stub_method_table(13))?;
-    let interface_14 = write_methods(core, context, WIPICTableId::Interface14, method_table::get_stub_method_table(14))?;
-    let interface_15 = write_methods(core, context, WIPICTableId::Interface15, method_table::get_stub_method_table(15))?;
-    let interface_16 = write_methods(core, context, WIPICTableId::Interface16, method_table::get_stub_method_table(16))?;
+    let interface_7 = write_methods(core, WIPICTableId::Interface7, method_table::get_stub_method_table(7))?;
+    let uic_interface = write_methods(core, WIPICTableId::Uic, method_table::get_uic_method_table())?;
+    let media_interface = write_methods(core, WIPICTableId::Media, method_table::get_media_method_table())?;
+    let net_interface = write_methods(core, WIPICTableId::Net, method_table::get_net_method_table())?;
+    let interface_11 = write_methods(core, WIPICTableId::Interface11, method_table::get_stub_method_table(11))?;
+    let interface_12 = write_methods(core, WIPICTableId::Interface12, method_table::get_unk12_method_table())?;
+    let interface_13 = write_methods(core, WIPICTableId::Interface13, method_table::get_stub_method_table(13))?;
+    let interface_14 = write_methods(core, WIPICTableId::Interface14, method_table::get_stub_method_table(14))?;
+    let interface_15 = write_methods(core, WIPICTableId::Interface15, method_table::get_stub_method_table(15))?;
+    let interface_16 = write_methods(core, WIPICTableId::Interface16, method_table::get_stub_method_table(16))?;
 
     let interface = WIPICInterface {
         util_interface,

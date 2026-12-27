@@ -620,7 +620,7 @@ pub fn get_micro3d_act_table_method_table() -> [WIPICMethodBody; 6] {
 
 pub fn get_micro3d_atrans3i_method_table() -> [WIPICMethodBody; 15] {
     [
-        gen_stub(0, "OEMC_Micro3D_Atrans3i_set"),
+        atrans3i::set.into_body(),
         atrans3i::set_identity.into_body(),
         atrans3i::trans_point.into_body(),
         atrans3i::multiply.into_body(),
@@ -661,7 +661,7 @@ pub fn get_micro3d_render_method_table() -> [WIPICMethodBody; 27] {
         render::initialize.into_body(),
         render::finalize.into_body(),
         render::set_vram.into_body(),
-        gen_stub(3, "OEMC_Micro3D_Render_setClipRect"),
+        render::set_clip_rect.into_body(),
         render::set_view_trans.into_body(),
         render::set_screen_center.into_body(),
         render::set_perspective_fov.into_body(),

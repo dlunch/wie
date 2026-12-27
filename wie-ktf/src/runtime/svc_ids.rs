@@ -522,6 +522,7 @@ pub enum WIPICTableId {
     Interface15 = 16,
     Interface16 = 17,
     UserMemory = 18,
+    Micro3D = 19,
 }
 
 impl WIPICTableId {
@@ -554,6 +555,7 @@ impl TryFrom<u32> for WIPICTableId {
             16 => Self::Interface15,
             17 => Self::Interface16,
             18 => Self::UserMemory,
+            19 => Self::Micro3D,
             _ => return Err(wie_util::WieError::FatalError(alloc::format!("Unknown KTF WIPIC table id {value}"))),
         })
     }
