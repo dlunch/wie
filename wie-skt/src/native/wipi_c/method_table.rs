@@ -888,7 +888,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICGraphicsMethodId::HideHelpLine => gen_stub(function_id, "OEMC_grpHideHelpLine"),
             WIPICGraphicsMethodId::SetCloneScreenFramebuffer => graphics::set_clone_screen_framebuffer.into_body(),
             WIPICGraphicsMethodId::GetFontEx => graphics::get_font_ex.into_body(),
-            WIPICGraphicsMethodId::GetFontLists => gen_stub(function_id, "OEMC_grpGetFontLists"),
+            WIPICGraphicsMethodId::GetFontLists => graphics::get_font_lists.into_body(),
             WIPICGraphicsMethodId::GetFontInfo => gen_stub(function_id, "OEMC_grpGetFontInfo"),
             WIPICGraphicsMethodId::SetFontHelpLine => gen_stub(function_id, "OEMC_grpSetFontHelpLine"),
             WIPICGraphicsMethodId::GetFontHelpLine => gen_stub(function_id, "OEMC_grpGetFontHelpLine"),

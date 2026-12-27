@@ -569,7 +569,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICGraphicsMethodId::HideHelpLine => Some(gen_stub(51, "OEMC_grpHideHelpLine")),
             WIPICGraphicsMethodId::SetCloneScreenFramebuffer => Some(gen_stub(52, "OEMC_grpSetCloneScreenFrameBuffer")),
             WIPICGraphicsMethodId::GetFontEx => Some(graphics::get_font_ex.into_body()),
-            WIPICGraphicsMethodId::GetFontLists => Some(gen_stub(54, "OEMC_grpGetFontLists")),
+            WIPICGraphicsMethodId::GetFontLists => Some(graphics::get_font_lists.into_body()),
             WIPICGraphicsMethodId::GetFontInfo => Some(gen_stub(55, "OEMC_grpGetFontInfo")),
             WIPICGraphicsMethodId::SetFontHelpLine => Some(gen_stub(56, "OEMC_grpSetFontHelpLine")),
             WIPICGraphicsMethodId::GetFontHelpLine => Some(gen_stub(57, "OEMC_grpGetFontHelpLine")),
