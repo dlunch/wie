@@ -14,12 +14,17 @@ impl Fixed {
     pub const ONE: Self = Self(4096);
 
     /// Rounds half up.
-    fn from_f64(value: f64) -> Self {
+    pub fn from_f64(value: f64) -> Self {
         Self(libm::floor(value * f64::from(Self::ONE.0) + 0.5) as i32)
     }
 
     pub fn to_f64(self) -> f64 {
         f64::from(self.0) / f64::from(Self::ONE.0)
+    }
+
+    /// The nearest integer, rounding half up.
+    pub fn round(self) -> i32 {
+        libm::floor(self.to_f64() + 0.5) as i32
     }
 }
 
