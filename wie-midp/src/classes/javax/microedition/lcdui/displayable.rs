@@ -1209,6 +1209,13 @@ impl Displayable {
         Ok(())
     }
 
+    // The SK-VM hook that draws the input mode over the painted displayable.
+    #[method(name = "paintIM", protected)]
+    async fn paint_im(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Displayable::paintIM({this:?}, {graphics:?})");
+        Ok(())
+    }
+
     #[method(protected)]
     async fn handle_notify_event(
         _jvm: &Jvm,

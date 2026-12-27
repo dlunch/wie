@@ -27,6 +27,8 @@ const TITLE_HORIZONTAL_PADDING: i32 = 4;
 const TITLE_VERTICAL_PADDING: i32 = 2;
 const TICKER_HEIGHT: i32 = 16;
 const TICKER_INTERVAL_MS: u64 = 100;
+// SK-VM draws the input mode again only for repaints that start above this row.
+const INPUT_MODE_HEIGHT: i32 = 14;
 
 const TITLE_BACKGROUND: i32 = 0x263746;
 const WHITE: i32 = 0xffffff;
@@ -1134,7 +1136,7 @@ impl Display {
                     .await?;
             }
 
-            let result: JvmResult<()> = jvm
+            let mut result: JvmResult<()> = jvm
                 .invoke_virtual(
                     &current_displayable,
                     "javax/microedition/lcdui/Displayable",
@@ -1143,6 +1145,18 @@ impl Display {
                     (screen_graphics.clone(),),
                 )
                 .await;
+            let repaint_top = dirty_bounds.map_or(0, |(_, top, _, _)| top);
+            if result.is_ok() && repaint_top < INPUT_MODE_HEIGHT {
+                result = jvm
+                    .invoke_virtual(
+                        &current_displayable,
+                        "javax/microedition/lcdui/Displayable",
+                        "paintIM",
+                        "(Ljavax/microedition/lcdui/Graphics;)V",
+                        (screen_graphics.clone(),),
+                    )
+                    .await;
+            }
             let _: () = jvm
                 .invoke_virtual(&screen_graphics, "javax/microedition/lcdui/Graphics", "reset", "()V", ())
                 .await?;
@@ -1739,10 +1753,50 @@ mod test {
         }
     }
 
+    #[java_class(name = "TestInputModeCanvas", extends = "javax/microedition/lcdui/Canvas", public)]
+    struct InputModeCanvas {
+        #[field(public)]
+        inputModePaintCount: i32,
+    }
+
+    #[java_methods]
+    impl InputModeCanvas {
+        #[method(constructor, public)]
+        async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            jvm.invoke_special(&this, "javax/microedition/lcdui/Canvas", "<init>", "()V", ()).await
+        }
+
+        #[method(protected)]
+        async fn paint(
+            _jvm: &Jvm,
+            _context: &mut WieJvmContext,
+            _this: ClassInstanceRef<Self>,
+            _graphics: ClassInstanceRef<Graphics>,
+        ) -> JvmResult<()> {
+            Ok(())
+        }
+
+        #[method(name = "paintIM", public)]
+        async fn paint_im(
+            jvm: &Jvm,
+            _context: &mut WieJvmContext,
+            this: ClassInstanceRef<Self>,
+            _graphics: ClassInstanceRef<Graphics>,
+        ) -> JvmResult<()> {
+            let count: i32 = jvm.get_field(&this, "TestInputModeCanvas", "inputModePaintCount", "I").await?;
+            jvm.put_field(&this, "TestInputModeCanvas", "inputModePaintCount", "I", count + 1).await
+        }
+    }
+
     fn test_protos() -> Box<[Box<[WieJavaClassProto]>]> {
         Box::new([
             get_protos().into(),
-            [ViewportScreen::as_proto(), RecordingCommandListener::as_proto()].into(),
+            [
+                ViewportScreen::as_proto(),
+                RecordingCommandListener::as_proto(),
+                InputModeCanvas::as_proto(),
+            ]
+            .into(),
         ])
     }
 
@@ -1995,6 +2049,41 @@ mod test {
                 current_height
             );
             assert!(current_height < 240);
+
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn repaints_reaching_the_top_rows_paint_the_input_mode() -> Result<()> {
+        run_jvm_test(test_protos(), |jvm| async move {
+            let canvas: ClassInstanceRef<InputModeCanvas> = jvm.new_class("TestInputModeCanvas", "()V", ()).await?.into();
+            let display: ClassInstanceRef<Display> = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?.into();
+            let _: () = jvm
+                .invoke_virtual(
+                    &display,
+                    "javax/microedition/lcdui/Display",
+                    "setCurrent",
+                    "(Ljavax/microedition/lcdui/Displayable;)V",
+                    (canvas.clone(),),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&display, "javax/microedition/lcdui/Display", "handlePaintEvent", "()V", ())
+                .await?;
+
+            for (top, expected_count) in [(14, 1), (13, 2)] {
+                let _: () = jvm
+                    .invoke_virtual(&canvas, "javax/microedition/lcdui/Canvas", "repaint", "(IIII)V", (0, top, 10, 10))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&canvas, "javax/microedition/lcdui/Canvas", "serviceRepaints", "()V", ())
+                    .await?;
+                assert_eq!(
+                    jvm.get_field::<i32>(&canvas, "TestInputModeCanvas", "inputModePaintCount", "I").await?,
+                    expected_count
+                );
+            }
 
             Ok(())
         })
