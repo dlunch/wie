@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 60] {
+pub fn get_protos() -> [WieJavaClassProto; 65] {
     [
         classes::com::mascotcapsule::micro3d::v3::ActionTable::as_proto(),
         classes::com::mascotcapsule::micro3d::v3::AffineTrans::as_proto(),
@@ -44,6 +44,10 @@ pub fn get_protos() -> [WieJavaClassProto; 60] {
         classes::com::siemens::mp::io::Connection::as_proto(),
         classes::com::siemens::mp::io::ConnectionListener::as_proto(),
         classes::com::siemens::mp::io::File::as_proto(),
+        classes::com::siemens::mp::lcdui::Command::as_proto(),
+        classes::com::siemens::mp::lcdui::Displayable::as_proto(),
+        classes::com::siemens::mp::lcdui::Form::as_proto(),
+        classes::com::siemens::mp::lcdui::KeyDispatcher::as_proto(),
         classes::com::siemens::mp::media::Control::as_proto(),
         classes::com::siemens::mp::media::Controllable::as_proto(),
         classes::com::siemens::mp::media::Manager::as_proto(),
@@ -54,6 +58,7 @@ pub fn get_protos() -> [WieJavaClassProto; 60] {
         classes::com::siemens::mp::misc::Debug::as_proto(),
         classes::com::siemens::mp::misc::NativeMem::as_proto(),
         classes::com::siemens::mp::misc::StringConverter::as_proto(),
+        classes::com::siemens::mp::resource::Resource::as_proto(),
         classes::com::siemens::mp::ui::Image::as_proto(),
         classes::com::vodafone::v10::sound::Sound::as_proto(),
         classes::com::vodafone::v10::sound::SoundPlayer::as_proto(),

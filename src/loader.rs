@@ -6,7 +6,7 @@ use std::{
 use serde::Deserialize;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use wie_backend::{Emulator, Options, Platform, extract_zip};
+use wie_backend::{Emulator, J2meKeypad, Options, Platform, extract_zip};
 use wie_brew::BrewEmulator;
 use wie_gnex::GnexEmulator;
 use wie_j2me::{J2MEEmulator, J2MESuite};
@@ -201,9 +201,12 @@ struct App {
 struct J2meFilter {
     name: Option<String>,
     vendor: Option<String>,
+    version: Option<String>,
+    description: Option<String>,
     jar_url_contains: Option<String>,
     screen_size: Option<(u32, u32)>,
     encoding: Option<String>,
+    keypad: Option<J2meKeypad>,
 }
 
 fn app_options(pid: &str, mut options: Options) -> Options {
@@ -219,11 +222,15 @@ fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
     let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
     let name = suite.property("MIDlet-Name");
     let vendor = suite.property("MIDlet-Vendor");
+    let version = suite.property("MIDlet-Version");
+    let description = suite.property("MIDlet-Description");
     let jar_url = suite.property("MIDlet-Jar-URL");
     // Earlier entries take precedence over later ones.
     for filter in apps.j2me {
         let matches = filter.name.as_deref().is_none_or(|expected| name == Some(expected))
             && filter.vendor.as_deref().is_none_or(|expected| vendor == Some(expected))
+            && filter.version.as_deref().is_none_or(|expected| version == Some(expected))
+            && filter.description.as_deref().is_none_or(|expected| description == Some(expected))
             && filter
                 .jar_url_contains
                 .as_deref()
@@ -233,6 +240,7 @@ fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
         }
         options.screen_size = options.screen_size.or(filter.screen_size);
         options.j2me_encoding = options.j2me_encoding.or(filter.encoding);
+        options.j2me_keypad = options.j2me_keypad.or(filter.keypad);
     }
     options
 }
@@ -324,7 +332,9 @@ mod tests {
 
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    use super::{FileType, J2MESuite, Options, SktEmulator, app_options, determine_file_type, extract_app_metadata, j2me_options, pack_j2me_suite};
+    use super::{
+        FileType, J2MESuite, J2meKeypad, Options, SktEmulator, app_options, determine_file_type, extract_app_metadata, j2me_options, pack_j2me_suite,
+    };
 
     #[test]
     fn wrapped_lgt_package_imports_with_its_icon() -> anyhow::Result<()> {
@@ -396,6 +406,43 @@ mod tests {
         let file_type = determine_file_type("game.zip", &archive).unwrap();
         assert!(matches!(file_type, FileType::J2me));
         assert_eq!(extract_app_metadata("game.zip", &archive, file_type).unwrap().title, "Descriptor name");
+    }
+
+    #[test]
+    fn siemens_settings_match_the_handset_release() {
+        let suite = |name, vendor, version, description| {
+            let jad = format!(
+                "MIDlet-Name: {name}\nMIDlet-Vendor: {vendor}\nMIDlet-Version: {version}\nMIDlet-Description: {description}\nMIDlet-1: Game, , example.Main\n"
+            );
+            J2MESuite::from_jad_jar(jad.as_bytes(), "game.jar".into(), Vec::new())
+        };
+        let vendor = "www.handy-games.com GmbH";
+        let advanced = suite("StackAttackAdvanced", vendor, "1.0", "");
+        let lg3 = suite("SuperStackAttack", vendor, "2.4", "LG3");
+        for game in [&advanced, &lg3] {
+            let options = j2me_options(game, Options::default());
+            assert_eq!(options.screen_size, Some((132, 176)));
+            assert_eq!(options.j2me_keypad, Some(J2meKeypad::Siemens));
+        }
+        for other in [
+            suite("StackAttackAdvanced", "Other", "1.0", ""),
+            suite("StackAttackAdvanced", vendor, "2.0", ""),
+            suite("SuperStackAttack", vendor, "2.4", "LG91"),
+            suite("Super Stack Attack", vendor, "2.5", "LG91"),
+        ] {
+            let options = j2me_options(&other, Options::default());
+            assert_eq!(options.screen_size, None);
+            assert_eq!(options.j2me_keypad, None);
+        }
+
+        let explicit = Options {
+            screen_size: Some((240, 320)),
+            j2me_keypad: Some(J2meKeypad::Standard),
+            ..Options::default()
+        };
+        let options = j2me_options(&lg3, explicit);
+        assert_eq!(options.screen_size, Some((240, 320)));
+        assert_eq!(options.j2me_keypad, Some(J2meKeypad::Standard));
     }
 
     #[test]

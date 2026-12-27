@@ -8,7 +8,9 @@ use alloc::{
 
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, NextTick, Options, Platform, StateDump, System, extract_zip};
+use wie_backend::{
+    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, J2meKeypad, NextTick, Options, Platform, StateDump, System, extract_zip,
+};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation, WieJavaClassProto};
 use wie_midp::classes::{
     javax::microedition::lcdui::{Canvas, Image},
@@ -160,10 +162,10 @@ impl J2MEEmulator {
                 &system_clone,
                 jar_filename_clone,
                 vendor_protos,
-                descriptor.properties,
-                descriptor.main_class_name,
+                descriptor,
                 &phone_number,
                 &encoding,
+                options.j2me_keypad,
             )
             .await
         });
@@ -176,12 +178,13 @@ impl J2MEEmulator {
         system: &System,
         jar_filename: String,
         vendor_protos: Box<[WieJavaClassProto]>,
-        properties: BTreeMap<String, String>,
-        main_class_name: String,
+        descriptor: J2MEDescriptor,
         phone_number: &str,
         encoding: &str,
+        keypad: Option<J2meKeypad>,
     ) -> Result<()> {
-        let properties = properties
+        let properties = descriptor
+            .properties
             .into_iter()
             .map(|(k, v)| (format!("wie.appProperty.{k}"), v))
             .collect::<Vec<_>>();
@@ -201,30 +204,14 @@ impl J2MEEmulator {
 
         let protos = [wie_midp::get_protos().into(), vendor_protos, wie_m3g::get_protos().into()];
         let jvm = JvmSupport::new_jvm(system, Some(&jar_filename), Box::new(protos), &properties, RustJavaJvmImplementation).await?;
-        if let Err(error) = Canvas::set_key_codes(
-            &jvm,
-            [
-                (MIDPKeyCode::UP, -1),
-                (MIDPKeyCode::DOWN, -2),
-                (MIDPKeyCode::LEFT, -3),
-                (MIDPKeyCode::RIGHT, -4),
-                (MIDPKeyCode::FIRE, -5),
-                (MIDPKeyCode::LEFT_SOFT_KEY, -6),
-                (MIDPKeyCode::RIGHT_SOFT_KEY, -7),
-                (MIDPKeyCode::CLEAR, -8),
-                (MIDPKeyCode::CALL, -10),
-                (MIDPKeyCode::HANGUP, -11),
-            ],
-        )
-        .await
-        {
+        if let Err(error) = Canvas::set_key_codes(&jvm, key_codes(keypad)).await {
             return Err(JvmSupport::to_wie_err(&jvm, error).await);
         }
         if let Err(error) = Image::set_graphics_class(&jvm, "mmpp/microedition/lcdui/GraphicsX").await {
             return Err(JvmSupport::to_wie_err(&jvm, error).await);
         }
 
-        let main_class_name = main_class_name.replace('.', "/");
+        let main_class_name = descriptor.main_class_name.replace('.', "/");
 
         // Resolve with the system loader before entering the rustjar-loaded Launcher.
         if let Err(error) = jvm.resolve_class(&main_class_name).await {
@@ -251,6 +238,23 @@ impl Drop for J2MEEmulator {
     fn drop(&mut self) {
         self.system.shutdown();
     }
+}
+
+fn key_codes(keypad: Option<J2meKeypad>) -> impl Iterator<Item = (MIDPKeyCode, i32)> {
+    let keys = match keypad {
+        Some(J2meKeypad::Siemens) => wie_midp_vendor::classes::com::siemens::mp::lcdui::KEY_CODES,
+        Some(J2meKeypad::Standard) | None => [
+            (MIDPKeyCode::UP, -1),
+            (MIDPKeyCode::DOWN, -2),
+            (MIDPKeyCode::LEFT, -3),
+            (MIDPKeyCode::RIGHT, -4),
+            (MIDPKeyCode::FIRE, -5),
+            (MIDPKeyCode::LEFT_SOFT_KEY, -6),
+            (MIDPKeyCode::RIGHT_SOFT_KEY, -7),
+        ],
+    };
+    keys.into_iter()
+        .chain([(MIDPKeyCode::CLEAR, -8), (MIDPKeyCode::CALL, -10), (MIDPKeyCode::HANGUP, -11)])
 }
 
 impl Emulator for J2MEEmulator {
@@ -366,10 +370,25 @@ mod tests {
     use alloc::{boxed::Box, collections::BTreeMap, string::ToString, vec, vec::Vec};
     use std::io::{Cursor, Write};
 
-    use test_utils::TestPlatform;
+    use test_utils::{TestPlatform, run_jvm_test};
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    use super::{J2MEDescriptor, J2MEEmulator, J2MESuite};
+    use super::{Canvas, J2MEDescriptor, J2MEEmulator, J2MESuite, J2meKeypad, MIDPKeyCode, key_codes};
+
+    #[test]
+    fn siemens_right_does_not_trigger_the_exit_soft_key() -> wie_util::Result<()> {
+        run_jvm_test(Box::new([wie_midp::get_protos().into()]), |jvm| async move {
+            Canvas::set_key_codes(&jvm, key_codes(Some(J2meKeypad::Siemens))).await?;
+            assert!(matches!(Canvas::key_from_code(&jvm, -62).await?, Some(MIDPKeyCode::RIGHT)));
+            assert!(matches!(Canvas::key_from_code(&jvm, -4).await?, Some(MIDPKeyCode::RIGHT_SOFT_KEY)));
+
+            Canvas::set_key_codes(&jvm, key_codes(None)).await?;
+            assert!(matches!(Canvas::key_from_code(&jvm, -4).await?, Some(MIDPKeyCode::RIGHT)));
+            assert!(matches!(Canvas::key_from_code(&jvm, -7).await?, Some(MIDPKeyCode::RIGHT_SOFT_KEY)));
+            assert!(Canvas::key_from_code(&jvm, -62).await?.is_none());
+            Ok(())
+        })
+    }
 
     #[test]
     fn jar_and_jad_use_midlet_name_for_storage() {

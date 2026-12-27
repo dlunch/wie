@@ -45,6 +45,23 @@ vendor = "Mr. Goodliving Ltd."
 screen_size = [101, 80]
 
 [[j2me]]
+# The playfield is fixed at 132x176 and the controls use Siemens key codes.
+name = "StackAttackAdvanced"
+vendor = "www.handy-games.com GmbH"
+version = "1.0"
+screen_size = [132, 176]
+keypad = "siemens"
+
+[[j2me]]
+# LG3 treats the default right arrow (-4) as the exit soft key.
+name = "SuperStackAttack"
+vendor = "www.handy-games.com GmbH"
+version = "2.4"
+description = "LG3"
+screen_size = [132, 176]
+keypad = "siemens"
+
+[[j2me]]
 # LGT ez-java downloads expect the Korean handset's default encoding.
 jar_url_contains = "ezjava"
 encoding = "EUC-KR"

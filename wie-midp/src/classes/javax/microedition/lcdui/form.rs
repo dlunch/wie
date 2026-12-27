@@ -774,7 +774,8 @@ impl Form {
         .await
     }
 
-    #[method]
+    // A vendor Form can offer the key to its own dispatcher before MIDP handles it.
+    #[method(protected)]
     async fn handle_key_event(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Form::handleKeyEvent({this:?}, {event_type}, {code})");
 
