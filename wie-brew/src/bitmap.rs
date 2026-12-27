@@ -51,40 +51,24 @@ struct BitmapInfo {
     depth: u32,
 }
 
-// Rows are 32-bit aligned, and the pixel array follows the record in the same allocation.
+// The pixel array follows the record in the same allocation.
 pub fn new(core: &mut ArmCore, vt: u32, width: u16, height: u16, depth: u8, color_scheme: u8) -> Result<Option<u32>> {
-    let stride = (u32::from(width) * u32::from(depth)).div_ceil(32) * 4;
-    // IDIB stores the pitch as int16, so wider rows cannot be represented.
-    let Ok(pitch) = i16::try_from(stride) else {
+    let Some(dib) = Dib::new(vt, width, height, depth, color_scheme) else {
         return Ok(None);
     };
-    let Some(size) = stride
-        .checked_mul(u32::from(height))
-        .and_then(|n| n.checked_add(size_of::<Bitmap>() as u32))
-    else {
-        return Ok(None);
-    };
+    let size = size_of::<Bitmap>() as u32 + dib.pixels_size();
     let address = match Allocator::alloc(core, size) {
         Err(WieError::AllocationFailure) => return Ok(None),
         result => result?,
     };
     let pixels = address + size_of::<Bitmap>() as u32;
     let bitmap = Bitmap {
-        dib: Dib {
-            vt,
-            pixels,
-            width,
-            height,
-            pitch,
-            depth,
-            color_scheme,
-            ..Zeroable::zeroed()
-        },
+        dib: Dib { pixels, ..dib },
         refs: 1,
         size,
     };
     write_generic(core, address, bitmap)?;
-    core.fill_bytes(pixels, 0, size - size_of::<Bitmap>() as u32)?;
+    core.fill_bytes(pixels, 0, dib.pixels_size())?;
     Ok(Some(address))
 }
 
@@ -109,6 +93,26 @@ impl Bitmap {
 }
 
 impl Dib {
+    // Rows are 32-bit aligned.
+    pub fn new(vt: u32, width: u16, height: u16, depth: u8, color_scheme: u8) -> Option<Self> {
+        let stride = (u32::from(width) * u32::from(depth)).div_ceil(32) * 4;
+        // IDIB stores the pitch as int16, so wider rows cannot be represented.
+        let pitch = i16::try_from(stride).ok()?;
+        Some(Self {
+            vt,
+            width,
+            height,
+            pitch,
+            depth,
+            color_scheme,
+            ..Zeroable::zeroed()
+        })
+    }
+
+    pub fn pixels_size(&self) -> u32 {
+        self.pitch as u32 * u32::from(self.height)
+    }
+
     pub fn image(&self, core: &ArmCore) -> Result<VecImageBuffer<Rgb565Pixel>> {
         if self.depth != 16 {
             return Err(WieError::Unimplemented(format!("{}-bit BREW bitmap", self.depth)));

@@ -1,7 +1,7 @@
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::mem::{offset_of, size_of, swap};
 
-use bytemuck::{Pod, Zeroable, cast_slice, cast_slice_mut};
+use bytemuck::{Pod, Zeroable, cast_slice_mut};
 
 use wie_backend::{
     System,
@@ -11,13 +11,14 @@ use wie_backend::{
     },
 };
 use wie_core_arm::{Allocator, ArmCore};
-use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
+use wie_util::{ByteRead, Result, WieError, read_generic, write_generic};
 
 use crate::{
-    Context, Method, Object,
+    BITMAP, Context, Method, Object,
     bitmap::{self, Bitmap, Dib, IDIB_COLORSCHEME_565},
     helpers,
     sdk::{ENOMEMORY, EUNSUPPORTED, Rect, SUCCESS},
+    shell::Shell,
 };
 
 const RGB_NONE: u32 = u32::MAX;
@@ -98,11 +99,9 @@ struct ImageInfo {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct DeviceBitmap {
-    pixels: u32,
-    width: u16,
-    height: u16,
+    dib: Dib,
     // KTF native drawing code writes the RGB565 plane directly at byte 52.
-    reserved: [u32; 11],
+    reserved: [u32; 4],
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -254,23 +253,15 @@ fn load_bitmap(core: &ArmCore, address: u32) -> Result<Option<Box<dyn Image>>> {
     Ok(decode_image(&data).ok())
 }
 
-// Sources are IBitmap objects (BREW 1.2+), Windows BMP images, or the KTF CONVERTBMP record.
-fn read_device_bitmap(core: &ArmCore, address: u32, bitmap_vt: u32) -> Result<Option<Box<dyn Image>>> {
+// Sources are Windows BMP images or IDIB records, which IBitmap objects and CONVERTBMP results start with.
+fn read_device_bitmap(core: &ArmCore, address: u32) -> Result<Option<Box<dyn Image>>> {
     if address == 0 {
         return Ok(None);
     }
     if read_generic::<[u8; 2], _>(core, address)? == *b"BM" {
         return load_bitmap(core, address);
     }
-    if read_generic::<u32, _>(core, address)? == bitmap_vt {
-        return Ok(Some(Box::new(read_generic::<Dib, _>(core, address)?.image(core)?)));
-    }
-    let bitmap: DeviceBitmap = read_generic(core, address)?;
-    tracing::trace!("Device bitmap {address:#x}, {}x{}", bitmap.width, bitmap.height);
-    let width = u32::from(bitmap.width);
-    let height = u32::from(bitmap.height);
-    let raw = read_bitmap_data::<u16>(core, bitmap.pixels, width, height)?;
-    Ok(Some(Box::new(VecImageBuffer::<Rgb565Pixel>::from_raw(width, height, raw))))
+    Ok(Some(Box::new(read_generic::<Dib, _>(core, address)?.image(core)?)))
 }
 
 pub fn convert_bmp(core: &mut ArmCore, shell: u32, class: u32, src: u32, info: u32, realloc: u32) -> Result<u32> {
@@ -286,25 +277,18 @@ pub fn convert_bmp(core: &mut ArmCore, shell: u32, class: u32, src: u32, info: u
     let (Ok(width), Ok(height)) = (u16::try_from(width), u16::try_from(height)) else {
         return Ok(0);
     };
-    let Ok(length) = record_size::<DeviceBitmap, u16>(u32::from(width), u32::from(height)) else {
+    let state: Shell = read_generic(core, shell)?;
+    let Some(mut dib) = Dib::new(state.tables[BITMAP as usize], width, height, 16, IDIB_COLORSCHEME_565) else {
         return Ok(0);
     };
-    let address = helpers::malloc(core, shell, length)?;
+    let address = helpers::malloc(core, shell, size_of::<DeviceBitmap>() as u32 + dib.pixels_size())?;
     if address == 0 {
         return Ok(0);
     }
-    write_generic(
-        core,
-        address,
-        DeviceBitmap {
-            pixels: address + size_of::<DeviceBitmap>() as u32,
-            width,
-            height,
-            reserved: [0; 11],
-        },
-    )?;
-    let pixels: Vec<u16> = image.colors().into_iter().map(Rgb565Pixel::from_color).collect();
-    core.write_bytes(address + size_of::<DeviceBitmap>() as u32, cast_slice(&pixels))?;
+    dib.pixels = address + size_of::<DeviceBitmap>() as u32;
+    write_generic(core, address, DeviceBitmap { dib, reserved: [0; 4] })?;
+    let pixels = image.colors().into_iter().map(Rgb565Pixel::from_color).collect();
+    dib.write_image(core, &VecImageBuffer::<Rgb565Pixel>::from_raw(width.into(), height.into(), pixels))?;
     tracing::debug!("Converted bitmap {src:#x} to {address:#x}, {width}x{height} RGB565");
     if realloc != 0 {
         write_generic(core, realloc, 1u8)?;
@@ -552,8 +536,7 @@ async fn bit_blt(
 ) -> Result<()> {
     tracing::debug!("IDISPLAY_BitBlt({this:#x}, {x:#x}, {y:#x}, {width:#x}, {height:#x}, {bitmap:#x}, {src_x:#x}, {src_y:#x}, {operation:#x})");
     let display: Display = read_generic(core, this)?;
-    let bitmap_vt = read_generic::<Dib, _>(core, display.device_bitmap)?.vt;
-    let Some(source) = read_device_bitmap(core, bitmap, bitmap_vt)? else {
+    let Some(source) = read_device_bitmap(core, bitmap)? else {
         return Ok(());
     };
     let mut canvas = display.canvas(core)?;
@@ -707,4 +690,37 @@ pub fn control_text(core: &mut ArmCore, system: &System, address: u32, rect: [i1
     display.write_image(core, canvas.image())?;
     system.platform().screen().paint(canvas.image());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use bytemuck::Zeroable;
+
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::{ByteWrite, Result, read_generic};
+
+    use crate::{allocate, shell::Shell};
+
+    use super::{AEECLSID_WINBMP, convert_bmp};
+
+    #[test]
+    fn converted_bitmap_describes_its_pixels() -> Result<()> {
+        // 1x2, 24 bits per pixel, bottom row first: blue below red.
+        const BMP: &[u8] = b"BM\x3e\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x02\0\0\0\x01\0\x18\0\
+            \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\xff\0\0\0\0\0\xff\0";
+
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
+        Allocator::init(&mut core)?;
+        let shell = allocate(&mut core, Shell::zeroed())?;
+        let source = Allocator::alloc(&mut core, BMP.len() as u32)?;
+        core.write_bytes(source, BMP)?;
+
+        let bitmap = convert_bmp(&mut core, shell, AEECLSID_WINBMP, source, 0, 0)?;
+        let pixels: u32 = read_generic(&core, bitmap + 8)?;
+        let [width, height, pitch]: [u16; 3] = read_generic(&core, bitmap + 20)?;
+        assert_eq!(pixels, bitmap + 52);
+        assert_eq!([width, height, pitch], [1, 2, 4]);
+        assert_eq!(read_generic::<[u16; 3], _>(&core, pixels)?, [0xf800, 0, 0x001f]);
+        Ok(())
+    }
 }
