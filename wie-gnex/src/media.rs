@@ -193,17 +193,18 @@ impl<'a> Vdi<'a> {
                     b: rgb[2],
                 }
             } else {
-                // GRAY4 and COLOR8 address the master palette directly (PRG §13.3).
-                let selector = match replacement.filter(|_| !matches!(kind, 4 | 8)) {
-                    Some(pal) => *pal.get(index + 1).ok_or_else(invalid)?,
-                    None => match kind {
-                        2 | 3 => i32::from((data[index / 2] >> (4 - 4 * (index % 2))) & 15),
-                        5..=7 => i32::from(data[index]),
-                        _ => index as i32,
-                    },
+                let entry = |offset: usize| match replacement {
+                    Some(palette) => palette.get(offset + 1).copied().ok_or_else(invalid),
+                    None => Ok(i32::from(data[offset])),
+                };
+                let selector = match kind {
+                    2 | 3 => (entry(index / 2)? >> (4 - 4 * (index % 2))) & 15,
+                    5..=7 => entry(index)?,
+                    // GRAY4 and COLOR8 address the master palette directly (PRG §13.3).
+                    _ => index as i32,
                 };
                 if kind <= 4 {
-                    let rgb = *GRAY.get(selector as usize).ok_or_else(invalid)?;
+                    let rgb = GRAY[selector as usize];
                     Color {
                         a: if selector == 4 { 0 } else { 255 },
                         ..Rgb8Pixel::to_color(rgb)
@@ -259,5 +260,15 @@ mod tests {
         let vdi = Vdi::parse(&image, None, 3).unwrap().unwrap();
         assert_eq!(vdi.pixel(0, 0).unwrap().r, 0);
         assert_eq!(vdi.pixel(1, 0).unwrap().r, 0xc0);
+    }
+
+    #[test]
+    fn a_gray_replacement_palette_packs_two_colors_per_cell() {
+        let image = [3, 4, 1, 0, 0, 0x02, 0x40, 0b00_01_10_11];
+        let vdi = Vdi::parse(&image, Some(&[3, 0x03, 0x40]), 3).unwrap().unwrap();
+        assert_eq!(vdi.pixel(0, 0).unwrap().r, 0xff);
+        assert_eq!(vdi.pixel(1, 0).unwrap().r, 0);
+        assert_eq!(vdi.pixel(2, 0).unwrap().a, 0);
+        assert_eq!(vdi.pixel(3, 0).unwrap().r, 0xff);
     }
 }

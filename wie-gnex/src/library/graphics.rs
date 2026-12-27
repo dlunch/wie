@@ -535,8 +535,9 @@ pub async fn set_palette(context: &mut Context<'_>, palette: i32, source: i32) -
     let vm = &mut *context.vm;
     let kind = vm.cells[cells(vm, source, 1)?.start];
     let count = match kind {
-        2 | 5 => 2,
-        3 | 6 => 4,
+        2 => 1,
+        3 | 5 => 2,
+        6 => 4,
         4 | 7 => 16,
         8 => 256,
         _ => return Err(WieError::Unimplemented(format!("palette type {kind}"))),
