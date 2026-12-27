@@ -490,7 +490,8 @@ impl CardCanvas {
         let cards: ClassInstanceRef<Vector> = jvm.get_field(&this, "net/wie/CardCanvas", "cards", "Ljava/util/Vector;").await?;
         let length = jvm.invoke_virtual(&cards, "java/util/Vector", "size", "()I", ()).await?;
 
-        for i in 0..length {
+        // Hiding a card may remove the cards it owns above it, so go from the top down.
+        for i in (0..length).rev() {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
