@@ -466,7 +466,7 @@ async fn measure_text_ex(
     if fits_ptr != 0 {
         write_generic(core, fits_ptr, fits)?;
     }
-    Ok(width as u32)
+    Ok(width.ceil() as u32)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -488,7 +488,7 @@ async fn draw_text(
     let rect = display.rect(core, background)?;
     let text = read_text(core, text, len as i32)?;
     let font = ctx.system.platform().font();
-    let width = string_width(font, &text, FONT_SIZE) as i32;
+    let width = string_width(font, &text, FONT_SIZE).ceil() as i32;
     let height = FONT_SIZE as i32 + 2;
     let x = match flags & IDF_ALIGNHORZ_MASK {
         IDF_ALIGN_LEFT => rect.x,
