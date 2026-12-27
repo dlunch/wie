@@ -43,44 +43,44 @@ impl FileType {
     }
 }
 
+/// Extracts the files of an app, which may sit below the archive root. The search enters a directory only when it has no
+/// sibling directory, so an archive of several apps is not taken for one of them. KTF, LGT and BREW files are looked up by
+/// path, so theirs are named relative to the app's directory; the other platforms find their files anywhere in the archive.
 fn extract_app_archive(bytes: &[u8]) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
-    let files = extract_zip(bytes)?;
-    if KtfEmulator::loadable_archive(&files) || LgtEmulator::loadable_archive(&files) {
-        return Ok(files);
-    }
+    let archive = extract_zip(bytes)?;
+    let mut files = archive.clone();
+    loop {
+        if KtfEmulator::loadable_archive(&files) || LgtEmulator::loadable_archive(&files) || BrewEmulator::loadable_archive(&files) {
+            return Ok(files);
+        }
 
-    let Some((directory, _)) = files.keys().next().and_then(|name| name.split_once('/')) else {
-        return Ok(files);
-    };
-    let prefix = format!("{directory}/");
-    if directory.is_empty() || !files.keys().all(|name| name.starts_with(&prefix)) {
-        return Ok(files);
+        let mut directories = files.keys().filter_map(|name| Some(name.split_once('/')?.0)).collect::<Vec<_>>();
+        directories.dedup();
+        let [directory] = directories[..] else {
+            return Ok(archive);
+        };
+        let prefix = format!("{directory}/");
+        files = files
+            .into_iter()
+            .filter_map(|(name, data)| Some((name.strip_prefix(&prefix)?.to_owned(), data)))
+            .collect();
     }
+}
 
-    let stripped = files
-        .into_iter()
-        .map(|(mut name, data)| {
-            name.drain(..prefix.len());
-            (name, data)
-        })
-        .collect();
-    if KtfEmulator::loadable_archive(&stripped) || LgtEmulator::loadable_archive(&stripped) {
-        return Ok(stripped);
-    }
-
-    Ok(stripped
-        .into_iter()
-        .map(|(mut name, data)| {
-            name.insert_str(0, &prefix);
-            (name, data)
-        })
-        .collect())
+/// The JAR of an archive that holds nothing else. Such an archive is loaded as the bare JAR.
+fn only_jar(files: &BTreeMap<String, Vec<u8>>) -> Option<(&String, &Vec<u8>)> {
+    files
+        .first_key_value()
+        .filter(|(name, _)| files.len() == 1 && name.to_ascii_lowercase().ends_with(".jar"))
 }
 
 pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileType> {
     let filename = filename.to_ascii_lowercase();
     if filename.ends_with(".zip") {
         let files = extract_app_archive(bytes)?;
+        if let Some((jar_filename, jar)) = only_jar(&files) {
+            return determine_file_type(jar_filename, jar);
+        }
         let has_jar = files.keys().any(|name| name.to_ascii_lowercase().ends_with(".jar"));
         if has_jar && KtfEmulator::loadable_archive(&files) {
             KtfEmulator::validate_archive(&files)?;
@@ -126,27 +126,21 @@ pub fn determine_file_type(filename: &str, bytes: &[u8]) -> anyhow::Result<FileT
 pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -> anyhow::Result<AppMetadata> {
     let filename = filename.rsplit(['/', '\\']).next().unwrap();
     let lowercase_filename = filename.to_ascii_lowercase();
-    let metadata = match file_type {
-        FileType::Ktf if lowercase_filename.ends_with(".zip") => {
-            let files = extract_app_archive(bytes)?;
-            KtfEmulator::archive_id(&files)
-                .zip(KtfEmulator::archive_title(&files))
-                .map(|(id, title)| (id, title, KtfEmulator::archive_icon(&files)))
-        }
-        FileType::Lgt if lowercase_filename.ends_with(".zip") => {
-            let files = extract_app_archive(bytes)?;
-            LgtEmulator::archive_id(&files)
-                .zip(LgtEmulator::archive_title(&files))
-                .map(|(id, title)| (id, title, LgtEmulator::archive_icon(&files)))
-        }
-        FileType::Skt if lowercase_filename.ends_with(".zip") => {
-            let files = extract_zip(bytes)?;
-            SktEmulator::archive_id(&files)
-                .zip(SktEmulator::archive_title(&files))
-                .map(|(id, title)| (id, title, SktEmulator::archive_icon(&files)))
-        }
-        FileType::SktNative => {
-            let files = extract_zip(bytes)?;
+    let files = lowercase_filename.ends_with(".zip").then(|| extract_app_archive(bytes)).transpose()?;
+    if let Some((jar_filename, jar)) = files.as_ref().and_then(only_jar) {
+        return extract_app_metadata(jar_filename, jar, file_type);
+    }
+    let metadata = match (file_type, files) {
+        (FileType::Ktf, Some(files)) => KtfEmulator::archive_id(&files)
+            .zip(KtfEmulator::archive_title(&files))
+            .map(|(id, title)| (id, title, KtfEmulator::archive_icon(&files))),
+        (FileType::Lgt, Some(files)) => LgtEmulator::archive_id(&files)
+            .zip(LgtEmulator::archive_title(&files))
+            .map(|(id, title)| (id, title, LgtEmulator::archive_icon(&files))),
+        (FileType::Skt, Some(files)) => SktEmulator::archive_id(&files)
+            .zip(SktEmulator::archive_title(&files))
+            .map(|(id, title)| (id, title, SktEmulator::archive_icon(&files))),
+        (FileType::SktNative, Some(files)) => {
             let archive = SktNativeArchive::parse(&files)?;
             let title = archive.title.map_or_else(
                 || filename.rsplit_once('.').map_or(filename, |(stem, _)| stem).to_owned(),
@@ -154,24 +148,15 @@ pub fn extract_app_metadata(filename: &str, bytes: &[u8], file_type: FileType) -
             );
             Some((archive.pid.to_owned(), title, archive.icon.map(<[u8]>::to_vec)))
         }
-        FileType::J2me if lowercase_filename.ends_with(".zip") => {
-            let files = extract_zip(bytes)?;
-            J2MESuite::archive_title(&files).map(|title| (title.clone(), title, J2MESuite::archive_icon(&files)))
-        }
-        FileType::J2me => J2MESuite::jar_metadata(bytes)?.map(|(title, icon)| (title.clone(), title, icon)),
-        FileType::Brew => {
-            let files = extract_zip(bytes)?;
-            BrewEmulator::archive_id(&files)
-                .zip(BrewEmulator::archive_title(&files))
-                .map(|(id, title)| (id, title, BrewEmulator::archive_icon(&files)))
-        }
-        FileType::Gnex if lowercase_filename.ends_with(".zip") => {
-            let files = extract_zip(bytes)?;
-            GnexEmulator::archive_id(&files)
-                .zip(GnexEmulator::archive_title(&files))
-                .map(|(id, title)| (id, title, None))
-        }
-        FileType::Gnex => Some((GnexEmulator::sgs_id(filename).into(), GnexEmulator::sgs_title(filename, bytes)?, None)),
+        (FileType::J2me, Some(files)) => J2MESuite::archive_title(&files).map(|title| (title.clone(), title, J2MESuite::archive_icon(&files))),
+        (FileType::J2me, None) => J2MESuite::jar_metadata(bytes)?.map(|(title, icon)| (title.clone(), title, icon)),
+        (FileType::Brew, Some(files)) => BrewEmulator::archive_id(&files)
+            .zip(BrewEmulator::archive_title(&files))
+            .map(|(id, title)| (id, title, BrewEmulator::archive_icon(&files))),
+        (FileType::Gnex, Some(files)) => GnexEmulator::archive_id(&files)
+            .zip(GnexEmulator::archive_title(&files))
+            .map(|(id, title)| (id, title, None)),
+        (FileType::Gnex, None) => Some((GnexEmulator::sgs_id(filename).into(), GnexEmulator::sgs_title(filename, bytes)?, None)),
         _ => {
             let id = &filename[..filename.len() - 4];
             J2MESuite::jar_metadata(bytes)?.map(|(title, icon)| (id.to_owned(), title, icon))
@@ -272,6 +257,9 @@ pub fn load_emulator(
     let lowercase_filename = filename.to_ascii_lowercase();
     let file_type = determine_file_type(filename, &bytes)?;
     let files = lowercase_filename.ends_with(".zip").then(|| extract_app_archive(&bytes)).transpose()?;
+    if let Some((jar_filename, jar)) = files.as_ref().and_then(only_jar) {
+        return load_emulator(jar_filename, jar.clone(), additional_archives, platform, options);
+    }
     let additional_archives = additional_archives
         .iter()
         .map(|archive| extract_zip(archive))
@@ -327,12 +315,13 @@ mod tests {
     use super::{FileType, J2MESuite, Options, SktEmulator, app_options, determine_file_type, extract_app_metadata, j2me_options, pack_j2me_suite};
 
     #[test]
-    fn wrapped_lgt_package_imports_with_its_icon() -> anyhow::Result<()> {
+    fn nested_lgt_package_imports_with_its_icon() -> anyhow::Result<()> {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         for (path, data) in [
-            ("package/app_info", b"Name: Example\nPID:PD000001\nAID:00000001\n".as_slice()),
-            ("package/00000001.jar", b""),
-            ("package/big.png", &[1, 2, 3]),
+            ("storage/index", b"".as_slice()),
+            ("storage/apps/package/app_info", b"Name: Example\nPID:PD000001\nAID:00000001\n"),
+            ("storage/apps/package/00000001.jar", b""),
+            ("storage/apps/package/big.png", &[1, 2, 3]),
         ] {
             writer.start_file(path, SimpleFileOptions::default())?;
             writer.write_all(data)?;
@@ -396,6 +385,23 @@ mod tests {
         let file_type = determine_file_type("game.zip", &archive).unwrap();
         assert!(matches!(file_type, FileType::J2me));
         assert_eq!(extract_app_metadata("game.zip", &archive, file_type).unwrap().title, "Descriptor name");
+    }
+
+    #[test]
+    fn archive_of_a_single_jar_imports_as_the_jar() -> anyhow::Result<()> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default())?;
+        writer.write_all(b"MIDlet-Name: Example\nMIDlet-1: Example, , example.Main\n")?;
+        let jar = writer.finish()?.into_inner();
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("game.jar", SimpleFileOptions::default())?;
+        writer.write_all(&jar)?;
+        let archive = writer.finish()?.into_inner();
+
+        let file_type = determine_file_type("game.zip", &archive)?;
+        assert!(matches!(file_type, FileType::J2me));
+        assert_eq!(extract_app_metadata("game.zip", &archive, file_type)?.title, "Example");
+        Ok(())
     }
 
     #[test]
