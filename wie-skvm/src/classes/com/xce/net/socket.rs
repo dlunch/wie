@@ -9,6 +9,13 @@ pub struct Socket;
 
 #[java_methods]
 impl Socket {
+    #[method(name = "PPPClose", public, static)]
+    async fn ppp_close(_jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<()> {
+        tracing::warn!("stub com.xce.net.Socket::PPPClose()");
+
+        Ok(())
+    }
+
     #[method(name = "setPPPPreserveTime", public, static)]
     async fn set_ppp_preserve_time(_jvm: &Jvm, _context: &mut WieJvmContext, time: i32) -> JvmResult<()> {
         tracing::warn!("stub com.xce.net.Socket::setPPPPreserveTime({time})");
