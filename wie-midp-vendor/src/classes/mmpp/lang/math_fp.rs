@@ -20,6 +20,11 @@ impl FixedPoint {
         Self(value << Self::FRACTION_BITS)
     }
 
+    /// Rounds half up.
+    fn from_f64(value: f64) -> Self {
+        Self(libm::floor(value * f64::from(Self::ONE.0) + 0.5) as i32)
+    }
+
     /// Rounds half up; `None` when the product exceeds the largest magnitude.
     fn checked_mul(self, other: Self) -> Option<Self> {
         let product = i64::from(self.0) * i64::from(other.0);
@@ -89,11 +94,7 @@ impl MathFP {
             return Err(jvm.exception("java/lang/NumberFormatException", "out of the fixed point range").await);
         }
 
-        let raw: i64 = jvm
-            .invoke_static("java/lang/Math", "round", "(D)J", (value * f64::from(FixedPoint::ONE.0),))
-            .await?;
-
-        Ok(raw as i32)
+        Ok(FixedPoint::from_f64(value).0)
     }
 
     #[method(public, static)]
