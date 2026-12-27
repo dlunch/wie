@@ -98,6 +98,7 @@ fn remove_timers(core: &mut ArmCore, shell: u32, matches: impl Fn(&Timer) -> boo
     }
 }
 
+// AEEDeviceInfo of BREW 1.0.2. Apps may leave the size field uninitialized, so a longer record overwrites their stack.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct DeviceInfo {
@@ -123,7 +124,6 @@ struct DeviceInfo {
     sleep_defer: u32,
     max_path: u16,
     padding2: u16,
-    platform_id: u32,
 }
 
 type Constructor = fn(&mut ArmCore, &Shell, u32) -> Result<u32>;
