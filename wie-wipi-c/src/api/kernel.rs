@@ -346,7 +346,6 @@ pub async fn execute(_context: &mut dyn WIPICContext, name: WIPICWord, parameter
 
 pub async fn mexecute(_context: &mut dyn WIPICContext, symbolic_name: WIPICWord, parameter_count: i32) -> WIPICMethodResult<i32> {
     tracing::warn!("stub MC_knlMExecute({symbolic_name:#x}, {parameter_count})");
-    // The symbolic name does not identify a program inside the app.
     Err(WIPICError::Invalid.into())
 }
 
