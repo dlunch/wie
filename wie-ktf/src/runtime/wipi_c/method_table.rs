@@ -449,7 +449,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICKernelMethodId::Sprintk => Some(kernel::sprintk.into_body()),
             WIPICKernelMethodId::GetExecNames => Some(kernel::get_exec_names.into_body()),
             WIPICKernelMethodId::Execute => Some(kernel::execute.into_body()),
-            WIPICKernelMethodId::Mexecute => Some(gen_stub(4, "MC_knlMExecute")),
+            WIPICKernelMethodId::Mexecute => Some(kernel::mexecute.into_body()),
             WIPICKernelMethodId::Load => Some(kernel::load.into_body()),
             WIPICKernelMethodId::Mload => Some(gen_stub(6, "MC_knlMLoad")),
             WIPICKernelMethodId::Exit => Some(kernel::exit.into_body()),
