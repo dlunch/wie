@@ -2,7 +2,7 @@ use alloc::{boxed::Box, format, vec::Vec};
 
 use bytemuck::{Pod, Zeroable, pod_read_unaligned};
 
-use wie_util::{ByteRead, Result, WieError, read_generic};
+use wie_util::{Result, WieError};
 
 use crate::canvas::{ArgbPixel, Color, Image, PixelType, Rgb332Pixel, Rgb565Pixel, VecImageBuffer};
 
@@ -80,20 +80,6 @@ pub fn decode_lbmp(data: &[u8]) -> Result<Box<dyn Image>> {
     }
 
     Ok(Box::new(VecImageBuffer::<ArgbPixel>::from_raw(width, height, colors)))
-}
-
-pub fn lbmp_size(reader: &dyn ByteRead, address: u32) -> Result<u32> {
-    let header: LbmpHeader = read_generic(reader, address)?;
-    let plane_count = if u32::from_le(header.r#type) == 2 { 2 } else { 1 };
-    let mask_size = if u32::from_le(header.mask) == 1 {
-        u32::from_le(header.height).div_ceil(8).saturating_mul(u32::from_le(header.width))
-    } else {
-        0
-    };
-
-    Ok((size_of::<LbmpHeader>() as u32)
-        .saturating_add(u32::from_le(header.size).saturating_mul(plane_count))
-        .saturating_add(mask_size))
 }
 
 #[cfg(test)]
