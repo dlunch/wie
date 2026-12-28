@@ -10,6 +10,9 @@ use wie_midp::classes::javax::microedition::lcdui::{Font, Graphics, Image};
 
 use super::MIDPRes;
 
+const INPUT_MODE_ICON_SIZE: i32 = 16;
+const HCENTER_TOP: i32 = 1 | 16;
+
 // class com.xce.lcdui.Toolkit
 #[java_class(name = "com/xce/lcdui/Toolkit", public)]
 pub struct Toolkit {
@@ -151,7 +154,53 @@ impl Toolkit {
         jvm.put_static_field("com/xce/lcdui/Toolkit", "graphics", "Ljavax/microedition/lcdui/Graphics;", graphics)
             .await?;
 
+        // Apps draw these side by side at the right edge without a null check.
+        for (field, label) in [
+            ("ueimImg", "A"),
+            ("leimImg", "a"),
+            ("kimImg", "ㄱ"),
+            ("simImg", "*"),
+            ("nimImg", "1"),
+            ("imHintImg", "#"),
+        ] {
+            let icon = Self::input_mode_icon(jvm, label).await?;
+            jvm.put_static_field("com/xce/lcdui/Toolkit", field, "Ljavax/microedition/lcdui/Image;", icon)
+                .await?;
+        }
+
         Ok(())
+    }
+
+    async fn input_mode_icon(jvm: &Jvm, label: &str) -> JvmResult<ClassInstanceRef<Image>> {
+        let icon: ClassInstanceRef<Image> = jvm
+            .invoke_static(
+                "javax/microedition/lcdui/Image",
+                "createImage",
+                "(II)Ljavax/microedition/lcdui/Image;",
+                (INPUT_MODE_ICON_SIZE, INPUT_MODE_ICON_SIZE),
+            )
+            .await?;
+        let graphics: ClassInstanceRef<Graphics> = jvm
+            .invoke_virtual(
+                &icon,
+                "javax/microedition/lcdui/Image",
+                "getGraphics",
+                "()Ljavax/microedition/lcdui/Graphics;",
+                (),
+            )
+            .await?;
+        let label = JavaLangString::from_rust_string(jvm, label).await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &graphics,
+                "javax/microedition/lcdui/Graphics",
+                "drawString",
+                "(Ljava/lang/String;III)V",
+                (label, INPUT_MODE_ICON_SIZE / 2, 2, HCENTER_TOP),
+            )
+            .await?;
+
+        Ok(icon)
     }
 
     #[method(constructor, public)]
