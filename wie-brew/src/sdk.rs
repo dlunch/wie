@@ -54,6 +54,10 @@ pub const AEECLSID_EB_KTF_SYSTEM: u32 = 0x018000fe;
 pub const AEECLSID_GRAPHICS: u32 = 0x01002001;
 pub const AEECLSID_TEXTCTL: u32 = 0x01003009;
 pub const AEECLSID_TAPI: u32 = 0x01001007;
+pub const AEECLSID_MEMASTREAM: u32 = 0x0100100c;
+pub const AEECLSID_WINBMP: u32 = 0x01004001;
+
+pub const HTYPE_VIEWER: u32 = 0;
 
 pub const AEE_NET_ERROR: u32 = u32::MAX;
 pub const AEE_NET_EFAULT: u32 = 0x203;
@@ -70,6 +74,18 @@ pub struct Rect {
     pub y: i16,
     pub dx: i16,
     pub dy: i16,
+}
+
+// AEEImageInfo
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub struct ImageInfo {
+    pub width: u16,
+    pub height: u16,
+    pub colors: u16,
+    pub animated: u8,
+    pub padding: u8,
+    pub frame_width: u16,
 }
 
 impl From<Rect> for Clip {

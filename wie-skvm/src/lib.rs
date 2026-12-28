@@ -5,7 +5,7 @@ use wie_jvm_support::WieJavaClassProto;
 
 pub mod classes;
 
-pub fn get_protos() -> [WieJavaClassProto; 36] {
+pub fn get_protos() -> [WieJavaClassProto; 38] {
     [
         classes::com::skt::m::AudioClip::as_proto(),
         classes::com::skt::m::AudioSystem::as_proto(),
@@ -31,6 +31,7 @@ pub fn get_protos() -> [WieJavaClassProto; 36] {
         classes::com::xce::io::FileInputStream::as_proto(),
         classes::com::xce::io::FileOutputStream::as_proto(),
         classes::com::xce::io::XFile::as_proto(),
+        classes::com::xce::jam::XBrowser::as_proto(),
         classes::com::xce::lcdui::MIDPRes::as_proto(),
         classes::com::xce::lcdui::TextComponent::as_proto(),
         classes::com::xce::lcdui::TextComponentHandler::as_proto(),
@@ -38,6 +39,7 @@ pub fn get_protos() -> [WieJavaClassProto; 36] {
         classes::com::xce::lcdui::XDisplay::as_proto(),
         classes::com::xce::lcdui::XEventHandler::as_proto(),
         classes::com::xce::lcdui::XTextField::as_proto(),
+        classes::com::xce::net::Socket::as_proto(),
         classes::m::A3::as_proto(),
         classes::m::V3::as_proto(),
         classes::m::XOWorld::as_proto(),

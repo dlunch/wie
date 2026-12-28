@@ -3,17 +3,27 @@ use core::ops::Range;
 
 use wie_util::{Result, WieError};
 
+// FreeMemSize is identical across the SDK handset profiles.
+pub const HEAP_BYTES: usize = 0x0f0000;
+
 pub struct Media {
     pub extent: Range<usize>,
     pub variable: bool,
 }
 
+/// Media bodies in guest memory: the program's own bodies, followed by the heap they grow into.
 pub struct MediaPool {
     pub entries: Vec<Media>,
     pub bytes: Vec<u8>,
 }
 
 impl MediaPool {
+    pub fn new(entries: Vec<Media>, bodies: &[u8]) -> Self {
+        let mut bytes = bodies.to_vec();
+        bytes.resize(bodies.len() + HEAP_BYTES, 0);
+        Self { entries, bytes }
+    }
+
     pub fn body(&self, id: i32) -> Result<&[u8]> {
         let entry = self.entries.get(id as usize).ok_or(WieError::InvalidMemoryAccess(id as u32))?;
         Ok(&self.bytes[entry.extent.clone()])
@@ -47,12 +57,8 @@ impl MediaPool {
                 return Err(WieError::AllocationFailure);
             }
             let mut occupied: Vec<_> = self.entries.iter().filter(|m| !m.extent.is_empty()).map(|m| m.extent.clone()).collect();
-            let limit = occupied.iter().map(|range| range.len()).sum::<usize>().saturating_add(free);
             occupied.sort_unstable_by_key(|r| r.start);
-            let next = occupied
-                .iter()
-                .find(|r| r.start >= old.end)
-                .map_or(limit.max(self.bytes.len()), |r| r.start);
+            let next = occupied.iter().find(|r| r.start >= old.end).map_or(self.bytes.len(), |r| r.start);
             if old.is_empty() || next.saturating_sub(old.start) < size {
                 // A relocated block may overlap its old extent; copy_within preserves its contents.
                 start = 0;
@@ -66,23 +72,15 @@ impl MediaPool {
                     start = block.end;
                 }
             }
-            let end = start.checked_add(size).ok_or(WieError::AllocationFailure)?;
-            if end > self.bytes.len() {
-                if end > limit {
-                    return Err(WieError::AllocationFailure);
-                }
-                self.bytes.try_reserve(end - self.bytes.len()).map_err(|_| WieError::AllocationFailure)?;
-                self.bytes.resize(end, 0);
-            }
+            let end = start
+                .checked_add(size)
+                .filter(|&end| end <= self.bytes.len())
+                .ok_or(WieError::AllocationFailure)?;
             self.bytes.copy_within(old.clone(), start);
             self.bytes[start + old.len()..end].fill(0);
         }
         let extent = start..start + size;
         self.entries[id as usize].extent = extent.clone();
-        if old.end == self.bytes.len() && extent.end < old.end {
-            let end = self.entries.iter().map(|m| m.extent.end).max().unwrap_or(0);
-            self.bytes.truncate(end);
-        }
         Ok(&mut self.bytes[extent])
     }
 }
@@ -95,17 +93,30 @@ mod tests {
 
     #[test]
     fn growth_only_needs_space_for_the_additional_bytes() -> Result<()> {
-        let mut pool = MediaPool {
-            entries: vec![Media {
+        let mut pool = MediaPool::new(
+            vec![Media {
                 extent: 0..100,
                 variable: true,
             }],
-            bytes: vec![7; 100],
-        };
+            &[7; 100],
+        );
         let bytes = pool.resize(0, 150, 100)?;
         assert_eq!(&bytes[..100], &[7; 100]);
         assert_eq!(&bytes[100..], &[0; 50]);
         assert_eq!(pool.entries[0].extent, 0..150);
+        Ok(())
+    }
+
+    #[test]
+    fn unallocated_media_at_the_end_of_the_pool_is_readable() -> Result<()> {
+        let pool = MediaPool::new(
+            vec![Media {
+                extent: 100..100,
+                variable: true,
+            }],
+            &[7; 100],
+        );
+        assert_eq!(pool.bytes[pool.byte_range(0, 1, 1)?], [0]);
         Ok(())
     }
 }

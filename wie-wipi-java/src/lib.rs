@@ -9,14 +9,17 @@ pub use context::CletContext;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 75] {
+pub fn get_protos() -> [WieJavaClassProto; 80] {
     [
         crate::classes::com::ktf::kfc::ChoiceText::as_proto(),
         crate::classes::com::ktf::kfc::GForm::as_proto(),
         crate::classes::com::ktf::kfc::GFormBase::as_proto(),
         crate::classes::com::ktf::kfc::GFormComponent::as_proto(),
+        crate::classes::com::ktf::kfc::GLabel::as_proto(),
         crate::classes::com::ktf::kfc::GMenuBar::as_proto(),
         crate::classes::com::ktf::kfc::GMenubarForm::as_proto(),
+        crate::classes::com::ktf::kfc::GMsgBox::as_proto(),
+        crate::classes::com::ktf::kfc::GProgressBar::as_proto(),
         crate::classes::com::ktf::kfc::GTextField::as_proto(),
         crate::classes::com::ktf::kfc::GTextListener::as_proto(),
         crate::classes::com::ktf::kfc::GTextModeListener::as_proto(),
@@ -65,6 +68,7 @@ pub fn get_protos() -> [WieJavaClassProto; 75] {
         crate::classes::org::kwis::msp::lwc::FormComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::GrabKeyListener::as_proto(),
         crate::classes::org::kwis::msp::lwc::LabelComponent::as_proto(),
+        crate::classes::org::kwis::msp::lwc::ModeViewer::as_proto(),
         crate::classes::org::kwis::msp::lwc::ProgressComponent::as_proto(),
         crate::classes::org::kwis::msp::lwc::ProxyCard::as_proto(),
         crate::classes::org::kwis::msp::lwc::ShellComponent::as_proto(),
@@ -84,6 +88,7 @@ pub fn get_protos() -> [WieJavaClassProto; 75] {
         crate::classes::net::wie::WIPIFileOutputStream::as_proto(),
         crate::classes::net::wie::WIPIMIDlet::as_proto(),
         crate::classes::wec::DMInfo::as_proto(),
+        crate::classes::wec::OEMAppExecutor::as_proto(),
         crate::classes::wec::OEMDevice::as_proto(),
         crate::classes::wec::SYSTheme::as_proto(),
     ]
