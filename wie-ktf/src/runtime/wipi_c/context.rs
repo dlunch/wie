@@ -1,44 +1,39 @@
-use alloc::{boxed::Box, string::String, sync::Arc, vec, vec::Vec};
+use alloc::{boxed::Box, format, vec, vec::Vec};
 
-use jvm::{ClassInstance, Jvm, runtime::JavaLangString};
+use jvm::Jvm;
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use wie_backend::{Event, Instant, System, canvas::Rgb565Pixel};
+use wie_backend::{System, canvas::Rgb565Pixel};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
-use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::{WIPICAllocation, WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
+use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
+use wie_wipi_c::api::graphics::PixelOrder;
+use wie_wipi_c_runtime::{ArmWIPICContext, WIPICAllocation, WIPICCarrier};
 
 use crate::runtime::KtfJvmSupport;
 
 // All indirect allocations keep their data this far past the block pointer stored in the handle.
 const INDIRECT_DATA_OFFSET: WIPICWord = 8;
 
-#[derive(Clone)]
-pub struct KtfWIPICContext {
-    core: ArmCore,
-    system: System,
-    jvm: Jvm, // We need jvm to access resource in jvm. TODO is there better way to do this?
-}
+pub type KtfWIPICContext = ArmWIPICContext<KtfWIPICCarrier>;
 
-impl KtfWIPICContext {
-    pub fn new(core: ArmCore, system: System, jvm: Jvm) -> Self {
-        Self { core, system, jvm }
-    }
-}
+#[derive(Clone)]
+pub struct KtfWIPICCarrier;
 
 #[async_trait::async_trait]
-impl WIPICContext for KtfWIPICContext {
-    async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>> {
-        let screen = match Display::screen_buffer::<Rgb565Pixel>(&self.jvm).await {
+impl WIPICCarrier for KtfWIPICCarrier {
+    const PIXEL_OPERATION_ORDER: PixelOrder = PixelOrder::SourceFirst;
+
+    async fn screen_framebuffer(core: &mut ArmCore, jvm: &Jvm) -> Result<Option<WIPICFramebuffer>> {
+        let screen = match Display::screen_buffer::<Rgb565Pixel>(jvm).await {
             Ok(screen) => screen,
-            Err(error) => return Err(JvmSupport::to_wie_err(&self.jvm, error).await),
+            Err(error) => return Err(JvmSupport::to_wie_err(jvm, error).await),
         };
         // Guest code reads pixels through this handle, so its block pointer must land on the Java array's elements.
-        let buf = self.alloc_raw(size_of::<WIPICWord>() as WIPICWord)?;
+        let buf = Allocator::alloc(core, size_of::<WIPICWord>() as WIPICWord)?;
         let elements = KtfJvmSupport::array_elements_raw(&screen.pixels)?;
-        write_generic(&mut self.core, buf, elements - INDIRECT_DATA_OFFSET)?;
+        write_generic(core, buf, elements - INDIRECT_DATA_OFFSET)?;
         Ok(Some(WIPICFramebuffer {
             width: screen.width as u32,
             height: screen.height as u32,
@@ -48,22 +43,18 @@ impl WIPICContext for KtfWIPICContext {
         }))
     }
 
-    fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord> {
-        Allocator::alloc(&mut self.core, size)
-    }
-
-    fn alloc(&mut self, size: WIPICWord) -> Result<WIPICIndirectPtr> {
-        let ptr = Allocator::alloc(&mut self.core, size + 12)?; // all allocation has indirect pointer
-        write_generic(&mut self.core, ptr, ptr + 4)?;
-        write_generic(&mut self.core, ptr + 4, size)?;
-        self.core.write_bytes(ptr + 12, &vec![0; size as usize])?;
+    fn alloc(core: &mut ArmCore, size: WIPICWord) -> Result<WIPICIndirectPtr> {
+        let ptr = Allocator::alloc(core, size + 12)?; // all allocation has indirect pointer
+        write_generic(core, ptr, ptr + 4)?;
+        write_generic(core, ptr + 4, size)?;
+        core.write_bytes(ptr + 12, &vec![0; size as usize])?;
 
         Ok(WIPICIndirectPtr(ptr))
     }
 
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
-        let [base, size]: [WIPICWord; 2] = read_generic(&self.core, memory.0)?;
-        if base != memory.0 + 4 || !Allocator::is_allocated(&self.core, memory.0, size + 12)? {
+    fn live_allocation(core: &ArmCore, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        let [base, size]: [WIPICWord; 2] = read_generic(core, memory.0)?;
+        if base != memory.0 + 4 || !Allocator::is_allocated(core, memory.0, size + 12)? {
             return Ok(None);
         }
 
@@ -73,90 +64,20 @@ impl WIPICContext for KtfWIPICContext {
         }))
     }
 
-    fn free_raw(&mut self, address: WIPICWord, size: WIPICWord) -> Result<()> {
-        Allocator::free(&mut self.core, address, size)?;
-
-        Ok(())
-    }
-
-    fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<WIPICWord> {
-        let base: WIPICWord = read_generic(&self.core, memory.0)?;
+    fn data_ptr(core: &ArmCore, memory: WIPICIndirectPtr) -> Result<WIPICWord> {
+        let base: WIPICWord = read_generic(core, memory.0)?;
 
         Ok(base + INDIRECT_DATA_OFFSET)
     }
 
-    fn system(&self) -> &System {
-        &self.system
+    async fn get_resource_size(_system: &System, jvm: &Jvm, name: &str) -> Result<Option<usize>> {
+        JvmSupport::resource_size(jvm, name).await
     }
 
-    async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord> {
-        self.core.run_function(address, args).await
-    }
-
-    fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()> {
-        let mut context = self.clone();
-        self.system.spawn(async move || {
-            context.jvm.attach_thread(None).await.unwrap();
-            callback.call(&mut context, &[]).await?;
-            context.jvm.detach_thread().unwrap();
-
-            Ok(())
-        });
-
-        Ok(())
-    }
-
-    async fn java_property(&self, name: &str) -> Result<Option<String>> {
-        let name = JavaLangString::from_rust_string(&self.jvm, name).await.unwrap();
-        let value: Option<Arc<dyn ClassInstance>> = self
-            .jvm
-            .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (name,))
-            .await
-            .unwrap();
-
-        Ok(match value {
-            Some(value) => Some(JavaLangString::to_rust_string(&self.jvm, &value).await.unwrap()),
-            None => None,
-        })
-    }
-
-    async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
-        JvmSupport::resource_size(&self.jvm, name).await
-    }
-
-    async fn read_resource(&self, name: &str) -> Result<Vec<u8>> {
-        JvmSupport::read_resource(&self.jvm, name)
+    async fn read_resource(_system: &System, jvm: &Jvm, name: &str) -> Result<Vec<u8>> {
+        JvmSupport::read_resource(jvm, name)
             .await?
-            .ok_or_else(|| WieError::FatalError(alloc::format!("Resource disappeared before read: {name:?}")))
-    }
-
-    fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody) {
-        let context = self.clone();
-
-        self.system().event_queue().push(Event::timer(due, move || {
-            let mut context = context.clone();
-
-            async move {
-                callback.call(&mut context, &[]).await?;
-                Ok(())
-            }
-        }))
-    }
-
-    fn pixel_operation_order(&self) -> PixelOrder {
-        PixelOrder::SourceFirst
-    }
-}
-
-impl ByteRead for KtfWIPICContext {
-    fn read_bytes(&self, address: WIPICWord, result: &mut [u8]) -> wie_util::Result<usize> {
-        self.core.read_bytes(address, result)
-    }
-}
-
-impl ByteWrite for KtfWIPICContext {
-    fn write_bytes(&mut self, address: WIPICWord, data: &[u8]) -> wie_util::Result<()> {
-        self.core.write_bytes(address, data)
+            .ok_or_else(|| WieError::FatalError(format!("Resource disappeared before read: {name:?}")))
     }
 }
 
@@ -216,7 +137,7 @@ mod tests {
         run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
             let mut core = ArmCore::new(Options::default()).unwrap();
             Allocator::init(&mut core).unwrap();
-            let mut context = KtfWIPICContext::new(core, system, jvm);
+            let mut context = KtfWIPICContext::new(core.clone(), system, jvm);
 
             // A handle freed twice, after its block went to another allocation, leaves that
             // allocation alone; so do pointers that were never handles, mapped or not.
@@ -226,10 +147,10 @@ mod tests {
             assert_eq!(raw, memory.0);
             context.write_bytes(raw, &[0x41, 0, 0x42, 0, 0x43, 0, 0x44, 0]).unwrap();
             kernel::free(&mut context, memory).await.unwrap();
-            assert!(Allocator::is_allocated(&context.core, raw, 96).unwrap());
+            assert!(Allocator::is_allocated(&core, raw, 96).unwrap());
             kernel::free(&mut context, WIPICIndirectPtr(raw + 16)).await.unwrap();
             kernel::free(&mut context, WIPICIndirectPtr(0x10)).await.unwrap();
-            assert!(Allocator::is_allocated(&context.core, raw, 96).unwrap());
+            assert!(Allocator::is_allocated(&core, raw, 96).unwrap());
             Ok(())
         })
     }
