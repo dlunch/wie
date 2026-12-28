@@ -57,7 +57,7 @@ pub const METHODS: &[Method] = methods![
     aee_malloc,
     aee_free,
     wstrdup,
-    realloc,
+    aee_realloc,
     wwritelongex,
     wstrsize,
     wstrncopyn,
@@ -163,6 +163,24 @@ pub fn free(core: &mut ArmCore, shell: u32, ptr: u32) -> Result<()> {
     Ok(())
 }
 
+fn realloc(core: &mut ArmCore, shell: u32, ptr: u32, size: u32) -> Result<u32> {
+    if ptr == 0 {
+        return malloc(core, shell, size);
+    }
+    if size == 0 {
+        free(core, shell, ptr)?;
+        return Ok(0);
+    }
+    let block: Allocation = read_generic(core, ptr - size_of::<Allocation>() as u32)?;
+    let new_ptr = malloc(core, shell, size)?;
+    if new_ptr == 0 {
+        return Ok(0);
+    }
+    core.copy_bytes(new_ptr, ptr, size.min(block.size))?;
+    free(core, shell, ptr)?;
+    Ok(new_ptr)
+}
+
 pub fn wide_length(core: &ArmCore, ptr: u32) -> Result<u32> {
     let mut length = 0;
     while read_generic::<u16, _>(core, ptr.wrapping_add(length * 2))? != 0 {
@@ -219,6 +237,27 @@ fn write_wide(core: &mut ArmCore, ptr: u32, capacity: u32, units: impl Iterator<
         cursor += 2;
     }
     write_generic(core, cursor, 0u16)
+}
+
+fn compress_wide(core: &mut ArmCore, src: u32, count: u32, dst: u32, capacity: u32) -> Result<()> {
+    if (capacity as i32) <= 0 {
+        return Ok(());
+    }
+    let mut offset = 0;
+    for index in 0..count {
+        let unit: u16 = read_generic(core, src + 2 * index)?;
+        if unit == 0 {
+            break;
+        }
+        let bytes = unit.to_le_bytes();
+        let width = if bytes[1] == 0 { 1 } else { 2 };
+        if offset + width >= capacity {
+            break;
+        }
+        core.write_bytes(dst + offset, &bytes[..width as usize])?;
+        offset += width;
+    }
+    write_generic(core, dst + offset, 0u8)
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -303,9 +342,36 @@ async fn strlen(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
     Ok(read_null_terminated_string_bytes(core, src)?.len() as u32)
 }
 
-stub!(strchr, "STRCHR", (src, ch), 0);
+async fn strchr(core: &mut ArmCore, _: &mut Context, src: u32, ch: u32) -> Result<u32> {
+    tracing::debug!("STRCHR({src:#x}, {ch:#x})");
+    let mut cursor = src;
+    loop {
+        let value: u8 = read_generic(core, cursor)?;
+        if value == ch as u8 {
+            return Ok(cursor);
+        }
+        if value == 0 {
+            return Ok(0);
+        }
+        cursor += 1;
+    }
+}
 
-stub!(strrchr, "STRRCHR", (src, ch), 0);
+async fn strrchr(core: &mut ArmCore, _: &mut Context, src: u32, ch: u32) -> Result<u32> {
+    tracing::debug!("STRRCHR({src:#x}, {ch:#x})");
+    let mut cursor = src;
+    let mut last = 0;
+    loop {
+        let value: u8 = read_generic(core, cursor)?;
+        if value == ch as u8 {
+            last = cursor;
+        }
+        if value == 0 {
+            return Ok(last);
+        }
+        cursor += 1;
+    }
+}
 
 async fn aee_sprintf(core: &mut ArmCore, _: &mut Context, dst: u32, format: u32) -> Result<u32> {
     tracing::debug!("SPRINTF({dst:#x}, {format:#x})");
@@ -341,7 +407,20 @@ async fn wstrlen(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
     wide_length(core, src)
 }
 
-stub!(wstrchr, "WSTRCHR", (src, ch), 0);
+async fn wstrchr(core: &mut ArmCore, _: &mut Context, src: u32, ch: u32) -> Result<u32> {
+    tracing::debug!("WSTRCHR({src:#x}, {ch:#x})");
+    let mut cursor = src;
+    loop {
+        let value: u16 = read_generic(core, cursor)?;
+        if value == ch as u16 {
+            return Ok(cursor);
+        }
+        if value == 0 {
+            return Ok(0);
+        }
+        cursor += 2;
+    }
+}
 
 stub!(wstrrchr, "WSTRRCHR", (src, ch), 0);
 
@@ -372,26 +451,7 @@ async fn strtowstr(core: &mut ArmCore, _: &mut Context, src: u32, dst: u32, capa
 
 async fn wstrtostr(core: &mut ArmCore, _: &mut Context, src: u32, dst: u32, capacity: u32) -> Result<u32> {
     tracing::debug!("WSTRTOSTR({src:#x}, {dst:#x}, {capacity:#x})");
-    if (capacity as i32) <= 0 {
-        return Ok(dst);
-    }
-    let mut offset = 0;
-    let mut cursor = src;
-    loop {
-        let unit: u16 = read_generic(core, cursor)?;
-        if unit == 0 {
-            break;
-        }
-        let bytes = unit.to_le_bytes();
-        let width = if bytes[1] == 0 { 1 } else { 2 };
-        if offset + width >= capacity {
-            break;
-        }
-        core.write_bytes(dst + offset, &bytes[..width as usize])?;
-        cursor += 2;
-        offset += width;
-    }
-    write_generic(core, dst + offset, 0u8)?;
+    compress_wide(core, src, u32::MAX, dst, capacity)?;
     Ok(dst)
 }
 
@@ -432,7 +492,10 @@ async fn aee_free(core: &mut ArmCore, ctx: &mut Context, ptr: u32) -> Result<()>
 
 stub!(wstrdup, "WSTRDUP", (src), 0);
 
-stub!(realloc, "REALLOC", (src, size), 0);
+async fn aee_realloc(core: &mut ArmCore, ctx: &mut Context, ptr: u32, size: u32) -> Result<u32> {
+    tracing::debug!("REALLOC({ptr:#x}, {size:#x})");
+    realloc(core, ctx.shell, ptr, size)
+}
 
 stub!(wwritelongex, "WWRITELONGEX", (dst, value, pad, remaining), 0);
 
@@ -459,9 +522,23 @@ async fn wstrncopyn(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32
     Ok(dst)
 }
 
-stub!(oemstr_len, "OEMSTRLEN", (src), 0);
+async fn oemstr_len(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
+    tracing::debug!("OEMSTRLEN({src:#x})");
+    if src == 0 {
+        return Ok(0);
+    }
+    let bytes = read_null_terminated_string_bytes(core, src)?;
+    Ok(expanded_units(&bytes).count() as u32)
+}
 
-stub!(oemstr_size, "OEMSTRSIZE", (src), 0);
+async fn oemstr_size(core: &mut ArmCore, _: &mut Context, src: u32) -> Result<u32> {
+    tracing::debug!("OEMSTRSIZE({src:#x})");
+    if src == 0 {
+        return Ok(0);
+    }
+    let length = read_null_terminated_string_bytes(core, src)?.len() as u32;
+    Ok(if length == 0 { 0 } else { length + 1 })
+}
 
 async fn get_aee_version(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, flags: u32) -> Result<u32> {
     tracing::debug!("GETAEEVERSION({dst:#x}, {capacity:#x}, {flags:#x})");
@@ -529,7 +606,10 @@ async fn dbgprintf(core: &mut ArmCore, ctx: &mut Context, format: u32) -> Result
     Ok(())
 }
 
-stub!(wstrcompress, "WSTRCOMPRESS", (src, len, dst, capacity));
+async fn wstrcompress(core: &mut ArmCore, _: &mut Context, src: u32, count: u32, dst: u32, capacity: u32) -> Result<()> {
+    tracing::debug!("WSTRCOMPRESS({src:#x}, {count:#x}, {dst:#x}, {capacity:#x})");
+    compress_wide(core, src, count, dst, capacity)
+}
 
 stub!(local_time_offset, "LOCALTIMEOFFSET", (daylight), 0);
 
@@ -627,7 +707,13 @@ async fn stricmp(core: &mut ArmCore, _: &mut Context, first: u32, second: u32) -
 
 stub!(strnicmp, "STRNICMP", (first, second, len), 0);
 
-stub!(strstr, "STRSTR", (text, needle), 0);
+async fn strstr(core: &mut ArmCore, _: &mut Context, text: u32, needle: u32) -> Result<u32> {
+    tracing::debug!("STRSTR({text:#x}, {needle:#x})");
+    let text_bytes = read_null_terminated_string_bytes(core, text)?;
+    let needle_bytes = read_null_terminated_string_bytes(core, needle)?;
+    let offset = (0..=text_bytes.len()).find(|&offset| text_bytes[offset..].starts_with(&needle_bytes));
+    Ok(offset.map_or(0, |offset| text + offset as u32))
+}
 
 async fn memcmp(core: &mut ArmCore, _: &mut Context, first: u32, second: u32, len: u32) -> Result<u32> {
     tracing::debug!("MEMCMP({first:#x}, {second:#x}, {len:#x})");
@@ -718,11 +804,11 @@ mod tests {
     use bytemuck::Zeroable;
 
     use wie_core_arm::{Allocator, ArmCore};
-    use wie_util::{Result, read_generic};
+    use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
     use crate::{allocate, shell::Shell};
 
-    use super::{Allocation, free, malloc};
+    use super::{Allocation, compress_wide, free, malloc, realloc};
 
     #[test]
     fn free_releases_only_live_brew_blocks() -> Result<()> {
@@ -742,6 +828,37 @@ mod tests {
         assert_eq!(read_generic::<Shell, _>(&core, shell)?.allocated_bytes, 4);
         free(&mut core, shell, second)?;
         assert_eq!(read_generic::<Shell, _>(&core, shell)?.allocated_bytes, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn realloc_moves_contents_and_releases_the_old_block() -> Result<()> {
+        let mut core = ArmCore::new(Default::default())?;
+        Allocator::init(&mut core)?;
+        let shell = allocate(&mut core, Shell::zeroed())?;
+        let small = realloc(&mut core, shell, 0, 4)?;
+        core.write_bytes(small, b"abcd")?;
+        let large = realloc(&mut core, shell, small, 8)?;
+        let mut contents = [0; 8];
+        core.read_bytes(large, &mut contents)?;
+        assert_eq!(&contents, b"abcd\0\0\0\0");
+        assert_eq!(read_generic::<Shell, _>(&core, shell)?.allocated_bytes, 8);
+        assert_eq!(realloc(&mut core, shell, large, 0)?, 0);
+        assert_eq!(read_generic::<Shell, _>(&core, shell)?.allocated_bytes, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn compress_wide_stops_at_count_capacity_and_terminator() -> Result<()> {
+        let mut core = ArmCore::new(Default::default())?;
+        Allocator::init(&mut core)?;
+        let src = allocate(&mut core, [u16::from(b'a'), u16::from_le_bytes([0xb0, 0xa1]), u16::from(b'b'), 0])?;
+        let dst = Allocator::alloc(&mut core, 8)?;
+        for (count, capacity, expected) in [(u32::MAX, 8, b"a\xb0\xa1b".as_slice()), (2, 8, b"a\xb0\xa1"), (u32::MAX, 3, b"a")] {
+            write_generic(&mut core, dst, [0xffu8; 8])?;
+            compress_wide(&mut core, src, count, dst, capacity)?;
+            assert_eq!(read_null_terminated_string_bytes(&core, dst)?, expected);
+        }
         Ok(())
     }
 }
