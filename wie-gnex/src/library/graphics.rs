@@ -58,7 +58,7 @@ impl Graphics {
     }
 
     /// The buffer drawing APIs write to, selected by SetActiveBuffer.
-    fn canvas(&mut self) -> &mut Surface {
+    pub fn canvas(&mut self) -> &mut Surface {
         &mut self.buffers[self.active]
     }
 }

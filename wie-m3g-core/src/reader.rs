@@ -224,7 +224,10 @@ impl<'a> Reader<'a> {
     }
 
     pub fn header(data: &'a [u8]) -> Result<(Self, bool)> {
-        let mut file = Reader(data.strip_prefix(b"\xabJSR184\xbb\r\n\x1a\n").ok_or(Invalid)?);
+        let sections = data
+            .strip_prefix(b"\xabJSR184\xbb\r\n\x1a\n")
+            .or_else(|| data.strip_prefix(b"\xbbSWERVE\xab\r\n\x1a\n"));
+        let mut file = Reader(sections.ok_or(Invalid)?);
         // The header section is never compressed and holds only the header object.
         let Cow::Borrowed(section) = file.section()? else { return Err(Invalid) };
         let mut records = Reader(section);

@@ -39,7 +39,7 @@ impl TryFrom<i32> for RepeatMode {
 }
 
 /// What an animation track changes on its target.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AnimationProperty {
     Alpha = 256,
     AmbientColor = 257,

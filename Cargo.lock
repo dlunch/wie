@@ -7523,12 +7523,14 @@ dependencies = [
  "encoding_rs",
  "event-listener",
  "futures",
+ "glam",
  "jiff",
  "libm",
  "spin",
  "test-utils",
  "tracing",
  "wie-backend",
+ "wie-m3g-core",
  "wie-util",
 ]
 
