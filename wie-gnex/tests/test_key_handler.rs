@@ -60,7 +60,7 @@ fn key_handler_changes_the_presented_frame() {
         let pixels = Arc::new(Mutex::new(Vec::new()));
         let painted = pixels.clone();
         let platform = TestPlatform::with_paint_handler(move |image| painted.lock().unwrap().push(image.get_pixel(0, 0).r));
-        let mut emulator = GnexEmulator::from_sgs(Box::new(platform), "key.sgs", &program, vec![], Options::default()).unwrap();
+        let mut emulator = GnexEmulator::from_sgs(Box::new(platform), &program, vec![], Options::default()).unwrap();
         emulator.tick().unwrap();
         assert_eq!(pixels.lock().unwrap().as_slice(), [255]);
         emulator.handle_event(Event::Keydown(KeyCode::OK));

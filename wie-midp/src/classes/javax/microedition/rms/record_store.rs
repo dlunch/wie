@@ -322,8 +322,23 @@ impl RecordStore {
     }
 
     #[method(public, static)]
-    async fn delete_record_store(_jvm: &Jvm, _context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<()> {
-        tracing::warn!("stub javax.microedition.rms.RecordStore::deleteRecordStore({name:?})");
+    async fn delete_record_store(jvm: &Jvm, context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.rms.RecordStore::deleteRecordStore({name:?})");
+
+        let db_name = JavaLangString::to_rust_string(jvm, &name).await?;
+        let system = context.system();
+        if !system
+            .platform()
+            .database_repository()
+            .delete(&db_name, system.pid())
+            .await
+            .or_java_exception(jvm, "javax/microedition/rms/RecordStoreException")
+            .await?
+        {
+            return Err(jvm
+                .exception("javax/microedition/rms/RecordStoreNotFoundException", "Record store not found")
+                .await);
+        }
 
         Ok(())
     }
@@ -413,6 +428,36 @@ mod test {
             }
             actual.sort();
             assert_eq!(actual, ["/기록", "기록"]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn deleted_store_is_recreated_empty_and_cannot_be_deleted_twice() -> Result<()> {
+        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
+            let class = "javax/microedition/rms/RecordStore";
+            let open_signature = "(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;";
+            let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "delete-store").await?.into();
+
+            let store: ClassInstanceRef<RecordStore> = jvm.invoke_static(class, "openRecordStore", open_signature, (name.clone(), true)).await?;
+            let _: i32 = jvm
+                .invoke_virtual(&store, class, "addRecord", "([BII)I", (ClassInstanceRef::<Array<i8>>::from(None), 0, 0))
+                .await?;
+            let _: () = jvm
+                .invoke_static(class, "deleteRecordStore", "(Ljava/lang/String;)V", (name.clone(),))
+                .await?;
+
+            let missing: JvmResult<()> = jvm
+                .invoke_static(class, "deleteRecordStore", "(Ljava/lang/String;)V", (name.clone(),))
+                .await;
+            let Err(JavaError::JavaException(exception)) = missing else {
+                panic!("deleting a missing record store succeeded")
+            };
+            assert!(jvm.is_instance(&*exception, "javax/microedition/rms/RecordStoreNotFoundException"));
+
+            let store: ClassInstanceRef<RecordStore> = jvm.invoke_static(class, "openRecordStore", open_signature, (name, true)).await?;
+            assert_eq!(jvm.invoke_virtual::<_, i32>(&store, class, "getNumRecords", "()I", ()).await?, 0);
+
             Ok(())
         })
     }

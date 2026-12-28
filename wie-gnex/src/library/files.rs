@@ -52,6 +52,26 @@ pub async fn file_get_free_space(context: &mut Context<'_>) -> Result<i32> {
     .await
 }
 
+pub async fn file_get_info(context: &mut Context<'_>, name: i32, info: i32) -> Result<i32> {
+    tracing::debug!("FileGetInfo({name}, {info})");
+
+    recover_storage_failure("FileGetInfo", R_FAIL, async {
+        let fs = context.system.filesystem();
+        let Some(path) = path(fs, context.vm, name)? else {
+            return Ok(R_FAIL);
+        };
+        let Some(size) = fs.size(&path).await? else {
+            return Ok(R_FAIL);
+        };
+        // The creation year, month and day are 0 for a file without a creation time.
+        let values = [size as i32, 0, 0, 0];
+        let slots = cells(context.vm, info, values.len())?;
+        context.vm.cells[slots].copy_from_slice(&values);
+        Ok(1)
+    })
+    .await
+}
+
 pub async fn get_user_nv(context: &mut Context<'_>, buffer: i32, ints: i32) -> Result<()> {
     tracing::debug!("GetUserNV({buffer}, {ints})");
 

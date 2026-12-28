@@ -244,7 +244,11 @@ impl<'a> Sgs<'a> {
             });
         }
         if !values.is_empty() || !bodies.is_empty() {
-            return Err(WieError::FatalError("SGS table sizes do not match their pools".into()));
+            tracing::warn!(
+                "SGS pools hold more than their tables describe: {} symbol bytes and {} media bytes ignored",
+                values.len(),
+                bodies.len()
+            );
         }
 
         let mut files = Vec::new();
@@ -284,7 +288,7 @@ impl<'a> Sgs<'a> {
             sym_pool,
             cells,
             symbols,
-            media: MediaPool::new(media_entries, pool),
+            media: MediaPool::new(media_entries, &pool[..pool.len() - bodies.len()]),
             files,
         })
     }
@@ -313,9 +317,36 @@ impl<'a> Sgs<'a> {
         }
     }
 
+    pub fn id(data: &[u8]) -> Result<String> {
+        let header = Header::parse(data)?.common;
+        Ok(format!("gnex-{:05}{:05}", u16::from_le_bytes(header.cpid), u16::from_le_bytes(header.id)))
+    }
+
     pub fn title(data: &[u8]) -> Result<String> {
         let header = Header::parse(data)?.common;
         let name = header.name.split(|&b| b == 0).next().unwrap_or_default();
         Ok(EUC_KR.decode_without_bom_handling(name).0.trim().into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bytemuck::{Zeroable, bytes_of};
+
+    use super::{GvmHeader, Sgs};
+
+    #[test]
+    fn id_joins_the_padded_provider_and_application_numbers() {
+        let code_base = size_of::<GvmHeader>() as u16;
+        let mut header = GvmHeader::zeroed();
+        header.common.version = 1;
+        header.common.cpid = 34059u16.to_le_bytes();
+        header.common.id = 33u16.to_le_bytes();
+        header.entries[0] = code_base.to_le_bytes();
+        header.sections = [(code_base + 1).to_le_bytes(); 4];
+        let mut program = bytes_of(&header).to_vec();
+        program.push(0xff);
+
+        assert_eq!(Sgs::id(&program).unwrap(), "gnex-3405900033");
     }
 }
