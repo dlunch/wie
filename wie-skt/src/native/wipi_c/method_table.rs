@@ -290,7 +290,7 @@ pub fn get_database_method_table() -> [WIPICMethodBody; size_of::<WIPICDatabaseI
         database::update_record.into_body(),
         database::delete_record.into_body(),
         database::list_records.into_body(),
-        gen_stub(8, "MC_dbSortRecords"),
+        database::sort_records.into_body(),
         database::get_access_mode.into_body(),
         database::get_number_of_records.into_body(),
         database::get_record_size.into_body(),

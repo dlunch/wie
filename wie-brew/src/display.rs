@@ -192,6 +192,12 @@ impl Display {
         read_generic::<Dib, _>(core, self.destination)?.write_image(core, image)
     }
 
+    pub fn present(&self, core: &ArmCore, system: &System) -> Result<()> {
+        let image = read_generic::<Dib, _>(core, self.device_bitmap)?.image(core)?;
+        system.platform().screen().paint(&image);
+        Ok(())
+    }
+
     pub fn release(core: &mut ArmCore, address: u32) -> Result<u32> {
         let refs = Object::release(core, address)?;
         if refs == 0 {
@@ -575,9 +581,7 @@ async fn update(core: &mut ArmCore, ctx: &mut Context, this: u32, defer: u32) ->
     if display.destination != display.device_bitmap {
         return Ok(());
     }
-    let image = read_generic::<Dib, _>(core, display.device_bitmap)?.image(core)?;
-    ctx.system.platform().screen().paint(&image);
-    Ok(())
+    display.present(core, &ctx.system)
 }
 
 stub!(set_annunciators, "IDISPLAY_SetAnnunciators", (this, value, mask));

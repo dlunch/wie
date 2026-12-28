@@ -8,12 +8,14 @@ repository.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+bitflags = { workspace = true }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 libm = { workspace = true }
 midly = { workspace = true, features = ["alloc"] }
 serde = { workspace = true }
 spin = { workspace = true }
+tracing = { workspace = true }
 zip = { workspace = true }
 
 ab_glyph = { version = "^0.2", features = ["libm"], default-features = false }
