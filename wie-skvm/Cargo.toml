@@ -12,6 +12,7 @@ bitflags = { workspace = true }
 bytemuck = { workspace = true }
 encoding_rs = { workspace = true }
 glam = { workspace = true }
+libm = { workspace = true }
 tracing = { workspace = true }
 
 jvm = { workspace = true }

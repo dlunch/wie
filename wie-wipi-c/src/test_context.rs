@@ -88,6 +88,10 @@ impl WIPICContext for TestContext {
         Ok(None)
     }
 
+    fn free(&mut self, _memory: WIPICIndirectPtr) -> Result<()> {
+        Ok(())
+    }
+
     fn free_raw(&mut self, _address: WIPICWord, _size: WIPICWord) -> Result<()> {
         Ok(())
     }

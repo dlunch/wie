@@ -9,7 +9,10 @@ use wie_midp::classes::net::wie::KeyboardEventType;
 
 use crate::classes::{
     net::wie::WIPIKeyCode,
-    org::kwis::msp::lcdui::{Font, Graphics, InputMethodHandler},
+    org::kwis::msp::{
+        lcdui::{Display, Font, Graphics, InputMethodHandler},
+        lwc::ModeViewer,
+    },
 };
 
 // class org.kwis.msp.lwc.TextComponent
@@ -31,6 +34,8 @@ pub struct TextComponent {
     imHandler: ClassInstanceRef<InputMethodHandler>,
     #[field(protected)]
     iMode: i32,
+    #[field(public)]
+    modeViewer: ClassInstanceRef<ModeViewer>,
 }
 
 #[java_methods]
@@ -81,6 +86,24 @@ impl TextComponent {
             .await?;
         jvm.put_field(&this, "org/kwis/msp/lwc/TextComponent", "f", "Lorg/kwis/msp/lcdui/Font;", font)
             .await?;
+        let display: ClassInstanceRef<Display> = jvm
+            .invoke_static("org/kwis/msp/lcdui/Display", "getDefaultDisplay", "()Lorg/kwis/msp/lcdui/Display;", ())
+            .await?;
+        let mode_viewer = jvm
+            .new_class(
+                "org/kwis/msp/lwc/TextComponent$ModeViewer",
+                "(Lorg/kwis/msp/lwc/TextComponent;Lorg/kwis/msp/lcdui/Display;)V",
+                (this.clone(), display),
+            )
+            .await?;
+        jvm.put_field(
+            &this,
+            "org/kwis/msp/lwc/TextComponent",
+            "modeViewer",
+            "Lorg/kwis/msp/lwc/TextComponent$ModeViewer;",
+            mode_viewer,
+        )
+        .await?;
         jvm.invoke_special(&this, "org/kwis/msp/lwc/TextComponent", "setString", "(Ljava/lang/String;)V", (data,))
             .await
     }
@@ -208,6 +231,68 @@ impl TextComponent {
         }
         chars.drain(index as usize..index as usize + len as usize);
         Self::store(jvm, this, chars, index).await
+    }
+
+    #[method(public)]
+    async fn focus_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, focused: bool) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.TextComponent::focusNotify({this:?}, {focused})");
+        let _: () = jvm
+            .invoke_special(&this, "org/kwis/msp/lwc/Component", "focusNotify", "(Z)V", (focused,))
+            .await?;
+        Self::update_mode_viewer(jvm, &this).await
+    }
+
+    #[method(protected)]
+    async fn show_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, show: bool) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.TextComponent::showNotify({this:?}, {show})");
+        let _: () = jvm
+            .invoke_special(&this, "org/kwis/msp/lwc/Component", "showNotify", "(Z)V", (show,))
+            .await?;
+        Self::update_mode_viewer(jvm, &this).await
+    }
+
+    // The mode card stays above the shell's card while the component is shown with the focus.
+    async fn update_mode_viewer(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<()> {
+        let mode_viewer: ClassInstanceRef<ModeViewer> = jvm
+            .get_field(
+                this,
+                "org/kwis/msp/lwc/TextComponent",
+                "modeViewer",
+                "Lorg/kwis/msp/lwc/TextComponent$ModeViewer;",
+            )
+            .await?;
+        let display: ClassInstanceRef<Display> = jvm
+            .invoke_virtual(
+                &mode_viewer,
+                "org/kwis/msp/lcdui/Card",
+                "getDisplay",
+                "()Lorg/kwis/msp/lcdui/Display;",
+                (),
+            )
+            .await?;
+        let shown: bool = jvm.invoke_virtual(this, "org/kwis/msp/lwc/Component", "isShown", "()Z", ()).await?;
+        let focused: bool = jvm.invoke_virtual(this, "org/kwis/msp/lwc/Component", "hasFocus", "()Z", ()).await?;
+        if shown && focused {
+            return jvm
+                .invoke_virtual(
+                    &display,
+                    "org/kwis/msp/lcdui/Display",
+                    "pushCard",
+                    "(Lorg/kwis/msp/lcdui/Card;)V",
+                    (mode_viewer,),
+                )
+                .await;
+        }
+        let _: bool = jvm
+            .invoke_virtual(
+                &display,
+                "org/kwis/msp/lcdui/Display",
+                "removeCard",
+                "(Lorg/kwis/msp/lcdui/Card;)Z",
+                (mode_viewer,),
+            )
+            .await?;
+        Ok(())
     }
 
     #[method(public)]
@@ -398,5 +483,100 @@ impl TextComponent {
                 .await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use alloc::boxed::Box;
+
+    use jvm::{ClassInstanceRef, runtime::JavaLangString};
+    use jvm_class_proto::{java_class, java_methods};
+    use rustjava_runtime::classes::java::lang::String;
+    use test_utils::run_jvm_test;
+    use wie_midp::classes::javax::microedition::midlet::MIDlet;
+    use wie_util::Result;
+
+    use crate::{
+        classes::org::kwis::msp::{
+            lcdui::{Card, Display},
+            lwc::ModeViewer,
+        },
+        get_protos,
+    };
+
+    #[java_class(name = "test/TextJlet", extends = "org/kwis/msp/lcdui/Jlet", public)]
+    struct TextJlet;
+
+    #[java_methods]
+    impl TextJlet {}
+
+    #[test]
+    fn mode_card_is_above_the_shell_while_the_focused_text_is_shown() -> Result<()> {
+        run_jvm_test(
+            Box::new([wie_midp::get_protos().into(), get_protos().into(), Box::new([TextJlet::as_proto()])]),
+            |jvm| async move {
+                let wipi_midlet_class = JavaLangString::from_rust_string(&jvm, "net/wie/WIPIMIDlet").await?;
+                let _midlet: ClassInstanceRef<MIDlet> = jvm
+                    .invoke_static(
+                        "net/wie/Launcher",
+                        "createMIDlet",
+                        "(Ljava/lang/String;)Ljavax/microedition/midlet/MIDlet;",
+                        (wipi_midlet_class,),
+                    )
+                    .await?;
+                let jlet = jvm.instantiate_class("test/TextJlet").await?;
+                let _: () = jvm.invoke_special(&jlet, "org/kwis/msp/lcdui/Jlet", "<init>", "()V", ()).await?;
+
+                let shell_class = "org/kwis/msp/lwc/ShellComponent";
+                let display_class = "org/kwis/msp/lcdui/Display";
+                let shell = jvm.new_class(shell_class, "()V", ()).await?;
+                let text = jvm
+                    .new_class(
+                        "org/kwis/msp/lwc/TextFieldComponent",
+                        "(Ljava/lang/String;I)V",
+                        (ClassInstanceRef::<String>::from(None), 0),
+                    )
+                    .await?;
+                let _: i32 = jvm
+                    .invoke_virtual(&shell, shell_class, "addComponent", "(Lorg/kwis/msp/lwc/Component;)I", (text.clone(),))
+                    .await?;
+                let mode_viewer: ClassInstanceRef<ModeViewer> = jvm
+                    .get_field(
+                        &text,
+                        "org/kwis/msp/lwc/TextComponent",
+                        "modeViewer",
+                        "Lorg/kwis/msp/lwc/TextComponent$ModeViewer;",
+                    )
+                    .await?;
+                let display: ClassInstanceRef<Display> = jvm
+                    .invoke_virtual(
+                        &mode_viewer,
+                        "org/kwis/msp/lcdui/Card",
+                        "getDisplay",
+                        "()Lorg/kwis/msp/lcdui/Display;",
+                        (),
+                    )
+                    .await?;
+
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
+                let popped: ClassInstanceRef<Card> = jvm
+                    .invoke_virtual(&display, display_class, "popCard", "()Lorg/kwis/msp/lcdui/Card;", ())
+                    .await?;
+                assert!(popped.equals(&**mode_viewer)?);
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&display, display_class, "countCard", "()I", ()).await?, 1);
+
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "hide", "()V", ()).await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "hide", "()V", ()).await?;
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&display, display_class, "countCard", "()I", ()).await?, 0);
+
+                let _: () = jvm.invoke_virtual(&shell, shell_class, "show", "()V", ()).await?;
+                let _: () = jvm.invoke_virtual(&display, display_class, "removeAllCards", "()V", ()).await?;
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&display, display_class, "countCard", "()I", ()).await?, 0);
+
+                Ok(())
+            },
+        )
     }
 }
