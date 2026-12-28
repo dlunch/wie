@@ -4,6 +4,7 @@ use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::geometry::TriangleStrips;
 
 use crate::classes::javax::microedition::m3g::IndexBuffer;
 
@@ -103,26 +104,15 @@ impl TriangleStripArray {
         let lengths: ClassInstanceRef<Array<i32>> = jvm
             .get_field(this, "javax/microedition/m3g/TriangleStripArray", "stripLengths", "[I")
             .await?;
-        let values: Vec<i32> = jvm.load_array(&indices, 0, jvm.array_length(&indices).await?).await?;
+        let strips = TriangleStrips {
+            indices: jvm.load_array(&indices, 0, jvm.array_length(&indices).await?).await?,
+            lengths: jvm.load_array(&lengths, 0, jvm.array_length(&lengths).await?).await?,
+        };
         if let Some(count) = vertex_count
-            && values.iter().any(|&index| index as usize >= count)
+            && strips.indices.iter().any(|&index| index as usize >= count)
         {
             return Err(jvm.exception("java/lang/IllegalStateException", "vertex index").await);
         }
-        let lengths: Vec<i32> = jvm.load_array(&lengths, 0, jvm.array_length(&lengths).await?).await?;
-        let mut triangles = Vec::new();
-        let mut offset = 0;
-        for length in lengths {
-            let end = offset + length as usize;
-            for (i, window) in values[offset..end].windows(3).enumerate() {
-                let mut triangle = [window[0] as usize, window[1] as usize, window[2] as usize];
-                if i % 2 == 1 {
-                    triangle.swap(0, 1);
-                }
-                triangles.push(triangle);
-            }
-            offset = end;
-        }
-        Ok(triangles)
+        Ok(strips.triangles())
     }
 }

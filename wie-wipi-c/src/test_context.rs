@@ -84,8 +84,12 @@ impl WIPICContext for TestContext {
         Ok(WIPICIndirectPtr(Self::alloc_raw(self, size)?))
     }
 
-    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
-        Ok(Some(WIPICAllocation { address: memory.0, size: 0 }))
+    fn live_allocation(&self, _memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        Ok(None)
+    }
+
+    fn free(&mut self, _memory: WIPICIndirectPtr) -> Result<()> {
+        Ok(())
     }
 
     fn free_raw(&mut self, _address: WIPICWord, _size: WIPICWord) -> Result<()> {

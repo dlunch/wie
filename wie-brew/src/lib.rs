@@ -41,6 +41,7 @@ mod heap;
 mod helpers;
 mod image;
 mod ktf_system;
+mod mem_astream;
 mod net_mgr;
 mod sdk;
 mod shell;
@@ -63,7 +64,8 @@ use archive::BrewArchive;
 use sdk::*;
 use shell::Shell;
 
-const IMAGE_BASE: u32 = 0x100000;
+// The base address modules are linked for. References that the module does not relocate itself stay valid there.
+const IMAGE_BASE: u32 = 0x8000;
 const HELPERS: u32 = 1;
 const SHELL: u32 = 2;
 const DISPLAY: u32 = 3;
@@ -81,9 +83,10 @@ const GRAPHICS: u32 = 14;
 const TEXT: u32 = 15;
 const TAPI: u32 = 16;
 const BITMAP: u32 = 17;
-const DBMGR: u32 = 18;
-const DATABASE: u32 = 19;
-const DBRECORD: u32 = 20;
+const MEMASTREAM: u32 = 18;
+const DBMGR: u32 = 19;
+const DATABASE: u32 = 20;
+const DBRECORD: u32 = 21;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -176,6 +179,8 @@ impl BrewEmulator {
         state.class_id = archive.class_id;
         state.boot_ms = system.platform().now().raw();
         state.random_state = 1;
+        // Handsets load the module into the heap, so it counts as memory in use.
+        state.allocated_bytes = archive.module.len() as u32;
         let mut core = ArmCore::new(options)?;
         Allocator::init(&mut core)?;
         for (name, data) in archive.files.into_iter().chain(additional_archives.into_iter().flatten()) {
@@ -207,6 +212,7 @@ impl BrewEmulator {
             (TEXT, text_ctl::METHODS),
             (TAPI, tapi::METHODS),
             (BITMAP, bitmap::METHODS),
+            (MEMASTREAM, mem_astream::METHODS),
             (DBMGR, db_mgr::METHODS),
             (DATABASE, database::METHODS),
             (DBRECORD, db_record::METHODS),
@@ -276,6 +282,14 @@ struct ModuleVtable {
 struct AppletVtable {
     base: BaseVtable,
     handle_event: u32,
+}
+
+#[repr(C)]
+struct StreamVtable {
+    base: BaseVtable,
+    readable: u32,
+    read: u32,
+    cancel: u32,
 }
 
 async fn invoke(core: &mut ArmCore, method: &str, offset: usize, args: &[u32]) -> Result<u32> {

@@ -1,7 +1,9 @@
+use core::ops::{BitAnd, BitOr};
+
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
 use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::canvas::{Clip, Color};
+use wie_backend::canvas::{Clip, Color, PixelType, Rgb8Pixel};
 use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
@@ -133,24 +135,62 @@ impl XDisplay {
                 let dx = (i64::from(tx) + x) as i32;
                 let dy = (i64::from(ty) + y) as i32;
                 let destination = canvas.image().get_pixel(dx, dy);
-                let color = if mode == and {
-                    Color {
-                        a: 255,
-                        r: destination.r & source.r,
-                        g: destination.g & source.g,
-                        b: destination.b & source.b,
-                    }
-                } else {
-                    Color {
-                        a: 255,
-                        r: destination.r | source.r,
-                        g: destination.g | source.g,
-                        b: destination.b | source.b,
-                    }
-                };
+                let color = Self::combine_channels(destination, source, if mode == and { u8::bitand } else { u8::bitor });
                 canvas.put_pixel(dx, dy, color, clip);
             }
         }
+        Ok(())
+    }
+
+    #[method(public, static)]
+    async fn clear(
+        jvm: &Jvm,
+        _context: &mut WieJvmContext,
+        graphics: ClassInstanceRef<Graphics>,
+        destination: ClassInstanceRef<Image>,
+        color: i32,
+        mode: i32,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.xce.lcdui.XDisplay::clear({graphics:?}, {destination:?}, {color:#x}, {mode})");
+
+        if graphics.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "graphics is null").await);
+        }
+        let and: i32 = jvm.get_static_field("com/xce/lcdui/XDisplay", "IMG_AND", "I").await?;
+        let or: i32 = jvm.get_static_field("com/xce/lcdui/XDisplay", "IMG_OR", "I").await?;
+        let xor: i32 = jvm.get_static_field("com/xce/lcdui/XDisplay", "IMG_XOR", "I").await?;
+
+        // A null destination is the LCD, even when the graphics belongs to an offscreen image.
+        let destination = if destination.is_null() {
+            jvm.get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+                .await?
+        } else {
+            destination
+        };
+        let clip = Graphics::clip(jvm, &graphics).await?;
+        let color = Rgb8Pixel::to_color(color as u32);
+        let mut canvas = Image::canvas(jvm, &destination).await?;
+        let area = Clip {
+            x: 0,
+            y: 0,
+            width: canvas.image().width(),
+            height: canvas.image().height(),
+        }
+        .intersect(&clip);
+        if mode != and && mode != or {
+            canvas.set_composite(256, (mode == xor).then_some(0));
+            canvas.fill_rect(area.x, area.y, area.width, area.height, color, area);
+            return Ok(());
+        }
+
+        for y in area.y..area.y + area.height as i32 {
+            for x in area.x..area.x + area.width as i32 {
+                let destination = canvas.image().get_pixel(x, y);
+                let color = Self::combine_channels(destination, color, if mode == and { u8::bitand } else { u8::bitor });
+                canvas.put_pixel(x, y, color, area);
+            }
+        }
+
         Ok(())
     }
 
@@ -194,6 +234,15 @@ impl XDisplay {
         );
 
         Ok(())
+    }
+
+    fn combine_channels(destination: Color, source: Color, operation: fn(u8, u8) -> u8) -> Color {
+        Color {
+            a: 255,
+            r: operation(destination.r, source.r),
+            g: operation(destination.g, source.g),
+            b: operation(destination.b, source.b),
+        }
     }
 }
 
@@ -412,6 +461,73 @@ mod tests {
                     for (x, expected) in expected.into_iter().enumerate() {
                         let pixel = image.get_pixel(x as i32, 0);
                         assert_eq!((pixel.r, pixel.g, pixel.b), (expected, expected, expected), "overlap mode={mode}, x={x}");
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn clear_combines_the_color_with_the_destination_inside_the_clip() {
+        run_jvm_test(
+            Box::new([wie_midp::get_protos().into(), [XDisplay::as_proto()].into()]),
+            |jvm| async move {
+                let offscreen: ClassInstanceRef<Image> = jvm
+                    .invoke_static(
+                        "javax/microedition/lcdui/Image",
+                        "createImage",
+                        "(II)Ljavax/microedition/lcdui/Image;",
+                        (4, 4),
+                    )
+                    .await?;
+                let graphics: ClassInstanceRef<Graphics> = jvm
+                    .invoke_virtual(
+                        &offscreen,
+                        "javax/microedition/lcdui/Image",
+                        "getGraphics",
+                        "()Ljavax/microedition/lcdui/Graphics;",
+                        (),
+                    )
+                    .await?;
+                let screen: ClassInstanceRef<Image> = jvm
+                    .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setClip", "(IIII)V", (1, 1, 2, 1))
+                    .await?;
+
+                for (destination, target) in [(ClassInstanceRef::new(None), screen), (offscreen.clone(), offscreen)] {
+                    let target_graphics: ClassInstanceRef<Graphics> = jvm
+                        .invoke_virtual(
+                            &target,
+                            "javax/microedition/lcdui/Image",
+                            "getGraphics",
+                            "()Ljavax/microedition/lcdui/Graphics;",
+                            (),
+                        )
+                        .await?;
+                    for (mode, expected) in [(0, 0x0ff055), (1, 0x023054), (2, 0x1ff457), (3, 0x1dc403)] {
+                        let _: () = jvm
+                            .invoke_virtual(&target_graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (0x123456,))
+                            .await?;
+                        let _: () = jvm
+                            .invoke_virtual(&target_graphics, "javax/microedition/lcdui/Graphics", "fillRect", "(IIII)V", (0, 0, 4, 4))
+                            .await?;
+                        let _: () = jvm
+                            .invoke_static(
+                                "com/xce/lcdui/XDisplay",
+                                "clear",
+                                "(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;II)V",
+                                (graphics.clone(), destination.clone(), 0x0ff055, mode),
+                            )
+                            .await?;
+                        let image = Image::image(&jvm, &target).await?;
+                        assert_eq!(Rgb8Pixel::from_color(image.get_pixel(0, 1)), 0x123456, "mode={mode}");
+                        assert_eq!(Rgb8Pixel::from_color(image.get_pixel(1, 1)), expected, "mode={mode}");
+                        assert_eq!(Rgb8Pixel::from_color(image.get_pixel(2, 1)), expected, "mode={mode}");
+                        assert_eq!(Rgb8Pixel::from_color(image.get_pixel(1, 2)), 0x123456, "mode={mode}");
                     }
                 }
                 Ok(())
