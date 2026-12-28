@@ -6338,7 +6338,7 @@ dependencies = [
 
 [[package]]
 name = "test-utils"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "hashbrown 0.17.2",
@@ -7325,7 +7325,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wie"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7358,7 +7358,7 @@ dependencies = [
 
 [[package]]
 name = "wie-app"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "alsa",
  "anyhow",
@@ -7405,7 +7405,7 @@ dependencies = [
 
 [[package]]
 name = "wie-app-platform"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -7413,7 +7413,7 @@ dependencies = [
 
 [[package]]
 name = "wie-backend"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "ab_glyph",
  "adler2",
@@ -7442,7 +7442,7 @@ dependencies = [
 
 [[package]]
 name = "wie-brew"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "encoding_rs",
@@ -7458,7 +7458,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "arm32_cpu",
  "async-trait",
@@ -7482,7 +7482,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-aot"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "nom",
  "wie-util",
@@ -7490,7 +7490,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-native"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -7509,7 +7509,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-wasm"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "wasm-encoder",
  "wie-core-arm-aot",
@@ -7517,7 +7517,7 @@ dependencies = [
 
 [[package]]
 name = "wie-gnex"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "encoding_rs",
@@ -7536,7 +7536,7 @@ dependencies = [
 
 [[package]]
 name = "wie-j2me"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7554,7 +7554,7 @@ dependencies = [
 
 [[package]]
 name = "wie-jvm-support"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7573,7 +7573,7 @@ dependencies = [
 
 [[package]]
 name = "wie-ktf"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-recursion",
@@ -7603,7 +7603,7 @@ dependencies = [
 
 [[package]]
 name = "wie-ktf-dump"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -7613,7 +7613,7 @@ dependencies = [
 
 [[package]]
 name = "wie-lgt"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7644,7 +7644,7 @@ dependencies = [
 
 [[package]]
 name = "wie-m3g"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "glam",
  "jvm",
@@ -7664,7 +7664,7 @@ dependencies = [
 
 [[package]]
 name = "wie-m3g-core"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bitflags 2.13.2",
  "glam",
@@ -7675,7 +7675,7 @@ dependencies = [
 
 [[package]]
 name = "wie-micro3d"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -7688,7 +7688,7 @@ dependencies = [
 
 [[package]]
 name = "wie-midp"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7708,7 +7708,7 @@ dependencies = [
 
 [[package]]
 name = "wie-midp-vendor"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "glam",
@@ -7727,7 +7727,7 @@ dependencies = [
 
 [[package]]
 name = "wie-skt"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7750,7 +7750,7 @@ dependencies = [
 
 [[package]]
 name = "wie-skvm"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7772,7 +7772,7 @@ dependencies = [
 
 [[package]]
 name = "wie-util"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "encoding_rs",
@@ -7782,7 +7782,7 @@ dependencies = [
 
 [[package]]
 name = "wie-web"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7807,7 +7807,7 @@ dependencies = [
 
 [[package]]
 name = "wie-wipi-c"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7824,7 +7824,7 @@ dependencies = [
 
 [[package]]
 name = "wie-wipi-c-runtime"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "jvm",
@@ -7838,7 +7838,7 @@ dependencies = [
 
 [[package]]
 name = "wie-wipi-java"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
