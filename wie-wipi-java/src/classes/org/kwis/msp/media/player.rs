@@ -74,6 +74,13 @@ impl Player {
         Ok(false)
     }
 
+    #[method(name = "record", public, static)]
+    async fn record_clip(_: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<Clip>) -> JvmResult<bool> {
+        tracing::warn!("stub org.kwis.msp.media.Player::record({clip:?})");
+
+        Ok(false)
+    }
+
     #[method(name = "play", public, static)]
     async fn play_clip(jvm: &Jvm, _context: &mut WieJvmContext, clip: ClassInstanceRef<Clip>, repeat: bool) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Player::play({clip:?}, {repeat})");

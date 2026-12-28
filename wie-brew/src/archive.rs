@@ -133,15 +133,14 @@ pub struct BrewArchive {
     pub info: AppletInfo,
 }
 
-fn is_manifest(path: &str) -> bool {
-    let Some((id, extension)) = path.rsplit_once('.') else {
-        return false;
-    };
-    extension.eq_ignore_ascii_case("mif") && !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+fn manifest_id(path: &str) -> Option<&str> {
+    let (id, extension) = path.rsplit_once('.')?;
+    (extension.eq_ignore_ascii_case("mif") && !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
 
 struct Manifest<'a> {
     name: &'a str,
+    module_name: &'a str,
     resources: ResourceFile<'a>,
     info: AppletInfo,
     title: Cow<'a, str>,
@@ -149,22 +148,32 @@ struct Manifest<'a> {
 
 impl<'a> Manifest<'a> {
     fn parse(files: &'a BTreeMap<String, Vec<u8>>) -> Result<Self> {
-        let mut manifests = files.iter().filter(|(name, _)| is_manifest(name));
-        let (name, bytes) = manifests.next().ok_or_else(|| WieError::FatalError("Missing BREW MIF".into()))?;
-        if manifests.next().is_some() {
-            return Err(WieError::FatalError("Expected one BREW MIF".into()));
+        let mut applet = None;
+        let mut extension_ids = Vec::new();
+        for (name, bytes) in files {
+            let Some(id) = manifest_id(name) else {
+                continue;
+            };
+            let resources = ResourceFile::parse(bytes).ok_or_else(|| WieError::FatalError("Invalid BREW MIF resource table".into()))?;
+            let Some(record) = resources.get(RESTYPE_BINARY, IDB_MIF_APPLETS) else {
+                extension_ids.push(id);
+                continue;
+            };
+            if applet.replace((name, resources, record)).is_some() {
+                return Err(WieError::FatalError("Expected one BREW applet MIF".into()));
+            }
         }
-        let resources = ResourceFile::parse(bytes).ok_or_else(|| WieError::FatalError("Invalid BREW MIF resource table".into()))?;
-        let record = resources
-            .get(RESTYPE_BINARY, IDB_MIF_APPLETS)
-            .filter(|record| record.len() == size_of::<AppletInfo>())
-            .ok_or_else(|| WieError::FatalError("Expected one applet in BREW MIF".into()))?;
+        let (name, resources, record) = applet.ok_or_else(|| WieError::FatalError("Missing BREW applet MIF".into()))?;
+        if record.len() != size_of::<AppletInfo>() {
+            return Err(WieError::FatalError("Expected one applet in BREW MIF".into()));
+        }
         let info: AppletInfo = pod_read_unaligned(record);
         let title = resources
             .string(u16::from_le(info.id_base))
             .ok_or_else(|| WieError::FatalError("Missing BREW applet title".into()))?;
         Ok(Self {
             name,
+            module_name: module_name(files, &extension_ids)?,
             resources,
             info,
             title,
@@ -176,8 +185,11 @@ impl<'a> Manifest<'a> {
     }
 }
 
-fn module_name(files: &BTreeMap<String, Vec<u8>>) -> Result<&String> {
-    let mut modules = files.keys().filter(|name| name.to_ascii_lowercase().ends_with(".mod"));
+fn module_name<'a>(files: &'a BTreeMap<String, Vec<u8>>, extension_ids: &[&str]) -> Result<&'a str> {
+    let mut modules = files.keys().filter(|name| {
+        let in_extension = name.split_once('/').is_some_and(|(directory, _)| extension_ids.contains(&directory));
+        name.to_ascii_lowercase().ends_with(".mod") && !in_extension
+    });
     let name = modules.next().ok_or_else(|| WieError::FatalError("Missing BREW module".into()))?;
     if modules.next().is_some() {
         return Err(WieError::FatalError("Expected one BREW module".into()));
@@ -187,7 +199,7 @@ fn module_name(files: &BTreeMap<String, Vec<u8>>) -> Result<&String> {
 
 impl BrewEmulator {
     pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
-        Manifest::parse(files).is_ok() && module_name(files).is_ok()
+        Manifest::parse(files).is_ok()
     }
 
     pub fn archive_id(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
@@ -218,7 +230,7 @@ impl BrewEmulator {
         let pid = manifest.pid();
         let info = manifest.info;
         let mif_name = String::from(manifest.name);
-        let module_name = module_name(&files)?.clone();
+        let module_name = String::from(manifest.module_name);
         let module = files
             .remove(&module_name)
             .ok_or_else(|| WieError::FatalError("Missing BREW module".into()))?;

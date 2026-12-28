@@ -244,11 +244,11 @@ impl CardCanvas {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
-            let propagate: bool = jvm
+            let handled: bool = jvm
                 .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "keyNotify", "(II)Z", (1i32, key_code))
                 .await?;
 
-            if !propagate {
+            if handled {
                 break;
             }
         }
@@ -269,11 +269,11 @@ impl CardCanvas {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
-            let propagate: bool = jvm
+            let handled: bool = jvm
                 .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "keyNotify", "(II)Z", (3i32, key_code))
                 .await?;
 
-            if !propagate {
+            if handled {
                 break;
             }
         }
@@ -294,11 +294,11 @@ impl CardCanvas {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
-            let propagate: bool = jvm
+            let handled: bool = jvm
                 .invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "keyNotify", "(II)Z", (2i32, key_code))
                 .await?;
 
-            if !propagate {
+            if handled {
                 break;
             }
         }
@@ -490,7 +490,8 @@ impl CardCanvas {
         let cards: ClassInstanceRef<Vector> = jvm.get_field(&this, "net/wie/CardCanvas", "cards", "Ljava/util/Vector;").await?;
         let length = jvm.invoke_virtual(&cards, "java/util/Vector", "size", "()I", ()).await?;
 
-        for i in 0..length {
+        // Hiding a card may remove the cards it owns above it, so go from the top down.
+        for i in (0..length).rev() {
             let card: ClassInstanceRef<Card> = jvm
                 .invoke_virtual(&cards, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", (i,))
                 .await?;
