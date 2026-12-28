@@ -8,14 +8,14 @@ use wie_core_arm::{Allocator, ArmCore, HEAP_SIZE};
 use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{
-    AppletVtable, BILL, Context, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, MEMASTREAM, Method, NET, Object, PLAYER, SOCKET, SOUND, TAPI,
-    TEXT, allocate,
+    AppletVtable, BILL, Context, DATABASE, DBMGR, DBRECORD, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, MEMASTREAM, Method, NET, Object,
+    PLAYER, SOCKET, SOUND, TAPI, TEXT, allocate,
     archive::{AppletInfo, ResourceFile},
-    billing, file, file_mgr, graphics, heap, helpers, image, invoke, mem_astream, net_mgr,
+    billing, db_mgr, file, file_mgr, graphics, heap, helpers, image, invoke, mem_astream, net_mgr,
     sdk::{
-        AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP, AEECLSID_MEMASTREAM,
-        AEECLSID_NET, AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AEECLSID_WINBMP, AVK_CLR, AVK_END, ECLASSNOTSUPPORT,
-        EFAILED, EINVALIDTIME, HTYPE_VIEWER, SUCCESS,
+        AEECLSID_DBMGR, AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP,
+        AEECLSID_MEMASTREAM, AEECLSID_NET, AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AEECLSID_WINBMP, AVK_CLR, AVK_END,
+        ECLASSNOTSUPPORT, EFAILED, EINVALIDTIME, HTYPE_VIEWER, SUCCESS,
     },
     sound, sound_player, tapi, text_ctl,
 };
@@ -36,8 +36,7 @@ pub struct Shell {
     pub applet: u32,
     pub closing: u32,
     pub timers: u32,
-    pub tables: [u32; 19],
-    pub padding: u32,
+    pub tables: [u32; 22],
     pub dns: net_mgr::DnsThunks,
 }
 
@@ -163,6 +162,14 @@ const CLASSES: &[(u32, Constructor)] = &[
         text_ctl::new(core, state.tables[TEXT as usize], shell)
     }),
     (AEECLSID_TAPI, |core, state, _| tapi::new(core, state.tables[TAPI as usize])),
+    (AEECLSID_DBMGR, |core, state, _| {
+        db_mgr::new(
+            core,
+            state.tables[DBMGR as usize],
+            state.tables[DATABASE as usize],
+            state.tables[DBRECORD as usize],
+        )
+    }),
     (AEECLSID_MEMASTREAM, |core, state, _| {
         mem_astream::new(core, state.tables[MEMASTREAM as usize])
     }),
