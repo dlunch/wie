@@ -7698,6 +7698,7 @@ dependencies = [
  "glam",
  "jvm",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
