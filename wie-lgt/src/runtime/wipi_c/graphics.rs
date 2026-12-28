@@ -1072,6 +1072,9 @@ pub async fn create_image(
 
 pub async fn destroy_image(context: &mut dyn WIPICContext, ptr_image: WIPICIndirectPtr) -> Result<()> {
     tracing::debug!("MC_grpDestroyImage({:#x})", ptr_image.0);
+    if ptr_image.0 == 0 {
+        return Ok(());
+    }
     let image: LgtImageHandle = read_record(context, ptr_image)?;
     let backing: WIPICImage = read_record(context, WIPICIndirectPtr(image.ptr_image))?;
     if backing.mask.buf.0 != 0 {

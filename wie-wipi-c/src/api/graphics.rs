@@ -381,6 +381,10 @@ pub fn encode_framebuffer(
 pub async fn destroy_image(context: &mut dyn WIPICContext, image: WIPICIndirectPtr) -> Result<()> {
     tracing::debug!("MC_grpDestroyImage({:#x})", image.0);
 
+    if image.0 == 0 {
+        return Ok(());
+    }
+
     let backing: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
     for handle in [backing.img, backing.mask] {
         if handle.0 != 0 {
