@@ -9,7 +9,7 @@ pub use context::CletContext;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 75] {
+pub fn get_protos() -> [WieJavaClassProto; 76] {
     [
         crate::classes::com::ktf::kfc::ChoiceText::as_proto(),
         crate::classes::com::ktf::kfc::GForm::as_proto(),
@@ -84,6 +84,7 @@ pub fn get_protos() -> [WieJavaClassProto; 75] {
         crate::classes::net::wie::WIPIFileOutputStream::as_proto(),
         crate::classes::net::wie::WIPIMIDlet::as_proto(),
         crate::classes::wec::DMInfo::as_proto(),
+        crate::classes::wec::OEMAppExecutor::as_proto(),
         crate::classes::wec::OEMDevice::as_proto(),
         crate::classes::wec::SYSTheme::as_proto(),
     ]
