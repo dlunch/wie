@@ -72,7 +72,7 @@ pub async fn get_wipic_interfaces(core: &mut ArmCore, context: &mut dyn WIPICCon
     let uic_interface = write_methods(core, WIPICTableId::Uic, method_table::get_uic_method_table())?;
     let media_interface = write_methods(core, WIPICTableId::Media, method_table::get_media_method_table())?;
     let net_interface = write_methods(core, WIPICTableId::Net, method_table::get_net_method_table())?;
-    let interface_11 = write_methods(core, WIPICTableId::Interface11, method_table::get_stub_method_table(11))?;
+    let phone_interface = write_methods(core, WIPICTableId::Phone, method_table::get_phone_method_table())?;
     let interface_12 = write_methods(core, WIPICTableId::Interface12, method_table::get_unk12_method_table())?;
     let interface_13 = write_methods(core, WIPICTableId::Interface13, method_table::get_stub_method_table(13))?;
     let interface_14 = write_methods(core, WIPICTableId::Interface14, method_table::get_stub_method_table(14))?;
@@ -91,7 +91,7 @@ pub async fn get_wipic_interfaces(core: &mut ArmCore, context: &mut dyn WIPICCon
         uic_interface,
         media_interface,
         net_interface,
-        interface_11,
+        phone_interface,
         interface_12,
         interface_13,
         interface_14,
