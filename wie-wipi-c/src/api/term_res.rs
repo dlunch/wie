@@ -43,3 +43,17 @@ pub async fn read(_context: &mut dyn WIPICContext, group: u32, name: u32, buffer
 
     Err(WIPICError::Error.into())
 }
+
+pub async fn search(
+    _context: &mut dyn WIPICContext,
+    group: u32,
+    query_type: u32,
+    query_name: u32,
+    buffer: u32,
+    buffer_size: i32,
+    mode: i32,
+) -> WIPICMethodResult<i32> {
+    tracing::warn!("stub OEMC_termResSearch({group:#x}, {query_type:#x}, {query_name:#x}, {buffer:#x}, {buffer_size}, {mode})");
+
+    Err(WIPICError::Error.into())
+}

@@ -216,11 +216,13 @@ impl StateDump {
     }
 }
 
-// The frontend tells a damaged app archive, which the user must replace, apart from loader failures by the `WieError` variant name.
+// The frontend tells app files that cannot be run, which are not emulator failures, apart from loader failures by the `WieError` variant name.
 fn app_load_error(error: anyhow::Error) -> JsValue {
     let js_error = js_sys::Error::new(&error.to_string());
-    if let Some(WieError::DamagedArchive(_)) = error.downcast_ref() {
-        js_error.set_name("DamagedArchive");
+    match error.downcast_ref() {
+        Some(WieError::DamagedArchive(_)) => js_error.set_name("DamagedArchive"),
+        Some(WieError::DrmProtected) => js_error.set_name("DrmProtected"),
+        _ => {}
     }
     js_error.into()
 }

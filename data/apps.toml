@@ -20,6 +20,16 @@ screen_size = [176, 220]
 pid = "0053688813"
 screen_size = [128, 160]
 
+[[app]]
+# This handset build has title images for LCDs narrower than 240 pixels only.
+pid = "0050378735"
+screen_size = [176, 220]
+
+[[app]]
+# This handset build has images for LCDs up to 128 pixels wide only.
+pid = "0050558874"
+screen_size = [128, 160]
+
 [[j2me]]
 # The color SpeedChaser build checks that its Canvas matches a 101x80 image.
 name = "SpeedChaser"

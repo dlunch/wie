@@ -664,6 +664,18 @@ pub async fn get_font_ex(_: &mut dyn WIPICContext, font_name: WIPICWord, size: i
     Ok(0)
 }
 
+pub async fn get_font_lists(context: &mut dyn WIPICContext, font_name_list: WIPICWord, font_name_list_size: i32) -> WIPICMethodResult<i32> {
+    tracing::debug!("OEMC_grpGetFontLists({font_name_list:#x}, {font_name_list_size})");
+
+    let font_names = encoding_rs::EUC_KR.encode("굴림").0;
+    if font_name_list_size < font_names.len() as i32 + 1 {
+        return Err(WIPICError::InsufficientBufferSize.into());
+    }
+    write_null_terminated_string_bytes(context, font_name_list, &font_names)?;
+
+    Ok(0)
+}
+
 pub async fn get_font_height(_: &mut dyn WIPICContext, font: i32) -> Result<i32> {
     tracing::warn!("stub MC_grpGetFontHeight({font})");
 
