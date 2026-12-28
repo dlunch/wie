@@ -94,7 +94,7 @@ pub async fn get_wipic_interfaces(core: &mut ArmCore, context: &mut dyn WIPICCon
         uic_interface,
         media_interface,
         net_interface,
-        interface_11: phone_interface,
+        phone_interface,
         interface_12,
         interface_13,
         interface_14,
