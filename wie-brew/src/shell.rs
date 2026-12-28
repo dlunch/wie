@@ -4,7 +4,7 @@ use core::mem::{offset_of, size_of};
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 
 use wie_backend::System;
-use wie_core_arm::{Allocator, ArmCore};
+use wie_core_arm::{Allocator, ArmCore, HEAP_SIZE};
 use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{
@@ -290,6 +290,7 @@ async fn get_device_info(core: &mut ArmCore, ctx: &mut Context, this: u32, info:
         height: screen.height() as u16,
         encoding: AEE_ENC_KSC5601,
         depth: 16,
+        ram: HEAP_SIZE,
         flags: FLIP | VIBRATOR | EXT_SPEAKER | MIDI,
         language: LNG_KOREAN,
         close_key: AVK_CLR as u16,
