@@ -9,6 +9,7 @@ use crate::runtime::svc_ids::{WIPICKernelMethodId, WIPICTableId};
 mod context;
 pub mod interface;
 mod method_table;
+mod mn;
 mod plugin;
 mod user_memory;
 
@@ -25,10 +26,14 @@ async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm),
             .write(core, lr);
     }
 
+    if table_id == WIPICTableId::Mn {
+        mn::restore_thunk_arguments(core, function_id)?;
+    }
+
     let body = method_table::get_method_body(table_id, function_id)
         .ok_or_else(|| WieError::FatalError(alloc::format!("Unknown KTF WIPIC SVC id {:#x}", id.0)))?;
 
-    let mut args = [0; 9];
+    let mut args = [0; 13];
     for (index, arg) in args.iter_mut().enumerate() {
         *arg = core.read_param(index)?;
     }

@@ -4,18 +4,18 @@ use core::mem::{offset_of, size_of};
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 
 use wie_backend::System;
-use wie_core_arm::{Allocator, ArmCore};
+use wie_core_arm::{Allocator, ArmCore, HEAP_SIZE};
 use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{
-    AppletVtable, BILL, Context, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, MEMASTREAM, Method, NET, Object, PLAYER, SOCKET, SOUND, TAPI,
-    TEXT, allocate,
+    AppletVtable, BILL, Context, DATABASE, DBMGR, DBRECORD, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, MEMASTREAM, Method, NET, Object,
+    PLAYER, SOCKET, SOUND, TAPI, TEXT, allocate,
     archive::{AppletInfo, ResourceFile},
-    billing, file, file_mgr, graphics, heap, helpers, image, invoke, mem_astream, net_mgr,
+    billing, db_mgr, file, file_mgr, graphics, heap, helpers, image, invoke, mem_astream, net_mgr,
     sdk::{
-        AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP, AEECLSID_MEMASTREAM,
-        AEECLSID_NET, AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AEECLSID_WINBMP, AVK_CLR, AVK_END, ECLASSNOTSUPPORT,
-        EFAILED, EINVALIDTIME, HTYPE_VIEWER, SUCCESS,
+        AEECLSID_DBMGR, AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP,
+        AEECLSID_MEMASTREAM, AEECLSID_NET, AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AEECLSID_WINBMP, AVK_CLR, AVK_END,
+        ECLASSNOTSUPPORT, EFAILED, EINVALIDTIME, HTYPE_VIEWER, SUCCESS,
     },
     sound, sound_player, tapi, text_ctl,
 };
@@ -36,8 +36,7 @@ pub struct Shell {
     pub applet: u32,
     pub closing: u32,
     pub timers: u32,
-    pub tables: [u32; 19],
-    pub padding: u32,
+    pub tables: [u32; 22],
     pub dns: net_mgr::DnsThunks,
 }
 
@@ -101,6 +100,7 @@ fn remove_timers(core: &mut ArmCore, shell: u32, matches: impl Fn(&Timer) -> boo
     }
 }
 
+// AEEDeviceInfo of BREW 1.0.2. Apps may leave the size field uninitialized, so a longer record overwrites their stack.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct DeviceInfo {
@@ -126,7 +126,6 @@ struct DeviceInfo {
     sleep_defer: u32,
     max_path: u16,
     padding2: u16,
-    platform_id: u32,
 }
 
 type Constructor = fn(&mut ArmCore, &Shell, u32) -> Result<u32>;
@@ -163,6 +162,14 @@ const CLASSES: &[(u32, Constructor)] = &[
         text_ctl::new(core, state.tables[TEXT as usize], shell)
     }),
     (AEECLSID_TAPI, |core, state, _| tapi::new(core, state.tables[TAPI as usize])),
+    (AEECLSID_DBMGR, |core, state, _| {
+        db_mgr::new(
+            core,
+            state.tables[DBMGR as usize],
+            state.tables[DATABASE as usize],
+            state.tables[DBRECORD as usize],
+        )
+    }),
     (AEECLSID_MEMASTREAM, |core, state, _| {
         mem_astream::new(core, state.tables[MEMASTREAM as usize])
     }),
@@ -290,6 +297,7 @@ async fn get_device_info(core: &mut ArmCore, ctx: &mut Context, this: u32, info:
         height: screen.height() as u16,
         encoding: AEE_ENC_KSC5601,
         depth: 16,
+        ram: HEAP_SIZE,
         flags: FLIP | VIBRATOR | EXT_SPEAKER | MIDI,
         language: LNG_KOREAN,
         close_key: AVK_CLR as u16,

@@ -1,4 +1,4 @@
-use alloc::{string::String, vec};
+use alloc::{string::String, vec, vec::Vec};
 
 use encoding_rs::EUC_KR;
 
@@ -26,7 +26,7 @@ pub struct Files {
 }
 
 /// Reports a host storage failure to the script as the API's `failure` result instead of stopping it.
-async fn recover_storage_failure<T>(name: &str, failure: T, operation: impl Future<Output = Result<T>>) -> Result<T> {
+pub async fn recover_storage_failure<T>(name: &str, failure: T, operation: impl Future<Output = Result<T>>) -> Result<T> {
     match operation.await {
         Err(WieError::Storage(error)) => {
             tracing::debug!("{name} storage failure: {error:?}");
@@ -40,6 +40,20 @@ async fn recover_storage_failure<T>(name: &str, failure: T, operation: impl Futu
 fn path(fs: &FilesystemOverlay, vm: &Vm, name: i32) -> Result<Option<String>> {
     let path = EUC_KR.decode_without_bom_handling(string(vm, name)?).0.replace('\\', "/").to_lowercase();
     Ok(fs.is_valid_path(&path).then_some(path))
+}
+
+/// The contents of the file a script names, or `None` when there is no such file.
+pub async fn read_file(context: &Context<'_>, name: i32) -> Result<Option<Vec<u8>>> {
+    let fs = context.system.filesystem();
+    let Some(path) = path(fs, context.vm, name)? else {
+        return Ok(None);
+    };
+    let Some(size) = fs.size(&path).await? else {
+        return Ok(None);
+    };
+    let mut data = vec![0; size];
+    fs.read(&path, 0, size, &mut data).await?;
+    Ok(Some(data))
 }
 
 pub async fn file_get_free_space(context: &mut Context<'_>) -> Result<i32> {

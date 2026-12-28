@@ -8,8 +8,8 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::lcdui::Display;
 use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
-use wie_wipi_c::api::graphics::PixelOrder;
-use wie_wipi_c_runtime::{ArmWIPICContext, WIPICAllocation, WIPICCarrier};
+use wie_wipi_c::{WIPICAllocation, api::graphics::PixelOrder};
+use wie_wipi_c_runtime::{ArmWIPICContext, WIPICCarrier};
 
 use crate::runtime::KtfJvmSupport;
 

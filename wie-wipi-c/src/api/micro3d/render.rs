@@ -8,6 +8,7 @@ use wie_backend::{
     render::target::Target,
 };
 use wie_micro3d::{
+    command_list::{self, ListCommand},
     fixed::{Affine, Angle, Fixed, FixedVector},
     primitive::Command,
     scene::{self, Effect, EnvironmentAttribute, Layout, Polygon, Primitives, Projection, SpecialPrimitiveOrder, TextureHandle},
@@ -26,6 +27,15 @@ struct Vram {
     width: WIPICWord,
     height: WIPICWord,
     pitch: i32,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct ClipRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
 // Zero until a projection is set.
@@ -72,6 +82,7 @@ struct State {
     // Apps treat a non-zero first word as a live object.
     allocator: IAllocator,
     vram: Vram,
+    clip: ClipRect,
     view: Affine,
     center_x: i32,
     center_y: i32,
@@ -131,6 +142,23 @@ impl Render {
             light: self.light,
             sphere_texture: TextureHandle::new(self.state.sphere_texture),
         }
+    }
+
+    /// Queues the primitives for the next flush and stores the Render at `this`.
+    async fn enqueue_primitives(
+        self,
+        context: &mut dyn WIPICContext,
+        this: WIPICWord,
+        command: Command,
+        arrays: &[Vec<i32>; 4],
+    ) -> Result<WIPICWord> {
+        let Some(layout) = self.layout() else {
+            return Ok(0);
+        };
+        let primitives = Primitives::new(command, arrays, TextureHandle::new(self.state.texture));
+        let mut polygons = Vec::new();
+        scene::submit_primitives(&layout, &self.effect(), &primitives, &mut polygons);
+        self.enqueue(context, this, &polygons).await
     }
 
     /// Appends `polygons` to the queue for the next flush and stores the Render at `this`.
@@ -200,6 +228,33 @@ pub async fn set_vram(
         height,
         pitch,
     };
+    render.state.clip = ClipRect {
+        left: 0,
+        top: 0,
+        right: width as i32,
+        bottom: height as i32,
+    };
+    write_generic(context, this, render)
+}
+
+pub async fn set_vram_giga(
+    context: &mut dyn WIPICContext,
+    this: WIPICWord,
+    width: WIPICWord,
+    height: WIPICWord,
+    pitch: i32,
+    buffer: WIPICWord,
+) -> Result<()> {
+    tracing::debug!("OEMC_Micro3D_Render_setVramGiga({this:#x}, {width}, {height}, {pitch}, {buffer:#x})");
+
+    set_vram(context, this, width, height, pitch, buffer).await
+}
+
+pub async fn set_clip_rect(context: &mut dyn WIPICContext, this: WIPICWord, left: i32, top: i32, right: i32, bottom: i32) -> Result<()> {
+    tracing::debug!("OEMC_Micro3D_Render_setClipRect({this:#x}, {left}, {top}, {right}, {bottom})");
+
+    let mut render: Render = read_generic(context, this)?;
+    render.state.clip = ClipRect { left, top, right, bottom };
     write_generic(context, this, render)
 }
 
@@ -303,7 +358,7 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
 
     let mut render: Render = read_generic(context, this)?;
     let Render {
-        state: State { vram, queue, .. },
+        state: State { vram, clip, queue, .. },
         ..
     } = render;
     if queue.length == 0 {
@@ -323,13 +378,19 @@ pub async fn flush(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<WI
     let mut pixels = vec![0u16; (row_pixels * vram.height) as usize];
     context.read_bytes(vram.buffer, cast_slice_mut(&mut pixels))?;
     let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<Rgb565Pixel>::from_raw(row_pixels, vram.height, pixels));
-    let clip = Clip {
+    let viewport = Clip {
         x: 0,
         y: 0,
         width: vram.width,
         height: vram.height,
     };
-    let mut target = Target::new(&mut canvas, None, false, clip, clip);
+    let clip = Clip {
+        x: clip.left,
+        y: clip.top,
+        width: (clip.right - clip.left).max(0) as u32,
+        height: (clip.bottom - clip.top).max(0) as u32,
+    };
+    let mut target = Target::new(&mut canvas, None, false, viewport, clip);
     let reader: &dyn WIPICContext = context;
     // The native engine sorts points, lines and point sprites by depth with the polygons.
     scene::flush(&mut polygons, &mut target, SpecialPrimitiveOrder::Depth, |handle| {
@@ -388,11 +449,63 @@ pub async fn draw_primitive(
     }
 
     let render: Render = read_generic(context, this)?;
-    let Some(layout) = render.layout() else {
+    render.enqueue_primitives(context, this, command, &arrays).await
+}
+
+pub async fn draw_command_list(context: &mut dyn WIPICContext, this: WIPICWord, command_list: WIPICWord) -> Result<WIPICWord> {
+    tracing::debug!("OEMC_Micro3D_Render_drawCommandList({this:#x}, {command_list:#x})");
+
+    let array: IntArray = read_generic(context, command_list)?;
+    let mut words = vec![0i32; array.num as usize];
+    context.read_bytes(array.array, cast_slice_mut(&mut words))?;
+    let Some(commands) = command_list::decode(&words) else {
         return Ok(0);
     };
-    let primitives = Primitives::new(command, &arrays, TextureHandle::new(render.state.texture));
-    let mut polygons = Vec::new();
-    scene::submit_primitives(&layout, &render.effect(), &primitives, &mut polygons);
-    render.enqueue(context, this, &polygons).await
+    for command in commands {
+        let mut render: Render = read_generic(context, this)?;
+        let state = &mut render.state;
+        match command {
+            ListCommand::Primitives(command, arrays) => {
+                render.enqueue_primitives(context, this, command, &arrays).await?;
+                continue;
+            }
+            ListCommand::Flush => {
+                flush(context, this).await?;
+                continue;
+            }
+            ListCommand::Attribute(attribute) => state.attribute = attribute,
+            ListCommand::Clip { left, top, right, bottom } => state.clip = ClipRect { left, top, right, bottom },
+            ListCommand::Center(center) => {
+                state.center_x = center.x;
+                state.center_y = center.y;
+            }
+            ListCommand::Perspective { near, far, angle } => {
+                state.projection = ProjectionState {
+                    kind: ProjectionKind::PERSPECTIVE,
+                    near,
+                    far,
+                    angle,
+                    ..Zeroable::zeroed()
+                };
+            }
+            ListCommand::ParallelSize { width, height } => {
+                state.projection = ProjectionState {
+                    kind: ProjectionKind::ORTHOGRAPHIC,
+                    width,
+                    height,
+                    ..Zeroable::zeroed()
+                };
+            }
+            ListCommand::AmbientLight(intensity) => render.ambient_light = intensity,
+            ListCommand::DirectionLight { direction, intensity } => render.light = Effect::light_vector(direction, intensity),
+            ListCommand::TextureIndex(0) | ListCommand::AffineIndex(0) => {}
+            ListCommand::TextureIndex(_)
+            | ListCommand::AffineIndex(_)
+            | ListCommand::ParallelScale { .. }
+            | ListCommand::PerspectiveSize { .. }
+            | ListCommand::Threshold { .. } => tracing::warn!("Unsupported command list command"),
+        }
+        write_generic(context, this, render)?;
+    }
+    Ok(1)
 }

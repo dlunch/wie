@@ -7,13 +7,7 @@ use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 use wie_backend::{Event, Instant, System};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, ByteWrite, Result, WieError};
-use wie_wipi_c::{WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
-
-/// Heap block behind a handle, including the header its carrier puts before the payload.
-pub struct WIPICAllocation {
-    pub address: WIPICWord,
-    pub size: WIPICWord,
-}
+use wie_wipi_c::{WIPICAllocation, WIPICContext, WIPICMethodBody, api::graphics::PixelOrder};
 
 /// What differs between the carriers' native WIPI C runtimes.
 #[async_trait::async_trait]
@@ -63,8 +57,12 @@ impl<C: WIPICCarrier> WIPICContext for ArmWIPICContext<C> {
         C::alloc(&mut self.core, size)
     }
 
+    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>> {
+        C::live_allocation(&self.core, memory)
+    }
+
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
-        let allocation = match C::live_allocation(&self.core, memory) {
+        let allocation = match self.live_allocation(memory) {
             // The header of an arbitrary pointer may be unmapped.
             Err(WieError::InvalidMemoryAccess(_)) => None,
             allocation => allocation?,

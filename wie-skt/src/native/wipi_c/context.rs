@@ -8,8 +8,8 @@ use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
 use wie_backend::System;
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
-use wie_wipi_c::api::graphics::PixelOrder;
-use wie_wipi_c_runtime::{ArmWIPICContext, WIPICAllocation, WIPICCarrier};
+use wie_wipi_c::{WIPICAllocation, api::graphics::PixelOrder};
+use wie_wipi_c_runtime::{ArmWIPICContext, WIPICCarrier};
 
 // The handset handle is the word immediately before the payload. MC_GETDPTR
 // dereferences it, and native callers can also address the following bytes inline.

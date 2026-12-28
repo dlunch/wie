@@ -7523,12 +7523,14 @@ dependencies = [
  "encoding_rs",
  "event-listener",
  "futures",
+ "glam",
  "jiff",
  "libm",
  "spin",
  "test-utils",
  "tracing",
  "wie-backend",
+ "wie-m3g-core",
  "wie-util",
 ]
 
@@ -7655,8 +7657,20 @@ dependencies = [
  "tracing",
  "wie-backend",
  "wie-jvm-support",
+ "wie-m3g-core",
  "wie-midp",
  "wie-util",
+]
+
+[[package]]
+name = "wie-m3g-core"
+version = "0.3.7"
+dependencies = [
+ "bitflags 2.13.2",
+ "glam",
+ "libm",
+ "miniz_oxide 0.9.1",
+ "wie-backend",
 ]
 
 [[package]]
@@ -7746,6 +7760,7 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",

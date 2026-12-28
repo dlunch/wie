@@ -426,6 +426,8 @@ mod test {
         #[field(private)]
         keyCount: i32,
         #[field(private)]
+        handlesKeys: bool,
+        #[field(private)]
         notifyCount: i32,
         #[field(private)]
         paintCount: i32,
@@ -547,7 +549,7 @@ mod test {
         async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, _: i32, _: i32) -> JvmResult<bool> {
             let count: i32 = jvm.get_field(&this, "test/TestCard", "keyCount", "I").await?;
             jvm.put_field(&this, "test/TestCard", "keyCount", "I", count + 1).await?;
-            Ok(false)
+            jvm.get_field(&this, "test/TestCard", "handlesKeys", "Z").await
         }
 
         #[method(public)]
@@ -696,13 +698,15 @@ mod test {
                         (second.clone(),),
                     )
                     .await?;
-                let _: () = jvm.invoke_virtual(&canvas, "net/wie/CardCanvas", "keyPressed", "(I)V", (42,)).await?;
+                for (handles_keys, first_key_count) in [(true, 0), (false, 1)] {
+                    jvm.put_field(&second, "test/TestCard", "handlesKeys", "Z", handles_keys).await?;
+                    let _: () = jvm.invoke_virtual(&canvas, "net/wie/CardCanvas", "keyPressed", "(I)V", (42,)).await?;
+                    assert_eq!(jvm.get_field::<i32>(&first, "test/TestCard", "keyCount", "I").await?, first_key_count);
+                }
                 let _: () = jvm
                     .invoke_virtual(&canvas, "net/wie/CardCanvas", "handleNotifyEvent", "(III)V", (1, 2, 3))
                     .await?;
-                assert_eq!(jvm.get_field::<i32>(&first, "test/TestCard", "keyCount", "I").await?, 0);
                 assert_eq!(jvm.get_field::<i32>(&first, "test/TestCard", "notifyCount", "I").await?, 0);
-                assert_eq!(jvm.get_field::<i32>(&second, "test/TestCard", "keyCount", "I").await?, 1);
                 assert_eq!(jvm.get_field::<i32>(&second, "test/TestCard", "notifyCount", "I").await?, 1);
                 let popped: ClassInstanceRef<TestCard> = jvm
                     .invoke_virtual(&canvas, "net/wie/CardCanvas", "popCard", "()Lorg/kwis/msp/lcdui/Card;", ())
