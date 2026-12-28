@@ -2,6 +2,7 @@
 extern crate alloc;
 
 mod bits;
+pub mod command_list;
 pub mod fixed;
 pub mod mbac;
 pub mod mtra;

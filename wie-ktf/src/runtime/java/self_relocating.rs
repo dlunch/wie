@@ -22,7 +22,7 @@ use crate::runtime::{
     },
     svc_ids::InitSvcId,
     wipi_c::{
-        interface::{get_user_memory_interface, get_wipic_knl_interface},
+        interface::{get_micro3d_interface, get_user_memory_interface, get_wipic_knl_interface},
         register_wipic_svc_handler,
     },
 };
@@ -152,6 +152,7 @@ async fn get_interface(core: &mut ArmCore, ptr_name: u32) -> Result<u32> {
         "MXUserMemInterf" => get_user_memory_interface(core),
         "WIPIC_knlInterface" => get_wipic_knl_interface(core),
         "WIPI_JBInterface" => get_wipi_jb_interface(core),
+        "m3dInterf" => get_micro3d_interface(core),
         _ => {
             tracing::warn!("Unknown {name}");
 

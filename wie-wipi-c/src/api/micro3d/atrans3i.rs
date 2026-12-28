@@ -1,11 +1,37 @@
 use glam::{DAffine3, DMat3, DVec3, IVec3};
 
-use wie_micro3d::fixed::{Affine, Angle, FixedVector};
+use wie_micro3d::fixed::{Affine, AffineRow, Angle, Fixed, FixedVector};
 use wie_util::{Result, read_generic, write_generic};
 
 use wipi_types::wipic::WIPICWord;
 
 use crate::context::WIPICContext;
+
+#[allow(clippy::too_many_arguments)]
+pub async fn set(
+    context: &mut dyn WIPICContext,
+    this: WIPICWord,
+    a00: i32,
+    a01: i32,
+    a02: i32,
+    a03: i32,
+    a10: i32,
+    a11: i32,
+    a12: i32,
+    a13: i32,
+    a20: i32,
+    a21: i32,
+    a22: i32,
+    a23: i32,
+) -> Result<()> {
+    tracing::debug!("OEMC_Micro3D_Atrans3i_set({this:#x}, {a00}, {a01}, {a02}, {a03}, {a10}, {a11}, {a12}, {a13}, {a20}, {a21}, {a22}, {a23})");
+
+    let rows = [[a00, a01, a02, a03], [a10, a11, a12, a13], [a20, a21, a22, a23]].map(|[x, y, z, translation]| AffineRow {
+        rotation: [Fixed(x), Fixed(y), Fixed(z)],
+        translation,
+    });
+    write_generic(context, this, Affine { rows })
+}
 
 pub async fn set_identity(context: &mut dyn WIPICContext, this: WIPICWord) -> Result<()> {
     tracing::debug!("OEMC_Micro3D_Atrans3i_setIdentity({this:#x})");

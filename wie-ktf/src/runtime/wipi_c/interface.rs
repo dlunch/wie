@@ -40,6 +40,10 @@ pub fn get_user_memory_interface(core: &mut ArmCore) -> Result<u32> {
     write_methods(core, WIPICTableId::UserMemory, method_table::get_user_memory_method_table())
 }
 
+pub fn get_micro3d_interface(core: &mut ArmCore) -> Result<u32> {
+    write_methods(core, WIPICTableId::Micro3D, method_table::get_micro3d_method_table())
+}
+
 pub fn get_mn_wipic_interface(core: &mut ArmCore) -> Result<u32> {
     write_methods(core, WIPICTableId::Mn, method_table::get_mn_method_table())
 }
