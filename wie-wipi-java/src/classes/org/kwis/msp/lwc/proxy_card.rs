@@ -142,11 +142,8 @@ impl ProxyCard {
         let component: ClassInstanceRef<ContainerComponent> = jvm
             .get_field(&this, "org/kwis/msp/lwc/ProxyCard", "cmp", "Lorg/kwis/msp/lwc/ContainerComponent;")
             .await?;
-        let handled: bool = jvm
-            .invoke_virtual(&component, "org/kwis/msp/lwc/Component", "processEvent", "(IIII)Z", (3, r#type, chr, 0))
-            .await?;
-        // CardCanvas continues to the card below when a card returns true.
-        Ok(!handled)
+        jvm.invoke_virtual(&component, "org/kwis/msp/lwc/Component", "processEvent", "(IIII)Z", (3, r#type, chr, 0))
+            .await
     }
 
     #[method(protected)]
