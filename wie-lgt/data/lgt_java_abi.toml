@@ -77,7 +77,9 @@ vtable = [
 [[class]]
 name = "java/io/ByteArrayOutputStream"
 vtable = [
+    { name = "reset", descriptor = "()V", index = 15 },
     { name = "toByteArray", descriptor = "()[B", index = 16 },
+    { name = "size", descriptor = "()I", index = 17 },
 ]
 
 [[class]]
@@ -115,9 +117,11 @@ name = "java/lang/String"
 vtable = [
     { name = "length", descriptor = "()I", index = 10 },
     { name = "charAt", descriptor = "(I)C", index = 11 },
+    { name = "getChars", descriptor = "(II[CI)V", index = 12 },
     { name = "getBytes", descriptor = "()[B", index = 14 },
     { name = "compareTo", descriptor = "(Ljava/lang/String;)I", index = 16 },
     { name = "startsWith", descriptor = "(Ljava/lang/String;)Z", index = 19 },
+    { name = "endsWith", descriptor = "(Ljava/lang/String;)Z", index = 20 },
     { name = "indexOf", descriptor = "(I)I", index = 21 },
     { name = "indexOf", descriptor = "(II)I", index = 22 },
     { name = "lastIndexOf", descriptor = "(I)I", index = 23 },
@@ -136,6 +140,8 @@ name = "java/lang/StringBuffer"
 vtable = [
     { name = "length", descriptor = "()I", index = 10 },
     { name = "setLength", descriptor = "(I)V", index = 13 },
+    { name = "charAt", descriptor = "(I)C", index = 14 },
+    { name = "setCharAt", descriptor = "(IC)V", index = 16 },
     { name = "append", descriptor = "(Ljava/lang/Object;)Ljava/lang/StringBuffer;", index = 17 },
     { name = "append", descriptor = "(Ljava/lang/String;)Ljava/lang/StringBuffer;", index = 18 },
     { name = "append", descriptor = "([C)Ljava/lang/StringBuffer;", index = 19 },
@@ -147,7 +153,9 @@ vtable = [
     { name = "append", descriptor = "(F)Ljava/lang/StringBuffer;", index = 25 },
     { name = "append", descriptor = "(D)Ljava/lang/StringBuffer;", index = 26 },
     { name = "delete", descriptor = "(II)Ljava/lang/StringBuffer;", index = 27 },
+    { name = "deleteCharAt", descriptor = "(I)Ljava/lang/StringBuffer;", index = 28 },
     { name = "insert", descriptor = "(ILjava/lang/String;)Ljava/lang/StringBuffer;", index = 30 },
+    { name = "insert", descriptor = "(IC)Ljava/lang/StringBuffer;", index = 33 },
     { name = "insert", descriptor = "(II)Ljava/lang/StringBuffer;", index = 34 },
 ]
 
@@ -195,6 +203,7 @@ vtable = [
     { name = "elementAt", descriptor = "(I)Ljava/lang/Object;", index = 23 },
     { name = "firstElement", descriptor = "()Ljava/lang/Object;", index = 24 },
     { name = "lastElement", descriptor = "()Ljava/lang/Object;", index = 25 },
+    { name = "setElementAt", descriptor = "(Ljava/lang/Object;I)V", index = 26 },
     { name = "removeElementAt", descriptor = "(I)V", index = 27 },
     { name = "insertElementAt", descriptor = "(Ljava/lang/Object;I)V", index = 28 },
     { name = "addElement", descriptor = "(Ljava/lang/Object;)V", index = 29 },
