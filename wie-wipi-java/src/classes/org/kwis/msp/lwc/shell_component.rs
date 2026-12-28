@@ -48,6 +48,20 @@ impl ShellComponent {
     }
 
     #[method(constructor, public)]
+    async fn init_transparent(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, inflate: bool, transparent: bool) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::<init>({this:?}, {inflate}, {transparent})");
+
+        if inflate {
+            tracing::warn!("stub org.kwis.msp.lwc.ShellComponent::<init> with inflate");
+        }
+        let _: () = jvm.invoke_special(&this, "org/kwis/msp/lwc/ShellComponent", "<init>", "()V", ()).await?;
+        let card: ClassInstanceRef<Card> = jvm
+            .get_field(&this, "org/kwis/msp/lwc/ShellComponent", "cd", "Lorg/kwis/msp/lcdui/Card;")
+            .await?;
+        jvm.put_field(&card, "org/kwis/msp/lcdui/Card", "transparent", "Z", transparent).await
+    }
+
+    #[method(constructor, public)]
     async fn init_with_size(
         jvm: &Jvm,
         _: &mut WieJvmContext,

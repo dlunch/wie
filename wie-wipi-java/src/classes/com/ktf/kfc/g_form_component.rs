@@ -46,6 +46,32 @@ impl GFormComponent {
     }
 
     #[method(public)]
+    #[allow(clippy::too_many_arguments)]
+    async fn add_pos_data(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        index: i32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.ktf.kfc.GFormComponent::addPosData({this:?}, {index}, {x}, {y}, {w}, {h})");
+        let child: ClassInstanceRef<Component> = jvm
+            .invoke_virtual(
+                &this,
+                "org/kwis/msp/lwc/ContainerComponent",
+                "getComponent",
+                "(I)Lorg/kwis/msp/lwc/Component;",
+                (index,),
+            )
+            .await?;
+        jvm.invoke_virtual(&child, "org/kwis/msp/lwc/Component", "configure", "(IIIII)V", (x, y, w, h, 3))
+            .await
+    }
+
+    #[method(public)]
     async fn layout(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormComponent::layout({this:?})");
         // The caller assigns absolute child bounds when adding each widget.

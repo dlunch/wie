@@ -17,7 +17,7 @@ use crate::{
     BITMAP, Context, Method, Object,
     bitmap::{self, Bitmap, Dib, IDIB_COLORSCHEME_565},
     helpers,
-    sdk::{ENOMEMORY, EUNSUPPORTED, Rect, SUCCESS},
+    sdk::{AEECLSID_WINBMP, ENOMEMORY, EUNSUPPORTED, ImageInfo, Rect, SUCCESS},
     shell::Shell,
 };
 
@@ -29,7 +29,6 @@ const CLR_FRAME: usize = 3;
 const RECT_FRAME: u32 = 1;
 const RECT_FILL: u32 = 2;
 const RECT_INVERT: u32 = 4;
-const AEECLSID_WINBMP: u32 = 0x01004001;
 const IDF_ALIGN_LEFT: u32 = 0x10;
 const IDF_ALIGN_CENTER: u32 = 0x20;
 const IDF_ALIGN_RIGHT: u32 = 0x40;
@@ -83,17 +82,6 @@ struct ScreenBitmap {
     height: u16,
     reserved2: u32,
     pixels: u32,
-}
-
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-struct ImageInfo {
-    width: u16,
-    height: u16,
-    colors: u16,
-    animated: u8,
-    padding: u8,
-    frame_width: u16,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -189,6 +177,12 @@ impl Display {
 
     pub fn write_image(&self, core: &mut ArmCore, image: &dyn Image) -> Result<()> {
         read_generic::<Dib, _>(core, self.destination)?.write_image(core, image)
+    }
+
+    pub fn present(&self, core: &ArmCore, system: &System) -> Result<()> {
+        let image = read_generic::<Dib, _>(core, self.device_bitmap)?.image(core)?;
+        system.platform().screen().paint(&image);
+        Ok(())
     }
 
     pub fn release(core: &mut ArmCore, address: u32) -> Result<u32> {
@@ -558,9 +552,7 @@ async fn update(core: &mut ArmCore, ctx: &mut Context, this: u32, defer: u32) ->
     if display.destination != display.device_bitmap {
         return Ok(());
     }
-    let image = read_generic::<Dib, _>(core, display.device_bitmap)?.image(core)?;
-    ctx.system.platform().screen().paint(&image);
-    Ok(())
+    display.present(core, &ctx.system)
 }
 
 stub!(set_annunciators, "IDISPLAY_SetAnnunciators", (this, value, mask));

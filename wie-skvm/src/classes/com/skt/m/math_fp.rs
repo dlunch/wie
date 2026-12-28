@@ -1,30 +1,50 @@
 use alloc::{format, string::String as RustString};
+use core::f64::consts::{E, PI};
 
-use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::{java_class, java_methods};
+use jvm::{ClassInstanceRef, JavaValue, Jvm, Result as JvmResult, runtime::JavaLangString};
+use jvm_class_proto::{JavaDescriptor, TypeConverter, java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
 
-const SCALE: i64 = 1_000_000_000;
-const HALF: i64 = SCALE / 2;
-const E: i64 = 2_718_281_828;
-const PI: i64 = 3_141_592_654;
-const HALF_PI: i64 = 1_570_796_327;
-const TAU: i64 = 6_283_185_308;
-const LN_2: i64 = 693_147_181;
+/// A `double` that Java code holds as its IEEE 754 bits in a `long`, because CLDC 1.0 has no floating point types.
+#[derive(Debug)]
+struct FloatingPoint(f64);
+
+impl From<FloatingPoint> for JavaValue {
+    fn from(value: FloatingPoint) -> Self {
+        JavaValue::Long(value.0.to_bits() as i64)
+    }
+}
+
+impl TypeConverter<FloatingPoint> for FloatingPoint {
+    fn to_rust(_: &Jvm, raw: JavaValue) -> FloatingPoint {
+        let raw: i64 = raw.into();
+        FloatingPoint(f64::from_bits(raw as u64))
+    }
+
+    fn from_rust(_: &Jvm, rust: FloatingPoint) -> JavaValue {
+        rust.into()
+    }
+}
+
+impl JavaDescriptor for FloatingPoint {
+    fn descriptor() -> RustString {
+        "J".into()
+    }
+}
 
 // class com.skt.m.MathFP
 #[java_class(name = "com/skt/m/MathFP", public, final)]
 pub struct MathFP {
     #[field(public, static, final)]
-    E: i64,
+    E: FloatingPoint,
     #[field(public, static, final)]
-    MAX_VALUE: i64,
+    MAX_VALUE: FloatingPoint,
     #[field(public, static, final)]
-    MIN_VALUE: i64,
+    MIN_VALUE: FloatingPoint,
     #[field(public, static, final)]
-    PI: i64,
+    PI: FloatingPoint,
 }
 
 #[java_methods]
@@ -33,82 +53,107 @@ impl MathFP {
     async fn cl_init(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("com.skt.m.MathFP::<clinit>()");
 
-        jvm.put_static_field("com/skt/m/MathFP", "E", "J", E).await?;
-        jvm.put_static_field("com/skt/m/MathFP", "MAX_VALUE", "J", i64::MAX).await?;
-        jvm.put_static_field("com/skt/m/MathFP", "MIN_VALUE", "J", i64::MIN).await?;
-        jvm.put_static_field("com/skt/m/MathFP", "PI", "J", PI).await
+        jvm.put_static_field("com/skt/m/MathFP", "E", "J", FloatingPoint(E)).await?;
+        jvm.put_static_field("com/skt/m/MathFP", "MAX_VALUE", "J", FloatingPoint(f64::MAX))
+            .await?;
+        jvm.put_static_field("com/skt/m/MathFP", "MIN_VALUE", "J", FloatingPoint(f64::MIN_POSITIVE))
+            .await?;
+        jvm.put_static_field("com/skt/m/MathFP", "PI", "J", FloatingPoint(PI)).await
     }
 
     #[method(public, static)]
-    async fn abs(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(value.saturating_abs())
+    async fn abs(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::abs({value:?})");
+
+        Ok(FloatingPoint(value.0.abs()))
     }
 
     #[method(public, static)]
-    async fn acos(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(HALF_PI.saturating_sub(Self::asin_fixed(value)))
+    async fn acos(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::acos({value:?})");
+
+        Ok(FloatingPoint(libm::acos(value.0)))
     }
 
     #[method(public, static)]
-    async fn add(_jvm: &Jvm, _context: &mut WieJvmContext, a: i64, b: i64) -> JvmResult<i64> {
-        Ok(a.saturating_add(b))
+    async fn add(_jvm: &Jvm, _context: &mut WieJvmContext, a: FloatingPoint, b: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::add({a:?}, {b:?})");
+
+        Ok(FloatingPoint(a.0 + b.0))
     }
 
     #[method(public, static)]
-    async fn asin(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::asin_fixed(value))
+    async fn asin(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::asin({value:?})");
+
+        Ok(FloatingPoint(libm::asin(value.0)))
     }
 
     #[method(public, static)]
-    async fn atan(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::atan_fixed(value))
+    async fn atan(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::atan({value:?})");
+
+        Ok(FloatingPoint(libm::atan(value.0)))
     }
 
     #[method(public, static)]
-    async fn cos(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::sin_fixed(value as i128 + HALF_PI as i128))
+    async fn cos(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::cos({value:?})");
+
+        Ok(FloatingPoint(libm::cos(value.0)))
     }
 
     #[method(public, static)]
-    async fn divide(jvm: &Jvm, _context: &mut WieJvmContext, a: i64, b: i64) -> JvmResult<i64> {
-        match Self::fixed_div(a, b) {
-            Some(value) => Ok(value),
-            None => Err(jvm.exception("java/lang/ArithmeticException", "division by zero").await),
-        }
+    async fn divide(_jvm: &Jvm, _context: &mut WieJvmContext, a: FloatingPoint, b: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::divide({a:?}, {b:?})");
+
+        Ok(FloatingPoint(a.0 / b.0))
     }
 
     #[method(public, static)]
-    async fn exp(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::exp_fixed(value))
+    async fn exp(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::exp({value:?})");
+
+        Ok(FloatingPoint(libm::exp(value.0)))
     }
 
     #[method(public, static)]
-    async fn log(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::log_fixed(value))
+    async fn log(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::log({value:?})");
+
+        Ok(FloatingPoint(libm::log(value.0)))
     }
 
     #[method(public, static)]
-    async fn max(_jvm: &Jvm, _context: &mut WieJvmContext, a: i64, b: i64) -> JvmResult<i64> {
-        Ok(a.max(b))
+    async fn max(_jvm: &Jvm, _context: &mut WieJvmContext, a: FloatingPoint, b: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::max({a:?}, {b:?})");
+
+        Ok(FloatingPoint(a.0.max(b.0)))
     }
 
     #[method(public, static)]
-    async fn min(_jvm: &Jvm, _context: &mut WieJvmContext, a: i64, b: i64) -> JvmResult<i64> {
-        Ok(a.min(b))
+    async fn min(_jvm: &Jvm, _context: &mut WieJvmContext, a: FloatingPoint, b: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::min({a:?}, {b:?})");
+
+        Ok(FloatingPoint(a.0.min(b.0)))
     }
 
     #[method(public, static)]
-    async fn multiply(_jvm: &Jvm, _context: &mut WieJvmContext, a: i64, b: i64) -> JvmResult<i64> {
-        Ok(Self::fixed_mul(a, b))
+    async fn multiply(_jvm: &Jvm, _context: &mut WieJvmContext, a: FloatingPoint, b: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::multiply({a:?}, {b:?})");
+
+        Ok(FloatingPoint(a.0 * b.0))
     }
 
     #[method(name = "parseFP", public, static)]
-    async fn parse_fp(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::saturating_i128_to_i64(value as i128 * SCALE as i128))
+    async fn parse_fp(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::parseFP({value})");
+
+        Ok(FloatingPoint(value as f64))
     }
 
     #[method(name = "parseFPString", public, static)]
-    async fn parse_fp_string(jvm: &Jvm, _context: &mut WieJvmContext, value: ClassInstanceRef<String>) -> JvmResult<i64> {
+    async fn parse_fp_string(jvm: &Jvm, _context: &mut WieJvmContext, value: ClassInstanceRef<String>) -> JvmResult<FloatingPoint> {
         tracing::debug!("com.skt.m.MathFP::parseFPString({value:?})");
 
         if value.is_null() {
@@ -116,427 +161,151 @@ impl MathFP {
         }
 
         let value = JavaLangString::to_rust_string(jvm, &value).await?;
-        let input = value.trim();
-        let bytes = input.as_bytes();
-        let mut index = 0_usize;
-        let negative = match bytes.first() {
-            Some(b'-') => {
-                index = 1;
-                true
-            }
-            Some(b'+') => {
-                index = 1;
-                false
-            }
-            _ => false,
-        };
-        let mut magnitude = 0_i128;
-        let mut digits = 0_usize;
-        let mut fractional_digits = 0_i64;
-        let mut decimal_seen = false;
-
-        while index < bytes.len() {
-            match bytes[index] {
-                digit @ b'0'..=b'9' => {
-                    magnitude = match magnitude.checked_mul(10).and_then(|value| value.checked_add((digit - b'0') as i128)) {
-                        Some(value) => value,
-                        None => return Err(jvm.exception("java/lang/NumberFormatException", &value).await),
-                    };
-                    digits += 1;
-                    if decimal_seen {
-                        fractional_digits += 1;
-                    }
-                    index += 1;
-                }
-                b'.' if !decimal_seen => {
-                    decimal_seen = true;
-                    index += 1;
-                }
-                b'e' | b'E' => break,
-                _ => return Err(jvm.exception("java/lang/NumberFormatException", &value).await),
-            }
-        }
-
-        if digits == 0 {
-            return Err(jvm.exception("java/lang/NumberFormatException", &value).await);
-        }
-
-        let mut exponent = 0_i64;
-        if index < bytes.len() {
-            index += 1;
-            let exponent_negative = match bytes.get(index) {
-                Some(b'-') => {
-                    index += 1;
-                    true
-                }
-                Some(b'+') => {
-                    index += 1;
-                    false
-                }
-                _ => false,
-            };
-            let exponent_start = index;
-            while index < bytes.len() {
-                let digit = bytes[index];
-                if !digit.is_ascii_digit() {
-                    return Err(jvm.exception("java/lang/NumberFormatException", &value).await);
-                }
-                exponent = match exponent.checked_mul(10).and_then(|value| value.checked_add((digit - b'0') as i64)) {
-                    Some(value) => value,
-                    None => return Err(jvm.exception("java/lang/NumberFormatException", &value).await),
-                };
-                index += 1;
-            }
-            if index == exponent_start {
-                return Err(jvm.exception("java/lang/NumberFormatException", &value).await);
-            }
-            if exponent_negative {
-                exponent = -exponent;
-            }
-        }
-
-        let decimal_shift = match exponent.checked_add(9).and_then(|value| value.checked_sub(fractional_digits)) {
-            Some(value) => value,
-            None => return Err(jvm.exception("java/lang/NumberFormatException", &value).await),
-        };
-        let raw_magnitude = if magnitude == 0 {
-            0
-        } else if decimal_shift >= 0 {
-            if decimal_shift > 38 {
-                return Err(jvm.exception("java/lang/NumberFormatException", &value).await);
-            }
-            match magnitude.checked_mul(10_i128.pow(decimal_shift as u32)) {
-                Some(value) => value,
-                None => return Err(jvm.exception("java/lang/NumberFormatException", &value).await),
-            }
-        } else if decimal_shift < -38 {
-            0
-        } else {
-            magnitude / 10_i128.pow((-decimal_shift) as u32)
-        };
-        let raw = if negative { raw_magnitude.checked_neg() } else { Some(raw_magnitude) };
-        let Some(raw) = raw.and_then(|value| i64::try_from(value).ok()) else {
-            return Err(jvm.exception("java/lang/NumberFormatException", &value).await);
-        };
-
-        Ok(raw)
-    }
-
-    #[method(public, static)]
-    async fn pow(_jvm: &Jvm, _context: &mut WieJvmContext, base: i64, exponent: i64) -> JvmResult<i64> {
-        if exponent == 0 {
-            return Ok(SCALE);
-        }
-        if base == 0 {
-            return Ok(if exponent > 0 { 0 } else { i64::MAX });
-        }
-        if base < 0 && exponent % SCALE != 0 {
-            return Ok(0);
-        }
-
-        let magnitude = Self::exp_fixed(Self::fixed_mul(Self::log_fixed(base.saturating_abs()), exponent));
-        if base < 0 && (exponent / SCALE) % 2 != 0 {
-            Ok(magnitude.saturating_neg())
-        } else {
-            Ok(magnitude)
+        match value.trim().parse() {
+            Ok(value) => Ok(FloatingPoint(value)),
+            Err(_) => Err(jvm.exception("java/lang/NumberFormatException", &value).await),
         }
     }
 
     #[method(public, static)]
-    async fn round(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        let rounded = (value as i128 + HALF as i128).div_euclid(SCALE as i128) * SCALE as i128;
-        Ok(Self::saturating_i128_to_i64(rounded))
+    async fn pow(_jvm: &Jvm, _context: &mut WieJvmContext, base: FloatingPoint, exponent: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::pow({base:?}, {exponent:?})");
+
+        Ok(FloatingPoint(libm::pow(base.0, exponent.0)))
     }
 
     #[method(public, static)]
-    async fn sin(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::sin_fixed(value as i128))
+    async fn round(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::round({value:?})");
+
+        Ok(FloatingPoint(libm::floor(value.0 + 0.5)))
     }
 
     #[method(public, static)]
-    async fn sqrt(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(Self::sqrt_fixed(value))
+    async fn sin(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::sin({value:?})");
+
+        Ok(FloatingPoint(libm::sin(value.0)))
     }
 
     #[method(public, static)]
-    async fn sub(_jvm: &Jvm, _context: &mut WieJvmContext, a: i64, b: i64) -> JvmResult<i64> {
-        Ok(a.saturating_sub(b))
+    async fn sqrt(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::sqrt({value:?})");
+
+        Ok(FloatingPoint(libm::sqrt(value.0)))
     }
 
     #[method(public, static)]
-    async fn tan(jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        let sin = Self::sin_fixed(value as i128);
-        let cos = Self::sin_fixed(value as i128 + HALF_PI as i128);
-        match Self::fixed_div(sin, cos) {
-            Some(value) => Ok(value),
-            None => Err(jvm.exception("java/lang/ArithmeticException", "undefined tangent").await),
-        }
+    async fn sub(_jvm: &Jvm, _context: &mut WieJvmContext, a: FloatingPoint, b: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::sub({a:?}, {b:?})");
+
+        Ok(FloatingPoint(a.0 - b.0))
     }
 
     #[method(public, static)]
-    async fn to_long(_jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<i64> {
-        Ok(value / SCALE)
+    async fn tan(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<FloatingPoint> {
+        tracing::debug!("com.skt.m.MathFP::tan({value:?})");
+
+        Ok(FloatingPoint(libm::tan(value.0)))
     }
 
     #[method(public, static)]
-    async fn to_string_e(jvm: &Jvm, _context: &mut WieJvmContext, value: i64) -> JvmResult<ClassInstanceRef<String>> {
-        let magnitude = value.unsigned_abs();
-        let result = if magnitude == 0 {
-            RustString::from("0e0")
-        } else {
-            let digits = format!("{magnitude}");
-            let significant = digits.trim_end_matches('0');
-            let exponent = digits.len() as i32 - 10;
-            let coefficient = if significant.len() == 1 {
-                RustString::from(significant)
-            } else {
-                format!("{}.{}", &significant[..1], &significant[1..])
-            };
-            format!("{}{coefficient}e{exponent}", if value < 0 { "-" } else { "" })
-        };
-        Ok(JavaLangString::from_rust_string(jvm, &result).await?.into())
+    async fn to_long(_jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<i64> {
+        tracing::debug!("com.skt.m.MathFP::toLong({value:?})");
+
+        Ok(value.0 as i64)
+    }
+
+    #[method(public, static)]
+    async fn to_string_e(jvm: &Jvm, _context: &mut WieJvmContext, value: FloatingPoint) -> JvmResult<ClassInstanceRef<String>> {
+        tracing::debug!("com.skt.m.MathFP::toStringE({value:?})");
+
+        Ok(JavaLangString::from_rust_string(jvm, &format!("{:e}", value.0)).await?.into())
     }
 
     #[method(name = "toStringLF", public, static)]
-    async fn to_string_lf(jvm: &Jvm, _context: &mut WieJvmContext, value: i64, precision: i32) -> JvmResult<ClassInstanceRef<String>> {
-        if !(0..=9).contains(&precision) {
+    async fn to_string_lf(
+        jvm: &Jvm,
+        _context: &mut WieJvmContext,
+        value: FloatingPoint,
+        max_fraction_digits: i32,
+    ) -> JvmResult<ClassInstanceRef<String>> {
+        tracing::debug!("com.skt.m.MathFP::toStringLF({value:?}, {max_fraction_digits})");
+
+        let Ok(precision) = u16::try_from(max_fraction_digits) else {
             return Err(jvm
-                .exception("java/lang/IllegalArgumentException", "precision must be between 0 and 9")
+                .exception("java/lang/IllegalArgumentException", "invalid number of fraction digits")
                 .await);
-        }
-
-        let divisor = 10_u128.pow((9 - precision) as u32);
-        let magnitude = value.unsigned_abs() as u128;
-        let rounded = (magnitude + divisor / 2) / divisor * divisor;
-        let integer = rounded / SCALE as u128;
-        let result = if precision == 0 {
-            format!("{}{integer}", if value < 0 { "-" } else { "" })
+        };
+        let digits = format!("{:.*}", precision as usize, value.0);
+        // Apps pass the text of a whole number to Integer.parseInt.
+        let result = if digits.contains('.') {
+            digits.trim_end_matches('0').trim_end_matches('.')
         } else {
-            let fraction = (rounded % SCALE as u128) / divisor;
-            format!(
-                "{}{integer}.{fraction:0width$}",
-                if value < 0 { "-" } else { "" },
-                width = precision as usize
-            )
+            &digits
         };
 
-        Ok(JavaLangString::from_rust_string(jvm, &result).await?.into())
-    }
-
-    fn saturating_i128_to_i64(value: i128) -> i64 {
-        if value > i64::MAX as i128 {
-            i64::MAX
-        } else if value < i64::MIN as i128 {
-            i64::MIN
-        } else {
-            value as i64
-        }
-    }
-
-    fn fixed_mul(a: i64, b: i64) -> i64 {
-        Self::saturating_i128_to_i64(a as i128 * b as i128 / SCALE as i128)
-    }
-
-    fn fixed_div(a: i64, b: i64) -> Option<i64> {
-        if b == 0 {
-            None
-        } else {
-            Some(Self::saturating_i128_to_i64(a as i128 * SCALE as i128 / b as i128))
-        }
-    }
-
-    fn sin_fixed(angle: i128) -> i64 {
-        let mut x = angle % TAU as i128;
-        if x > PI as i128 {
-            x -= TAU as i128;
-        } else if x < -(PI as i128) {
-            x += TAU as i128;
-        }
-        if x > HALF_PI as i128 {
-            x = PI as i128 - x;
-        } else if x < -(HALF_PI as i128) {
-            x = -(PI as i128) - x;
-        }
-
-        let x = x as i64;
-        let x_squared = Self::fixed_mul(x, x);
-        let mut result = x;
-        let mut term = x;
-        for (index, divisor) in [6_i64, 20, 42, 72, 110, 156].into_iter().enumerate() {
-            term = Self::fixed_mul(term, x_squared) / divisor;
-            result = if index % 2 == 0 {
-                result.saturating_sub(term)
-            } else {
-                result.saturating_add(term)
-            };
-        }
-        result
-    }
-
-    fn atan_fixed(value: i64) -> i64 {
-        let negative = value < 0;
-        let magnitude = value.saturating_abs();
-        let (x, reciprocal) = if magnitude > SCALE {
-            let reciprocal = Self::saturating_i128_to_i64(SCALE as i128 * SCALE as i128 / magnitude as i128);
-            (reciprocal, true)
-        } else {
-            (magnitude, false)
-        };
-
-        // A compact approximation with less than 0.004 radians error on [0, 1].
-        let correction = Self::fixed_mul(273_000_000, SCALE - x);
-        let mut result = Self::fixed_mul(x, 785_398_164_i64.saturating_add(correction));
-        if reciprocal {
-            result = HALF_PI.saturating_sub(result);
-        }
-        if negative { result.saturating_neg() } else { result }
-    }
-
-    fn asin_fixed(value: i64) -> i64 {
-        if !(-SCALE..=SCALE).contains(&value) {
-            return 0;
-        }
-        if value == SCALE {
-            return HALF_PI;
-        }
-        if value == -SCALE {
-            return -HALF_PI;
-        }
-
-        let complement = SCALE.saturating_sub(Self::fixed_mul(value, value));
-        let root = Self::sqrt_fixed(complement);
-        match Self::fixed_div(value, root) {
-            Some(ratio) => Self::atan_fixed(ratio),
-            None => 0,
-        }
-    }
-
-    fn sqrt_fixed(value: i64) -> i64 {
-        if value <= 0 {
-            return 0;
-        }
-
-        let radicand = value as u128 * SCALE as u128;
-        let mut estimate = radicand;
-        let mut next = estimate.div_ceil(2);
-        while next < estimate {
-            estimate = next;
-            next = (estimate + radicand / estimate) / 2;
-        }
-        estimate as i64
-    }
-
-    fn exp_fixed(value: i64) -> i64 {
-        let exponent = (value as i128).div_euclid(LN_2 as i128);
-        if exponent > 62 {
-            return i64::MAX;
-        }
-        if exponent < -62 {
-            return 0;
-        }
-
-        let remainder = (value as i128 - exponent * LN_2 as i128) as i64;
-        let mut result = SCALE;
-        let mut term = SCALE;
-        for divisor in 1_i64..=16 {
-            term = Self::fixed_mul(term, remainder) / divisor;
-            result = result.saturating_add(term);
-        }
-
-        if exponent >= 0 {
-            Self::saturating_i128_to_i64((result as i128) << exponent as u32)
-        } else {
-            result >> (-exponent) as u32
-        }
-    }
-
-    fn log_fixed(value: i64) -> i64 {
-        if value <= 0 {
-            return 0;
-        }
-
-        let mut normalized = value;
-        let mut exponent = 0_i64;
-        while normalized >= SCALE * 2 {
-            normalized /= 2;
-            exponent += 1;
-        }
-        while normalized < SCALE {
-            normalized *= 2;
-            exponent -= 1;
-        }
-
-        let y = Self::saturating_i128_to_i64((normalized - SCALE) as i128 * SCALE as i128 / (normalized + SCALE) as i128);
-        let y_squared = Self::fixed_mul(y, y);
-        let mut term = y;
-        let mut series = y;
-        for divisor in (3_i64..=19).step_by(2) {
-            term = Self::fixed_mul(term, y_squared);
-            series = series.saturating_add(term / divisor);
-        }
-
-        Self::saturating_i128_to_i64(series as i128 * 2 + exponent as i128 * LN_2 as i128)
+        Ok(JavaLangString::from_rust_string(jvm, result).await?.into())
     }
 }
 
 #[cfg(test)]
 mod test {
-    use alloc::boxed::Box;
+    use alloc::{boxed::Box, string::String as RustString};
 
-    use jvm::{ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
+    use jvm::{ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
     use rustjava_runtime::classes::java::lang::String;
     use test_utils::run_jvm_test;
 
     use crate::get_protos;
 
-    use super::E;
+    async fn parse(jvm: &Jvm, text: &str) -> JvmResult<i64> {
+        let text: ClassInstanceRef<String> = JavaLangString::from_rust_string(jvm, text).await?.into();
+        jvm.invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (text,))
+            .await
+    }
+
+    async fn to_string_lf(jvm: &Jvm, value: i64) -> JvmResult<RustString> {
+        let text: ClassInstanceRef<String> = jvm
+            .invoke_static("com/skt/m/MathFP", "toStringLF", "(JI)Ljava/lang/String;", (value, 2))
+            .await?;
+        JavaLangString::to_rust_string(jvm, &text).await
+    }
 
     #[test]
-    fn test_fixed_point_arithmetic() {
+    fn test_values_are_double_bits() {
         let result = run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
-            let two_point_five: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "2.5").await?.into();
-            let one_point_two_five: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "1.25").await?.into();
+            let half_turn_degrees: i64 = jvm.invoke_static("com/skt/m/MathFP", "parseFP", "(J)J", (180_i64,)).await?;
+            assert_eq!(half_turn_degrees, 180_f64.to_bits() as i64);
+            assert_eq!(parse(&jvm, " -2.5e1 ").await?, (-25_f64).to_bits() as i64);
 
-            let a: i64 = jvm
-                .invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (two_point_five,))
+            // An app's compiled code holds PI as this constant.
+            let pi = 4_614_256_656_552_045_848_i64;
+            assert_eq!(jvm.get_static_field::<i64>("com/skt/m/MathFP", "PI", "J").await?, pi);
+
+            let radian: i64 = jvm.invoke_static("com/skt/m/MathFP", "divide", "(JJ)J", (pi, half_turn_degrees)).await?;
+            let angle: i64 = jvm
+                .invoke_static("com/skt/m/MathFP", "multiply", "(JJ)J", (parse(&jvm, "30").await?, radian))
                 .await?;
-            let b: i64 = jvm
-                .invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (one_point_two_five,))
+            let sine: i64 = jvm.invoke_static("com/skt/m/MathFP", "sin", "(J)J", (angle,)).await?;
+            let offset: i64 = jvm
+                .invoke_static("com/skt/m/MathFP", "multiply", "(JJ)J", (sine, parse(&jvm, "-300").await?))
                 .await?;
+            let rounded: i64 = jvm.invoke_static("com/skt/m/MathFP", "round", "(J)J", (offset,)).await?;
+            assert_eq!(jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "toLong", "(J)J", (rounded,)).await?, -150);
 
-            assert_eq!(a, 2_500_000_000);
-            assert_eq!(b, 1_250_000_000);
-            assert_eq!(
-                jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "add", "(JJ)J", (a, b)).await?,
-                3_750_000_000
-            );
-            assert_eq!(
-                jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "sub", "(JJ)J", (a, b)).await?,
-                1_250_000_000
-            );
-            assert_eq!(
-                jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "multiply", "(JJ)J", (a, b)).await?,
-                3_125_000_000
-            );
-            assert_eq!(
-                jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "divide", "(JJ)J", (a, b)).await?,
-                2_000_000_000
-            );
-            assert_eq!(
-                jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "parseFP", "(J)J", (4_i64,)).await?,
-                4_000_000_000
-            );
+            Ok(())
+        });
 
-            let pi: i64 = jvm.get_static_field("com/skt/m/MathFP", "PI", "J").await?;
-            let sine: i64 = jvm.invoke_static("com/skt/m/MathFP", "sin", "(J)J", (pi / 2,)).await?;
-            let square_root: i64 = jvm.invoke_static("com/skt/m/MathFP", "sqrt", "(J)J", (4_000_000_000_i64,)).await?;
-            let exponential: i64 = jvm.invoke_static("com/skt/m/MathFP", "exp", "(J)J", (1_000_000_000_i64,)).await?;
-            let logarithm: i64 = jvm.invoke_static("com/skt/m/MathFP", "log", "(J)J", (exponential,)).await?;
+        assert!(result.is_ok());
+    }
 
-            assert!((sine - 1_000_000_000).abs() < 1_000);
-            assert_eq!(square_root, 2_000_000_000);
-            assert!((exponential - E).abs() < 1_000);
-            assert!((logarithm - 1_000_000_000).abs() < 1_000);
+    #[test]
+    fn test_to_string_lf_drops_trailing_zeros() {
+        let result = run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
+            assert_eq!(to_string_lf(&jvm, parse(&jvm, "123.456").await?).await?, "123.46");
+            assert_eq!(to_string_lf(&jvm, parse(&jvm, "0.5").await?).await?, "0.5");
+            assert_eq!(to_string_lf(&jvm, parse(&jvm, "100").await?).await?, "100");
 
             Ok(())
         });
@@ -547,60 +316,11 @@ mod test {
     #[test]
     fn test_parse_fp_string_reports_number_format_exception() {
         let result = run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
-            let invalid: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "not-a-number").await?.into();
-            let parse_result: JvmResult<i64> = jvm
-                .invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (invalid,))
-                .await;
-            let Err(JavaError::JavaException(exception)) = parse_result else {
+            let Err(JavaError::JavaException(exception)) = parse(&jvm, "not-a-number").await else {
                 panic!("parseFPString accepted an invalid number");
             };
 
             assert!(jvm.is_instance(&*exception, "java/lang/NumberFormatException"));
-
-            let overflow: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "9223372036.854775808").await?.into();
-            let overflow_result: JvmResult<i64> = jvm
-                .invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (overflow,))
-                .await;
-            let Err(JavaError::JavaException(exception)) = overflow_result else {
-                panic!("parseFPString accepted a value above the raw long range");
-            };
-            assert!(jvm.is_instance(&*exception, "java/lang/NumberFormatException"));
-            Ok(())
-        });
-
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_large_fixed_point_values_preserve_raw_precision() {
-        let result = run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
-            let decimal: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "9000000.000000001").await?.into();
-            let raw: i64 = jvm
-                .invoke_static("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (decimal,))
-                .await?;
-            assert_eq!(raw, 9_000_000_000_000_001);
-
-            let exponential: ClassInstanceRef<String> = jvm
-                .invoke_static("com/skt/m/MathFP", "toStringE", "(J)Ljava/lang/String;", (raw,))
-                .await?;
-            assert_eq!(JavaLangString::to_rust_string(&jvm, &exponential).await?, "9.000000000000001e6");
-            assert_eq!(
-                jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (exponential,))
-                    .await?,
-                raw
-            );
-
-            let fixed: ClassInstanceRef<String> = jvm
-                .invoke_static("com/skt/m/MathFP", "toStringLF", "(JI)Ljava/lang/String;", (raw, 9))
-                .await?;
-            assert_eq!(JavaLangString::to_rust_string(&jvm, &fixed).await?, "9000000.000000001");
-
-            let minimum: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "-9223372036.854775808").await?.into();
-            assert_eq!(
-                jvm.invoke_static::<_, i64>("com/skt/m/MathFP", "parseFPString", "(Ljava/lang/String;)J", (minimum,))
-                    .await?,
-                i64::MIN
-            );
             Ok(())
         });
 
