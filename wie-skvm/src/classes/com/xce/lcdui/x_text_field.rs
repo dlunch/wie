@@ -6,7 +6,7 @@ use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Canvas, Graphics};
 use wie_midp::classes::net::wie::MIDPKeyCode;
 
-use super::TextComponentHandler;
+use super::text_component_handler::{NUMBER, TextComponentHandler};
 
 // class com.xce.lcdui.XTextField
 #[java_class(name = "com/xce/lcdui/XTextField", public)]
@@ -130,6 +130,8 @@ impl XTextField {
             )
             .await?;
         let target = if focus {
+            let constraints: i32 = jvm.get_field(&this, "com/xce/lcdui/XTextField", "constraints", "I").await?;
+            TextComponentHandler::reset_input_mode(jvm, &handler, constraints).await?;
             this
         } else {
             let current: ClassInstanceRef<Object> = jvm
@@ -194,8 +196,27 @@ impl XTextField {
             return Ok(());
         }
         let constraints: i32 = jvm.get_field(&this, "com/xce/lcdui/XTextField", "constraints", "I").await?;
-        // MIDP NUMERIC, PHONENUMBER, and DECIMAL fields take the typed character directly.
-        if matches!(constraints & 0xffff, 2 | 3 | 5) {
+        let handler: ClassInstanceRef<TextComponentHandler> = jvm
+            .invoke_static(
+                "com/xce/lcdui/TextComponentHandler",
+                "getTextComponentHandler",
+                "()Lcom/xce/lcdui/TextComponentHandler;",
+                (),
+            )
+            .await?;
+        if key_code == MIDPKeyCode::KEY_POUND as i32 && !TextComponentHandler::is_numeric(constraints) {
+            TextComponentHandler::switch_input_mode(jvm, &handler).await?;
+            let canvas: ClassInstanceRef<Canvas> = jvm
+                .get_field(&this, "com/xce/lcdui/XTextField", "canvas", "Ljavax/microedition/lcdui/Canvas;")
+                .await?;
+            return jvm
+                .invoke_virtual(&canvas, "javax/microedition/lcdui/Displayable", "repaintIM", "()V", ())
+                .await;
+        }
+        let input_mode: i32 = jvm
+            .invoke_virtual(&handler, "com/xce/lcdui/TextComponentHandler", "getInputMode", "()I", ())
+            .await?;
+        if input_mode == NUMBER {
             return jvm
                 .invoke_virtual(&this, "com/xce/lcdui/XTextField", "inputChar", "(C)V", (key_code as JavaChar,))
                 .await;
@@ -442,6 +463,11 @@ mod tests {
         #[method(public)]
         async fn repaint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
             jvm.invoke_special(&this, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await
+        }
+
+        #[method(name = "repaintIM", public)]
+        async fn repaint_im(_: &Jvm, _: &mut WieJvmContext, _: ClassInstanceRef<Self>) -> JvmResult<()> {
+            Ok(())
         }
 
         #[method(public)]
@@ -704,10 +730,35 @@ mod tests {
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "1");
                 assert_eq!(jvm.get_field::<i32>(&canvas, "test/TrackingCanvas", "repaintCount", "I").await?, 11);
 
-                // Any key on a free-text field asks the host for text and inserts what fits.
+                // A free-text component starts in HANGUL mode and '#' steps through the modes.
                 jvm.put_field(&component, "com/xce/lcdui/XTextField", "constraints", "I", 0).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &handler,
+                        "com/xce/lcdui/TextComponentHandler",
+                        "setTextComponent",
+                        "(Lcom/xce/lcdui/TextComponent;)V",
+                        (component.clone(),),
+                    )
+                    .await?;
+                for expected in [16, 1, 2, 4, 8, 16] {
+                    let input_mode: i32 = jvm
+                        .invoke_virtual(&handler, "com/xce/lcdui/TextComponentHandler", "getInputMode", "()I", ())
+                        .await?;
+                    assert_eq!(input_mode, expected);
+                    assert!(
+                        jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (35,))
+                            .await?
+                    );
+                }
+
+                // A digit asks the host for text and inserts what fits; other keys stay with the app.
                 assert!(
-                    jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (-5,))
+                    !jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (148,))
+                        .await?
+                );
+                assert!(
+                    jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (50,))
                         .await?
                 );
                 let text: ClassInstanceRef<String> = jvm
@@ -736,6 +787,20 @@ mod tests {
                     .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
                     .await?;
                 assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "x가나");
+
+                // In NUMBER mode the digit is typed directly.
+                let _: () = jvm
+                    .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (8,))
+                    .await?;
+                for key in [35, 35, 35, 57] {
+                    let _: () = jvm
+                        .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (key,))
+                        .await?;
+                }
+                let text: ClassInstanceRef<String> = jvm
+                    .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
+                    .await?;
+                assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "x가9");
 
                 Ok(())
             },

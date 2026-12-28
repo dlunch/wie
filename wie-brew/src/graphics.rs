@@ -342,7 +342,11 @@ stub!(clear_rect, "IGRAPHICS_ClearRect", (this, rect), 0);
 
 stub!(enable_double_buffer, "IGRAPHICS_EnableDoubleBuffer", (this, enabled), 0);
 
-stub!(update, "IGRAPHICS_Update", (this));
+async fn update(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<()> {
+    tracing::debug!("IGRAPHICS_Update({this:#x})");
+    let state: Shell = read_generic(core, ctx.shell)?;
+    read_generic::<Display, _>(core, state.display)?.present(core, &ctx.system)
+}
 
 stub!(translate, "IGRAPHICS_Translate", (this, x, y));
 
