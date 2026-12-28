@@ -619,7 +619,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
         WIPICTableId::Uic => get_uic_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Media => get_media_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Net => get_net_method_table().into_iter().nth(function_id as usize),
-        WIPICTableId::Interface11 => get_phone_method_table().into_iter().nth(function_id as usize),
+        WIPICTableId::Phone => get_phone_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Interface12 => get_unk12_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Interface13 => {
             if function_id < 64 {
