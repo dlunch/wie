@@ -50,6 +50,7 @@
 - `wie-core-arm`: ARM emulation
 - `wie-jvm-support`: JVM support
 - `wie-midp`, `wie-wipi-*`, `wie-skvm`: API implementations
+- `wie-wipi-c-runtime`: Shared WIPI C context of the carriers' native apps
 - `wie-j2me`, `wie-skt`, `wie-ktf`, `wie-lgt`: Platform-specific logic
 - `wie-web`: Rust/WebAssembly and TypeScript web frontend
 - `wie-app`: Desktop and mobile Tauri frontend

@@ -88,6 +88,7 @@ pub fn get_protos() -> [WieJavaClassProto; 79] {
         crate::classes::net::wie::WIPIFileOutputStream::as_proto(),
         crate::classes::net::wie::WIPIMIDlet::as_proto(),
         crate::classes::wec::DMInfo::as_proto(),
+        crate::classes::wec::OEMAppExecutor::as_proto(),
         crate::classes::wec::OEMDevice::as_proto(),
         crate::classes::wec::SYSTheme::as_proto(),
     ]

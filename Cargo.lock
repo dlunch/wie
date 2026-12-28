@@ -7419,6 +7419,7 @@ dependencies = [
  "adler2",
  "async-task",
  "async-trait",
+ "bitflags 2.13.2",
  "bytemuck",
  "event-listener",
  "futures-test",
@@ -7433,6 +7434,7 @@ dependencies = [
  "smaf-player",
  "spin",
  "test-utils",
+ "tracing",
  "wie-core-arm-aot",
  "wie-util",
  "zip",
@@ -7445,6 +7447,7 @@ dependencies = [
  "bytemuck",
  "encoding_rs",
  "futures",
+ "futures-test",
  "jiff",
  "test-utils",
  "tracing",
@@ -7590,6 +7593,7 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7631,6 +7635,7 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
 ]
@@ -7695,6 +7700,7 @@ dependencies = [
  "glam",
  "jvm",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -7722,6 +7728,7 @@ dependencies = [
  "wie-skvm",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7797,6 +7804,20 @@ dependencies = [
  "wie-backend",
  "wie-micro3d",
  "wie-util",
+ "wipi-types",
+]
+
+[[package]]
+name = "wie-wipi-c-runtime"
+version = "0.3.7"
+dependencies = [
+ "async-trait",
+ "jvm",
+ "tracing",
+ "wie-backend",
+ "wie-core-arm",
+ "wie-util",
+ "wie-wipi-c",
  "wipi-types",
 ]
 
