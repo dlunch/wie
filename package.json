@@ -19,7 +19,7 @@
     "tsconfig-paths-webpack-plugin": "^4.2.0",
     "typescript": "7.1.2",
     "webpack": "^5.114.2",
-    "webpack-cli": "^7.3.3",
+    "webpack-cli": "^8.0.0",
     "webpack-dev-server": "^6.4.1"
   },
   "devDependencies": {
