@@ -11,11 +11,18 @@ use crate::{
     method::{ParamConverter, ResultConverter},
 };
 
+/// Heap block behind a handle, including the header its carrier puts before the payload.
+pub struct WIPICAllocation {
+    pub address: WIPICWord,
+    pub size: WIPICWord,
+}
+
 #[async_trait::async_trait]
 pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
     async fn screen_framebuffer(&mut self) -> Result<Option<WIPICFramebuffer>>;
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord>;
     fn alloc(&mut self, size: WIPICWord) -> Result<WIPICIndirectPtr>;
+    fn live_allocation(&self, memory: WIPICIndirectPtr) -> Result<Option<WIPICAllocation>>;
     /// Frees a handle `alloc` gave out and ignores anything else. Apps free handles twice, and by then
     /// the block may be free or belong to another allocation.
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()>;

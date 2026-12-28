@@ -3,4 +3,4 @@ extern crate alloc;
 
 mod context;
 
-pub use context::{ArmWIPICContext, WIPICAllocation, WIPICCarrier};
+pub use context::{ArmWIPICContext, WIPICCarrier};

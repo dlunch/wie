@@ -14,6 +14,11 @@ pub fn decode_image_planes(
     len: WIPICWord,
 ) -> Result<(WIPICFramebuffer, WIPICFramebuffer)> {
     let address = context.data_ptr(buf)?.checked_add(offset).ok_or(WieError::AllocationFailure)?;
+    // The image format delimits its own data, so an app may pass a length that runs past the end of its buffer.
+    let len = match context.live_allocation(buf)? {
+        Some(allocation) => len.min((allocation.address + allocation.size).saturating_sub(address)),
+        None => len,
+    };
     let mut data = vec![0; len as usize];
     context.read_bytes(address, &mut data)?;
     let image = decode_image(&data)?;
