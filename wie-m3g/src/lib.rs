@@ -1,10 +1,7 @@
 #![no_std]
 extern crate alloc;
 
-mod animation;
 pub mod classes;
-mod geometry;
-mod m3g_reader;
 
 use wie_jvm_support::WieJavaClassProto;
 

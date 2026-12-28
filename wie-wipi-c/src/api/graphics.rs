@@ -346,8 +346,21 @@ pub async fn encode_image(
     length: WIPICWord,
 ) -> Result<u32> {
     tracing::debug!("MC_grpEncodeImage({:#x}, {x}, {y}, {width}, {height}, {length:#x})", source.0);
-    write_generic(context, length, 0u32)?;
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(source)?)?);
+    encode_framebuffer(context, &framebuffer, x, y, width, height, length)
+}
+
+/// Encodes a framebuffer region into a new guest buffer and returns its handle; 0 when the region is outside the framebuffer.
+pub fn encode_framebuffer(
+    context: &mut dyn WIPICContext,
+    framebuffer: &FrameBuffer,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    length: WIPICWord,
+) -> Result<u32> {
+    write_generic(context, length, 0u32)?;
     if x < 0
         || y < 0
         || width <= 0
@@ -426,6 +439,10 @@ pub async fn draw_image(
         framebuffer.0,
         image.0
     );
+
+    if image.0 == 0 {
+        return Ok(());
+    }
 
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(framebuffer)?)?);
     let image: WIPICImage = read_generic(context, context.data_ptr(image)?)?;
@@ -660,6 +677,18 @@ pub async fn get_font(_: &mut dyn WIPICContext, face: i32, size: i32, style: i32
 
 pub async fn get_font_ex(_: &mut dyn WIPICContext, font_name: WIPICWord, size: i32, style: i32) -> Result<i32> {
     tracing::warn!("stub OEMC_grpGetFontEx({font_name:#x}, {size}, {style})");
+
+    Ok(0)
+}
+
+pub async fn get_font_lists(context: &mut dyn WIPICContext, font_name_list: WIPICWord, font_name_list_size: i32) -> WIPICMethodResult<i32> {
+    tracing::debug!("OEMC_grpGetFontLists({font_name_list:#x}, {font_name_list_size})");
+
+    let font_names = encoding_rs::EUC_KR.encode("굴림").0;
+    if font_name_list_size < font_names.len() as i32 + 1 {
+        return Err(WIPICError::InsufficientBufferSize.into());
+    }
+    write_null_terminated_string_bytes(context, font_name_list, &font_names)?;
 
     Ok(0)
 }

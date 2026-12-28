@@ -56,6 +56,7 @@ pub struct KtfJvmSupportContext {
     pub ptr_visit_gc_root: u32,
     pub ptr_mn_thread_context: u32,
     pub ptr_mn_thread_context_slot: u32,
+    pub ptr_mn_wipic_table: u32,
     pub is_mn: u32,
 }
 

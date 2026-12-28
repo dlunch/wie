@@ -87,6 +87,10 @@ impl Clip {
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.media.Clip::<init>({this:?}, {type:?}, {data:?})");
 
+        if data.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "buf is null").await);
+        }
+
         let _: () = jvm
             .invoke_special(&this, "org/kwis/msp/media/Clip", "<init>", "(Ljava/lang/String;)V", (r#type,))
             .await?;
@@ -195,6 +199,20 @@ impl Clip {
             .await?;
 
         Ok(())
+    }
+
+    #[method(public)]
+    async fn get_data(
+        _: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        buffer: ClassInstanceRef<Array<i8>>,
+        offset: i32,
+        length: i32,
+    ) -> JvmResult<i32> {
+        tracing::warn!("stub org.kwis.msp.media.Clip::getData({this:?}, {buffer:?}, {offset}, {length})");
+
+        Ok(0)
     }
 
     #[method(public)]

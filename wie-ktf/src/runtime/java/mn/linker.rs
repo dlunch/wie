@@ -2,9 +2,9 @@ use alloc::{boxed::Box, collections::BTreeSet, format, sync::Arc, vec::Vec};
 use core::mem::size_of;
 
 use jvm::{ClassDefinition, Jvm};
-use jvm_types::FieldAccessFlags;
+use jvm_types::{FieldAccessFlags, MethodAccessFlags};
 use wipi_types::ktf::{
-    java::{JavaClass, JavaClassDescriptor, JavaFieldDefinition},
+    java::{JavaClass, JavaClassDescriptor, JavaFieldDefinition, JavaMethodDefinition},
     mn::{MnClassTable, MnImageDescriptor},
 };
 
@@ -13,11 +13,13 @@ use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_table, write_generic};
 
 use crate::runtime::{
+    SVC_CATEGORY_MN,
     image::IMAGE_BASE,
     java::{
         interface::register_native_class,
         jvm_support::{JavaArrayClassDefinition, JavaClassDefinition, KtfJvmSupport},
     },
+    svc_ids::MnSvcId,
 };
 
 pub async fn link_classes(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescriptor) -> Result<()> {
@@ -101,6 +103,16 @@ async fn link_class(core: &mut ArmCore, jvm: &Jvm, image: MnImageDescriptor, ptr
                     field.offset_or_value = 0;
                     write_generic(core, ptr_field, field)?;
                 }
+            }
+        }
+
+        for method in class.methods()? {
+            let mut raw_method: JavaMethodDefinition = read_generic(core, method.ptr_raw)?;
+            if MethodAccessFlags::from_bits_truncate(raw_method.access_flags).contains(MethodAccessFlags::NATIVE) {
+                // The image stores the entry that takes an argument array in the field of the Java entry.
+                raw_method.fn_body_native_or_exception_table = raw_method.fn_body;
+                raw_method.fn_body = core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::CallNative)?;
+                write_generic(core, method.ptr_raw, raw_method)?;
             }
         }
     }

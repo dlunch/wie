@@ -21,6 +21,56 @@ pid = "0053688813"
 screen_size = [128, 160]
 
 [[app]]
+# This handset build has title images for LCDs narrower than 240 pixels only.
+pid = "0050378735"
+screen_size = [176, 220]
+
+[[app]]
+# This handset build has images for LCDs up to 128 pixels wide only.
+pid = "0050558874"
+screen_size = [128, 160]
+
+[[app]]
+# The bowler and the lane are laid out over 176x220 backgrounds.
+pid = "PD001050"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001452"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001461"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001475"
+screen_size = [176, 220]
+
+[[app]]
+# Clears a depth buffer of 176x220 pixels at the size of the screen.
+pid = "PD001477"
+screen_size = [176, 220]
+
+[[app]]
+# The table is drawn over a 176x220 background.
+pid = "PD004346"
+screen_size = [176, 220]
+
+[[app]]
+# Scenes are 120x144 and centered on the screen; 128x146 is the closest SDK handset profile.
+pid = "gnex-3406429000"
+screen_size = [128, 146]
+
+[[app]]
+# The playfield and its side panels are 220x176, the area every frame flushes.
+pid = "gnex-5400005366"
+screen_size = [220, 176]
+
+[[app]]
 # The title picture is 120x143 and is drawn whole only up to a width of 125; larger screens cut it into pieces.
 pid = "brew-0101f107"
 screen_size = [120, 146]
