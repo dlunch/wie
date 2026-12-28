@@ -288,10 +288,7 @@ impl<'a> Sgs<'a> {
             sym_pool,
             cells,
             symbols,
-            media: MediaPool {
-                entries: media_entries,
-                bytes: pool[..pool.len() - bodies.len()].to_vec(),
-            },
+            media: MediaPool::new(media_entries, &pool[..pool.len() - bodies.len()]),
             files,
         })
     }
