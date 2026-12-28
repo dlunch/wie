@@ -12,6 +12,7 @@ mod event_listener;
 mod form_component;
 mod grab_key_listener;
 mod label_component;
+mod mode_viewer;
 mod progress_component;
 mod proxy_card;
 mod shell_component;
@@ -23,6 +24,7 @@ pub use self::{
     action_listener::ActionListener, annunciator_component::AnnunciatorComponent, button_component::ButtonComponent, change_listener::ChangeListener,
     command::Command, command_bar_component::CommandBarComponent, command_listener::CommandListener, component::Component,
     container_component::ContainerComponent, dialog_component::DialogComponent, event_listener::EventListener, form_component::FormComponent,
-    grab_key_listener::GrabKeyListener, label_component::LabelComponent, progress_component::ProgressComponent, proxy_card::ProxyCard,
-    shell_component::ShellComponent, text_box_component::TextBoxComponent, text_component::TextComponent, text_field_component::TextFieldComponent,
+    grab_key_listener::GrabKeyListener, label_component::LabelComponent, mode_viewer::ModeViewer, progress_component::ProgressComponent,
+    proxy_card::ProxyCard, shell_component::ShellComponent, text_box_component::TextBoxComponent, text_component::TextComponent,
+    text_field_component::TextFieldComponent,
 };

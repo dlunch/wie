@@ -4,7 +4,7 @@ use wie_util::{Result, WieError};
 
 use crate::sgs::Sgs;
 
-pub use self::media::{Media, MediaPool};
+pub use self::media::{HEAP_BYTES, Media, MediaPool};
 
 mod decode;
 mod media;

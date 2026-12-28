@@ -386,6 +386,15 @@ impl Displayable {
         Ok(())
     }
 
+    // The SK-VM extension that redraws the input mode icon.
+    #[method(name = "repaintIM", public)]
+    async fn repaint_im(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Displayable::repaintIM({this:?})");
+
+        jvm.invoke_virtual(&this, "javax/microedition/lcdui/Displayable", "requestRepaint", "()V", ())
+            .await
+    }
+
     #[method]
     async fn decoration_changed(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::decorationChanged({this:?})");
@@ -1197,6 +1206,13 @@ impl Displayable {
         graphics: ClassInstanceRef<Graphics>,
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Displayable::handlePaintEvent({this:?}, {graphics:?})");
+        Ok(())
+    }
+
+    // The SK-VM hook that draws the input mode over the painted displayable.
+    #[method(name = "paintIM", protected)]
+    async fn paint_im(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Displayable::paintIM({this:?}, {graphics:?})");
         Ok(())
     }
 

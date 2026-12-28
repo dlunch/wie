@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 60] {
+pub fn get_protos() -> [WieJavaClassProto; 61] {
     [
         classes::com::mascotcapsule::micro3d::v3::ActionTable::as_proto(),
         classes::com::mascotcapsule::micro3d::v3::AffineTrans::as_proto(),
@@ -59,6 +59,7 @@ pub fn get_protos() -> [WieJavaClassProto; 60] {
         classes::com::vodafone::v10::sound::SoundPlayer::as_proto(),
         classes::com::vodafone::v10::sound::SoundTrack::as_proto(),
         classes::com::vodafone::v10::system::device::DeviceControl::as_proto(),
+        classes::mmpp::lang::MathFP::as_proto(),
         classes::mmpp::media::BackLight::as_proto(),
         classes::mmpp::media::MediaPlayer::as_proto(),
         classes::mmpp::media::Vibration::as_proto(),

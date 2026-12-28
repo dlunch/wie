@@ -96,6 +96,7 @@ These crates implement the API surfaces visible to emulated applications.
 - `wie-midp` provides MIDP classes such as LCDUI, RMS, media, and the launcher used by J2ME-style apps
 - `wie-wipi-java` provides Java-side WIPI classes, largely implemented on top of the MIDP layer from `wie-midp`
 - `wie-wipi-c` provides C-side WIPI method glue
+- `wie-wipi-c-runtime` provides the context those methods run in for native apps, on top of the ARM core and the JVM
 - `wie-skvm` provides SKVM-specific Java APIs
 
 They are mostly collections of Rust-defined Java class prototypes and method implementations that plug into the JVM created by `wie-jvm-support`.

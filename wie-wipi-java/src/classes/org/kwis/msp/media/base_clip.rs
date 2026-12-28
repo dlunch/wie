@@ -44,6 +44,10 @@ impl BaseClip {
     ) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.media.Clip::putData({this:?}, {buffer:?}, {offset}, {length})");
 
+        if buffer.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "buf is null").await);
+        }
+
         let data = jvm.load_array::<i8>(&buffer, offset as usize, length as usize).await?;
         let copied = jvm.instantiate_array("B", data.len()).await?;
         jvm.store_array(&copied, 0, data).await?;

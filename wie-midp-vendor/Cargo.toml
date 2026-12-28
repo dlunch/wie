@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 bytemuck = { workspace = true }
 glam = { workspace = true }
+libm = { workspace = true }
 tracing = { workspace = true }
 
 jvm = { workspace = true }

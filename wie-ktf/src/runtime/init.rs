@@ -27,7 +27,7 @@ pub async fn load_native(
     match &binary.mn {
         None => load_self_relocating(core, system, jvm, &binary, ptr_class_base, ptr_current_jvm_thread_context).await,
         Some(layout) => {
-            load_mn(core, jvm, &binary.data[..layout.image_offset]).await?;
+            load_mn(core, system, jvm, &binary.data[..layout.image_offset]).await?;
             Ok(0)
         }
     }

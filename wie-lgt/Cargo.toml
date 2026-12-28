@@ -32,6 +32,7 @@ wie-jvm-support = { workspace = true }
 wie-midp = { workspace = true }
 wie-util = { workspace = true }
 wie-wipi-c = { workspace = true }
+wie-wipi-c-runtime = { workspace = true }
 wie-wipi-java = { workspace = true }
 
 [dev-dependencies]
