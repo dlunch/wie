@@ -198,6 +198,20 @@ impl Clip {
     }
 
     #[method(public)]
+    async fn get_data(
+        _: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        buffer: ClassInstanceRef<Array<i8>>,
+        offset: i32,
+        length: i32,
+    ) -> JvmResult<i32> {
+        tracing::warn!("stub org.kwis.msp.media.Clip::getData({this:?}, {buffer:?}, {offset}, {length})");
+
+        Ok(0)
+    }
+
+    #[method(public)]
     async fn get_type(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
         tracing::debug!("org.kwis.msp.media.Clip::getType({this:?})");
 

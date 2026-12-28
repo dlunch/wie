@@ -119,6 +119,7 @@ wie-core-arm-native = { version = "0.3.7", path = "wie-core-arm-native" }
 wie-jvm-support = { version = "0.3.7", path = "wie-jvm-support" }
 wie-skvm = { version = "0.3.7", path = "wie-skvm" }
 wie-wipi-c = { version = "0.3.7", path = "wie-wipi-c" }
+wie-wipi-c-runtime = { version = "0.3.7", path = "wie-wipi-c-runtime" }
 wie-wipi-java = { version = "0.3.7", path = "wie-wipi-java" }
 
 # dev-dependencies

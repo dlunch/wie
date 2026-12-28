@@ -26,11 +26,7 @@ async fn handle_wipic_svc(core: &mut ArmCore, (system, jvm): &mut (System, Jvm),
     for (index, arg) in args.iter_mut().enumerate() {
         *arg = core.read_param(index)?;
     }
-    let mut context = SktWIPICContext {
-        core: core.clone(),
-        system: system.clone(),
-        jvm: jvm.clone(),
-    };
+    let mut context = SktWIPICContext::new(core.clone(), system.clone(), jvm.clone());
     let result = body.call(&mut context, &args).await?;
     core.write_return_value(&result.results)?;
     core.set_next_pc(lr)
