@@ -17,7 +17,7 @@ use crate::{
     Context, Method, Object,
     bitmap::{self, Bitmap, Dib, IDIB_COLORSCHEME_565},
     helpers,
-    sdk::{ENOMEMORY, EUNSUPPORTED, Rect, SUCCESS},
+    sdk::{AEECLSID_WINBMP, ENOMEMORY, EUNSUPPORTED, ImageInfo, Rect, SUCCESS},
 };
 
 const RGB_NONE: u32 = u32::MAX;
@@ -28,7 +28,6 @@ const CLR_FRAME: usize = 3;
 const RECT_FRAME: u32 = 1;
 const RECT_FILL: u32 = 2;
 const RECT_INVERT: u32 = 4;
-const AEECLSID_WINBMP: u32 = 0x01004001;
 const IDF_ALIGN_LEFT: u32 = 0x10;
 const IDF_ALIGN_CENTER: u32 = 0x20;
 const IDF_ALIGN_RIGHT: u32 = 0x40;
@@ -82,17 +81,6 @@ struct ScreenBitmap {
     height: u16,
     reserved2: u32,
     pixels: u32,
-}
-
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-struct ImageInfo {
-    width: u16,
-    height: u16,
-    colors: u16,
-    animated: u8,
-    padding: u8,
-    frame_width: u16,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]

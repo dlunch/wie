@@ -8,12 +8,14 @@ use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{
-    AppletVtable, BILL, Context, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, Method, NET, Object, PLAYER, SOCKET, SOUND, TAPI, TEXT, allocate,
+    AppletVtable, BILL, Context, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, MEMASTREAM, Method, NET, Object, PLAYER, SOCKET, SOUND, TAPI,
+    TEXT, allocate,
     archive::{AppletInfo, ResourceFile},
-    billing, file, file_mgr, graphics, heap, helpers, image, invoke, net_mgr,
+    billing, file, file_mgr, graphics, heap, helpers, image, invoke, mem_astream, net_mgr,
     sdk::{
-        AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP, AEECLSID_NET,
-        AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AVK_CLR, AVK_END, ECLASSNOTSUPPORT, EFAILED, EINVALIDTIME, SUCCESS,
+        AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP, AEECLSID_MEMASTREAM,
+        AEECLSID_NET, AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AEECLSID_WINBMP, AVK_CLR, AVK_END, ECLASSNOTSUPPORT,
+        EFAILED, EINVALIDTIME, HTYPE_VIEWER, SUCCESS,
     },
     sound, sound_player, tapi, text_ctl,
 };
@@ -34,7 +36,8 @@ pub struct Shell {
     pub applet: u32,
     pub closing: u32,
     pub timers: u32,
-    pub tables: [u32; 18],
+    pub tables: [u32; 19],
+    pub padding: u32,
     pub dns: net_mgr::DnsThunks,
 }
 
@@ -160,6 +163,12 @@ const CLASSES: &[(u32, Constructor)] = &[
         text_ctl::new(core, state.tables[TEXT as usize], shell)
     }),
     (AEECLSID_TAPI, |core, state, _| tapi::new(core, state.tables[TAPI as usize])),
+    (AEECLSID_MEMASTREAM, |core, state, _| {
+        mem_astream::new(core, state.tables[MEMASTREAM as usize])
+    }),
+    (AEECLSID_WINBMP, |core, state, _| {
+        image::new(core, state.tables[IMAGE as usize], state.display)
+    }),
 ];
 
 const EVTFLG_ASYNC: u32 = 2;
@@ -393,7 +402,7 @@ async fn load_res_object(core: &mut ArmCore, ctx: &mut Context, this: u32, file:
         return Ok(0);
     };
     let state: Shell = read_generic(core, this)?;
-    image::new(core, state.tables[IMAGE as usize], state.display, mime, body)
+    image::from_resource(core, state.tables[IMAGE as usize], state.display, mime, body)
 }
 
 async fn free_res_data(core: &mut ArmCore, _: &mut Context, this: u32, data: u32) -> Result<()> {
@@ -459,7 +468,13 @@ stub!(cancel_alarm, "ISHELL_CancelAlarm", (this, class_id, code), 0);
 
 stub!(alarms_active, "ISHELL_AlarmsActive", (this), 0);
 
-stub!(get_handler, "ISHELL_GetHandler", (this, class_id, input), 0);
+async fn get_handler(core: &mut ArmCore, _: &mut Context, this: u32, class_id: u32, input: u32) -> Result<u32> {
+    tracing::debug!("ISHELL_GetHandler({this:#x}, {class_id:#x}, {input:#x})");
+    if class_id == HTYPE_VIEWER && read_null_terminated_string_bytes(core, input)? == b"image/bmp" {
+        return Ok(AEECLSID_WINBMP);
+    }
+    Ok(0)
+}
 
 stub!(register_handler, "ISHELL_RegisterHandler", (this, base, input, handler), 0);
 
