@@ -87,6 +87,10 @@ impl Clip {
     ) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.media.Clip::<init>({this:?}, {type:?}, {data:?})");
 
+        if data.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "buf is null").await);
+        }
+
         let _: () = jvm
             .invoke_special(&this, "org/kwis/msp/media/Clip", "<init>", "(Ljava/lang/String;)V", (r#type,))
             .await?;
