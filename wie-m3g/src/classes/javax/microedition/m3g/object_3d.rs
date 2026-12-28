@@ -12,6 +12,7 @@ use jvm_types::FieldAccessFlags;
 use rustjava_runtime::classes::java::lang::Object;
 
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::animation::AnimationProperty;
 
 use crate::classes::javax::microedition::m3g::{AnimationController, AnimationTrack, KeyframeSequence, Node};
 
@@ -47,7 +48,7 @@ impl Object3D {
         if track.is_null() {
             return Err(jvm.exception("java/lang/NullPointerException", "track").await);
         }
-        let property: i32 = jvm.get_field(&track, "javax/microedition/m3g/AnimationTrack", "property", "I").await?;
+        let property = AnimationTrack::property(jvm, &track).await?;
         if !AnimationTrack::compatible(jvm, &this, property) {
             return Err(jvm.exception("java/lang/IllegalArgumentException", "incompatible animation target").await);
         }
@@ -57,8 +58,7 @@ impl Object3D {
             if other.identity() == track.identity() {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "duplicate track").await);
             }
-            let other_property: i32 = jvm.get_field(other, "javax/microedition/m3g/AnimationTrack", "property", "I").await?;
-            if other_property == property && AnimationTrack::size(jvm, other).await? != size {
+            if AnimationTrack::property(jvm, other).await? == property && AnimationTrack::size(jvm, other).await? != size {
                 return Err(jvm.exception("java/lang/IllegalArgumentException", "incompatible keyframe sizes").await);
             }
         }
@@ -173,7 +173,7 @@ impl Object3D {
                 continue;
             }
             Self::references(jvm, &object, &mut stack).await?;
-            let mut properties = BTreeMap::<i32, Vec<f32>>::new();
+            let mut properties = BTreeMap::<AnimationProperty, Vec<f32>>::new();
             for track in Self::tracks(jvm, &object).await? {
                 let controller: ClassInstanceRef<AnimationController> = jvm
                     .get_field(
@@ -215,7 +215,7 @@ impl Object3D {
                         "Ljavax/microedition/m3g/KeyframeSequence;",
                     )
                     .await?;
-                let property: i32 = jvm.get_field(&track, "javax/microedition/m3g/AnimationTrack", "property", "I").await?;
+                let property = AnimationTrack::property(jvm, &track).await?;
                 let sample = KeyframeSequence::sample(jvm, &sequence, position).await?;
                 let result = properties.entry(property).or_insert_with(|| vec![0.0; sample.len()]);
                 for (sum, value) in result.iter_mut().zip(sample) {

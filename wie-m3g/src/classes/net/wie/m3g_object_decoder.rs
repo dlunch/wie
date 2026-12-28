@@ -5,59 +5,17 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::Object as JavaObject;
 
 use wie_jvm_support::WieJvmContext;
-
-use crate::{
-    classes::javax::microedition::m3g::{Camera, Fog, Image2D, Material, Object3D},
-    m3g_reader::{ObjectType, Reader},
+use wie_m3g_core::{
+    geometry::TriangleStrips,
+    image::PixelFormat,
+    reader::{ObjectType, Reader},
 };
 
-use super::m3g_decoder::{DecodeError, DecodeError::Invalid, M3GDecoder, Result};
+use crate::classes::javax::microedition::m3g::{Camera, Fog, Image2D, Material, Object3D};
+
+use super::m3g_decoder::{DecodeError::Invalid, M3GDecoder, Result};
 
 type Object = ClassInstanceRef<Object3D>;
-
-enum IndexEncoding {
-    Start32,
-    Start8,
-    Start16,
-    Explicit32,
-    Explicit8,
-    Explicit16,
-}
-
-impl TryFrom<i32> for IndexEncoding {
-    type Error = DecodeError;
-
-    fn try_from(value: i32) -> Result<Self> {
-        match value {
-            0 => Ok(Self::Start32),
-            1 => Ok(Self::Start8),
-            2 => Ok(Self::Start16),
-            128 => Ok(Self::Explicit32),
-            129 => Ok(Self::Explicit8),
-            130 => Ok(Self::Explicit16),
-            _ => Err(Invalid),
-        }
-    }
-}
-
-enum KeyframeEncoding {
-    Float,
-    Byte,
-    Short,
-}
-
-impl TryFrom<i32> for KeyframeEncoding {
-    type Error = DecodeError;
-
-    fn try_from(value: i32) -> Result<Self> {
-        match value {
-            0 => Ok(Self::Float),
-            1 => Ok(Self::Byte),
-            2 => Ok(Self::Short),
-            _ => Err(Invalid),
-        }
-    }
-}
 
 /// The M3G superclass whose serialized fields precede an object's own fields.
 enum Inherits {
@@ -182,60 +140,49 @@ impl M3GObjectDecoder {
     }
 
     async fn sequence(jvm: &Jvm, input: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
-        let interpolation = input.byte()?;
-        let repeat = input.byte()?;
-        let encoding = KeyframeEncoding::try_from(input.byte()?)?;
-        let duration = input.uint()? as i32;
-        let range = (input.uint()? as i32, input.uint()? as i32);
-        let size = input.uint()?;
-        let count = input.uint()?;
-        let width = match encoding {
-            KeyframeEncoding::Float => 4,
-            KeyframeEncoding::Byte => 1,
-            KeyframeEncoding::Short => 2,
-        };
-        // Check the record bounds before allocating the Java keyframe arrays.
-        if count == 0 || size > input.0.len() / count / width {
-            return Err(Invalid);
-        }
+        let keyframes = input.keyframes()?;
         let sequence = jvm
             .new_class(
                 "javax/microedition/m3g/KeyframeSequence",
                 "(III)V",
-                (count as i32, size as i32, interpolation),
+                (keyframes.times.len() as i32, keyframes.components as i32, keyframes.interpolation as i32),
             )
             .await?;
         let _: () = jvm
-            .invoke_virtual(&sequence, "javax/microedition/m3g/KeyframeSequence", "setRepeatMode", "(I)V", (repeat,))
+            .invoke_virtual(
+                &sequence,
+                "javax/microedition/m3g/KeyframeSequence",
+                "setRepeatMode",
+                "(I)V",
+                (keyframes.repeat_mode as i32,),
+            )
             .await?;
         let _: () = jvm
-            .invoke_virtual(&sequence, "javax/microedition/m3g/KeyframeSequence", "setDuration", "(I)V", (duration,))
+            .invoke_virtual(
+                &sequence,
+                "javax/microedition/m3g/KeyframeSequence",
+                "setDuration",
+                "(I)V",
+                (keyframes.duration,),
+            )
             .await?;
         let _: () = jvm
-            .invoke_virtual(&sequence, "javax/microedition/m3g/KeyframeSequence", "setValidRange", "(II)V", range)
+            .invoke_virtual(
+                &sequence,
+                "javax/microedition/m3g/KeyframeSequence",
+                "setValidRange",
+                "(II)V",
+                (keyframes.valid_first as i32, keyframes.valid_last as i32),
+            )
             .await?;
-        let mut bias = Vec::new();
-        let mut scale = Vec::new();
-        if !matches!(encoding, KeyframeEncoding::Float) {
-            for _ in 0..size {
-                bias.push(input.float()?);
-            }
-            for _ in 0..size {
-                scale.push(input.float()?);
-            }
-        }
-        let vector = jvm.instantiate_array("F", size).await?;
-        for i in 0..count {
-            let time = input.uint()? as i32;
-            let mut values = Vec::with_capacity(size);
-            for k in 0..size {
-                values.push(match encoding {
-                    KeyframeEncoding::Float => input.float()?,
-                    KeyframeEncoding::Byte => bias[k] + scale[k] * (input.byte()? as f32 / 255.0),
-                    KeyframeEncoding::Short => bias[k] + scale[k] * (u16::from_le_bytes(input.take()?) as f32 / 65535.0),
-                });
-            }
-            jvm.store_array(&vector, 0, values).await?;
+        let vector = jvm.instantiate_array("F", keyframes.components).await?;
+        for (i, (time, values)) in keyframes
+            .times
+            .into_iter()
+            .zip(keyframes.values.chunks_exact(keyframes.components))
+            .enumerate()
+        {
+            jvm.store_array(&vector, 0, values.iter().copied()).await?;
             let _: () = jvm
                 .invoke_virtual(
                     &sequence,
@@ -250,31 +197,7 @@ impl M3GObjectDecoder {
     }
 
     async fn strip(jvm: &Jvm, input: &mut Reader<'_>) -> Result<Arc<dyn ClassInstance>> {
-        let encoding = IndexEncoding::try_from(input.byte()?)?;
-        let explicit = matches!(encoding, IndexEncoding::Explicit32 | IndexEncoding::Explicit8 | IndexEncoding::Explicit16);
-        // Implicit encodings store only the first index of consecutive strips.
-        let index_count = if explicit { input.uint()? } else { 1 };
-        let mut indices = Vec::new();
-        for _ in 0..index_count {
-            indices.push(match encoding {
-                IndexEncoding::Start32 | IndexEncoding::Explicit32 => input.uint()? as i32,
-                IndexEncoding::Start8 | IndexEncoding::Explicit8 => input.byte()?,
-                IndexEncoding::Start16 | IndexEncoding::Explicit16 => u16::from_le_bytes(input.take()?) as i32,
-            });
-        }
-        let mut lengths = Vec::new();
-        for _ in 0..input.uint()? {
-            lengths.push(input.uint()? as i32);
-        }
-        if !explicit {
-            let start = indices[0] as i64;
-            let end = start + lengths.iter().map(|&length| length as i64).sum::<i64>();
-            // Reject invalid ranges before expanding them into an index array.
-            if start < 0 || end > 65536 || lengths.iter().any(|&length| length < 3) {
-                return Err(Invalid);
-            }
-            indices = (start as i32..end as i32).collect();
-        }
+        let TriangleStrips { indices, lengths } = input.triangle_strips()?;
         let values = jvm.instantiate_array("I", indices.len()).await?;
         jvm.store_array(&values, 0, indices).await?;
         let strips = jvm.instantiate_array("I", lengths.len()).await?;
@@ -294,7 +217,9 @@ impl M3GObjectDecoder {
         }
         let palette = input.bytes()?;
         let pixels = input.bytes()?;
-        let colors = Image2D::decode(format, width, height, pixels, (!palette.is_empty()).then_some(palette)).ok_or(Invalid)?;
+        let colors = PixelFormat::try_from(format)?
+            .decode(width, height, pixels, (!palette.is_empty()).then_some(palette))
+            .ok_or(Invalid)?;
         Ok(Image2D::from_pixels(jvm, format, width, height, colors).await?)
     }
 
