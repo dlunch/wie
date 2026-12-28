@@ -244,7 +244,11 @@ impl<'a> Sgs<'a> {
             });
         }
         if !values.is_empty() || !bodies.is_empty() {
-            return Err(WieError::FatalError("SGS table sizes do not match their pools".into()));
+            tracing::warn!(
+                "SGS pools hold more than their tables describe: {} symbol bytes and {} media bytes ignored",
+                values.len(),
+                bodies.len()
+            );
         }
 
         let mut files = Vec::new();
@@ -286,7 +290,7 @@ impl<'a> Sgs<'a> {
             symbols,
             media: MediaPool {
                 entries: media_entries,
-                bytes: pool.to_vec(),
+                bytes: pool[..pool.len() - bodies.len()].to_vec(),
             },
             files,
         })
