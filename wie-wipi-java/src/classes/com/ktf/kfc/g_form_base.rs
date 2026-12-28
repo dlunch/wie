@@ -136,6 +136,40 @@ impl GFormBase {
     }
 
     #[method(public)]
+    #[allow(clippy::too_many_arguments)]
+    async fn popup_message(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        title: ClassInstanceRef<String>,
+        message: ClassInstanceRef<String>,
+        timeout: i32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> JvmResult<()> {
+        tracing::debug!("com.ktf.kfc.GFormBase::popupMessage({this:?}, {title:?}, {message:?}, {timeout}, {x}, {y}, {width}, {height})");
+        let label = jvm
+            .new_class("org/kwis/msp/lwc/LabelComponent", "(Ljava/lang/String;)V", (message,))
+            .await?;
+        let dialog = jvm
+            .new_class(
+                "org/kwis/msp/lwc/DialogComponent",
+                "(Lorg/kwis/msp/lwc/Component;Ljava/lang/String;IIIII)V",
+                (label, title, 0, x, y, width, height),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&dialog, "org/kwis/msp/lwc/DialogComponent", "setTimeout", "(I)V", (timeout,))
+            .await?;
+        let _: i32 = jvm
+            .invoke_virtual(&dialog, "org/kwis/msp/lwc/DialogComponent", "doModal", "()I", ())
+            .await?;
+        Ok(())
+    }
+
+    #[method(public)]
     async fn paint_content(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, g: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormBase::paintContent({this:?}, {g:?})");
         let _: () = jvm
