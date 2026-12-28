@@ -102,7 +102,7 @@ pub async fn get_color(context: &mut Context<'_>) -> Result<i32> {
 pub async fn set_color(context: &mut Context<'_>, color: i32) -> Result<()> {
     tracing::debug!("SetColor({color})");
 
-    context.library.graphics.color = master_color(color)?;
+    context.library.graphics.color = master_color(color);
     Ok(())
 }
 
@@ -226,7 +226,7 @@ pub async fn get_clip(context: &mut Context<'_>, position: i32) -> Result<()> {
 pub async fn clear(context: &mut Context<'_>, color: i32) -> Result<()> {
     tracing::debug!("Clear({color})");
 
-    fill_screen(&mut context.library.graphics, master_color(color)?);
+    fill_screen(&mut context.library.graphics, master_color(color));
     Ok(())
 }
 
@@ -268,7 +268,7 @@ fn fill_screen(graphics: &mut Graphics, color: Color) {
 pub async fn clear_partial(context: &mut Context<'_>, x1: i32, y1: i32, x2: i32, y2: i32, color: i32) -> Result<()> {
     tracing::debug!("ClearPartial({x1}, {y1}, {x2}, {y2}, {color})");
 
-    fill_area(&mut context.library.graphics, rectangle(x1, y1, x2, y2), master_color(color)?);
+    fill_area(&mut context.library.graphics, rectangle(x1, y1, x2, y2), master_color(color));
     Ok(())
 }
 
@@ -289,7 +289,7 @@ fn fill_area(graphics: &mut Graphics, area: Clip, color: Color) {
 pub async fn put_pixel(context: &mut Context<'_>, x: i32, y: i32, color: i32) -> Result<()> {
     tracing::debug!("PutPixel({x}, {y}, {color})");
 
-    draw_pixel(&mut context.library.graphics, x, y, master_color(color)?);
+    draw_pixel(&mut context.library.graphics, x, y, master_color(color));
     Ok(())
 }
 
@@ -535,8 +535,9 @@ pub async fn set_palette(context: &mut Context<'_>, palette: i32, source: i32) -
     let vm = &mut *context.vm;
     let kind = vm.cells[cells(vm, source, 1)?.start];
     let count = match kind {
-        2 | 5 => 2,
-        3 | 6 => 4,
+        2 => 1,
+        3 | 5 => 2,
+        6 => 4,
         4 | 7 => 16,
         8 => 256,
         _ => return Err(WieError::Unimplemented(format!("palette type {kind}"))),

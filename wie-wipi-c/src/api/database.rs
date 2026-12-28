@@ -1,10 +1,10 @@
-use alloc::{string::String, vec};
+use alloc::{string::String, vec, vec::Vec};
 use core::mem::size_of;
 
 use bytemuck::{Pod, Zeroable};
 use wipi_types::wipic::WIPICError;
 
-use wie_backend::normalize_guest_path;
+use wie_backend::{RecordId, normalize_guest_path};
 use wie_util::{Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{WIPICContext, WIPICMethodResult};
@@ -18,6 +18,11 @@ struct DatabaseHandle {
     magic: u32,
     record_size: u32,
     name_length: u32,
+}
+
+struct Record {
+    id: RecordId,
+    data: Vec<u8>,
 }
 
 pub async fn open(context: &mut dyn WIPICContext, name: u32, record_size: i32, create: i32, mode: i32) -> WIPICMethodResult<i32> {
@@ -203,6 +208,62 @@ pub async fn list_records(context: &mut dyn WIPICContext, db_id: i32, buffer: u3
     Ok(ids.len() as i32)
 }
 
+pub async fn sort_records(context: &mut dyn WIPICContext, db_id: i32, buffer: u32, length: i32, compare: u32, filter: u32) -> WIPICMethodResult<i32> {
+    tracing::debug!("MC_dbSortRecords({db_id:#x}, {buffer:#x}, {length}, {compare:#x}, {filter:#x})");
+    let Some((handle, name)) = load_handle(context, db_id)? else {
+        return Err(WIPICError::BadFileDescriptor.into());
+    };
+    if buffer == 0 || length <= 0 {
+        return Err(WIPICError::Invalid.into());
+    }
+    let system = context.system().clone();
+    let database = system.platform().database_repository().open(&name, system.pid()).await?;
+    let mut ids = database.get_record_ids().await?;
+    ids.retain(|id| *id != 0);
+    ids.sort_unstable();
+    let mut records = Vec::with_capacity(ids.len());
+    for id in ids {
+        let data = database.get(id).await?.ok_or(WIPICError::Error)?;
+        records.push(Record { id, data });
+    }
+
+    let record_address = context.alloc_raw(handle.record_size)?;
+    let previous_address = context.alloc_raw(handle.record_size)?;
+    let mut sorted: Vec<Record> = Vec::with_capacity(records.len());
+    for record in records {
+        context.write_bytes(record_address, &record.data)?;
+        if filter != 0 && context.call_function(filter, &[record_address]).await? == 0 {
+            continue;
+        }
+        let mut position = sorted.len();
+        while position > 0 {
+            let previous = &sorted[position - 1];
+            let precedes = if compare == 0 {
+                record.data < previous.data
+            } else {
+                context.write_bytes(previous_address, &previous.data)?;
+                // Unlike a qsort comparator, a positive result places the first record before the second.
+                context.call_function(compare, &[record_address, previous_address]).await? as i32 > 0
+            };
+            if !precedes {
+                break;
+            }
+            position -= 1;
+        }
+        sorted.insert(position, record);
+    }
+    context.free_raw(previous_address, handle.record_size)?;
+    context.free_raw(record_address, handle.record_size)?;
+
+    if (length as usize) < sorted.len() {
+        return Err(WIPICError::InsufficientBufferSize.into());
+    }
+    for (index, record) in sorted.iter().enumerate() {
+        write_generic(context, buffer + (index * size_of::<u32>()) as u32, record.id)?;
+    }
+    Ok(sorted.len() as i32)
+}
+
 pub async fn get_access_mode(context: &mut dyn WIPICContext, name: u32) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_dbGetAccessMode({name:#x})");
     let Some(name) = read_name(context, name)? else {
@@ -269,11 +330,14 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, System};
     use wie_util::{ByteRead, ByteWrite, Result, read_generic};
 
-    use crate::test_context::{TestContext, guest_result};
+    use crate::{
+        MethodImpl, WIPICContext, WIPICMethodResult,
+        test_context::{TestContext, guest_result},
+    };
 
     use super::{
         close, delete, delete_record, get_access_mode, get_number_of_records, get_record_size, insert_record, list_records, open, select_record,
-        update_record,
+        sort_records, update_record,
     };
 
     #[futures_test::test]
@@ -366,6 +430,42 @@ mod tests {
         assert_eq!(guest_result(delete(&mut context, 0x1000, 2).await), Ok(0));
         assert_eq!(guest_result(insert_record(&mut context, shared, 0x2000, 4).await), Err(WIPICError::Error));
         assert_eq!(guest_result(close(&mut context, shared).await), Ok(0));
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn records_sort_by_bytes_or_by_guest_compare_and_filter() -> Result<()> {
+        async fn descending(context: &mut dyn WIPICContext, first: u32, second: u32) -> WIPICMethodResult<i32> {
+            let first: [u8; 2] = read_generic(context, first)?;
+            let second: [u8; 2] = read_generic(context, second)?;
+            Ok(if first > second { 1 } else { -1 })
+        }
+        async fn starts_with_0x11(context: &mut dyn WIPICContext, record: u32) -> WIPICMethodResult<i32> {
+            let record: [u8; 2] = read_generic(context, record)?;
+            Ok((record[0] == 0x11) as i32)
+        }
+
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        context.functions.push((0x3000, descending.into_body().into()));
+        context.functions.push((0x3100, starts_with_0x11.into_body().into()));
+        context.write_bytes(0x1000, b"db\0")?;
+        let db = guest_result(open(&mut context, 0x1000, 2, 1, 1).await).unwrap();
+        for record in [[0x33, 0x22], [0x11, 0x22], [0x22, 0xff], [0x11, 0xff]] {
+            context.write_bytes(0x2000, &record)?;
+            guest_result(insert_record(&mut context, db, 0x2000, 2).await).unwrap();
+        }
+
+        assert_eq!(guest_result(sort_records(&mut context, db, 0x2200, 4, 0, 0).await), Ok(4));
+        assert_eq!(read_generic::<[u32; 4], _>(&context, 0x2200)?, [2, 4, 3, 1]);
+        assert_eq!(guest_result(sort_records(&mut context, db, 0x2200, 4, 0x3000, 0).await), Ok(4));
+        assert_eq!(read_generic::<[u32; 4], _>(&context, 0x2200)?, [1, 3, 4, 2]);
+        assert_eq!(guest_result(sort_records(&mut context, db, 0x2200, 2, 0, 0x3100).await), Ok(2));
+        assert_eq!(read_generic::<[u32; 2], _>(&context, 0x2200)?, [2, 4]);
+        assert_eq!(
+            guest_result(sort_records(&mut context, db, 0x2200, 3, 0, 0).await),
+            Err(WIPICError::InsufficientBufferSize)
+        );
         Ok(())
     }
 }

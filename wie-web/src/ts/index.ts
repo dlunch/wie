@@ -86,6 +86,10 @@ const main = async () => {
         window.alert(t("appFileDamaged"));
         return;
       }
+      if (error instanceof Error && error.name === "DrmProtected") {
+        window.alert(t("appDrmProtected"));
+        return;
+      }
       failed = true;
       const failure = rustPanic ?? error;
       const panicked = rustPanic !== undefined;

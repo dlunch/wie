@@ -1,0 +1,19 @@
+[package]
+name = "wie-wipi-c-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+tracing = { workspace = true }
+
+jvm = { workspace = true }
+wipi-types = { workspace = true }
+
+wie-backend = { workspace = true }
+wie-core-arm = { workspace = true }
+wie-util = { workspace = true }
+wie-wipi-c = { workspace = true }
