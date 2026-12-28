@@ -4,10 +4,7 @@ use core::{cmp::Ordering, ops::Range};
 use wie_util::{Result, WieError};
 
 use super::Context;
-use crate::vm::Vm;
-
-// FreeMemSize is identical across the SDK handset profiles.
-const HEAP_BYTES: usize = 0x0f0000;
+use crate::vm::{HEAP_BYTES, Vm};
 
 /// Integer buffers the script allocates with MallocInt, placed after its static cells.
 #[derive(Default)]

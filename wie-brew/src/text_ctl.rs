@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use core::mem::size_of;
 
 use bytemuck::{Pod, Zeroable, cast_slice};
@@ -40,6 +41,22 @@ pub fn new(core: &mut ArmCore, vt: u32, shell: u32) -> Result<u32> {
     )
 }
 
+fn replace_text(core: &mut ArmCore, shell: u32, this: u32, mut text: Vec<u16>) -> Result<u32> {
+    let mut ctl: TextCtl = read_generic(core, this)?;
+    text.truncate(ctl.max_chars as usize);
+    text.push(0);
+    let bytes = cast_slice(&text);
+    let ptr = helpers::malloc(core, shell, bytes.len() as u32)?;
+    if ptr == 0 {
+        return Ok(0);
+    }
+    core.write_bytes(ptr, bytes)?;
+    helpers::free(core, shell, ctl.text)?;
+    ctl.text = ptr;
+    write_generic(core, this, ctl)?;
+    Ok(1)
+}
+
 pub const METHODS: &[Method] = methods![
     add_ref,
     release,
@@ -80,26 +97,15 @@ async fn release(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32
 
 async fn handle_event(core: &mut ArmCore, ctx: &mut Context, this: u32, event: u32, key: u32, data: u32) -> Result<u32> {
     tracing::debug!("ITEXTCTL_HandleEvent({this:#x}, {event:#x}, {key:#x}, {data:#x})");
-    let mut ctl: TextCtl = read_generic(core, this)?;
+    let ctl: TextCtl = read_generic(core, this)?;
     if ctl.active == 0 || event != EVT_KEY || !(AVK_0..=AVK_POUND).contains(&key) {
         return Ok(0);
     }
     let previous = helpers::wide_string(core, ctl.text)?;
-    if let Some(input) = ctx.system.platform().text_input(&previous).await {
-        let mut text = helpers::encode_wide(&input);
-        text.truncate(ctl.max_chars as usize);
-        text.push(0);
-        let bytes = cast_slice(&text);
-        let ptr = helpers::malloc(core, ctx.shell, bytes.len() as u32)?;
-        if ptr == 0 {
-            return Ok(0);
-        }
-        core.write_bytes(ptr, bytes)?;
-        helpers::free(core, ctx.shell, ctl.text)?;
-        ctl.text = ptr;
-        write_generic(core, this, ctl)?;
-    }
-    Ok(1)
+    let Some(input) = ctx.system.platform().text_input(&previous).await else {
+        return Ok(1);
+    };
+    replace_text(core, ctx.shell, this, helpers::encode_wide(&input))
 }
 
 async fn redraw(core: &mut ArmCore, ctx: &mut Context, this: u32) -> Result<u32> {
@@ -136,13 +142,42 @@ stub!(set_properties, "ITEXTCTL_SetProperties", (this, properties));
 
 stub!(get_properties, "ITEXTCTL_GetProperties", (this), 0);
 
-stub!(reset, "ITEXTCTL_Reset", (this));
+async fn reset(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<()> {
+    tracing::debug!("ITEXTCTL_Reset({this:#x})");
+    let mut ctl: TextCtl = read_generic(core, this)?;
+    ctl.active = 0;
+    write_generic(core, ctl.text, 0u16)?;
+    write_generic(core, this, ctl)
+}
 
 stub!(set_title, "ITEXTCTL_SetTitle", (this, resource, id, title), 0);
 
-stub!(set_text, "ITEXTCTL_SetText", (this, text, len), 0);
+async fn set_text(core: &mut ArmCore, ctx: &mut Context, this: u32, text: u32, length: u32) -> Result<u32> {
+    tracing::debug!("ITEXTCTL_SetText({this:#x}, {text:#x}, {length:#x})");
+    let mut units = Vec::new();
+    // A negative length selects the whole string; as an unsigned value it exceeds every string.
+    while (units.len() as u32) < length {
+        let unit: u16 = read_generic(core, text + (units.len() * size_of::<u16>()) as u32)?;
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    replace_text(core, ctx.shell, this, units)
+}
 
-stub!(get_text, "ITEXTCTL_GetText", (this, buffer, len), 0);
+async fn get_text(core: &mut ArmCore, _: &mut Context, this: u32, buffer: u32, max_chars: u32) -> Result<u32> {
+    tracing::debug!("ITEXTCTL_GetText({this:#x}, {buffer:#x}, {max_chars:#x})");
+    if max_chars == 0 {
+        return Ok(0);
+    }
+    let ctl: TextCtl = read_generic(core, this)?;
+    // The limit includes the terminator.
+    let size = helpers::wide_length(core, ctl.text)?.min(max_chars - 1) * size_of::<u16>() as u32;
+    core.copy_bytes(buffer, ctl.text, size)?;
+    write_generic(core, buffer + size, 0u16)?;
+    Ok(1)
+}
 
 async fn get_text_ptr(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
     tracing::debug!("ITEXTCTL_GetTextPtr({this:#x})");
@@ -174,4 +209,41 @@ async fn set_input_mode(core: &mut ArmCore, _: &mut Context, this: u32, mode: u3
         write_generic(core, this, ctl)?;
     }
     Ok(ctl.mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+
+    use bytemuck::Zeroable;
+
+    use test_utils::TestPlatform;
+    use wie_backend::{DefaultTaskRunner, System};
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::{Result, read_generic, write_generic};
+
+    use crate::{Context, allocate, shell::Shell};
+
+    use super::{get_text, new, set_max_size, set_text};
+
+    #[futures_test::test]
+    async fn text_length_limits() -> Result<()> {
+        let mut core = ArmCore::new(Default::default())?;
+        Allocator::init(&mut core)?;
+        let shell = allocate(&mut core, Shell::zeroed())?;
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut ctx = Context { system, shell };
+        let ctl = new(&mut core, 0, shell)?;
+        let text = Allocator::alloc(&mut core, 12)?;
+        let buffer = Allocator::alloc(&mut core, 12)?;
+        write_generic(&mut core, text, [1u16, 2, 3, 4, 5, 0])?;
+        set_max_size(&mut core, &mut ctx, ctl, 4).await?;
+        for (length, max_chars, expected) in [(-1i32, 6, [1u16, 2, 3, 4, 0, 9]), (9, 3, [1, 2, 0, 9, 9, 9]), (2, 6, [1, 2, 0, 9, 9, 9])] {
+            write_generic(&mut core, buffer, [9u16; 6])?;
+            assert_eq!(set_text(&mut core, &mut ctx, ctl, text, length as u32).await?, 1);
+            assert_eq!(get_text(&mut core, &mut ctx, ctl, buffer, max_chars).await?, 1);
+            assert_eq!(read_generic::<[u16; 6], _>(&core, buffer)?, expected);
+        }
+        Ok(())
+    }
 }

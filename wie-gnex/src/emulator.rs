@@ -132,29 +132,16 @@ impl GnexEmulator {
         let companions = files
             .into_iter()
             .filter_map(|(path, data)| Some((path.strip_prefix(directory)?.into(), data)));
-        Self::load(
-            platform,
-            Self::sgs_id(&name),
-            &bytes,
-            companions.chain(additional_archives.into_iter().flatten()),
-            options,
-        )
+        Self::load(platform, &bytes, companions.chain(additional_archives.into_iter().flatten()), options)
     }
 
     pub fn from_sgs(
         platform: Box<dyn Platform>,
-        filename: &str,
         bytes: &[u8],
         additional_archives: Vec<BTreeMap<String, Vec<u8>>>,
         options: Options,
     ) -> Result<Self> {
-        Self::load(
-            platform,
-            Self::sgs_id(filename),
-            bytes,
-            additional_archives.into_iter().flatten(),
-            options,
-        )
+        Self::load(platform, bytes, additional_archives.into_iter().flatten(), options)
     }
 
     fn member(files: &BTreeMap<String, Vec<u8>>) -> Result<(&String, &Vec<u8>)> {
@@ -173,8 +160,8 @@ impl GnexEmulator {
     }
 
     pub fn archive_id(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-        let (name, _) = Self::member(files).ok()?;
-        Some(Self::sgs_id(name).into())
+        let (_, data) = Self::member(files).ok()?;
+        Self::sgs_id(data).ok()
     }
 
     pub fn archive_title(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
@@ -182,21 +169,25 @@ impl GnexEmulator {
         Self::sgs_title(name, data).ok()
     }
 
-    pub fn sgs_id(filename: &str) -> &str {
-        let name = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
-        name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map_or(name, |(stem, _)| stem)
+    pub fn sgs_id(bytes: &[u8]) -> Result<String> {
+        Sgs::id(bytes)
     }
 
     pub fn sgs_title(filename: &str, bytes: &[u8]) -> Result<String> {
         let title = Sgs::title(bytes)?;
-        Ok(if title.is_empty() { Self::sgs_id(filename).into() } else { title })
+        if !title.is_empty() {
+            return Ok(title);
+        }
+        let name = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+        Ok(name.rsplit_once('.').map_or(name, |(stem, _)| stem).into())
     }
 
-    fn load(platform: Box<dyn Platform>, pid: &str, bytes: &[u8], files: impl Iterator<Item = (String, Vec<u8>)>, options: Options) -> Result<Self> {
+    fn load(platform: Box<dyn Platform>, bytes: &[u8], files: impl Iterator<Item = (String, Vec<u8>)>, options: Options) -> Result<Self> {
         let mut sgs = Sgs::parse(bytes)?;
         let (class, (width, height)) = sgs.screen(options.screen_size)?;
         platform.screen().resize(width, height)?;
-        let system = System::new(platform, pid, pid, DefaultTaskRunner);
+        let pid = Sgs::id(bytes)?;
+        let system = System::new(platform, &pid, &pid, DefaultTaskRunner);
         for (name, bytes) in sgs.files.drain(..).chain(files) {
             let path = name.to_ascii_lowercase();
             system
