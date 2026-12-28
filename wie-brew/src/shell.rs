@@ -1,11 +1,11 @@
-use alloc::{vec, vec::Vec};
+use alloc::{format, vec, vec::Vec};
 use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 
 use wie_backend::System;
 use wie_core_arm::{Allocator, ArmCore};
-use wie_util::{ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
+use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{
     AppletVtable, BILL, Context, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, Method, NET, Object, PLAYER, SOCKET, SOUND, TAPI, TEXT, allocate,
@@ -13,7 +13,7 @@ use crate::{
     billing, file, file_mgr, graphics, heap, helpers, image, invoke, net_mgr,
     sdk::{
         AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP, AEECLSID_NET,
-        AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AVK_CLR, AVK_END, ECLASSNOTSUPPORT, EINVALIDTIME, SUCCESS,
+        AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AVK_CLR, AVK_END, ECLASSNOTSUPPORT, EFAILED, EINVALIDTIME, SUCCESS,
     },
     sound, sound_player, tapi, text_ctl,
 };
@@ -337,7 +337,18 @@ async fn cancel_timer(core: &mut ArmCore, _: &mut Context, this: u32, callback: 
     Ok(SUCCESS)
 }
 
-stub!(get_timer_expiration, "ISHELL_GetTimerExpiration", (this, callback, user), 0);
+async fn get_timer_expiration(core: &mut ArmCore, ctx: &mut Context, this: u32, callback: u32, user: u32) -> Result<u32> {
+    tracing::debug!("ISHELL_GetTimerExpiration({this:#x}, {callback:#x}, {user:#x})");
+    let mut ptr: u32 = read_generic(core, this + offset_of!(Shell, timers) as u32)?;
+    while ptr != 0 {
+        let timer: Timer = read_generic(core, ptr)?;
+        if timer.owner == this && timer.callback == callback && timer.args[0] == user {
+            return Ok(timer.deadline.saturating_sub(ctx.system.platform().now().raw()) as u32);
+        }
+        ptr = timer.next;
+    }
+    Ok(0)
+}
 
 stub!(create_dialog, "ISHELL_CreateDialog", (this, file, id, info), 0);
 
@@ -410,9 +421,29 @@ async fn send_event(core: &mut ArmCore, ctx: &mut Context, this: u32, flags: u32
 
 stub!(beep, "ISHELL_Beep", (this, beep, loud), 0);
 
-stub!(get_prefs, "ISHELL_GetPrefs", (this, class_id, version, prefs, size), 0);
+async fn get_prefs(core: &mut ArmCore, ctx: &mut Context, this: u32, class_id: u32, version: u32, prefs: u32, size: u32) -> Result<u32> {
+    tracing::debug!("ISHELL_GetPrefs({this:#x}, {class_id:#x}, {version:#x}, {prefs:#x}, {size:#x})");
+    let system = &ctx.system;
+    let name = format!("prefs-{class_id:08x}");
+    let store = system.platform().database_repository().open(&name, system.pid()).await?;
+    let Some(data) = store.get(version).await? else {
+        return Ok(EFAILED);
+    };
+    core.write_bytes(prefs, &data[..data.len().min(size as usize)])?;
+    Ok(SUCCESS)
+}
 
-stub!(set_prefs, "ISHELL_SetPrefs", (this, class_id, version, prefs, size), 0);
+async fn set_prefs(core: &mut ArmCore, ctx: &mut Context, this: u32, class_id: u32, version: u32, prefs: u32, size: u32) -> Result<u32> {
+    tracing::debug!("ISHELL_SetPrefs({this:#x}, {class_id:#x}, {version:#x}, {prefs:#x}, {size:#x})");
+    let mut data = vec![0; size as usize];
+    core.read_bytes(prefs, &mut data)?;
+    let system = &ctx.system;
+    let name = format!("prefs-{class_id:08x}");
+    system.platform().database_repository().create(&name, system.pid()).await?;
+    let mut store = system.platform().database_repository().open(&name, system.pid()).await?;
+    store.set(version, &data).await?;
+    Ok(SUCCESS)
+}
 
 stub!(get_item_style, "ISHELL_GetItemStyle", (this, kind, normal, selected));
 
@@ -468,4 +499,62 @@ async fn load_res_data_ex(core: &mut ArmCore, ctx: &mut Context, this: u32, file
         return Ok(0);
     }
     copy_resource(core, this, data, buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+
+    use bytemuck::Zeroable;
+
+    use test_utils::{TestClock, TestPlatform};
+    use wie_backend::{DefaultTaskRunner, System};
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::{Result, read_generic, write_generic};
+
+    use crate::{
+        Context, allocate,
+        sdk::{EFAILED, SUCCESS},
+    };
+
+    use super::{Shell, get_prefs, get_timer_expiration, set_prefs, set_timer};
+
+    fn context(platform: TestPlatform) -> Result<(ArmCore, Context)> {
+        let mut core = ArmCore::new(Default::default())?;
+        Allocator::init(&mut core)?;
+        let shell = allocate(&mut core, Shell::zeroed())?;
+        let system = System::new(Box::new(platform), "test-pid", "test-aid", DefaultTaskRunner);
+        Ok((core, Context { system, shell }))
+    }
+
+    #[futures_test::test]
+    async fn timer_expiration_counts_down_to_zero() -> Result<()> {
+        let clock = TestClock::new();
+        let (mut core, mut ctx) = context(TestPlatform::with_clock(clock.clone()))?;
+        let shell = ctx.shell;
+        set_timer(&mut core, &mut ctx, shell, 50, 0x1000, 1).await?;
+        set_timer(&mut core, &mut ctx, shell, 100, 0x1000, 2).await?;
+        clock.advance(30);
+        assert_eq!(get_timer_expiration(&mut core, &mut ctx, shell, 0x1000, 2).await?, 70);
+        assert_eq!(get_timer_expiration(&mut core, &mut ctx, shell, 0x2000, 2).await?, 0);
+        clock.advance(100);
+        assert_eq!(get_timer_expiration(&mut core, &mut ctx, shell, 0x1000, 2).await?, 0);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn prefs_are_kept_per_class_and_version() -> Result<()> {
+        let (mut core, mut ctx) = context(TestPlatform::new())?;
+        let shell = ctx.shell;
+        let prefs = Allocator::alloc(&mut core, 8)?;
+        write_generic(&mut core, prefs, [1u32, 2])?;
+        assert_eq!(set_prefs(&mut core, &mut ctx, shell, 0x0100_0000, 1, prefs, 8).await?, SUCCESS);
+        write_generic(&mut core, prefs, [3u32, 4])?;
+        for (class_id, version) in [(0x0100_0000, 2), (0x0100_0001, 1)] {
+            assert_eq!(get_prefs(&mut core, &mut ctx, shell, class_id, version, prefs, 8).await?, EFAILED);
+        }
+        assert_eq!(get_prefs(&mut core, &mut ctx, shell, 0x0100_0000, 1, prefs, 4).await?, SUCCESS);
+        assert_eq!(read_generic::<[u32; 2], _>(&core, prefs)?, [1, 4]);
+        Ok(())
+    }
 }
