@@ -265,12 +265,12 @@ fn draw_string(context: &mut Context<'_>, x: i32, y: i32, string: i32, style: Te
         2 => width,
         _ => 0,
     });
-    let fore = master_color(style.fore)?;
+    let fore = master_color(style.fore);
     let graphics = &mut context.library.graphics;
     let clip = graphics.clip;
     let canvas = graphics.canvas();
     if solid && style.back != 4 {
-        canvas.fill_rect(x, y, width as u32, height as u32, master_color(style.back)?, clip);
+        canvas.fill_rect(x, y, width as u32, height as u32, master_color(style.back), clip);
     }
     if fore.a != 0 {
         let font = context.system.platform().font();

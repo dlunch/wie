@@ -441,6 +441,10 @@ export const initializeLibrary = async (backend: Wie, launchApp: (app: LibraryAp
             failures.push(`${file.name}: ${t("archiveDamaged")}`);
             continue;
           }
+          if (error instanceof Error && error.name === "DrmProtected") {
+            failures.push(`${file.name}: ${t("appDrmProtected")}`);
+            continue;
+          }
           failures.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }

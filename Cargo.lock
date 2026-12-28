@@ -7419,6 +7419,7 @@ dependencies = [
  "adler2",
  "async-task",
  "async-trait",
+ "bitflags 2.13.2",
  "bytemuck",
  "event-listener",
  "futures-test",
@@ -7433,6 +7434,7 @@ dependencies = [
  "smaf-player",
  "spin",
  "test-utils",
+ "tracing",
  "wie-core-arm-aot",
  "wie-util",
  "zip",
@@ -7445,6 +7447,7 @@ dependencies = [
  "bytemuck",
  "encoding_rs",
  "futures",
+ "futures-test",
  "jiff",
  "test-utils",
  "tracing",
@@ -7520,12 +7523,14 @@ dependencies = [
  "encoding_rs",
  "event-listener",
  "futures",
+ "glam",
  "jiff",
  "libm",
  "spin",
  "test-utils",
  "tracing",
  "wie-backend",
+ "wie-m3g-core",
  "wie-util",
 ]
 
@@ -7590,6 +7595,7 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7631,6 +7637,7 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
 ]
@@ -7650,8 +7657,20 @@ dependencies = [
  "tracing",
  "wie-backend",
  "wie-jvm-support",
+ "wie-m3g-core",
  "wie-midp",
  "wie-util",
+]
+
+[[package]]
+name = "wie-m3g-core"
+version = "0.3.7"
+dependencies = [
+ "bitflags 2.13.2",
+ "glam",
+ "libm",
+ "miniz_oxide 0.9.1",
+ "wie-backend",
 ]
 
 [[package]]
@@ -7695,6 +7714,7 @@ dependencies = [
  "glam",
  "jvm",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -7722,6 +7742,7 @@ dependencies = [
  "wie-skvm",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7739,6 +7760,7 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -7797,6 +7819,20 @@ dependencies = [
  "wie-backend",
  "wie-micro3d",
  "wie-util",
+ "wipi-types",
+]
+
+[[package]]
+name = "wie-wipi-c-runtime"
+version = "0.3.7"
+dependencies = [
+ "async-trait",
+ "jvm",
+ "tracing",
+ "wie-backend",
+ "wie-core-arm",
+ "wie-util",
+ "wie-wipi-c",
  "wipi-types",
 ]
 

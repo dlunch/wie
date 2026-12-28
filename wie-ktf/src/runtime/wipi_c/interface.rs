@@ -44,6 +44,10 @@ pub fn get_micro3d_interface(core: &mut ArmCore) -> Result<u32> {
     write_methods(core, WIPICTableId::Micro3D, method_table::get_micro3d_method_table())
 }
 
+pub fn get_mn_wipic_interface(core: &mut ArmCore) -> Result<u32> {
+    write_methods(core, WIPICTableId::Mn, method_table::get_mn_method_table())
+}
+
 fn write_interface<T: Pod>(context: &mut dyn WIPICContext, interface: T) -> Result<u32> {
     let address = context.alloc_raw(size_of_val(&interface) as u32)?;
     write_generic(context, address, interface)?;

@@ -1,6 +1,9 @@
 mod inflate;
 
 use alloc::{boxed::Box, vec, vec::Vec};
+use core::array;
+
+use bitflags::bitflags;
 
 use wie_util::{Result, WieError};
 
@@ -16,12 +19,19 @@ struct Header {
     width: usize,
     height: usize,
     steps: Option<u8>,
+    palette: [[u8; 3]; 256],
 }
 
 impl Header {
     fn parse(mut records: &[u8]) -> Option<Self> {
         let mut dimensions = None;
         let mut steps = None;
+        let mut palette = array::from_fn(|pixel| {
+            let pixel = pixel as u8;
+            let r = pixel >> 5;
+            let g = (pixel >> 2) & 7;
+            [(r << 5) | (r << 2) | (r >> 1), (g << 5) | (g << 2) | (g >> 1), (pixel & 3) * 85]
+        });
         while !records.is_empty() {
             let &[tag, length] = records.split_off(..2)?.as_array()?;
             let data = records.split_off(..usize::from(length))?;
@@ -29,22 +39,39 @@ impl Header {
                 (1, &[w, h, 8, ..]) if w != 0 && h != 0 && matches!(length, 8 | 10 | 12) && dimensions.is_none() => {
                     dimensions = Some((usize::from(w), usize::from(h)));
                 }
-                (2, [_, mode]) if mode & 0x60 == 0 => (),
+                (2, [_, mode]) if mode & 0x40 == 0 => (),
                 (3, &[count, _, _]) if count != 0 && steps.is_none() => steps = Some(count),
+                // The 768 bytes of a palette wrap the one-byte record length to 0.
+                (3, []) => palette = *records.split_off(..768)?.as_chunks().0.as_array()?,
                 (10, [hi, lo]) if [*hi, *lo] != [0, 0] => (),
                 (0xff, [_, _]) => (),
                 _ => return None,
             }
         }
         let (width, height) = dimensions?;
-        Some(Self { width, height, steps })
+        Some(Self {
+            width,
+            height,
+            steps,
+            palette,
+        })
     }
 }
 
 struct StoredImage {
     width: usize,
+    height: usize,
     key: u8,
     pixels: Vec<u8>,
+}
+
+bitflags! {
+    #[derive(Clone, Copy, Debug)]
+    struct PlacementFlags: u8 {
+        const FLIP_VERTICAL = 0x10;
+        const FLIP_HORIZONTAL = 0x20;
+        const NEGATIVE_X = 0x80;
+    }
 }
 
 fn read_step(header: &Header, images: &[Option<StoredImage>], step: &[u8], frame: &mut Option<Vec<u8>>) -> Option<()> {
@@ -52,23 +79,43 @@ fn read_step(header: &Header, images: &[Option<StoredImage>], step: &[u8], frame
     // Validate every step, but only paint the first one.
     let mut canvas = frame.is_none().then(|| frame.insert(vec![background; header.width * header.height]));
     for _ in 0..count {
-        let (&[0, 5, index, 0, mode @ (0 | 2), x, y], rest) = commands.split_first_chunk()? else {
-            return None;
-        };
-        commands = rest;
-        let image = images.get(usize::from(index))?.as_ref()?;
-        let (x, y) = (usize::from(x), usize::from(y));
-        let Some(canvas) = &mut canvas else { continue };
-        let width = image.width.min(header.width.saturating_sub(x));
-        if width == 0 {
+        let &[tag, length] = commands.split_off(..2)?.as_array()?;
+        let data = commands.split_off(..usize::from(length))?;
+        if tag != 0 {
+            // 0x21 ranks the stored images by area, which does not affect the picture.
+            if tag != 0x21 {
+                tracing::warn!("Unknown SAF step command {tag:#x}");
+            }
             continue;
         }
-        for (dy, row) in image.pixels.chunks_exact(image.width).take(header.height.saturating_sub(y)).enumerate() {
-            let start = (y + dy) * header.width + x;
-            for (dst, &src) in canvas[start..start + width].iter_mut().zip(row) {
-                if mode == 0 || src != image.key {
-                    *dst = src;
-                }
+        let &[index, flags, mode @ (0 | 2), x, y] = data else {
+            return None;
+        };
+        let image = images.get(usize::from(index))?.as_ref()?;
+        let flags = PlacementFlags::from_bits_retain(flags);
+        if !PlacementFlags::all().contains(flags) {
+            tracing::warn!("Unknown SAF placement flags {flags:?}");
+        }
+        let Some(canvas) = &mut canvas else { continue };
+        let left = if flags.contains(PlacementFlags::NEGATIVE_X) {
+            -isize::from(x)
+        } else {
+            isize::from(x)
+        };
+        let top = usize::from(y);
+        for (offset, &pixel) in image.pixels.iter().enumerate() {
+            let mut column = offset % image.width;
+            let mut row = offset / image.width;
+            if flags.contains(PlacementFlags::FLIP_HORIZONTAL) {
+                column = image.width - 1 - column;
+            }
+            if flags.contains(PlacementFlags::FLIP_VERTICAL) {
+                row = image.height - 1 - row;
+            }
+            let Some(x) = column.checked_add_signed(left) else { continue };
+            let y = top + row;
+            if x < header.width && y < header.height && (mode == 0 || pixel != image.key) {
+                canvas[y * header.width + x] = pixel;
             }
         }
     }
@@ -87,7 +134,7 @@ fn first_frame(mut data: &[u8]) -> Option<VecImageBuffer<ArgbPixel>> {
     let header = Header::parse(data.split_off(..usize::from(u16::from_be_bytes([hi, lo])))?)?;
     let (0x0b, table) = chunk(&mut data)? else { return None };
     let tables = Tables::shared(table)?;
-    let mut images: [Option<StoredImage>; 128] = core::array::from_fn(|_| None);
+    let mut images: [Option<StoredImage>; 128] = array::from_fn(|_| None);
     let mut frame = None;
     let mut steps = 0u8;
     loop {
@@ -101,6 +148,7 @@ fn first_frame(mut data: &[u8]) -> Option<VecImageBuffer<ArgbPixel>> {
                 let pixels = tables.inflate(data.split_off(..usize::from(length))?, usize::from(w) * usize::from(h))?;
                 images[index] = Some(StoredImage {
                     width: usize::from(w),
+                    height: usize::from(h),
                     key,
                     pixels,
                 });
@@ -116,9 +164,8 @@ fn first_frame(mut data: &[u8]) -> Option<VecImageBuffer<ArgbPixel>> {
     let colors = frame?
         .into_iter()
         .map(|pixel| {
-            let r = pixel >> 5;
-            let g = (pixel >> 2) & 7;
-            u32::from_be_bytes([255, (r << 5) | (r << 2) | (r >> 1), (g << 5) | (g << 2) | (g >> 1), (pixel & 3) * 85])
+            let [r, g, b] = header.palette[usize::from(pixel)];
+            u32::from_be_bytes([255, r, g, b])
         })
         .collect();
     Some(VecImageBuffer::from_raw(header.width as u32, header.height as u32, colors))
@@ -145,5 +192,15 @@ mod tests {
             pixels,
             [background, [255, 255, 0, 255], background, background, [255, 0, 0, 0], [255, 0, 255, 0]]
         );
+    }
+
+    #[test]
+    fn compose_saf_with_palette_and_transformed_images() {
+        let image = decode_image(include_bytes!("saf/transforms.saf")).unwrap();
+        assert_eq!((image.width(), image.height()), (5, 2));
+        let pixels = image.colors().into_iter().map(|c| [c.r, c.g, c.b]).collect::<Vec<_>>();
+        let [a, b, c, d] = [[10, 11, 12], [20, 21, 22], [30, 31, 32], [40, 41, 42]];
+        // The stored image is a b / c d: its right column, then flipped vertically, then horizontally.
+        assert_eq!(pixels, [b, c, d, b, a, d, a, b, d, c]);
     }
 }

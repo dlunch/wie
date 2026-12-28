@@ -248,10 +248,10 @@ impl DataBase {
 
         let _: () = jvm
             .invoke_static(
-                "javax/microedition/rms/RecordStore",
-                "deleteRecordStore",
-                "(Ljava/lang/String;)V",
-                (data_base_name,),
+                "org/kwis/msp/db/DataBase",
+                "deleteDataBase",
+                "(Ljava/lang/String;I)V",
+                (data_base_name, 0),
             )
             .await?;
 
@@ -259,10 +259,23 @@ impl DataBase {
     }
 
     #[method(name = "deleteDataBase", public, static)]
-    async fn delete_data_base_with_flag(_: &Jvm, _: &mut WieJvmContext, data_base_name: ClassInstanceRef<String>, flag: i32) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.db.DataBase::deleteDataBase({data_base_name:?}, {flag})");
+    async fn delete_data_base_with_flag(jvm: &Jvm, _: &mut WieJvmContext, data_base_name: ClassInstanceRef<String>, flag: i32) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.db.DataBase::deleteDataBase({data_base_name:?}, {flag})");
 
-        Ok(())
+        let result: JvmResult<()> = jvm
+            .invoke_static(
+                "javax/microedition/rms/RecordStore",
+                "deleteRecordStore",
+                "(Ljava/lang/String;)V",
+                (data_base_name,),
+            )
+            .await;
+        match result {
+            Err(JavaError::JavaException(exception)) if jvm.is_instance(&*exception, "javax/microedition/rms/RecordStoreException") => {
+                Err(jvm.exception("org/kwis/msp/db/DataBaseException", "Cannot delete database").await)
+            }
+            result => result,
+        }
     }
 
     #[method(public)]
@@ -467,6 +480,34 @@ mod test {
                 )
                 .await?;
             assert_eq!(jvm.load_array::<i8>(&buffer, 0, 5).await?, [9i8, 1, 2, 3, 9]);
+
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn test_delete_database_removes_it_and_rejects_a_missing_one() -> Result<()> {
+        run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
+            let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "delete-database").await?.into();
+            let _: ClassInstanceRef<DataBase> = jvm
+                .invoke_static(
+                    "org/kwis/msp/db/DataBase",
+                    "openDataBase",
+                    "(Ljava/lang/String;IZ)Lorg/kwis/msp/db/DataBase;",
+                    (name.clone(), 32, true),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_static("org/kwis/msp/db/DataBase", "deleteDataBase", "(Ljava/lang/String;)V", (name.clone(),))
+                .await?;
+
+            let missing: JvmResult<()> = jvm
+                .invoke_static("org/kwis/msp/db/DataBase", "deleteDataBase", "(Ljava/lang/String;)V", (name,))
+                .await;
+            let Err(JavaError::JavaException(exception)) = missing else {
+                panic!("deleting a missing database succeeded");
+            };
+            assert!(jvm.is_instance(&*exception, "org/kwis/msp/db/DataBaseException"));
 
             Ok(())
         })

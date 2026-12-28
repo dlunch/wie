@@ -4,6 +4,7 @@ use jvm_class_proto::{java_class, java_methods};
 use libm::roundf;
 
 use wie_jvm_support::WieJvmContext;
+use wie_m3g_core::animation::AnimationProperty;
 
 use crate::classes::javax::microedition::m3g::{AnimationController, Camera, KeyframeSequence, Object3D, Sprite3D};
 
@@ -62,27 +63,27 @@ pub struct AnimationTrack {
 
 #[java_methods]
 impl AnimationTrack {
-    pub const ALPHA: i32 = 256;
-    pub const AMBIENT_COLOR: i32 = 257;
-    pub const COLOR: i32 = 258;
-    pub const CROP: i32 = 259;
-    pub const DENSITY: i32 = 260;
-    pub const DIFFUSE_COLOR: i32 = 261;
-    pub const EMISSIVE_COLOR: i32 = 262;
-    pub const FAR_DISTANCE: i32 = 263;
-    pub const FIELD_OF_VIEW: i32 = 264;
-    pub const INTENSITY: i32 = 265;
-    pub const MORPH_WEIGHTS: i32 = 266;
-    pub const NEAR_DISTANCE: i32 = 267;
-    pub const ORIENTATION: i32 = 268;
-    pub const PICKABILITY: i32 = 269;
-    pub const SCALE: i32 = 270;
-    pub const SHININESS: i32 = 271;
-    pub const SPECULAR_COLOR: i32 = 272;
-    pub const SPOT_ANGLE: i32 = 273;
-    pub const SPOT_EXPONENT: i32 = 274;
-    pub const TRANSLATION: i32 = 275;
-    pub const VISIBILITY: i32 = 276;
+    pub const ALPHA: i32 = AnimationProperty::Alpha as i32;
+    pub const AMBIENT_COLOR: i32 = AnimationProperty::AmbientColor as i32;
+    pub const COLOR: i32 = AnimationProperty::Color as i32;
+    pub const CROP: i32 = AnimationProperty::Crop as i32;
+    pub const DENSITY: i32 = AnimationProperty::Density as i32;
+    pub const DIFFUSE_COLOR: i32 = AnimationProperty::DiffuseColor as i32;
+    pub const EMISSIVE_COLOR: i32 = AnimationProperty::EmissiveColor as i32;
+    pub const FAR_DISTANCE: i32 = AnimationProperty::FarDistance as i32;
+    pub const FIELD_OF_VIEW: i32 = AnimationProperty::FieldOfView as i32;
+    pub const INTENSITY: i32 = AnimationProperty::Intensity as i32;
+    pub const MORPH_WEIGHTS: i32 = AnimationProperty::MorphWeights as i32;
+    pub const NEAR_DISTANCE: i32 = AnimationProperty::NearDistance as i32;
+    pub const ORIENTATION: i32 = AnimationProperty::Orientation as i32;
+    pub const PICKABILITY: i32 = AnimationProperty::Pickability as i32;
+    pub const SCALE: i32 = AnimationProperty::Scale as i32;
+    pub const SHININESS: i32 = AnimationProperty::Shininess as i32;
+    pub const SPECULAR_COLOR: i32 = AnimationProperty::SpecularColor as i32;
+    pub const SPOT_ANGLE: i32 = AnimationProperty::SpotAngle as i32;
+    pub const SPOT_EXPONENT: i32 = AnimationProperty::SpotExponent as i32;
+    pub const TRANSLATION: i32 = AnimationProperty::Translation as i32;
+    pub const VISIBILITY: i32 = AnimationProperty::Visibility as i32;
 
     #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
@@ -150,15 +151,19 @@ impl AnimationTrack {
         let size: i32 = jvm
             .get_field(&sequence, "javax/microedition/m3g/KeyframeSequence", "components", "I")
             .await?;
-        let valid = match property {
-            Self::AMBIENT_COLOR | Self::COLOR | Self::DIFFUSE_COLOR | Self::EMISSIVE_COLOR | Self::SPECULAR_COLOR | Self::TRANSLATION => size == 3,
-            Self::CROP => matches!(size, 2 | 4),
-            Self::ORIENTATION => size == 4,
-            Self::SCALE => matches!(size, 1 | 3),
-            Self::MORPH_WEIGHTS => true,
-            Self::ALPHA..=Self::VISIBILITY => size == 1,
-            _ => false,
-        };
+        let valid = AnimationProperty::try_from(property).is_ok_and(|property| match property {
+            AnimationProperty::AmbientColor
+            | AnimationProperty::Color
+            | AnimationProperty::DiffuseColor
+            | AnimationProperty::EmissiveColor
+            | AnimationProperty::SpecularColor
+            | AnimationProperty::Translation => size == 3,
+            AnimationProperty::Crop => matches!(size, 2 | 4),
+            AnimationProperty::Orientation => size == 4,
+            AnimationProperty::Scale => matches!(size, 1 | 3),
+            AnimationProperty::MorphWeights => true,
+            _ => size == 1,
+        });
         if !valid {
             return Err(jvm
                 .exception("java/lang/IllegalArgumentException", "animation target or component count")
@@ -228,6 +233,14 @@ impl AnimationTrack {
         jvm.get_field(&this, "javax/microedition/m3g/AnimationTrack", "property", "I").await
     }
 
+    pub async fn property(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<AnimationProperty> {
+        let property: i32 = jvm.get_field(this, "javax/microedition/m3g/AnimationTrack", "property", "I").await?;
+        let Ok(property) = AnimationProperty::try_from(property) else {
+            return Err(jvm.exception("java/lang/IllegalStateException", "animation property").await);
+        };
+        Ok(property)
+    }
+
     pub async fn size(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<i32> {
         let sequence: ClassInstanceRef<KeyframeSequence> = jvm
             .get_field(
@@ -241,53 +254,56 @@ impl AnimationTrack {
             .await
     }
 
-    pub fn compatible(jvm: &Jvm, target: &ClassInstanceRef<Object3D>, property: i32) -> bool {
+    pub fn compatible(jvm: &Jvm, target: &ClassInstanceRef<Object3D>, property: AnimationProperty) -> bool {
         let is = |class| jvm.is_instance(&***target, class);
         match property {
-            Self::TRANSLATION | Self::ORIENTATION | Self::SCALE => is("javax/microedition/m3g/Transformable"),
-            Self::MORPH_WEIGHTS => is("javax/microedition/m3g/MorphingMesh"),
-            Self::PICKABILITY | Self::VISIBILITY => is("javax/microedition/m3g/Node"),
-            Self::ALPHA => {
+            AnimationProperty::Translation | AnimationProperty::Orientation | AnimationProperty::Scale => is("javax/microedition/m3g/Transformable"),
+            AnimationProperty::MorphWeights => is("javax/microedition/m3g/MorphingMesh"),
+            AnimationProperty::Pickability | AnimationProperty::Visibility => is("javax/microedition/m3g/Node"),
+            AnimationProperty::Alpha => {
                 is("javax/microedition/m3g/Node")
                     || is("javax/microedition/m3g/Material")
                     || is("javax/microedition/m3g/Background")
                     || is("javax/microedition/m3g/VertexBuffer")
             }
-            Self::COLOR => {
+            AnimationProperty::Color => {
                 is("javax/microedition/m3g/Light")
                     || is("javax/microedition/m3g/Background")
                     || is("javax/microedition/m3g/Fog")
                     || is("javax/microedition/m3g/Texture2D")
                     || is("javax/microedition/m3g/VertexBuffer")
             }
-            Self::CROP => is("javax/microedition/m3g/Background") || is("javax/microedition/m3g/Sprite3D"),
-            Self::DENSITY => is("javax/microedition/m3g/Fog"),
-            Self::AMBIENT_COLOR | Self::DIFFUSE_COLOR | Self::EMISSIVE_COLOR | Self::SPECULAR_COLOR | Self::SHININESS => {
-                is("javax/microedition/m3g/Material")
+            AnimationProperty::Crop => is("javax/microedition/m3g/Background") || is("javax/microedition/m3g/Sprite3D"),
+            AnimationProperty::Density => is("javax/microedition/m3g/Fog"),
+            AnimationProperty::AmbientColor
+            | AnimationProperty::DiffuseColor
+            | AnimationProperty::EmissiveColor
+            | AnimationProperty::SpecularColor
+            | AnimationProperty::Shininess => is("javax/microedition/m3g/Material"),
+            AnimationProperty::FieldOfView => is("javax/microedition/m3g/Camera"),
+            AnimationProperty::NearDistance | AnimationProperty::FarDistance => {
+                is("javax/microedition/m3g/Camera") || is("javax/microedition/m3g/Fog")
             }
-            Self::FIELD_OF_VIEW => is("javax/microedition/m3g/Camera"),
-            Self::NEAR_DISTANCE | Self::FAR_DISTANCE => is("javax/microedition/m3g/Camera") || is("javax/microedition/m3g/Fog"),
-            Self::INTENSITY | Self::SPOT_ANGLE | Self::SPOT_EXPONENT => is("javax/microedition/m3g/Light"),
-            _ => false,
+            AnimationProperty::Intensity | AnimationProperty::SpotAngle | AnimationProperty::SpotExponent => is("javax/microedition/m3g/Light"),
         }
     }
 
-    pub async fn apply(jvm: &Jvm, target: &ClassInstanceRef<Object3D>, property: i32, value: &[f32]) -> JvmResult<()> {
+    pub async fn apply(jvm: &Jvm, target: &ClassInstanceRef<Object3D>, property: AnimationProperty, value: &[f32]) -> JvmResult<()> {
         let is = |class| jvm.is_instance(&***target, class);
         let first = value[0];
         match property {
-            Self::MORPH_WEIGHTS => {
+            AnimationProperty::MorphWeights => {
                 let weights: ClassInstanceRef<Array<f32>> = jvm.get_field(target, "javax/microedition/m3g/MorphingMesh", "weights", "[F").await?;
                 let mut values = value.to_vec();
                 values.resize(jvm.array_length(&weights).await?, 0.0);
                 jvm.store_array(&weights, 0, values).await
             }
-            Self::TRANSLATION | Self::ORIENTATION | Self::SCALE => {
+            AnimationProperty::Translation | AnimationProperty::Orientation | AnimationProperty::Scale => {
                 // Store the weighted quaternion directly to avoid a round trip through angle-axis.
                 let (field, data): (_, &[f32]) = match property {
-                    Self::ORIENTATION => ("orientation", &Vec4::from_slice(value).normalize_or(Vec4::W).to_array()),
-                    Self::SCALE if value.len() == 1 => ("scale", &[first; 3]),
-                    Self::SCALE => ("scale", value),
+                    AnimationProperty::Orientation => ("orientation", &Vec4::from_slice(value).normalize_or(Vec4::W).to_array()),
+                    AnimationProperty::Scale if value.len() == 1 => ("scale", &[first; 3]),
+                    AnimationProperty::Scale => ("scale", value),
                     _ => ("translation", value),
                 };
                 let mut array: ClassInstanceRef<Array<f32>> = jvm.get_field(target, "javax/microedition/m3g/Transformable", field, "[F").await?;
@@ -298,13 +314,13 @@ impl AnimationTrack {
                 }
                 jvm.store_array(&array, 0, data.iter().copied()).await
             }
-            Self::VISIBILITY => jvm.put_field(target, "javax/microedition/m3g/Node", "rendering", "Z", first >= 0.5).await,
-            Self::PICKABILITY => jvm.put_field(target, "javax/microedition/m3g/Node", "picking", "Z", first >= 0.5).await,
-            Self::ALPHA if is("javax/microedition/m3g/Node") => {
+            AnimationProperty::Visibility => jvm.put_field(target, "javax/microedition/m3g/Node", "rendering", "Z", first >= 0.5).await,
+            AnimationProperty::Pickability => jvm.put_field(target, "javax/microedition/m3g/Node", "picking", "Z", first >= 0.5).await,
+            AnimationProperty::Alpha if is("javax/microedition/m3g/Node") => {
                 jvm.put_field(target, "javax/microedition/m3g/Node", "alpha", "F", first.clamp(0.0, 1.0))
                     .await
             }
-            Self::CROP => {
+            AnimationProperty::Crop => {
                 let (class, min, max) = if is("javax/microedition/m3g/Sprite3D") {
                     ("javax/microedition/m3g/Sprite3D", -Sprite3D::MAX_CROP, Sprite3D::MAX_CROP)
                 } else {
@@ -320,29 +336,29 @@ impl AnimationTrack {
                 }
                 Ok(())
             }
-            Self::DENSITY => jvm.put_field(target, "javax/microedition/m3g/Fog", "density", "F", first.max(0.0)).await,
-            Self::INTENSITY => jvm.put_field(target, "javax/microedition/m3g/Light", "intensity", "F", first).await,
-            Self::SPOT_ANGLE => {
+            AnimationProperty::Density => jvm.put_field(target, "javax/microedition/m3g/Fog", "density", "F", first.max(0.0)).await,
+            AnimationProperty::Intensity => jvm.put_field(target, "javax/microedition/m3g/Light", "intensity", "F", first).await,
+            AnimationProperty::SpotAngle => {
                 jvm.put_field(target, "javax/microedition/m3g/Light", "spotAngle", "F", first.clamp(0.0, 90.0))
                     .await
             }
-            Self::SPOT_EXPONENT => {
+            AnimationProperty::SpotExponent => {
                 jvm.put_field(target, "javax/microedition/m3g/Light", "spotExponent", "F", first.clamp(0.0, 128.0))
                     .await
             }
-            Self::SHININESS => {
+            AnimationProperty::Shininess => {
                 jvm.put_field(target, "javax/microedition/m3g/Material", "shininess", "F", first.clamp(0.0, 128.0))
                     .await
             }
-            Self::NEAR_DISTANCE | Self::FAR_DISTANCE if is("javax/microedition/m3g/Fog") => {
-                let field = if property == Self::NEAR_DISTANCE {
+            AnimationProperty::NearDistance | AnimationProperty::FarDistance if is("javax/microedition/m3g/Fog") => {
+                let field = if property == AnimationProperty::NearDistance {
                     "nearDistance"
                 } else {
                     "farDistance"
                 };
                 jvm.put_field(target, "javax/microedition/m3g/Fog", field, "F", first).await
             }
-            Self::FIELD_OF_VIEW | Self::NEAR_DISTANCE | Self::FAR_DISTANCE => {
+            AnimationProperty::FieldOfView | AnimationProperty::NearDistance | AnimationProperty::FarDistance => {
                 let kind: i32 = jvm.get_field(target, "javax/microedition/m3g/Camera", "kind", "I").await?;
                 if kind == Camera::GENERIC {
                     return Ok(());
@@ -352,21 +368,21 @@ impl AnimationTrack {
                 let smallest_positive = f32::from_bits(1);
                 let perspective = kind == Camera::PERSPECTIVE;
                 let (index, param) = match property {
-                    Self::FIELD_OF_VIEW if perspective => (0, first.clamp(smallest_positive, 180.0f32.next_down())),
-                    Self::FIELD_OF_VIEW => (0, first.max(smallest_positive)),
-                    Self::NEAR_DISTANCE => (2, if perspective { first.max(smallest_positive) } else { first }),
+                    AnimationProperty::FieldOfView if perspective => (0, first.clamp(smallest_positive, 180.0f32.next_down())),
+                    AnimationProperty::FieldOfView => (0, first.max(smallest_positive)),
+                    AnimationProperty::NearDistance => (2, if perspective { first.max(smallest_positive) } else { first }),
                     _ => (3, if perspective { first.max(smallest_positive) } else { first }),
                 };
                 jvm.store_array(&params, index, [param]).await
             }
-            // Packed ARGB fields: the colour properties, and ALPHA on targets other than Node.
+            // Packed ARGB fields: the colour properties, and Alpha on targets other than Node.
             _ => {
                 let (class, field) = match property {
-                    Self::AMBIENT_COLOR => ("javax/microedition/m3g/Material", "ambient"),
-                    Self::DIFFUSE_COLOR => ("javax/microedition/m3g/Material", "diffuse"),
-                    Self::EMISSIVE_COLOR => ("javax/microedition/m3g/Material", "emissive"),
-                    Self::SPECULAR_COLOR => ("javax/microedition/m3g/Material", "specular"),
-                    // COLOR or ALPHA: the packed colour of the target's class. ALPHA on a Material is the diffuse alpha.
+                    AnimationProperty::AmbientColor => ("javax/microedition/m3g/Material", "ambient"),
+                    AnimationProperty::DiffuseColor => ("javax/microedition/m3g/Material", "diffuse"),
+                    AnimationProperty::EmissiveColor => ("javax/microedition/m3g/Material", "emissive"),
+                    AnimationProperty::SpecularColor => ("javax/microedition/m3g/Material", "specular"),
+                    // Color or Alpha: the packed colour of the target's class. Alpha on a Material is the diffuse alpha.
                     _ if is("javax/microedition/m3g/Material") => ("javax/microedition/m3g/Material", "diffuse"),
                     _ if is("javax/microedition/m3g/Background") => ("javax/microedition/m3g/Background", "color"),
                     _ if is("javax/microedition/m3g/VertexBuffer") => ("javax/microedition/m3g/VertexBuffer", "defaultColor"),
@@ -376,7 +392,7 @@ impl AnimationTrack {
                 };
                 let old: i32 = jvm.get_field(target, class, field, "I").await?;
                 let channel = |v: f32| roundf(v.clamp(0.0, 1.0) * 255.0) as i32;
-                let color = if property == Self::ALPHA {
+                let color = if property == AnimationProperty::Alpha {
                     (old & 0xffffff) | (channel(first) << 24)
                 } else {
                     (old & !0xffffff) | (channel(first) << 16) | (channel(value[1]) << 8) | channel(value[2])
