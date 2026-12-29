@@ -186,8 +186,6 @@ struct App {
 struct J2meFilter {
     name: Option<String>,
     vendor: Option<String>,
-    version: Option<String>,
-    description: Option<String>,
     jar_url_contains: Option<String>,
     screen_size: Option<(u32, u32)>,
     encoding: Option<String>,
@@ -207,15 +205,11 @@ fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
     let apps: Apps = toml::from_str(APPS_TOML).expect("parse data/apps.toml");
     let name = suite.property("MIDlet-Name");
     let vendor = suite.property("MIDlet-Vendor");
-    let version = suite.property("MIDlet-Version");
-    let description = suite.property("MIDlet-Description");
     let jar_url = suite.property("MIDlet-Jar-URL");
     // Earlier entries take precedence over later ones.
     for filter in apps.j2me {
         let matches = filter.name.as_deref().is_none_or(|expected| name == Some(expected))
             && filter.vendor.as_deref().is_none_or(|expected| vendor == Some(expected))
-            && filter.version.as_deref().is_none_or(|expected| version == Some(expected))
-            && filter.description.as_deref().is_none_or(|expected| description == Some(expected))
             && filter
                 .jar_url_contains
                 .as_deref()
@@ -409,27 +403,23 @@ mod tests {
     }
 
     #[test]
-    fn siemens_settings_match_the_handset_release() {
-        let suite = |name, vendor, version, description| {
-            let jad = format!(
-                "MIDlet-Name: {name}\nMIDlet-Vendor: {vendor}\nMIDlet-Version: {version}\nMIDlet-Description: {description}\nMIDlet-1: Game, , example.Main\n"
-            );
+    fn siemens_settings_match_the_exact_midlet_name() {
+        let suite = |name, attributes| {
+            let jad = format!("MIDlet-Name: {name}\nMIDlet-1: Game, , example.Main\n{attributes}");
             J2MESuite::from_jad_jar(jad.as_bytes(), "game.jar".into(), Vec::new())
         };
-        let vendor = "www.handy-games.com GmbH";
-        let advanced = suite("StackAttackAdvanced", vendor, "1.0", "");
-        let lg3 = suite("SuperStackAttack", vendor, "2.4", "LG3");
-        for game in [&advanced, &lg3] {
+        let advanced = suite("StackAttackAdvanced", "");
+        let lg3 = suite("SuperStackAttack", "");
+        let other_release = suite(
+            "SuperStackAttack",
+            "MIDlet-Vendor: Other\nMIDlet-Version: 2.5\nMIDlet-Description: LG91\n",
+        );
+        for game in [&advanced, &lg3, &other_release] {
             let options = j2me_options(game, Options::default());
             assert_eq!(options.screen_size, Some((132, 176)));
             assert_eq!(options.j2me_keypad, Some(J2meKeypad::Siemens));
         }
-        for other in [
-            suite("StackAttackAdvanced", "Other", "1.0", ""),
-            suite("StackAttackAdvanced", vendor, "2.0", ""),
-            suite("SuperStackAttack", vendor, "2.4", "LG91"),
-            suite("Super Stack Attack", vendor, "2.5", "LG91"),
-        ] {
+        for other in [suite("Super Stack Attack", ""), suite("SpeedChaser", "MIDlet-Vendor: Other\n")] {
             let options = j2me_options(&other, Options::default());
             assert_eq!(options.screen_size, None);
             assert_eq!(options.j2me_keypad, None);
