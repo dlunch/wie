@@ -105,6 +105,8 @@ pub enum MnSvcId {
     MonitorEnter = 15,
     MonitorExit = 16,
     Safepoint = 17,
+    CallNative = 18,
+    StringToCString = 19,
 }
 
 impl TryFrom<SvcId> for MnSvcId {
@@ -130,6 +132,8 @@ impl TryFrom<SvcId> for MnSvcId {
             15 => Self::MonitorEnter,
             16 => Self::MonitorExit,
             17 => Self::Safepoint,
+            18 => Self::CallNative,
+            19 => Self::StringToCString,
             _ => return Err(wie_util::WieError::FatalError(alloc::format!("Unknown KTF MN SVC id {}", value.0))),
         })
     }
@@ -515,13 +519,15 @@ pub enum WIPICTableId {
     Uic = 9,
     Media = 10,
     Net = 11,
-    Interface11 = 12,
+    Phone = 12,
     Interface12 = 13,
     Interface13 = 14,
     Interface14 = 15,
     Interface15 = 16,
     Interface16 = 17,
     UserMemory = 18,
+    Mn = 19,
+    Micro3D = 20,
 }
 
 impl WIPICTableId {
@@ -547,13 +553,15 @@ impl TryFrom<u32> for WIPICTableId {
             9 => Self::Uic,
             10 => Self::Media,
             11 => Self::Net,
-            12 => Self::Interface11,
+            12 => Self::Phone,
             13 => Self::Interface12,
             14 => Self::Interface13,
             15 => Self::Interface14,
             16 => Self::Interface15,
             17 => Self::Interface16,
             18 => Self::UserMemory,
+            19 => Self::Mn,
+            20 => Self::Micro3D,
             _ => return Err(wie_util::WieError::FatalError(alloc::format!("Unknown KTF WIPIC table id {value}"))),
         })
     }

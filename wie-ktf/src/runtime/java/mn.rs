@@ -8,13 +8,15 @@ use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use core::mem::{offset_of, size_of};
 
 use bytemuck::Zeroable;
-use jvm::{ClassInstance, JavaError, Jvm};
+use encoding_rs::EUC_KR;
+use jvm::{ClassInstance, JavaError, Jvm, runtime::JavaLangString};
 use wipi_types::ktf::{
     java::{JavaClass as RawJavaClass, JavaMethodDefinition as RawJavaMethod},
     mn::interface::{MnImageDispatch, MnInterface, MnPlatform},
 };
 
 use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, ResultWriter, SvcId};
+use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, read_generic, read_null_terminated_string_bytes, write_generic, write_null_terminated_string_bytes};
 
 use crate::runtime::{SVC_CATEGORY_MN, svc_ids::MnSvcId};
@@ -23,6 +25,8 @@ use super::{
     interface::{CLASS_INITIALIZED, find_java_method, java_is_instance, java_throw_instance, monitor_enter, monitor_exit},
     jvm_support::{JavaClassInstance, JavaMethod, JavaMethodResult, KtfJvmSupport},
 };
+
+use self::execution::run_mn_with_unwind;
 
 const INTERFACE_NAME: &[u8] = b"MNInterface";
 const CLASS_NOT_FOUND: &[u8] = b"java/lang/NoClassDefFoundError";
@@ -65,6 +69,7 @@ pub fn install_mn_platform(core: &mut ArmCore, jvm: &Jvm, ptr_dispatch: u32) -> 
 
     let interface = MnInterface {
         ptr_name,
+        fn_string_operation: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::StringToCString)?,
         fn_throw: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::Throw)?,
         fn_throw_instance: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::ThrowInstance)?,
         fn_new: core.make_svc_stub(SVC_CATEGORY_MN, MnSvcId::New)?,
@@ -114,6 +119,8 @@ async fn handle_mn_svc(core: &mut ArmCore, context: &mut MnSvcContext, id: SvcId
         MnSvcId::MonitorEnter => EmulatedFunction::call(&monitor_enter, core, jvm).await?.write(core, lr),
         MnSvcId::MonitorExit => EmulatedFunction::call(&monitor_exit, core, jvm).await?.write(core, lr),
         MnSvcId::Safepoint => EmulatedFunction::call(&safepoint, core, &mut ()).await,
+        MnSvcId::CallNative => return EmulatedFunction::call(&call_native, core, &mut ()).await,
+        MnSvcId::StringToCString => EmulatedFunction::call(&string_to_c_string, core, jvm).await?.write(core, lr),
     }?;
 
     Ok(JavaMethodResult::new(vec![], None))
@@ -128,6 +135,37 @@ async fn call_method(core: &mut ArmCore, _: &mut (), ptr_method: u32) -> Result<
     caller.sp += size_of_val(&registers) as u32;
     core.restore_context(&caller);
     Ok(JavaMethodResult::new(vec![], Some(method.fn_body)))
+}
+
+async fn call_native(core: &mut ArmCore, _: &mut (), ptr_method: u32, arg0: u32, arg1: u32, arg2: u32) -> Result<JavaMethodResult> {
+    tracing::debug!("MN call_native({ptr_method:#x}, {arg0:#x}, {arg1:#x}, {arg2:#x})");
+
+    let method: RawJavaMethod = read_generic(core, ptr_method)?;
+    let caller = core.save_context();
+    // Pushing the register arguments joins them with the ones that the caller left on the stack.
+    let arguments = [arg0, arg1, arg2];
+    let mut registers = caller;
+    registers.sp -= size_of_val(&arguments) as u32;
+    write_generic(core, registers.sp, arguments)?;
+    core.restore_context(&registers);
+    let result = run_mn_with_unwind(core, method.fn_body_native_or_exception_table, &[registers.sp]).await;
+    core.restore_context(&caller);
+
+    let result = result?;
+    Ok(JavaMethodResult::new(vec![result.result, result.result_high], None))
+}
+
+async fn string_to_c_string(core: &mut ArmCore, jvm: &mut Jvm, ptr_string: u32, ptr_buffer: u32, buffer_size: u32) -> Result<()> {
+    tracing::debug!("MN string_to_c_string({ptr_string:#x}, {ptr_buffer:#x}, {buffer_size})");
+
+    let string: Arc<dyn ClassInstance> = Arc::new(JavaClassInstance::from_raw(ptr_string, core));
+    let string = match JavaLangString::to_rust_string(jvm, &string).await {
+        Ok(string) => string,
+        Err(error) => return Err(JvmSupport::to_wie_err(jvm, error).await),
+    };
+    let bytes = EUC_KR.encode(&string).0;
+    let length = bytes.len().min(buffer_size as usize - 1);
+    write_null_terminated_string_bytes(core, ptr_buffer, &bytes[..length])
 }
 
 async fn safepoint(_: &mut ArmCore, _: &mut ()) -> Result<()> {

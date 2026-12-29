@@ -1469,7 +1469,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3654,18 +3654,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nix"
-version = "0.32.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases",
- "libc",
-]
-
-[[package]]
 name = "nom"
 version = "8.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4341,7 +4329,7 @@ checksum = "9cf20a545b305cf1da722b236b5155c9bb35f1d5ceb28c048bd96ca842f41b5b"
 dependencies = [
  "android_system_properties",
  "log",
- "nix 0.31.4",
+ "nix",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit 0.3.2",
@@ -4918,9 +4906,9 @@ dependencies = [
 
 [[package]]
 name = "region"
-version = "4.0.2"
+version = "4.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b10e978c1a7aa9afdb6335ae83434a3fc887728389816733488623e4c63f1c5"
+checksum = "accaa017865443ff8f589571a150133fce68fca9dfba120cbdb25c4e31eb3174"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
@@ -6338,7 +6326,7 @@ dependencies = [
 
 [[package]]
 name = "test-utils"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "hashbrown 0.17.2",
@@ -7325,7 +7313,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wie"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7358,7 +7346,7 @@ dependencies = [
 
 [[package]]
 name = "wie-app"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "alsa",
  "anyhow",
@@ -7405,7 +7393,7 @@ dependencies = [
 
 [[package]]
 name = "wie-app-platform"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -7413,12 +7401,13 @@ dependencies = [
 
 [[package]]
 name = "wie-backend"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "ab_glyph",
  "adler2",
  "async-task",
  "async-trait",
+ "bitflags 2.13.2",
  "bytemuck",
  "event-listener",
  "futures-test",
@@ -7433,6 +7422,7 @@ dependencies = [
  "smaf-player",
  "spin",
  "test-utils",
+ "tracing",
  "wie-core-arm-aot",
  "wie-util",
  "zip",
@@ -7440,11 +7430,12 @@ dependencies = [
 
 [[package]]
 name = "wie-brew"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "encoding_rs",
  "futures",
+ "futures-test",
  "jiff",
  "test-utils",
  "tracing",
@@ -7455,7 +7446,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "arm32_cpu",
  "async-trait",
@@ -7479,7 +7470,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-aot"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "nom",
  "wie-util",
@@ -7487,7 +7478,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-native"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -7496,7 +7487,7 @@ dependencies = [
  "futures",
  "nom",
  "rayon",
- "region 4.0.2",
+ "region 4.1.1",
  "sha2",
  "spin",
  "tracing",
@@ -7506,7 +7497,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-wasm"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "wasm-encoder",
  "wie-core-arm-aot",
@@ -7514,24 +7505,26 @@ dependencies = [
 
 [[package]]
 name = "wie-gnex"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "encoding_rs",
  "event-listener",
  "futures",
+ "glam",
  "jiff",
  "libm",
  "spin",
  "test-utils",
  "tracing",
  "wie-backend",
+ "wie-m3g-core",
  "wie-util",
 ]
 
 [[package]]
 name = "wie-j2me"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7549,7 +7542,7 @@ dependencies = [
 
 [[package]]
 name = "wie-jvm-support"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7568,7 +7561,7 @@ dependencies = [
 
 [[package]]
 name = "wie-ktf"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-recursion",
@@ -7590,6 +7583,7 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7597,7 +7591,7 @@ dependencies = [
 
 [[package]]
 name = "wie-ktf-dump"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -7607,7 +7601,7 @@ dependencies = [
 
 [[package]]
 name = "wie-lgt"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7631,13 +7625,14 @@ dependencies = [
  "wie-midp",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
 ]
 
 [[package]]
 name = "wie-m3g"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "glam",
  "jvm",
@@ -7650,13 +7645,25 @@ dependencies = [
  "tracing",
  "wie-backend",
  "wie-jvm-support",
+ "wie-m3g-core",
  "wie-midp",
  "wie-util",
 ]
 
 [[package]]
+name = "wie-m3g-core"
+version = "0.3.8"
+dependencies = [
+ "bitflags 2.13.2",
+ "glam",
+ "libm",
+ "miniz_oxide 0.9.1",
+ "wie-backend",
+]
+
+[[package]]
 name = "wie-micro3d"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -7669,7 +7676,7 @@ dependencies = [
 
 [[package]]
 name = "wie-midp"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7689,12 +7696,13 @@ dependencies = [
 
 [[package]]
 name = "wie-midp-vendor"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "glam",
  "jvm",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -7707,7 +7715,7 @@ dependencies = [
 
 [[package]]
 name = "wie-skt"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7722,6 +7730,7 @@ dependencies = [
  "wie-skvm",
  "wie-util",
  "wie-wipi-c",
+ "wie-wipi-c-runtime",
  "wie-wipi-java",
  "wipi-types",
  "zip",
@@ -7729,7 +7738,7 @@ dependencies = [
 
 [[package]]
 name = "wie-skvm"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7739,6 +7748,7 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
+ "libm",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -7750,7 +7760,7 @@ dependencies = [
 
 [[package]]
 name = "wie-util"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "bytemuck",
  "encoding_rs",
@@ -7760,7 +7770,7 @@ dependencies = [
 
 [[package]]
 name = "wie-web"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7785,7 +7795,7 @@ dependencies = [
 
 [[package]]
 name = "wie-wipi-c"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7801,8 +7811,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "wie-wipi-c-runtime"
+version = "0.3.8"
+dependencies = [
+ "async-trait",
+ "jvm",
+ "tracing",
+ "wie-backend",
+ "wie-core-arm",
+ "wie-util",
+ "wie-wipi-c",
+ "wipi-types",
+]
+
+[[package]]
 name = "wie-wipi-java"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -8371,9 +8395,9 @@ dependencies = [
 
 [[package]]
 name = "wipi-types"
-version = "0.0.17"
+version = "0.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd1b82c0e435752a815c76030ce0b6508a928a78bb9e2374aa1e3c5216419709"
+checksum = "da052ecb5429db3f25345eb010c6289ebe2cc2920f3b4209318991fcc600d189"
 dependencies = [
  "bytemuck",
  "cfg-if",
@@ -8536,9 +8560,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -8571,9 +8595,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -8700,9 +8724,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.10.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
@@ -8711,7 +8735,7 @@ dependencies = [
  "indexmap 2.15.0",
  "libc",
  "memchr",
- "nix 0.32.0",
+ "nix",
  "typed-path",
  "windows-sys 0.101.0",
  "zeroize",
@@ -8759,9 +8783,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.15.1"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
@@ -8787,9 +8811,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant_utils"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",

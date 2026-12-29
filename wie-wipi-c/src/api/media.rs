@@ -307,6 +307,21 @@ pub async fn get_default_volume(context: &mut dyn WIPICContext, category: WIPICW
     Ok(context.system().audio().volume() as _)
 }
 
+pub async fn get_default_volume_category_id(context: &mut dyn WIPICContext, category: i32) -> Result<i32> {
+    tracing::debug!("MC_mdaGetDefaultVolumeCategoryID({category})");
+
+    Ok(context.system().audio().volume() as _)
+}
+
+// Every category shares the device volume.
+pub async fn set_default_volume_category_id(context: &mut dyn WIPICContext, category: i32, volume: i32) -> Result<i32> {
+    tracing::debug!("MC_mdaSetDefaultVolumeCategoryID({category}, {volume})");
+
+    context.system().audio().set_volume(volume.clamp(0, 100) as _);
+
+    Ok(0)
+}
+
 pub async fn play(context: &mut dyn WIPICContext, ptr_clip: WIPICWord, repeat: WIPICWord) -> WIPICMethodResult<i32> {
     tracing::debug!("MC_mdaPlay({ptr_clip:#x}, {repeat})");
 

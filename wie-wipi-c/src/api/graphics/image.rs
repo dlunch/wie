@@ -3,20 +3,28 @@ use alloc::{boxed::Box, vec, vec::Vec};
 use wie_backend::canvas::{ArgbPixel, Image, PixelType, Rgb565Pixel, VecImageBuffer, decode_image};
 use wie_util::{Result, WieError};
 
-use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
+use wipi_types::wipic::{WIPICError, WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
 
-use crate::{api::graphics::framebuffer::FrameBuffer, context::WIPICContext};
+use crate::{WIPICMethodResult, api::graphics::framebuffer::FrameBuffer, context::WIPICContext};
 
 pub fn decode_image_planes(
     context: &mut dyn WIPICContext,
     buf: WIPICIndirectPtr,
     offset: WIPICWord,
     len: WIPICWord,
-) -> Result<(WIPICFramebuffer, WIPICFramebuffer)> {
+) -> WIPICMethodResult<(WIPICFramebuffer, WIPICFramebuffer)> {
     let address = context.data_ptr(buf)?.checked_add(offset).ok_or(WieError::AllocationFailure)?;
+    // The image format delimits its own data, so an app may pass a length that runs past the end of its buffer.
+    let len = match context.live_allocation(buf)? {
+        Some(allocation) => len.min((allocation.address + allocation.size).saturating_sub(address)),
+        None => len,
+    };
     let mut data = vec![0; len as usize];
     context.read_bytes(address, &mut data)?;
-    let image = decode_image(&data)?;
+    let image = decode_image(&data).map_err(|error| {
+        tracing::warn!("Undecodable image data: {error}");
+        WIPICError::BadFormat
+    })?;
     let colors = image.colors();
     // Native callers read image pixels in the display's RGB565 format.
     let pixels = VecImageBuffer::<Rgb565Pixel>::from_raw(
