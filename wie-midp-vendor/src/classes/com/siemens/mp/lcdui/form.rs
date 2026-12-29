@@ -3,9 +3,12 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::WieJvmContext;
-use wie_midp::classes::{javax::microedition::lcdui::Item, net::wie::KeyboardEventType};
+use wie_midp::classes::{
+    javax::microedition::lcdui::{Canvas, Item},
+    net::wie::{KeyboardEventType, MIDPKeyCode},
+};
 
-use super::{KEY_CODES, KeyDispatcher};
+use super::KeyDispatcher;
 
 // class com.siemens.mp.lcdui.Form
 #[java_class(name = "com/siemens/mp/lcdui/Form", extends = "javax/microedition/lcdui/Form", public)]
@@ -80,10 +83,11 @@ impl Form {
                 )
                 .await?;
             if !dispatcher.is_null() {
-                let key = KEY_CODES
-                    .into_iter()
-                    .find_map(|(key, raw)| (key as i32 == code).then_some(raw))
-                    .unwrap_or(code);
+                // Form dispatchers keep the MIDP codes for editing and phone keys.
+                let key = match MIDPKeyCode::from_raw(code) {
+                    Some(MIDPKeyCode::CLEAR | MIDPKeyCode::CALL | MIDPKeyCode::HANGUP) => code,
+                    _ => Canvas::device_key_code(jvm, code).await?,
+                };
                 let handled: bool = jvm
                     .invoke_virtual(&dispatcher, "com/siemens/mp/lcdui/KeyDispatcher", "keyEvent", "(I)Z", (key,))
                     .await?;
@@ -107,7 +111,7 @@ mod tests {
 
     use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
     use wie_midp::classes::{
-        javax::microedition::lcdui::{Display, Form, Item},
+        javax::microedition::lcdui::{Canvas, Display, Form, Item},
         net::wie::{KeyboardEventType, MIDPKeyCode},
     };
 
@@ -179,6 +183,7 @@ mod tests {
     #[test]
     fn dispatches_keys_before_the_focused_item() -> wie_util::Result<()> {
         run_jvm_test(test_protos(), |jvm| async move {
+            Canvas::set_key_codes(&jvm, [(MIDPKeyCode::LEFT, -61), (MIDPKeyCode::RIGHT, -62)]).await?;
             let form: ClassInstanceRef<Form> = jvm.new_class("com/siemens/mp/lcdui/Form", "(Ljava/lang/String;)V", (None,)).await?.into();
             let gauge = jvm
                 .new_class("javax/microedition/lcdui/Gauge", "(Ljava/lang/String;ZII)V", (None, true, 10, 5))
@@ -224,19 +229,34 @@ mod tests {
     }
 
     #[test]
-    fn dispatcher_receives_siemens_key_codes() -> wie_util::Result<()> {
+    fn dispatcher_uses_the_active_keypad() -> wie_util::Result<()> {
         run_jvm_test(test_protos(), |jvm| async move {
             let form: ClassInstanceRef<Form> = jvm.new_class("com/siemens/mp/lcdui/Form", "(Ljava/lang/String;)V", (None,)).await?.into();
             let (display, dispatcher) = show_with_dispatcher(&jvm, &form).await?;
 
+            send_key(&jvm, &display, KeyboardEventType::KeyPressed, MIDPKeyCode::RIGHT).await?;
+            assert_eq!(
+                jvm.get_field::<i32>(&dispatcher, "test/KeyDispatcher", "key", "I").await?,
+                MIDPKeyCode::RIGHT as i32
+            );
+
+            Canvas::set_key_codes(
+                &jvm,
+                [
+                    (MIDPKeyCode::RIGHT, -4),
+                    (MIDPKeyCode::RIGHT_SOFT_KEY, -7),
+                    (MIDPKeyCode::CLEAR, -8),
+                    (MIDPKeyCode::CALL, -10),
+                    (MIDPKeyCode::HANGUP, -11),
+                ],
+            )
+            .await?;
             for (key, expected) in [
-                (MIDPKeyCode::UP, -59),
-                (MIDPKeyCode::DOWN, -60),
-                (MIDPKeyCode::LEFT, -61),
-                (MIDPKeyCode::RIGHT, -62),
-                (MIDPKeyCode::FIRE, -26),
-                (MIDPKeyCode::LEFT_SOFT_KEY, -1),
-                (MIDPKeyCode::RIGHT_SOFT_KEY, -4),
+                (MIDPKeyCode::RIGHT, -4),
+                (MIDPKeyCode::RIGHT_SOFT_KEY, -7),
+                (MIDPKeyCode::CLEAR, MIDPKeyCode::CLEAR as i32),
+                (MIDPKeyCode::CALL, MIDPKeyCode::CALL as i32),
+                (MIDPKeyCode::HANGUP, MIDPKeyCode::HANGUP as i32),
                 (MIDPKeyCode::KEY_NUM5, 53),
             ] {
                 send_key(&jvm, &display, KeyboardEventType::KeyPressed, key).await?;

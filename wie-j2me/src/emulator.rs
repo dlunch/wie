@@ -242,7 +242,15 @@ impl Drop for J2MEEmulator {
 
 fn key_codes(keypad: Option<J2meKeypad>) -> impl Iterator<Item = (MIDPKeyCode, i32)> {
     let keys = match keypad {
-        Some(J2meKeypad::Siemens) => wie_midp_vendor::classes::com::siemens::mp::lcdui::KEY_CODES,
+        Some(J2meKeypad::Siemens) => [
+            (MIDPKeyCode::UP, -59),
+            (MIDPKeyCode::DOWN, -60),
+            (MIDPKeyCode::LEFT, -61),
+            (MIDPKeyCode::RIGHT, -62),
+            (MIDPKeyCode::FIRE, -26),
+            (MIDPKeyCode::LEFT_SOFT_KEY, -1),
+            (MIDPKeyCode::RIGHT_SOFT_KEY, -4),
+        ],
         Some(J2meKeypad::Standard) | None => [
             (MIDPKeyCode::UP, -1),
             (MIDPKeyCode::DOWN, -2),
@@ -376,10 +384,15 @@ mod tests {
     use super::{Canvas, J2MEDescriptor, J2MEEmulator, J2MESuite, J2meKeypad, MIDPKeyCode, key_codes};
 
     #[test]
-    fn siemens_right_does_not_trigger_the_exit_soft_key() -> wie_util::Result<()> {
+    fn siemens_keypad_maps_navigation_and_soft_keys() -> wie_util::Result<()> {
         run_jvm_test(Box::new([wie_midp::get_protos().into()]), |jvm| async move {
             Canvas::set_key_codes(&jvm, key_codes(Some(J2meKeypad::Siemens))).await?;
+            assert!(matches!(Canvas::key_from_code(&jvm, -59).await?, Some(MIDPKeyCode::UP)));
+            assert!(matches!(Canvas::key_from_code(&jvm, -60).await?, Some(MIDPKeyCode::DOWN)));
+            assert!(matches!(Canvas::key_from_code(&jvm, -61).await?, Some(MIDPKeyCode::LEFT)));
             assert!(matches!(Canvas::key_from_code(&jvm, -62).await?, Some(MIDPKeyCode::RIGHT)));
+            assert!(matches!(Canvas::key_from_code(&jvm, -26).await?, Some(MIDPKeyCode::FIRE)));
+            assert!(matches!(Canvas::key_from_code(&jvm, -1).await?, Some(MIDPKeyCode::LEFT_SOFT_KEY)));
             assert!(matches!(Canvas::key_from_code(&jvm, -4).await?, Some(MIDPKeyCode::RIGHT_SOFT_KEY)));
 
             Canvas::set_key_codes(&jvm, key_codes(None)).await?;
