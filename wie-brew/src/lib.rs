@@ -41,6 +41,7 @@ mod heap;
 mod helpers;
 mod image;
 mod ktf_system;
+mod media;
 mod mem_astream;
 mod net_mgr;
 mod sdk;
@@ -50,6 +51,7 @@ mod sound;
 mod sound_player;
 mod tapi;
 mod text_ctl;
+mod web_util;
 
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 use core::mem::{offset_of, size_of};
@@ -87,6 +89,8 @@ const MEMASTREAM: u32 = 18;
 const DBMGR: u32 = 19;
 const DATABASE: u32 = 20;
 const DBRECORD: u32 = 21;
+const WEBUTIL: u32 = 22;
+const MEDIA: u32 = 23;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -216,6 +220,8 @@ impl BrewEmulator {
             (DBMGR, db_mgr::METHODS),
             (DATABASE, database::METHODS),
             (DBRECORD, db_record::METHODS),
+            (WEBUTIL, web_util::METHODS),
+            (MEDIA, media::METHODS),
         ] {
             state.tables[category as usize] = table(&mut core, category, methods, &ctx)?;
         }
