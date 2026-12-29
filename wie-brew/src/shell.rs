@@ -8,16 +8,16 @@ use wie_core_arm::{Allocator, ArmCore, HEAP_SIZE};
 use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
 use crate::{
-    AppletVtable, BILL, Context, DATABASE, DBMGR, DBRECORD, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, MEMASTREAM, Method, NET, Object,
-    PLAYER, SOCKET, SOUND, TAPI, TEXT, allocate,
+    AppletVtable, BILL, Context, DATABASE, DBMGR, DBRECORD, FILE, FILEMGR, GRAPHICS, HEAP, IMAGE, KTF_SYSTEM, MEDIA, MEMASTREAM, Method, NET, Object,
+    PLAYER, SOCKET, SOUND, TAPI, TEXT, WEBUTIL, allocate,
     archive::{AppletInfo, ResourceFile},
-    billing, db_mgr, file, file_mgr, graphics, heap, helpers, image, invoke, mem_astream, net_mgr,
+    billing, db_mgr, file, file_mgr, graphics, heap, helpers, image, invoke, media, mem_astream, net_mgr,
     sdk::{
         AEECLSID_DBMGR, AEECLSID_DISPLAY, AEECLSID_EB_KTF_COM, AEECLSID_EB_KTF_SYSTEM, AEECLSID_FILEMGR, AEECLSID_GRAPHICS, AEECLSID_HEAP,
-        AEECLSID_MEMASTREAM, AEECLSID_NET, AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL, AEECLSID_WINBMP, AVK_CLR, AVK_END,
-        ECLASSNOTSUPPORT, EFAILED, EINVALIDTIME, HTYPE_VIEWER, SUCCESS,
+        AEECLSID_MEDIAMIDI, AEECLSID_MEMASTREAM, AEECLSID_NET, AEECLSID_SOUND, AEECLSID_SOUNDPLAYER, AEECLSID_TAPI, AEECLSID_TEXTCTL,
+        AEECLSID_WEBUTIL, AEECLSID_WINBMP, AVK_CLR, AVK_END, ECLASSNOTSUPPORT, EFAILED, EINVALIDTIME, EUNSUPPORTED, HTYPE_VIEWER, SUCCESS,
     },
-    sound, sound_player, tapi, text_ctl,
+    sound, sound_player, tapi, text_ctl, web_util,
 };
 
 #[repr(C)]
@@ -36,7 +36,7 @@ pub struct Shell {
     pub applet: u32,
     pub closing: u32,
     pub timers: u32,
-    pub tables: [u32; 22],
+    pub tables: [u32; 24],
     pub dns: net_mgr::DnsThunks,
 }
 
@@ -176,6 +176,8 @@ const CLASSES: &[(u32, Constructor)] = &[
     (AEECLSID_WINBMP, |core, state, _| {
         image::new(core, state.tables[IMAGE as usize], state.display)
     }),
+    (AEECLSID_WEBUTIL, |core, state, _| web_util::new(core, state.tables[WEBUTIL as usize])),
+    (AEECLSID_MEDIAMIDI, |core, state, _| media::new(core, state.tables[MEDIA as usize])),
 ];
 
 const EVTFLG_ASYNC: u32 = 2;
@@ -251,6 +253,16 @@ pub const METHODS: &[Method] = methods![
     check_priv_level,
     is_valid_resource,
     load_res_data_ex,
+    register_system_callback,
+    detect_type,
+    get_device_info_ex,
+    get_class_item_id,
+    obsolete,
+    get_property,
+    set_property,
+    register_event,
+    reset,
+    app_is_in_group,
 ];
 
 async fn add_ref(core: &mut ArmCore, _: &mut Context, this: u32) -> Result<u32> {
@@ -523,6 +535,26 @@ async fn load_res_data_ex(core: &mut ArmCore, ctx: &mut Context, this: u32, file
     }
     copy_resource(core, this, data, buffer)
 }
+
+stub!(register_system_callback, "ISHELL_RegisterSystemCallback", (this, callback, kind));
+
+stub!(detect_type, "ISHELL_DetectType", (this, buffer, size, name, mime), EUNSUPPORTED);
+
+stub!(get_device_info_ex, "ISHELL_GetDeviceInfoEx", (this, item, buffer, size), EUNSUPPORTED);
+
+stub!(get_class_item_id, "ISHELL_GetClassItemID", (this, class_id), 0);
+
+stub!(obsolete, "ISHELL_Obsolete", (this), EUNSUPPORTED);
+
+stub!(get_property, "ISHELL_GetProperty", (this, class_id, id, destination, size), EUNSUPPORTED);
+
+stub!(set_property, "ISHELL_SetProperty", (this, class_id, id, source, size), EUNSUPPORTED);
+
+stub!(register_event, "ISHELL_RegisterEvent", (this, name, count), 0);
+
+stub!(reset, "ISHELL_Reset", (this, kind), EUNSUPPORTED);
+
+stub!(app_is_in_group, "ISHELL_AppIsInGroup", (this, app, group), EFAILED);
 
 #[cfg(test)]
 mod tests {
