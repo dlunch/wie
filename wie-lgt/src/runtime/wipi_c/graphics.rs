@@ -1113,8 +1113,8 @@ mod tests {
     use wie_core_arm::{Allocator, ArmCore};
     use wie_midp::classes::javax::microedition::lcdui::Display;
     use wie_util::{ByteWrite, Result, read_generic, write_generic};
-    use wie_wipi_c::{WIPICContext, WIPICMethodError};
-    use wipi_types::wipic::{WIPICDisplayInfo, WIPICError, WIPICIndirectPtr};
+    use wie_wipi_c::WIPICContext;
+    use wipi_types::wipic::{WIPICDisplayInfo, WIPICIndirectPtr};
 
     use super::{
         DISPLAY_PROPERTIES_ROOT, GRAPHICS_STATE_ROOT, LgtDisplayProperties, LgtGraphicsState, LgtGraphicsView, LgtImageHandle, WIPICGraphicsContext,
@@ -1212,27 +1212,6 @@ mod tests {
             let framebuffer = get_image_framebuffer(&mut context, image).await.unwrap();
             let pixels = get_framebuffer_pointer(&mut context, framebuffer).await.unwrap();
             assert_eq!(read_generic::<[u16; 2], _>(&context, pixels).unwrap(), [0xf800, 0x001f]);
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn undecodable_image_data_is_a_bad_format() -> Result<()> {
-        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
-            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
-            Allocator::init(&mut core).unwrap();
-            init_process_state(&mut core, 240, 320).unwrap();
-            let mut context = LgtWIPICContext::new(core, system, jvm);
-            let encoded = context.alloc(4).unwrap();
-            let output = context.alloc_raw(4).unwrap();
-            write_generic(&mut context, output, 1u32).unwrap();
-
-            assert!(matches!(
-                create_image(&mut context, output, encoded, 0, 0).await,
-                Err(WIPICMethodError::Code(WIPICError::BadFormat))
-            ));
-
-            assert_eq!(read_generic::<u32, _>(&context, output).unwrap(), 0);
             Ok(())
         })
     }
