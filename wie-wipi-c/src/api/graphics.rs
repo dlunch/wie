@@ -719,6 +719,10 @@ pub async fn get_font_descent(_: &mut dyn WIPICContext, font: i32) -> Result<i32
 pub async fn get_string_width(context: &mut dyn WIPICContext, font: i32, ptr_string: WIPICWord, length: i32) -> Result<i32> {
     tracing::debug!("MC_grpGetStringWidth({font}, {ptr_string:#x}, {length})");
 
+    if ptr_string == 0 {
+        return Ok(0);
+    }
+
     // A length that ends on the lead byte of a two-byte character measures the whole character. Titles that wrap text by
     // measuring one more byte at a time rely on this to break lines between characters.
     let mut length = length;
@@ -827,8 +831,12 @@ pub async fn set_rgb_pixels(
         .await
 }
 
-/// Reads a guest string of `length` bytes, or up to its NUL when `length` is -1; `None` for other negative lengths.
+/// Reads a guest string of `length` bytes, or up to its NUL when `length` is -1; `None` for a null pointer or other negative lengths.
 pub fn read_text(context: &dyn WIPICContext, address: u32, length: i32) -> Result<Option<String>> {
+    if address == 0 {
+        return Ok(None);
+    }
+
     let bytes = if length == -1 {
         read_null_terminated_string_bytes(context, address)?
     } else if length >= 0 {
@@ -1190,6 +1198,31 @@ mod tests {
         let whole = get_string_width(&mut context, 0, text, 3).await?;
         assert_eq!(get_string_width(&mut context, 0, text, 2).await?, whole);
         assert!(get_string_width(&mut context, 0, text, 1).await? < whole);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn null_string_pointer_is_ignored_by_text_functions() -> Result<()> {
+        let system = System::new(Box::new(TestPlatform::new()), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system);
+        context.write_bytes(0, b"abc\0")?;
+
+        for length in [-1, 0, 3] {
+            assert_eq!(read_text(&context, 0, length)?, None);
+            assert_eq!(get_string_width(&mut context, 0, 0, length).await?, 0);
+        }
+
+        let destination = create_offscreen_framebuffer(&mut context, 16, 16).await?;
+        let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);
+        framebuffer.write(&mut context, &[0; 16 * 16 * 2])?;
+        let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32)?;
+        init_context(&mut context, graphics).await?;
+        set_context(&mut context, graphics, WIPICGraphicsContextIdx::FgPixelIdx, 0xffff).await?;
+        for length in [-1, 0, 3] {
+            draw_string(&mut context, destination, 0, 16, 0, length, graphics).await?;
+        }
+        let image = framebuffer.image(&mut context)?;
+        assert!((0..16).all(|y| (0..16).all(|x| image.get_pixel(x, y).r == 0)));
         Ok(())
     }
 
