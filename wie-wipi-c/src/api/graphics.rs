@@ -310,9 +310,10 @@ pub async fn create_image(
     image_data: WIPICIndirectPtr,
     offset: u32,
     len: u32,
-) -> Result<WIPICWord> {
+) -> WIPICMethodResult<WIPICWord> {
     tracing::debug!("MC_grpCreateImage({ptr_image:#x}, {:#x}, {offset}, {len})", image_data.0);
 
+    write_generic(context, ptr_image, WIPICIndirectPtr(0))?;
     let (img, mask) = decode_image_planes(context, image_data, offset, len)?;
     let image = WIPICImage {
         img: FrameBuffer(img).into_handle(context)?,
@@ -1097,7 +1098,10 @@ mod tests {
     use wie_backend::{DefaultTaskRunner, System};
     use wie_util::ByteWrite;
 
-    use crate::{MethodImpl, test_context::TestContext};
+    use crate::{
+        MethodImpl,
+        test_context::{TestContext, guest_result},
+    };
 
     use super::*;
 
@@ -1203,7 +1207,7 @@ mod tests {
             let length: u32 = read_generic(&context, length_ptr)?;
             assert!(length > 0);
             assert_eq!(read_generic::<[u8; 2], _>(&context, context.data_ptr(encoded)?)?, *b"BM");
-            create_image(&mut context, output, encoded, 0, length).await?;
+            guest_result(create_image(&mut context, output, encoded, 0, length).await).unwrap();
             let handle: WIPICIndirectPtr = read_generic(&context, output)?;
             let native = get_image_framebuffer(&mut context, handle).await?;
             assert_eq!(get_framebuffer_bpp(&mut context, native).await?, 16);
@@ -1221,6 +1225,20 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn undecodable_image_data_is_a_bad_format() -> Result<()> {
+        let mut context = TestContext::new();
+        let buffer = context.alloc(4)?;
+        let output = context.alloc_raw(4)?;
+        write_generic(&mut context, output, 1u32)?;
+        assert_eq!(
+            guest_result(create_image(&mut context, output, buffer, 0, 0).await),
+            Err(WIPICError::BadFormat)
+        );
+        assert_eq!(read_generic::<u32, _>(&context, output)?, 0);
         Ok(())
     }
 
@@ -1254,7 +1272,7 @@ mod tests {
             let buffer = context.alloc(bmp.len() as u32)?;
             context.write_bytes(context.data_ptr(buffer)?, &bmp)?;
             let output = context.alloc_raw(4)?;
-            create_image(&mut context, output, buffer, 0, bmp.len() as u32).await?;
+            guest_result(create_image(&mut context, output, buffer, 0, bmp.len() as u32).await).unwrap();
             let image: WIPICIndirectPtr = read_generic(&context, output)?;
             let native = get_image_framebuffer(&mut context, image).await?;
             assert_eq!(get_framebuffer_bpp(&mut context, native).await?, 16);
@@ -1302,7 +1320,7 @@ mod tests {
         let buffer = context.alloc(PARTIAL_ALPHA_PNG.len() as u32)?;
         context.write_bytes(context.data_ptr(buffer)?, PARTIAL_ALPHA_PNG)?;
         let output = context.alloc_raw(4)?;
-        create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await?;
+        guest_result(create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await).unwrap();
         let image: WIPICIndirectPtr = read_generic(&context, output)?;
         let native = get_image_framebuffer(&mut context, image).await?;
         let pixels = WIPICIndirectPtr(get_framebuffer_pointer(&mut context, native).await?);
@@ -1351,7 +1369,7 @@ mod tests {
         let buffer = context.alloc(PARTIAL_ALPHA_PNG.len() as u32)?;
         context.write_bytes(context.data_ptr(buffer)?, PARTIAL_ALPHA_PNG)?;
         let output = context.alloc_raw(4)?;
-        create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await?;
+        guest_result(create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await).unwrap();
         let image: WIPICIndirectPtr = read_generic(&context, output)?;
         framebuffer.write(&mut context, &[0xe0, 0x07, 0xe0, 0x07, 0xe0, 0x07])?;
         draw_image(&mut context, destination, 0, 0, 3, 1, image, 0, 0, graphics).await?;
@@ -1372,7 +1390,7 @@ mod tests {
         let buffer = context.alloc(PARTIAL_ALPHA_PNG.len() as u32)?;
         context.write_bytes(context.data_ptr(buffer)?, PARTIAL_ALPHA_PNG)?;
         let output = context.alloc_raw(4)?;
-        create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await?;
+        guest_result(create_image(&mut context, output, buffer, 0, PARTIAL_ALPHA_PNG.len() as u32).await).unwrap();
         let image: WIPICIndirectPtr = read_generic(&context, output)?;
         let destination = create_offscreen_framebuffer(&mut context, 3, 1).await?;
         let framebuffer = FrameBuffer(read_generic(&context, context.data_ptr(destination)?)?);

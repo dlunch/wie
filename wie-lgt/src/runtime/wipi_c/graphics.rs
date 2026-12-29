@@ -11,7 +11,7 @@ use wie_backend::canvas::{Clip, TextAlignment};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_util::{Result, WieError, read_generic, write_generic};
 use wie_wipi_c::{
-    WIPICContext,
+    WIPICContext, WIPICMethodResult,
     api::graphics::{
         FrameBuffer, PixelOperation, copy_rgb_pixels, decode_image_planes, encode_framebuffer, image_buffer, read_polygon_points, read_rgb_pixels,
         read_text,
@@ -1032,8 +1032,9 @@ pub async fn create_image(
     encoded_data: WIPICIndirectPtr,
     offset: WIPICWord,
     length: WIPICWord,
-) -> Result<WIPICWord> {
+) -> WIPICMethodResult<WIPICWord> {
     tracing::debug!("MC_grpCreateImage({output:#x}, {:#x}, {offset}, {length})", encoded_data.0);
+    write_generic(context, output, WIPICIndirectPtr(0))?;
     let (img, mask) = decode_image_planes(context, encoded_data, offset, length)?;
     let backing = WIPICImage {
         img,
@@ -1148,7 +1149,7 @@ mod tests {
             let encoded = context.alloc(bmp.len() as u32).unwrap();
             context.write_bytes(encoded.0, &bmp).unwrap();
             let output = context.alloc_raw(4).unwrap();
-            create_image(&mut context, output, encoded, 0, bmp.len() as u32).await.unwrap();
+            assert!(matches!(create_image(&mut context, output, encoded, 0, bmp.len() as u32).await, Ok(1)));
             let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
             let public: LgtImageHandle = read_generic(&context, image.0).unwrap();
             let framebuffer: lgt_wipic::WIPICFramebuffer = read_generic(&context, public.ptr_framebuffer).unwrap();
@@ -1205,7 +1206,7 @@ mod tests {
             context.write_bytes(encoded.0, &bmp).unwrap();
             let output = context.alloc_raw(4).unwrap();
 
-            assert_eq!(create_image(&mut context, output, encoded, 0, 0x100_0000).await.unwrap(), 1);
+            assert!(matches!(create_image(&mut context, output, encoded, 0, 0x100_0000).await, Ok(1)));
 
             let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
             let framebuffer = get_image_framebuffer(&mut context, image).await.unwrap();
@@ -1303,7 +1304,10 @@ mod tests {
             let encoded: u32 = core.run_function(encode, &[dst.0, 0, 0, 4, 4, ptr_length]).await.unwrap();
             let output = context.alloc_raw(size_of::<WIPICIndirectPtr>() as u32).unwrap();
             let length: u32 = read_generic(&context, ptr_length).unwrap();
-            create_image(&mut context, output, WIPICIndirectPtr(encoded), 0, length).await.unwrap();
+            assert!(matches!(
+                create_image(&mut context, output, WIPICIndirectPtr(encoded), 0, length).await,
+                Ok(1)
+            ));
             let image: WIPICIndirectPtr = read_generic(&context, output).unwrap();
             let framebuffer = get_image_framebuffer(&mut context, image).await.unwrap();
             let pixels = get_framebuffer_pointer(&mut context, framebuffer).await.unwrap();
