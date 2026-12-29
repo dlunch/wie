@@ -107,6 +107,14 @@ pub const METHODS: &[Method] = methods![
     swaps,
     get_fs_free,
     get_ram_free,
+    vsprintf,
+    vsnprintf,
+    snprintf,
+    julian_to_seconds,
+    strlcpy,
+    strlcat,
+    wstrlcpy,
+    wstrlcat,
 ];
 
 #[repr(C)]
@@ -800,18 +808,93 @@ stub!(get_fs_free, "GETFSFREE", (total), 0);
 
 stub!(get_ram_free, "GETRAMFREE", (total, largest), 0);
 
+stub!(vsprintf, "VSPRINTF", (dst, format, args), 0);
+
+stub!(vsnprintf, "VSNPRINTF", (dst, capacity, format, args), 0);
+
+async fn snprintf(core: &mut ArmCore, _: &mut Context, dst: u32, capacity: u32, format: u32) -> Result<u32> {
+    tracing::debug!("SNPRINTF({dst:#x}, {capacity:#x}, {format:#x})");
+    let fmt = read_null_terminated_string_bytes(core, format)?;
+    // AEEStdLib.h specifies that SNPRINTF returns -1 without writing if the format contains %f.
+    if fmt.windows(2).any(|part| part == b"%f") {
+        return Ok(u32::MAX);
+    }
+    let text = sprintf(core, &fmt, (3..).map(|i| core.read_param(i)))?;
+    // A null buffer measures the space the text needs, terminator included.
+    if dst == 0 {
+        return Ok(text.len() as u32 + 1);
+    }
+    if capacity == 0 {
+        return Ok(0);
+    }
+    let len = text.len().min(capacity as usize - 1);
+    write_null_terminated_string_bytes(core, dst, &text[..len])?;
+    Ok(len as u32)
+}
+
+stub!(julian_to_seconds, "JULIANTOSECONDS", (date), 0);
+
+async fn strlcpy(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, capacity: u32) -> Result<u32> {
+    tracing::debug!("STRLCPY({dst:#x}, {src:#x}, {capacity:#x})");
+    let value = read_null_terminated_string_bytes(core, src)?;
+    if capacity != 0 {
+        let len = value.len().min(capacity as usize - 1);
+        write_null_terminated_string_bytes(core, dst, &value[..len])?;
+    }
+    Ok(value.len() as u32)
+}
+
+async fn strlcat(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, capacity: u32) -> Result<u32> {
+    tracing::debug!("STRLCAT({dst:#x}, {src:#x}, {capacity:#x})");
+    let value = read_null_terminated_string_bytes(core, src)?;
+    let offset = (read_null_terminated_string_bytes(core, dst)?.len() as u32).min(capacity);
+    if offset < capacity {
+        let len = value.len().min((capacity - offset) as usize - 1);
+        write_null_terminated_string_bytes(core, dst + offset, &value[..len])?;
+    }
+    Ok(offset + value.len() as u32)
+}
+
+async fn wstrlcpy(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, capacity: u32) -> Result<u32> {
+    tracing::debug!("WSTRLCPY({dst:#x}, {src:#x}, {capacity:#x})");
+    let length = wide_length(core, src)?;
+    if capacity != 0 {
+        let count = length.min(capacity - 1);
+        core.copy_bytes(dst, src, count * 2)?;
+        write_generic(core, dst + count * 2, 0u16)?;
+    }
+    Ok(length)
+}
+
+async fn wstrlcat(core: &mut ArmCore, _: &mut Context, dst: u32, src: u32, capacity: u32) -> Result<u32> {
+    tracing::debug!("WSTRLCAT({dst:#x}, {src:#x}, {capacity:#x})");
+    let length = wide_length(core, src)?;
+    let offset = wide_length(core, dst)?.min(capacity);
+    if offset < capacity {
+        let count = length.min(capacity - offset - 1);
+        let end = dst + offset * 2;
+        core.copy_bytes(end, src, count * 2)?;
+        write_generic(core, end + count * 2, 0u16)?;
+    }
+    Ok(offset + length)
+}
+
 #[cfg(test)]
 mod tests {
+    use alloc::boxed::Box;
     use core::mem::size_of;
 
     use bytemuck::Zeroable;
+    use futures::FutureExt;
 
+    use test_utils::TestPlatform;
+    use wie_backend::{DefaultTaskRunner, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_util::{ByteRead, ByteWrite, Result, read_generic, read_null_terminated_string_bytes, write_generic};
 
-    use crate::{allocate, shell::Shell};
+    use crate::{Context, allocate, shell::Shell};
 
-    use super::{Allocation, compress_wide, free, malloc, realloc};
+    use super::{Allocation, compress_wide, free, malloc, realloc, snprintf, strlcat, strlcpy, wstrlcat, wstrlcpy};
 
     #[test]
     fn free_releases_only_live_brew_blocks() -> Result<()> {
@@ -862,6 +945,35 @@ mod tests {
             compress_wide(&mut core, src, count, dst, capacity)?;
             assert_eq!(read_null_terminated_string_bytes(&core, dst)?, expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sized_string_functions_truncate_and_report_lengths() -> Result<()> {
+        let mut core = ArmCore::new(Default::default())?;
+        Allocator::init(&mut core)?;
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let mut ctx = Context { system, shell: 0 };
+
+        let src = allocate(&mut core, *b"abcdef\0")?;
+        let dst = Allocator::alloc(&mut core, 8)?;
+        assert_eq!(strlcpy(&mut core, &mut ctx, dst, src, 4).now_or_never().unwrap()?, 6);
+        assert_eq!(read_null_terminated_string_bytes(&core, dst)?, b"abc");
+        assert_eq!(strlcat(&mut core, &mut ctx, dst, src, 6).now_or_never().unwrap()?, 9);
+        assert_eq!(read_null_terminated_string_bytes(&core, dst)?, b"abcab");
+        assert_eq!(strlcat(&mut core, &mut ctx, dst, src, 3).now_or_never().unwrap()?, 9);
+        assert_eq!(read_null_terminated_string_bytes(&core, dst)?, b"abcab");
+        assert_eq!(snprintf(&mut core, &mut ctx, dst, 3, src).now_or_never().unwrap()?, 2);
+        assert_eq!(read_null_terminated_string_bytes(&core, dst)?, b"ab");
+        assert_eq!(snprintf(&mut core, &mut ctx, 0, 0, src).now_or_never().unwrap()?, 7);
+
+        let wide_src = allocate(&mut core, [u16::from(b'a'), u16::from(b'b'), u16::from(b'c'), 0])?;
+        let wide_dst = Allocator::alloc(&mut core, 8)?;
+        assert_eq!(wstrlcpy(&mut core, &mut ctx, wide_dst, wide_src, 3).now_or_never().unwrap()?, 3);
+        assert_eq!(read_generic::<[u16; 3], _>(&core, wide_dst)?, [u16::from(b'a'), u16::from(b'b'), 0]);
+        assert_eq!(wstrlcat(&mut core, &mut ctx, wide_dst, wide_src, 4).now_or_never().unwrap()?, 5);
+        let expected = [u16::from(b'a'), u16::from(b'b'), u16::from(b'a'), 0];
+        assert_eq!(read_generic::<[u16; 4], _>(&core, wide_dst)?, expected);
         Ok(())
     }
 }
