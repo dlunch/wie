@@ -84,6 +84,7 @@ impl WIPICCarrier for KtfWIPICCarrier {
 #[cfg(test)]
 mod tests {
     use alloc::boxed::Box;
+    use core::mem::size_of;
 
     use test_utils::{TestPlatform, run_jvm_test_with_system};
     use wie_backend::Options;
@@ -94,7 +95,7 @@ mod tests {
         api::{graphics, kernel},
     };
 
-    use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr};
+    use wipi_types::wipic::{WIPICFramebuffer, WIPICGraphicsContext, WIPICIndirectPtr};
 
     use super::KtfWIPICContext;
 
@@ -151,6 +152,26 @@ mod tests {
             kernel::free(&mut context, WIPICIndirectPtr(raw + 16)).await.unwrap();
             kernel::free(&mut context, WIPICIndirectPtr(0x10)).await.unwrap();
             assert!(Allocator::is_allocated(&core, raw, 96).unwrap());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn null_string_pointers_do_not_read_guest_memory() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = KtfWIPICContext::new(core, system, jvm);
+            let destination = graphics::create_offscreen_framebuffer(&mut context, 16, 16).await.unwrap();
+            let graphics_ctx = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
+            graphics::init_context(&mut context, graphics_ctx).await.unwrap();
+
+            for length in [-1, 0, 3] {
+                assert_eq!(graphics::get_string_width(&mut context, 0, 0, length).await.unwrap(), 0);
+                graphics::draw_string(&mut context, destination, 0, 16, 0, length, graphics_ctx)
+                    .await
+                    .unwrap();
+            }
             Ok(())
         })
     }

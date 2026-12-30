@@ -1229,6 +1229,12 @@ mod tests {
             let graphics = context.alloc_raw(size_of::<WIPICGraphicsContext>() as u32).unwrap();
             init_context(&mut context, graphics).await.unwrap();
             set_context(&mut context, graphics, 1, 0xffff).await.unwrap();
+            for length in [-1, 0, 3] {
+                draw_string(&mut context, destination, 2, 16, 0, length, graphics).await.unwrap();
+            }
+            let empty_rows: [[u16; 32]; 32] = read_generic(&context, pixels).unwrap();
+            assert!(empty_rows.iter().all(|row| row.iter().all(|&pixel| pixel == 0)));
+
             let text = context.alloc_raw(3).unwrap();
             context.write_bytes(text, &[0xb0, 0xa1, 0]).unwrap();
             draw_string(&mut context, destination, 2, 16, text, -1, graphics).await.unwrap();
