@@ -381,7 +381,7 @@ impl Canvas {
         Ok(key)
     }
 
-    async fn device_key_code(jvm: &Jvm, code: i32) -> JvmResult<i32> {
+    pub async fn device_key_code(jvm: &Jvm, code: i32) -> JvmResult<i32> {
         for &[original, device] in Self::key_codes(jvm).await?.as_chunks::<2>().0 {
             if code == original {
                 return Ok(device);

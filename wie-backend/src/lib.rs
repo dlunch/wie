@@ -63,12 +63,20 @@ pub type ProfileCallback = Box<dyn FnMut(Vec<ProfileSample>) + Send + Sync>;
 
 pub const DEFAULT_PHONE_NUMBER: &str = "01000000000";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum J2meKeypad {
+    Standard,
+    Siemens,
+}
+
 #[derive(Default)]
 pub struct Options {
     /// `None` reports `DEFAULT_PHONE_NUMBER`.
     pub phone_number: Option<String>,
     pub screen_size: Option<(u32, u32)>,
     pub j2me_encoding: Option<String>,
+    pub j2me_keypad: Option<J2meKeypad>,
     pub enable_gdbserver: bool,
     pub aot: Option<Box<dyn CompiledExecutor>>,
     pub profile: Option<ProfileCallback>,

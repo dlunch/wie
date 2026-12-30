@@ -6,7 +6,7 @@ use std::{
 use serde::Deserialize;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use wie_backend::{Emulator, Options, Platform, extract_zip};
+use wie_backend::{Emulator, J2meKeypad, Options, Platform, extract_zip};
 use wie_brew::BrewEmulator;
 use wie_gnex::GnexEmulator;
 use wie_j2me::{J2MEEmulator, J2MESuite};
@@ -189,6 +189,7 @@ struct J2meFilter {
     jar_url_contains: Option<String>,
     screen_size: Option<(u32, u32)>,
     encoding: Option<String>,
+    keypad: Option<J2meKeypad>,
 }
 
 fn app_options(pid: &str, mut options: Options) -> Options {
@@ -218,6 +219,7 @@ fn j2me_options(suite: &J2MESuite, mut options: Options) -> Options {
         }
         options.screen_size = options.screen_size.or(filter.screen_size);
         options.j2me_encoding = options.j2me_encoding.or(filter.encoding);
+        options.j2me_keypad = options.j2me_keypad.or(filter.keypad);
     }
     options
 }
@@ -312,7 +314,9 @@ mod tests {
 
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    use super::{FileType, J2MESuite, Options, SktEmulator, app_options, determine_file_type, extract_app_metadata, j2me_options, pack_j2me_suite};
+    use super::{
+        FileType, J2MESuite, J2meKeypad, Options, SktEmulator, app_options, determine_file_type, extract_app_metadata, j2me_options, pack_j2me_suite,
+    };
 
     #[test]
     fn nested_lgt_package_imports_with_its_icon() -> anyhow::Result<()> {
@@ -396,6 +400,39 @@ mod tests {
         assert!(matches!(file_type, FileType::J2me));
         assert_eq!(extract_app_metadata("game.zip", &archive, file_type)?.title, "Example");
         Ok(())
+    }
+
+    #[test]
+    fn siemens_settings_match_the_exact_midlet_name() {
+        let suite = |name, attributes| {
+            let jad = format!("MIDlet-Name: {name}\nMIDlet-1: Game, , example.Main\n{attributes}");
+            J2MESuite::from_jad_jar(jad.as_bytes(), "game.jar".into(), Vec::new())
+        };
+        let advanced = suite("StackAttackAdvanced", "");
+        let lg3 = suite("SuperStackAttack", "");
+        let other_release = suite(
+            "SuperStackAttack",
+            "MIDlet-Vendor: Other\nMIDlet-Version: 2.5\nMIDlet-Description: LG91\n",
+        );
+        for game in [&advanced, &lg3, &other_release] {
+            let options = j2me_options(game, Options::default());
+            assert_eq!(options.screen_size, Some((132, 176)));
+            assert_eq!(options.j2me_keypad, Some(J2meKeypad::Siemens));
+        }
+        for other in [suite("Super Stack Attack", ""), suite("SpeedChaser", "MIDlet-Vendor: Other\n")] {
+            let options = j2me_options(&other, Options::default());
+            assert_eq!(options.screen_size, None);
+            assert_eq!(options.j2me_keypad, None);
+        }
+
+        let explicit = Options {
+            screen_size: Some((240, 320)),
+            j2me_keypad: Some(J2meKeypad::Standard),
+            ..Options::default()
+        };
+        let options = j2me_options(&lg3, explicit);
+        assert_eq!(options.screen_size, Some((240, 320)));
+        assert_eq!(options.j2me_keypad, Some(J2meKeypad::Standard));
     }
 
     #[test]
