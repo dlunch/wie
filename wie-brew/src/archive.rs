@@ -2,7 +2,7 @@ use alloc::{borrow::Cow, boxed::Box, collections::BTreeMap, format, string::Stri
 use core::{mem::size_of, str};
 
 use bytemuck::{Pod, Zeroable, pod_read_unaligned};
-use encoding_rs::EUC_KR;
+use encoding_rs::{EUC_KR, UTF_16LE};
 
 use wie_backend::{
     Options, Platform,
@@ -109,6 +109,9 @@ impl<'a> ResourceFile<'a> {
 
     pub fn string(&self, id: u16) -> Option<Cow<'a, str>> {
         let data = self.get(RESTYPE_STRING, id)?;
+        if let Some(data) = data.strip_prefix(&[0xff, 0xfe]) {
+            return Some(UTF_16LE.decode_without_bom_handling(data).0);
+        }
         let data = data.strip_prefix(&[0xfe, 0xfe]).unwrap_or(data);
         Some(EUC_KR.decode_without_bom_handling(data).0)
     }
