@@ -1469,7 +1469,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -4906,14 +4906,14 @@ dependencies = [
 
 [[package]]
 name = "region"
-version = "4.1.1"
+version = "4.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "accaa017865443ff8f589571a150133fce68fca9dfba120cbdb25c4e31eb3174"
+checksum = "1c6b216748ac93b11507cf7556a279c98097527a5041d39dff106380e7be67c6"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
  "mach2 0.7.0",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -7487,7 +7487,7 @@ dependencies = [
  "futures",
  "nom",
  "rayon",
- "region 4.1.1",
+ "region 4.1.2",
  "sha2",
  "spin",
  "tracing",
